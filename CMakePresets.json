@@ -1,0 +1,19 @@
+{
+  "version": 6,
+  "cmakeMinimumRequired": { "major": 3, "minor": 25, "patch": 0 },
+  "configurePresets": [
+    {
+      "name": "bootstrap",
+      "displayName": "Repository bootstrap checks (not M0)",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/bootstrap",
+      "cacheVariables": { "BUILD_TESTING": "ON" }
+    }
+  ],
+  "buildPresets": [
+    { "name": "bootstrap", "configurePreset": "bootstrap", "targets": ["bootstrap-check"] }
+  ],
+  "testPresets": [
+    { "name": "bootstrap", "configurePreset": "bootstrap", "output": { "outputOnFailure": true }, "execution": { "noTestsAction": "error" } }
+  ]
+}

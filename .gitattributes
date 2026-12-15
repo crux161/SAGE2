@@ -1,0 +1,10 @@
+* text=auto
+*.md text eol=lf
+*.py text eol=lf
+*.json text eol=lf
+*.cmake text eol=lf
+CMakeLists.txt text eol=lf
+# Source snapshots must retain the bytes recorded in vendor/manifest.json.
+vendor/** -text -whitespace
+# Preserve the user-supplied implementation brief verbatim.
+SEED.md -whitespace

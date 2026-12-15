@@ -1,0 +1,3 @@
+[submodule "legacy/sage"]
+	path = legacy/sage
+	url = https://github.com/crux161/sage.git

@@ -1,0 +1,9 @@
+.DS_Store
+.cache/
+/build/
+/build-*/
+CMakeUserPresets.json
+**/bin/
+**/obj/
+__pycache__/
+*.pyc

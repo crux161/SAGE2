@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "recorded_date": "2026-12-15",
+  "path": "legacy/sage",
+  "url": "https://github.com/crux161/sage.git",
+  "branch_at_import": "main",
+  "commit": "4bd0caded62919652bfb0170b7072fcf8f91c7a4",
+  "tree": "f3c893cdff562a1d94d533d42f85286d12bc09cf",
+  "submodules": {
+    "resources/examples/raylib": "914034f1880b53e8c861a7dc68762e7655f2192d",
+    "vendor/Jolt": "879106b09be5a88bc68a6316ee5acabd5d28934b"
+  },
+  "files_sha256": {
+    "docs/ROADMAP.md": "d7f4e7575c6148a996da65893b80d7d0e34971be817143baca8571ebc6beed2a",
+    "docs/M37_HOST_AND_MARBLE_SLICE.md": "a710918e7d97a5eda54c74135d9f2a4ac46f1b5988c9d5da3fe65202acc5507a",
+    "docs/MARBLE_COURSE_HANDOFF.md": "d7e7b89f4c73ab3710007832c48b89bb75d2ffccd8233cd8c1acf42e78a98ae9",
+    "docs/SAGE_SCRIPTING_CONTRACT.md": "149452d95f5fdc082cd6c257862398f1d78145ef65173a2859a1a1e50dc1ed6a",
+    "vendor/README.md": "d039df86036b980dd6815fa830b8c4c82617585938119bcbbb47af2f23167dce",
+    "qualification/README.md": "9abea3bf5832c01b971e30fbc8423b31923f957a6a112a0ae24fc07e9627dbe6"
+  }
+}

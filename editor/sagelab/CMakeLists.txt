@@ -2,7 +2,7 @@
 find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets)
 include("${PROJECT_SOURCE_DIR}/cmake/Sage2QtPolicy.cmake")
 sage2_require_shared_qt()
-add_executable(sagelab MACOSX_BUNDLE main.cpp)
+add_executable(sagelab MACOSX_BUNDLE main.cpp theme.cpp icons.cpp widgets.cpp panels.cpp)
 target_link_libraries(sagelab PRIVATE SAGE2::Engine Qt6::Core Qt6::Gui Qt6::Widgets Vulkan::Headers)
 target_compile_definitions(sagelab PRIVATE SAGE2_VULKAN_LIBRARY="${SAGE2_VULKAN_LIBRARY}")
 set_target_properties(sagelab PROPERTIES MACOSX_BUNDLE_GUI_IDENTIFIER org.sage2.lab MACOSX_BUNDLE_BUNDLE_NAME "SAGE Lab")

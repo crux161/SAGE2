@@ -11,13 +11,17 @@ p=argparse.ArgumentParser();p.add_argument('--source',type=Path,required=True);p
 commands=json.loads((a.build/'compile_commands.json').read_text())
 editor=[x for x in commands if 'sagelab.dir' in x.get('command','')]
 assert editor,'Missing editor compilation'
+sources=''
 for x in editor:
  c=x['command']
  assert '-fno-exceptions' not in c and '-fno-rtti' not in c
  assert '/engine/src' not in c and '/vendor/entt' not in c and '/vendor/unordered_dense' not in c
  text=Path(x['file']).read_text()
  assert not re.search(r'#include\s*[<"][^\n]*(?:engine/src|renderer\.hpp|scene\.hpp|assets\.hpp)',text)
- assert 'winId(' not in text and 'QVulkanInstance::surfaceForWindow' in text
+ assert 'winId(' not in text
+ sources+=text
+# The editor spans several translation units; the surface must come from Qt.
+assert 'QVulkanInstance::surfaceForWindow' in sources
 if platform.system()=='Darwin':
  imports=subprocess.check_output(['otool','-L',str(a.program)],text=True)
  symbols=subprocess.check_output(['nm','-u',str(a.program)],text=True)

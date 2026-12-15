@@ -1,10 +1,12 @@
 # ADR 0001 — SAGE2 architecture and ownership
 
 Status: accepted direction from [SEED.md](../../SEED.md), 2026-12-15.
-Implementation status: M0.1 native core and ABI v1 implemented and tested on
-macOS arm64. Managed execution, Vulkan and Qt remain planned. The implemented
+Implementation status: M0.1 native core/ABI v1 and M0.2 managed execution are
+implemented and tested on macOS arm64. Vulkan and Qt remain planned. The implemented
 [ABI contract](../ABI.md) records layout, ownership and lifetime decisions;
-[M0.1 evidence](../evidence/M0.1-2026-12-15.md) records the passing native gate.
+[M0.1 evidence](../evidence/M0.1-2026-12-15.md) records the passing native gate;
+[M0.2 evidence](../evidence/M0.2-2026-12-15.md) records native/managed parity and
+the dual-mode host. [SCRIPTING.md](../SCRIPTING.md) specifies the implemented reload protocol.
 
 ## Hourglass boundary
 

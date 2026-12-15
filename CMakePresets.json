@@ -35,6 +35,15 @@
       "cacheVariables": {
         "SAGE2_ENABLE_SANITIZERS": "ON"
       }
+    },
+    {
+      "name": "m02",
+      "displayName": "M0.2 .NET 10 dual-mode host",
+      "inherits": "m01",
+      "binaryDir": "${sourceDir}/build/m02",
+      "cacheVariables": {
+        "SAGE2_BUILD_SCRIPTING": "ON"
+      }
     }
   ],
   "buildPresets": [
@@ -52,6 +61,10 @@
     {
       "name": "m01-sanitize",
       "configurePreset": "m01-sanitize"
+    },
+    {
+      "name": "m02",
+      "configurePreset": "m02"
     }
   ],
   "testPresets": [
@@ -78,6 +91,16 @@
     {
       "name": "m01-sanitize",
       "configurePreset": "m01-sanitize",
+      "output": {
+        "outputOnFailure": true
+      },
+      "execution": {
+        "noTestsAction": "error"
+      }
+    },
+    {
+      "name": "m02",
+      "configurePreset": "m02",
       "output": {
         "outputOnFailure": true
       },

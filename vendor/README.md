@@ -50,7 +50,7 @@ linked by the compiler-free bootstrap build.
 
 | Dependency | Policy | First use |
 | --- | --- | --- |
-| .NET 10 SDK and hosting packs | External SDK; pin SDK selection/restore inputs with the C# projects. Hosting headers/libraries and their notices come from that SDK | M0.2 |
+| .NET 10 SDK and hosting packs | SDK 10.0.405/runtime 10.0.16; `sdk/dotnet-sdk.json`, `global.json` and NuGet lock files pin setup/restore. Installed locally, not vendored; hosting headers/libs/notices come from that SDK | M0.2 |
 | Qt6 Core/Gui/Widgets | External **shared** installation only; no QML, Qt Quick or additional modules | M0.3 |
 | Vulkan loader, ICD and validation layers | External platform SDK/driver; MoltenVK portability path on macOS must be checked on the actual installation | M0.3 |
 | Slang or GLSL/glslc | External compiler; pick one reproducible SPIR-V path per build, later reused by hot reload | M0.3 |

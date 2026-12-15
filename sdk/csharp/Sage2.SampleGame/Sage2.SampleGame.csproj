@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <IsAotCompatible>true</IsAotCompatible>
+    <EnableTrimAnalyzer>true</EnableTrimAnalyzer>
+    <EnableAotAnalyzer>true</EnableAotAnalyzer>
+    <NativeLib>Shared</NativeLib>
+    <PublishAot Condition="'$(Sage2Flavor)' == 'aot'">true</PublishAot>
+    <DefineConstants Condition="'$(Sage2GameRevision)' == '2'">$(DefineConstants);SAGE2_GAME_V2</DefineConstants>
+    <DefineConstants Condition="'$(Sage2GameRevision)' == '99'">$(DefineConstants);SAGE2_GAME_BAD_ABI</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup><ProjectReference Include="../Sage2.Bindings/Sage2.Bindings.csproj" /></ItemGroup>
+</Project>

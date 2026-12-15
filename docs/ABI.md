@@ -2,8 +2,8 @@
 
 The public interface is [sage2_abi.h](../include/sage2/sage2_abi.h). It compiles
 as strict C11 and C++23; only this header is needed by a native consumer. M0.1
-implements the native core. Managed bindings, script hosting, Vulkan and Qt
-are later gates.
+implements the native core; [M0.2](SCRIPTING.md) adds C# mirrors and dual-mode
+script hosting. Vulkan and Qt remain M0.3 work.
 
 ## Discovery and layout
 
@@ -42,8 +42,10 @@ that change these layouts fail compilation.
 `Sage2GameApi` declares init, shutdown, update and fixed_update callbacks with
 opaque game-owned user data. `sage2_validate_game_api` checks its version,
 size and mandatory callback presence. It does not call, adopt or host the
-callbacks; that lifecycle belongs to M0.2. C# sizeof/offset parity is also an
-M0.2 gate, not part of the current native result.
+callbacks; [the M0.2 host](SCRIPTING.md) implements that lifecycle separately.
+C# sizeof/alignment/offset parity now passes under both CoreCLR and Native AOT;
+the engine table remains unchanged. Development-host control uses the separate
+`sage2_host_abi.h` C11 extension, also covered by parity tests.
 
 ## Engine lifetime and threading
 

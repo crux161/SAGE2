@@ -7,6 +7,11 @@ extensions off. Engine no-exceptions/no-RTTI options are PRIVATE; neither test
 consumers nor dependency targets inherit them. `m01.build-policy` audits actual
 compile commands, public C exports and binary imports.
 
+`m02` adds pinned .NET 10 SDK discovery, locked managed restores/AOT publishing,
+and the headless dual-mode player. Configuration remains network-free; builds
+can restore locked packages. See [SCRIPTING.md](../docs/SCRIPTING.md). Native
+sanitizer qualification remains separate from the managed runtime build.
+
 Only the pinned local EnTT and unordered_dense sources are integrated now.
 No configuration downloads occur. Keep third-party tests/examples/modules off.
 The engine enables EnTT's atomic type registration locally for independent

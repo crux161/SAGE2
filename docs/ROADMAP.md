@@ -1,9 +1,9 @@
 # SAGE2 roadmap — one finished scene, then a game loop
 
 **Direction:** [SEED.md](../SEED.md). **Baseline date:** 2026-12-15.
-**Current delivery:** bootstrap plus M0.1 C++23 core and C11 ABI.
-**Next task:** M0.2 dual-mode C# host. M0.1 passed on macOS arm64;
-M0 as a whole still requires M0.2/M0.3. See [gate evidence](evidence/M0.1-2026-12-15.md).
+**Current delivery:** bootstrap, M0.1 C++23 core/C11 ABI, and M0.2 dual-mode C# host.
+**Next task:** M0.3 Vulkan/SDL player and Qt shell. M0.1/M0.2 passed on macOS arm64;
+M0 as a whole still requires M0.3. See [managed gate evidence](evidence/M0.2-2026-12-15.md).
 
 SAGE v1 remains a frozen C99 baseline. SAGE2 starts a new C++23 engine with
 C#/.NET 10 gameplay, a pure C11 ABI, Vulkan 1.3+, and the Qt6 Widgets
@@ -17,15 +17,16 @@ Feature breadth and comparisons with RAGE or Unreal are not acceptance gates.
 | --- | --- | --- |
 | Repository bootstrap | Complete | Fresh live-main SAGE reference, 12 pinned dependency snapshots, source hashes, layout, roadmap, bootstrap CTest checks |
 | M0.1 — workspace, core data, C11 ABI | Passed on macOS arm64, 2026-12-15 | 7/7 CTests under Apple Clang 21; 7/7 under Clang 23 + ASan/UBSan; [report](evidence/M0.1-2026-12-15.md) |
-| M0.2 — C# JIT/reload and Native AOT | Ready to start | Layout parity, 60 ticks in each execution mode, proven collectible unload and reload |
-| M0.3 — Vulkan player and Qt shell | Blocked on M0.2 | Standalone presentation first, then the same renderer embedded in SAGE·Lab |
+| M0.2 — C# JIT/reload and Native AOT | Passed on macOS arm64, 2026-12-15 | 11/11 combined CTests; C11/CoreCLR/AOT layout parity; AOT 60 ticks; six JIT runs, seven collected ALCs; [report](evidence/M0.2-2026-12-15.md) |
+| M0.3 — Vulkan player and Qt shell | Ready to start | Standalone presentation first, then the same renderer embedded in SAGE·Lab |
 | M1 — look-dev showcase | Blocked on M0 | One qualified scene, visual effects, shader iteration, reproducible captures and timings |
 | M2 — gameplay and authoring | Blocked on M1 | Generated C# inspectors, editor-only asset database/cooker, Jolt gameplay, exported runtime build |
 
 Run M0.1 → M0.2 → M0.3 in order, keeping earlier CTests green before advancing.
 The bootstrap's `bootstrap.*` tests only check repository provenance and source
-integrity. They cannot satisfy any M0 gate. M0.1 now has its own `m01.*` tests;
-the managed SDK, player and editor scaffold still describe future work.
+integrity. They cannot satisfy any M0 gate. Native and managed work now has
+`m01.*` and `m02.*` tests. The headless player is implemented; graphics/editor
+presentation remains future work.
 
 ## Transition from SAGE v1
 
@@ -114,7 +115,8 @@ does not require a production asset database, gameplay framework or PBR scene.
 
 **Passed on macOS arm64:** see the [M0.1 report](evidence/M0.1-2026-12-15.md)
 and [implemented ABI/lifetime contract](ABI.md). Native tests are complete;
-Linux/Windows execution and managed layout parity remain separate verification.
+Linux/Windows execution remains separate verification. Managed layout parity
+subsequently passed in [M0.2](evidence/M0.2-2026-12-15.md).
 
 - [x] Enable C/CXX in CMake; keep C11/C++23 required and extensions off;
   introduce Ninja build/test presets for actual engine builds.
@@ -148,25 +150,30 @@ does not include SQLite or Qt. Record compiler/STL and C++23 limitations.
 
 **Entry:** M0.1 passes on the new engine.
 
-- [ ] Pin a .NET 10 SDK and restore inputs; create `Sage2.Bindings`,
+**Passed on macOS arm64:** [M0.2 evidence](evidence/M0.2-2026-12-15.md) and
+[implemented scripting contract](SCRIPTING.md). ABI parity is measured in both
+CoreCLR and Native AOT. The SourceGen project is a stub, with real generation
+still scheduled for M2. Linux/Windows execution is not claimed.
+
+- [x] Pin a .NET 10 SDK and restore inputs; create `Sage2.Bindings`,
   `Sage2.Host`, `Sage2.SourceGen` stub and `Sage2.SampleGame` in `sdk/csharp/`.
-- [ ] Mirror native types with `LayoutKind.Sequential`; use
+- [x] Mirror native types with `LayoutKind.Sequential`; use
   `delegate* unmanaged[Cdecl]` and explicit Cdecl `UnmanagedCallersOnly`
   exports. Put `IsAotCompatible`, trim and AOT analyzers on shared bindings
   and gameplay. Keep reflection out of the game and bindings.
-- [ ] Implement CoreCLR hosting via hostfxr and a tiny bootstrapper in the
+- [x] Implement CoreCLR hosting via hostfxr and a tiny bootstrapper in the
   default ALC; load the game in a collectible ALC. Resolve native hosting
   headers/libraries from the selected SDK's hosting pack with their notices.
-- [ ] Implement the required reload handshake: call game `shutdown` → quiesce
+- [x] Implement the required reload handshake: call game `shutdown` → quiesce
   all callers and zero the native game function table → release managed
   references/delegates → `alc.Unload()` → bounded GC/finalizer loop and
   `WeakReference` proof → load a fresh assembly and refill the table.
   A surviving ALC or a callback into the old game fails the gate.
-- [ ] Compile the **same gameplay source** using Native AOT with
+- [x] Compile the **same gameplay source** using Native AOT with
   `PublishAot=true` and an exported C entry point (`NativeLib=Shared` initially;
   static linking is optional). The shipping path does not load CoreCLR or
   the reload host.
-- [ ] Make the headless player run a deterministic 60-tick fixture: game
+- [x] Make the headless player run a deterministic 60-tick fixture: game
   init creates an entity, updates its transform, and resolves/validates an
   asset handle through `Sage2EngineApi`.
 
@@ -314,6 +321,7 @@ Sanitizer results and performance captures are separate runs.
 
 The [bootstrap report](BOOTSTRAP.md) preserves the initial import observations;
 the [M0.1 report](evidence/M0.1-2026-12-15.md) records native implementation commands.
+The [M0.2 report](evidence/M0.2-2026-12-15.md) records managed hosting and reload proof.
 No cross-platform engine pass is asserted by this document.
 After M2, choose the next work from measured game/authoring needs. The v1
 backlog remains available as research; it does not create new SAGE2 milestones,

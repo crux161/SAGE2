@@ -1,19 +1,89 @@
 {
   "version": 6,
-  "cmakeMinimumRequired": { "major": 3, "minor": 25, "patch": 0 },
+  "cmakeMinimumRequired": {
+    "major": 3,
+    "minor": 25,
+    "patch": 0
+  },
   "configurePresets": [
     {
       "name": "bootstrap",
       "displayName": "Repository bootstrap checks (not M0)",
       "generator": "Ninja",
       "binaryDir": "${sourceDir}/build/bootstrap",
-      "cacheVariables": { "BUILD_TESTING": "ON" }
+      "cacheVariables": {
+        "BUILD_TESTING": "ON",
+        "SAGE2_BUILD_CORE": "OFF"
+      }
+    },
+    {
+      "name": "m01",
+      "displayName": "M0.1 C++23 core and strict C11 ABI",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/m01",
+      "cacheVariables": {
+        "SAGE2_BUILD_CORE": "ON",
+        "BUILD_TESTING": "ON",
+        "CMAKE_BUILD_TYPE": "Debug"
+      }
+    },
+    {
+      "name": "m01-sanitize",
+      "displayName": "M0.1 with ASan and UBSan (Clang/GCC)",
+      "inherits": "m01",
+      "binaryDir": "${sourceDir}/build/m01-sanitize",
+      "cacheVariables": {
+        "SAGE2_ENABLE_SANITIZERS": "ON"
+      }
     }
   ],
   "buildPresets": [
-    { "name": "bootstrap", "configurePreset": "bootstrap", "targets": ["bootstrap-check"] }
+    {
+      "name": "bootstrap",
+      "configurePreset": "bootstrap",
+      "targets": [
+        "bootstrap-check"
+      ]
+    },
+    {
+      "name": "m01",
+      "configurePreset": "m01"
+    },
+    {
+      "name": "m01-sanitize",
+      "configurePreset": "m01-sanitize"
+    }
   ],
   "testPresets": [
-    { "name": "bootstrap", "configurePreset": "bootstrap", "output": { "outputOnFailure": true }, "execution": { "noTestsAction": "error" } }
+    {
+      "name": "bootstrap",
+      "configurePreset": "bootstrap",
+      "output": {
+        "outputOnFailure": true
+      },
+      "execution": {
+        "noTestsAction": "error"
+      }
+    },
+    {
+      "name": "m01",
+      "configurePreset": "m01",
+      "output": {
+        "outputOnFailure": true
+      },
+      "execution": {
+        "noTestsAction": "error"
+      }
+    },
+    {
+      "name": "m01-sanitize",
+      "configurePreset": "m01-sanitize",
+      "output": {
+        "outputOnFailure": true
+      },
+      "execution": {
+        "noTestsAction": "error"
+      }
+    }
   ]
 }

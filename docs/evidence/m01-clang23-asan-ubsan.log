@@ -1,0 +1,138 @@
+Start testing: Dec 15 11:15 PST
+----------------------------------------------------------
+1/7 Testing: bootstrap.vendor-integrity
+1/7 Test: bootstrap.vendor-integrity
+Command: "/opt/homebrew/Frameworks/Python.framework/Versions/3.15/bin/python3.15" "/Volumes/V93/SAGE2/tools/vendor.py" "verify"
+Directory: /Volumes/V93/SAGE2/build/m01-sanitize
+"bootstrap.vendor-integrity" start time: Dec 15 11:15 PST
+Output:
+----------------------------------------------------------
+OK entt v3.16.0 b4e58bdd364a (95 files)
+OK sdl release-3.4.22 4efb4a0d95e8 (1565 files)
+OK jolt v5.7.0 cf16769bb0ed (623 files)
+OK unordered_dense v5.4.0 6d8ee70d02c1 (9 files)
+OK volk vulkan-sdk-1.4.363.0 54fc0d7a7288 (6 files)
+OK vma v3.5.0 0f1a757da579 (4 files)
+OK vulkan_headers vulkan-sdk-1.4.363.0 6802bb4733b6 (70 files)
+OK fmt 12.2.1 208219daff58 (46 files)
+OK fastgltf v1.0.2 b19b9b410bfe (37 files)
+OK stb master 21866938dc82 (3 files)
+OK simdjson v5.3.0 34f8a72e512a (306 files)
+OK simdutf v9.3.3 59589cd3df68 (332 files)
+<end of output>
+Test time =   0.18 sec
+----------------------------------------------------------
+Test Passed.
+"bootstrap.vendor-integrity" end time: Dec 15 11:16 PST
+"bootstrap.vendor-integrity" time elapsed: 00:00:00
+----------------------------------------------------------
+
+2/7 Testing: bootstrap.legacy-provenance
+2/7 Test: bootstrap.legacy-provenance
+Command: "/opt/homebrew/Frameworks/Python.framework/Versions/3.15/bin/python3.15" "/Volumes/V93/SAGE2/tools/check_bootstrap.py"
+Directory: /Volumes/V93/SAGE2/build/m01-sanitize
+"bootstrap.legacy-provenance" start time: Dec 15 11:16 PST
+Output:
+----------------------------------------------------------
+OK legacy SAGE 4bd0caded62919652bfb0170b7072fcf8f91c7a4 with both pinned submodules
+Bootstrap provenance verified; no SAGE2 M0 implementation tests were run.
+<end of output>
+Test time =   0.08 sec
+----------------------------------------------------------
+Test Passed.
+"bootstrap.legacy-provenance" end time: Dec 15 11:16 PST
+"bootstrap.legacy-provenance" time elapsed: 00:00:00
+----------------------------------------------------------
+
+3/7 Testing: m01.assets_test
+3/7 Test: m01.assets_test
+Command: "/Volumes/V93/SAGE2/build/m01-sanitize/tests/assets_test"
+Directory: /Volumes/V93/SAGE2/build/m01-sanitize/tests
+"m01.assets_test" start time: Dec 15 11:16 PST
+Output:
+----------------------------------------------------------
+AssetPool/AssetRegistry: lookup, reuse, typing, ownership, exhaustion and rehash passed
+<end of output>
+Test time =   0.21 sec
+----------------------------------------------------------
+Test Passed.
+"m01.assets_test" end time: Dec 15 11:16 PST
+"m01.assets_test" time elapsed: 00:00:00
+----------------------------------------------------------
+
+4/7 Testing: m01.scene_test
+4/7 Test: m01.scene_test
+Command: "/Volumes/V93/SAGE2/build/m01-sanitize/tests/scene_test"
+Directory: /Volumes/V93/SAGE2/build/m01-sanitize/tests
+"m01.scene_test" start time: Dec 15 11:16 PST
+Output:
+----------------------------------------------------------
+EnTT: 64-bit transform/renderable round-trip, extraction, stale/cross-world IDs passed
+<end of output>
+Test time =   0.17 sec
+----------------------------------------------------------
+Test Passed.
+"m01.scene_test" end time: Dec 15 11:16 PST
+"m01.scene_test" time elapsed: 00:00:00
+----------------------------------------------------------
+
+5/7 Testing: m01.abi_c_test
+5/7 Test: m01.abi_c_test
+Command: "/Volumes/V93/SAGE2/build/m01-sanitize/tests/abi_c_test"
+Directory: /Volumes/V93/SAGE2/build/m01-sanitize/tests
+"m01.abi_c_test" start time: Dec 15 11:16 PST
+Output:
+----------------------------------------------------------
+Strict C11 ABI: layout, negotiation, copied buffers, handles, logging and timing passed
+<end of output>
+Test time =   0.23 sec
+----------------------------------------------------------
+Test Passed.
+"m01.abi_c_test" end time: Dec 15 11:16 PST
+"m01.abi_c_test" time elapsed: 00:00:00
+----------------------------------------------------------
+
+6/7 Testing: m01.abi_cpp_test
+6/7 Test: m01.abi_cpp_test
+Command: "/Volumes/V93/SAGE2/build/m01-sanitize/tests/abi_cpp_test"
+Directory: /Volumes/V93/SAGE2/build/m01-sanitize/tests
+"m01.abi_cpp_test" start time: Dec 15 11:16 PST
+Output:
+----------------------------------------------------------
+C++ ABI consumer: cross-engine lifetimes, owner threads and reentrant logging passed
+<end of output>
+Test time =   0.11 sec
+----------------------------------------------------------
+Test Passed.
+"m01.abi_cpp_test" end time: Dec 15 11:16 PST
+"m01.abi_cpp_test" time elapsed: 00:00:00
+----------------------------------------------------------
+
+7/7 Testing: m01.build-policy
+7/7 Test: m01.build-policy
+Command: "/opt/homebrew/Frameworks/Python.framework/Versions/3.15/bin/python3.15" "/Volumes/V93/SAGE2/tools/check_m01_build.py" "--build" "/Volumes/V93/SAGE2/build/m01-sanitize" "--library" "/Volumes/V93/SAGE2/build/m01-sanitize/engine/libsage2_engine.dylib"
+Directory: /Volumes/V93/SAGE2/build/m01-sanitize/tests
+"m01.build-policy" start time: Dec 15 11:16 PST
+Output:
+----------------------------------------------------------
+OK: 2 engine commands have private restrictions; 4 consumer commands retain independent flags
+OK: strict C11 consumer, unmangled C exports, no Qt/SQLite linkage or exception/RTTI imports
+/Volumes/V93/SAGE2/build/m01-sanitize/engine/libsage2_engine.dylib:
+	@rpath/libsage2_engine.dylib (compatibility version 0.0.0, current version 0.0.0)
+	/usr/lib/libc++.1.dylib (compatibility version 1.0.0, current version 2200.27.0)
+	/opt/homebrew/opt/llvm/lib/clang/23/lib/darwin/libclang_rt.asan_osx_dynamic.dylib (compatibility version 0.0.0, current version 0.0.0)
+	/usr/lib/libSystem.B.dylib (compatibility version 1.0.0, current version 1359.0.0)
+<end of output>
+Test time =   0.06 sec
+----------------------------------------------------------
+Test Passed.
+"m01.build-policy" end time: Dec 15 11:16 PST
+"m01.build-policy" time elapsed: 00:00:00
+----------------------------------------------------------
+
+End testing: Dec 15 11:16 PST
+
+bootstrap =   0.27 sec*proc
+
+m01 =   0.78 sec*proc
+

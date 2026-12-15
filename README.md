@@ -5,13 +5,15 @@ renderer, and the Qt6 Widgets SAGE·Lab editor. A versioned C11 ABI connects
 the engine to both consumers. Development follows one finished visual showcase
 before expanding into broader gameplay and authoring systems.
 
-**Current state: repository bootstrap and roadmap. Milestone 0 implementation
-has not started.** There is no runnable SAGE2 player or editor yet.
+**Current state: M0.1 native core and C11 ABI implemented and verified on
+macOS arm64.** Managed hosting, the Vulkan player and Qt editor are next gates.
 
 - [Roadmap and v1 migration decisions](docs/ROADMAP.md)
 - [Bootstrap provenance, verification, and next steps](docs/BOOTSTRAP.md)
 - [Architecture contract](docs/decisions/0001-sage2-architecture.md)
 - [Dependency inventory](vendor/README.md)
+- [C11 ABI contract](docs/ABI.md)
+- [M0.1 verification](docs/evidence/M0.1-2026-12-15.md)
 - [Original implementation brief](SEED.md)
 - [Frozen SAGE v1 roadmap](legacy/sage/docs/ROADMAP.md)
 
@@ -27,6 +29,22 @@ cmake --preset bootstrap
 cmake --build --preset bootstrap
 ctest --preset bootstrap
 ```
+
+## Build the native core
+
+Add a C++23 compiler/STL with `std::expected` support and a C11 compiler.
+The standard-library probe fails configuration if std::expected is unavailable.
+
+```sh
+cmake --preset m01
+cmake --build --preset m01 -j 4
+ctest --preset m01
+```
+
+This builds the `sage2_engine` shared library and runs the five M0.1 checks
+plus both bootstrap checks. Use `m01-sanitize` instead for ASan/UBSan on
+Clang/GCC. See the [verification report](docs/evidence/M0.1-2026-12-15.md) for
+exact tested compiler commands and unexecuted Linux/Windows recipes.
 
 Vendored dependencies are committed source snapshots; ordinary configuration
 and verification work offline. `python3 tools/vendor.py sync` restores missing

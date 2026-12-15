@@ -4,8 +4,9 @@ All twelve dependencies below are **real source snapshots**, selected from exact
 upstream commits. They are committed here without nested Git repositories or
 local patches. The retained source paths, full 40-character commits, archive
 SHA256, file-tree SHA256, file count and license files are recorded in
-[manifest.json](manifest.json). Integration is planned; none is linked by the
-bootstrap build.
+[manifest.json](manifest.json). M0.1 consumes EnTT and unordered_dense headers
+privately in the native engine; the other integrations remain planned. None is
+linked by the compiler-free bootstrap build.
 
 | Directory | Upstream | Pin | Commit | License | First use |
 | --- | --- | --- | --- | --- | --- |

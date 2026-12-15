@@ -8,3 +8,5 @@ CMakeLists.txt text eol=lf
 vendor/** -text -whitespace
 # Preserve the user-supplied implementation brief verbatim.
 SEED.md -whitespace
+# Preserve raw verification logs and their recorded SHA256 bytes on all hosts.
+docs/evidence/*.log -text -whitespace

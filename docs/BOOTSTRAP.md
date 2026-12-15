@@ -1,5 +1,9 @@
 # Bootstrap handoff and verification — 2026-12-15
 
+Historical bootstrap report. The subsequent [M0.1 implementation report](evidence/M0.1-2026-12-15.md)
+supersedes the native-core status and next-task statements below. Import and
+dependency provenance remain unchanged.
+
 This task delivered repository bootstrap and the new roadmap. The user selected
 **“Bootstrap and roadmap first; leave M0 implementation as the next task.”**
 Accordingly, there is no implemented C11 engine ABI, AssetPool, C# host, player

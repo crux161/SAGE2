@@ -1,7 +1,9 @@
 cmake_minimum_required(VERSION 3.25)
 
-# No engine targets exist in the bootstrap. Enable C and CXX in M0.1.
-project(SAGE2 VERSION 0.0.0 LANGUAGES NONE)
+project(SAGE2 VERSION 0.1.0 LANGUAGES NONE)
+
+option(SAGE2_BUILD_CORE "Build the M0.1 native core and ABI consumers" ON)
+option(SAGE2_ENABLE_SANITIZERS "Instrument engine and native tests with ASan/UBSan" OFF)
 
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
@@ -28,4 +30,32 @@ if(BUILD_TESTING)
         PROPERTIES LABELS "bootstrap")
 endif()
 
-message(STATUS "SAGE2 bootstrap only: M0 engine/player/editor targets are not implemented")
+if(SAGE2_BUILD_CORE)
+    enable_language(C)
+    enable_language(CXX)
+    set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+    find_package(Threads REQUIRED)
+    include(CheckCXXSourceCompiles)
+    check_cxx_source_compiles("#include <expected>
+        int main() { std::expected<int, int> value{42}; return *value == 42 ? 0 : 1; }"
+        SAGE2_HAS_STD_EXPECTED)
+    if(NOT SAGE2_HAS_STD_EXPECTED)
+        message(FATAL_ERROR "SAGE2 needs a C++23 compiler/STL providing std::expected")
+    endif()
+    # Consume only local, pinned source. No fetching or third-party build extras.
+    set(ENTT_BUILD_TESTING OFF CACHE BOOL "" FORCE)
+    set(ENTT_BUILD_TESTBED OFF CACHE BOOL "" FORCE)
+    set(ENTT_BUILD_DOCS OFF CACHE BOOL "" FORCE)
+    set(ENTT_INSTALL OFF CACHE BOOL "" FORCE)
+    set(ANKERL_ENABLE_MODULES OFF CACHE BOOL "" FORCE)
+    set(ANKERL_ENABLE_EXAMPLE OFF CACHE BOOL "" FORCE)
+    add_subdirectory(vendor/entt EXCLUDE_FROM_ALL)
+    add_subdirectory(vendor/unordered_dense EXCLUDE_FROM_ALL)
+    include(cmake/Sage2Sanitizers.cmake)
+    add_subdirectory(engine)
+    if(BUILD_TESTING)
+        add_subdirectory(tests)
+    endif()
+else()
+    message(STATUS "SAGE2 bootstrap checks only; SAGE2_BUILD_CORE=OFF")
+endif()

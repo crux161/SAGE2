@@ -1,8 +1,10 @@
 # ADR 0001 — SAGE2 architecture and ownership
 
 Status: accepted direction from [SEED.md](../../SEED.md), 2026-12-15.
-Implementation status: planned; bootstrap only. This decision fixes design
-constraints, not an already shipped ABI or a passing M0 gate.
+Implementation status: M0.1 native core and ABI v1 implemented and tested on
+macOS arm64. Managed execution, Vulkan and Qt remain planned. The implemented
+[ABI contract](../ABI.md) records layout, ownership and lifetime decisions;
+[M0.1 evidence](../evidence/M0.1-2026-12-15.md) records the passing native gate.
 
 ## Hourglass boundary
 
@@ -70,6 +72,12 @@ promise of that many resident assets. Type tags distinguish mesh/texture/
 material/shader handles; they do not independently identify an engine instance.
 Define pools/handles as owned by one engine lifetime, and reject use after
 world/engine teardown according to a tested lifetime policy.
+
+M0.1 resolves cross-world/recreated-engine aliases by issuing fresh generations
+from a shared nonwrapping process source, and uses numeric lifetime tokens for
+engine access. The initial combined lifetime creation budget is 2^32−2;
+exhaustion returns an explicit capacity error. See [ABI.md](../ABI.md) for this
+tradeoff and pointer-borrow rules. No handle is valid after engine-library unload.
 
 Rendering extracts `registry.view<Transform, Renderable>()` and resolves typed
 slots directly. No frame-loop GUID hashing or name lookup. Durable scene and

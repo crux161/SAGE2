@@ -1,0 +1,239 @@
+{
+  "schema_version": 1,
+  "gate": "M0.1",
+  "result": "passed on macOS arm64 only",
+  "date": "2026-12-15",
+  "source_base_commit": "57e983777b8c0ed8ae84f1f69f8b6ba0b9974ce8",
+  "source_state": "Implementation verified before local commit; file hashes identify the tested source independently of documentation/commit metadata.",
+  "source_files_sha256": {
+    "CMakeLists.txt": "bef79bde6525cebb7794f197099d13e56c56b7030a82e868625325e3e9a10405",
+    "CMakePresets.json": "7aaf6ab56452bad68f9522d58d2d863f5e1590bc50db9d1ad24b0b25d5d2f168",
+    "cmake/Sage2Sanitizers.cmake": "297c562db1a1bebcf280a16f7ede2f44ad0186bc2598f0c9326f6be460f40c23",
+    "engine/CMakeLists.txt": "a19dbf0c365e62b988548cee02fd4b4e841286cc2cb190854ad84dbe53136ff2",
+    "engine/src/assets.hpp": "f951d72682d6dbe831e6eb1978ebd9d318d849567329c3212033f9d48bc99b3c",
+    "engine/src/engine.cpp": "0826f3bf805497a38b11c4456da5264c8912dbe88925dcca6221bae66efd3bda",
+    "engine/src/scene.hpp": "11b7076df317e7444875e3b10155d2a96fde3496cc078d2fe7933123744e59d5",
+    "include/sage2/sage2_abi.h": "136fe8b8b5cf71488de4b1fa5699061a68218e6c1ad2423524339f5f7d6abf51",
+    "tests/CMakeLists.txt": "1800549181aa9569f6fa5dff3cfb0630bdf2477370a19d563864d17b2139e2e4",
+    "tests/abi_c_test.c": "ad4954a26b57fd0fba792f21aad96d4fd77ddeb5975df5f674f25ebfe6a3184a",
+    "tests/abi_cpp_test.cpp": "2aa9d37b333925c8947bcf97dbe890988b0f80a49119a0c7cdacc0133878e778",
+    "tests/assets_test.cpp": "65ea2d3d3b4bc4847328180ce79a58281884b25caa66afd2bd34ee0b8259bd10",
+    "tests/check.h": "6505df560d7b2709d209b272075201cee34df2a77e892d088bfef9457bc67e66",
+    "tests/result_check.hpp": "d26a9badae1c5e7bded56450ba8db0440a396ea91faccfd76dc9ff3f8c9db336",
+    "tests/scene_test.cpp": "dc4d035bd31b9957f0a6a57cdc5ff9d9f3ad3f2747799b3fe7abe3f52c70ffec",
+    "tools/check_bootstrap.py": "63801b1831816efa17437d0dd4abc4f9ade1ebc5a54bfc37f8762c47ed0209ff",
+    "tools/check_m01_build.py": "1f4f67f319a51990b80657ade7dd2017c70e30059edde340cf9ff9a6f7a7484a",
+    "tools/vendor.py": "5795efcf81e9380788783cee8095b3d860bd9fc221ff84b7fee3133cf4084716",
+    "vendor/manifest.json": "1c3982c66f3dfa32e1835edd0f4034681fcebb6705dffbc823800d0470584629"
+  },
+  "host": {
+    "os": "macOS 27.0",
+    "build": "26A428",
+    "architecture": "arm64"
+  },
+  "tools": {
+    "cmake": "4.5.1",
+    "ninja": "1.13.2",
+    "python": "3.15.2"
+  },
+  "commands": [
+    [
+      "cmake",
+      "--preset",
+      "m01"
+    ],
+    [
+      "cmake",
+      "--build",
+      "--preset",
+      "m01",
+      "-j",
+      "4"
+    ],
+    [
+      "ctest",
+      "--preset",
+      "m01"
+    ],
+    [
+      "cmake",
+      "--preset",
+      "m01-sanitize",
+      "-DCMAKE_C_COMPILER=clang",
+      "-DCMAKE_CXX_COMPILER=clang++"
+    ],
+    [
+      "cmake",
+      "--build",
+      "--preset",
+      "m01-sanitize",
+      "-j",
+      "4"
+    ],
+    [
+      "ctest",
+      "--preset",
+      "m01-sanitize"
+    ],
+    [
+      "cmake",
+      "--preset",
+      "bootstrap"
+    ],
+    [
+      "cmake",
+      "--build",
+      "--preset",
+      "bootstrap"
+    ],
+    [
+      "ctest",
+      "--preset",
+      "bootstrap"
+    ]
+  ],
+  "runs": [
+    {
+      "preset": "m01",
+      "compiler": "Apple Clang 21.0.0.21000334",
+      "libcpp_header_version": 220106,
+      "asan_ubsan": false,
+      "tests_passed": 7,
+      "tests_total": 7,
+      "test_names": [
+        "bootstrap.vendor-integrity",
+        "bootstrap.legacy-provenance",
+        "m01.assets_test",
+        "m01.scene_test",
+        "m01.abi_c_test",
+        "m01.abi_cpp_test",
+        "m01.build-policy"
+      ],
+      "raw_log": "m01-apple-clang21.log",
+      "raw_log_sha256": "ecbd1017a182a8edabe75bfb5e1cd0cb61f042f01308ee4e2c0de58789e02473",
+      "compiler_commands": [
+        {
+          "directory": "/Volumes/V93/SAGE2/build/m01",
+          "command": "/usr/bin/c++ -DENTT_USE_ATOMIC -DSAGE2_ENGINE_BUILD -Dsage2_engine_EXPORTS -I/Volumes/V93/SAGE2/include -I/Volumes/V93/SAGE2/vendor/entt/src -I/Volumes/V93/SAGE2/vendor/unordered_dense/include -g -std=c++23 -arch arm64 -fPIC -fvisibility=hidden -fvisibility-inlines-hidden -fno-exceptions -fno-rtti -Wall -Wextra -Wpedantic -Winvalid-pch -Xclang -emit-pch -Xclang -include -Xclang /Volumes/V93/SAGE2/build/m01/engine/CMakeFiles/sage2_engine.dir/cmake_pch.hxx -x c++-header -o engine/CMakeFiles/sage2_engine.dir/cmake_pch.hxx.pch -c /Volumes/V93/SAGE2/build/m01/engine/CMakeFiles/sage2_engine.dir/cmake_pch.hxx.cxx",
+          "file": "/Volumes/V93/SAGE2/build/m01/engine/CMakeFiles/sage2_engine.dir/cmake_pch.hxx.cxx",
+          "output": "/Volumes/V93/SAGE2/build/m01/engine/CMakeFiles/sage2_engine.dir/cmake_pch.hxx.pch"
+        },
+        {
+          "directory": "/Volumes/V93/SAGE2/build/m01",
+          "command": "/usr/bin/c++ -DENTT_USE_ATOMIC -DSAGE2_ENGINE_BUILD -Dsage2_engine_EXPORTS -I/Volumes/V93/SAGE2/include -I/Volumes/V93/SAGE2/vendor/entt/src -I/Volumes/V93/SAGE2/vendor/unordered_dense/include -g -std=c++23 -arch arm64 -fPIC -fvisibility=hidden -fvisibility-inlines-hidden -fno-exceptions -fno-rtti -Wall -Wextra -Wpedantic -Winvalid-pch -Xclang -include-pch -Xclang /Volumes/V93/SAGE2/build/m01/engine/CMakeFiles/sage2_engine.dir/cmake_pch.hxx.pch -Xclang -include -Xclang /Volumes/V93/SAGE2/build/m01/engine/CMakeFiles/sage2_engine.dir/cmake_pch.hxx -o engine/CMakeFiles/sage2_engine.dir/src/engine.cpp.o -c /Volumes/V93/SAGE2/engine/src/engine.cpp",
+          "file": "/Volumes/V93/SAGE2/engine/src/engine.cpp",
+          "output": "/Volumes/V93/SAGE2/build/m01/engine/CMakeFiles/sage2_engine.dir/src/engine.cpp.o"
+        },
+        {
+          "directory": "/Volumes/V93/SAGE2/build/m01",
+          "command": "/usr/bin/c++ -DENTT_USE_ATOMIC -I/Volumes/V93/SAGE2/engine/src -I/Volumes/V93/SAGE2/include -I/Volumes/V93/SAGE2/vendor/entt/src -I/Volumes/V93/SAGE2/vendor/unordered_dense/include -g -std=c++23 -arch arm64 -Wall -Wextra -Wpedantic -Werror -o tests/CMakeFiles/assets_test.dir/assets_test.cpp.o -c /Volumes/V93/SAGE2/tests/assets_test.cpp",
+          "file": "/Volumes/V93/SAGE2/tests/assets_test.cpp",
+          "output": "/Volumes/V93/SAGE2/build/m01/tests/CMakeFiles/assets_test.dir/assets_test.cpp.o"
+        },
+        {
+          "directory": "/Volumes/V93/SAGE2/build/m01",
+          "command": "/usr/bin/c++ -DENTT_USE_ATOMIC -I/Volumes/V93/SAGE2/engine/src -I/Volumes/V93/SAGE2/include -I/Volumes/V93/SAGE2/vendor/entt/src -I/Volumes/V93/SAGE2/vendor/unordered_dense/include -g -std=c++23 -arch arm64 -Wall -Wextra -Wpedantic -Werror -o tests/CMakeFiles/scene_test.dir/scene_test.cpp.o -c /Volumes/V93/SAGE2/tests/scene_test.cpp",
+          "file": "/Volumes/V93/SAGE2/tests/scene_test.cpp",
+          "output": "/Volumes/V93/SAGE2/build/m01/tests/CMakeFiles/scene_test.dir/scene_test.cpp.o"
+        },
+        {
+          "directory": "/Volumes/V93/SAGE2/build/m01",
+          "command": "/usr/bin/cc -I/Volumes/V93/SAGE2/include -g -std=c11 -arch arm64 -Wall -Wextra -Wpedantic -Werror -pedantic-errors -o tests/CMakeFiles/abi_c_test.dir/abi_c_test.c.o -c /Volumes/V93/SAGE2/tests/abi_c_test.c",
+          "file": "/Volumes/V93/SAGE2/tests/abi_c_test.c",
+          "output": "/Volumes/V93/SAGE2/build/m01/tests/CMakeFiles/abi_c_test.dir/abi_c_test.c.o"
+        },
+        {
+          "directory": "/Volumes/V93/SAGE2/build/m01",
+          "command": "/usr/bin/c++ -I/Volumes/V93/SAGE2/include -g -std=c++23 -arch arm64 -Wall -Wextra -Wpedantic -Werror -o tests/CMakeFiles/abi_cpp_test.dir/abi_cpp_test.cpp.o -c /Volumes/V93/SAGE2/tests/abi_cpp_test.cpp",
+          "file": "/Volumes/V93/SAGE2/tests/abi_cpp_test.cpp",
+          "output": "/Volumes/V93/SAGE2/build/m01/tests/CMakeFiles/abi_cpp_test.dir/abi_cpp_test.cpp.o"
+        }
+      ],
+      "library_sha256": "8d4d064d0e8478eb4b58634b94415f653343ba056e309921b8ab20c49a198133"
+    },
+    {
+      "preset": "m01-sanitize",
+      "compiler": "Homebrew Clang 23.1.7",
+      "libcpp_header_version": 230107,
+      "asan_ubsan": true,
+      "tests_passed": 7,
+      "tests_total": 7,
+      "test_names": [
+        "bootstrap.vendor-integrity",
+        "bootstrap.legacy-provenance",
+        "m01.assets_test",
+        "m01.scene_test",
+        "m01.abi_c_test",
+        "m01.abi_cpp_test",
+        "m01.build-policy"
+      ],
+      "raw_log": "m01-clang23-asan-ubsan.log",
+      "raw_log_sha256": "aa2d74f04f099d19b41b552a7b1f54356fff86e7ef4119d43201e5d7b0df8bf1",
+      "compiler_commands": [
+        {
+          "directory": "/Volumes/V93/SAGE2/build/m01-sanitize",
+          "command": "/opt/homebrew/opt/llvm/bin/clang++ -DENTT_USE_ATOMIC -DSAGE2_ENGINE_BUILD -Dsage2_engine_EXPORTS -I/Volumes/V93/SAGE2/include -I/Volumes/V93/SAGE2/vendor/entt/src -I/Volumes/V93/SAGE2/vendor/unordered_dense/include -g -std=c++23 -arch arm64 -fPIC -fvisibility=hidden -fvisibility-inlines-hidden -fno-exceptions -fno-rtti -Wall -Wextra -Wpedantic -fsanitize=address,undefined -fno-omit-frame-pointer -Winvalid-pch -fpch-instantiate-templates -Xclang -emit-pch -Xclang -include -Xclang /Volumes/V93/SAGE2/build/m01-sanitize/engine/CMakeFiles/sage2_engine.dir/cmake_pch.hxx -x c++-header -o engine/CMakeFiles/sage2_engine.dir/cmake_pch.hxx.pch -c /Volumes/V93/SAGE2/build/m01-sanitize/engine/CMakeFiles/sage2_engine.dir/cmake_pch.hxx.cxx",
+          "file": "/Volumes/V93/SAGE2/build/m01-sanitize/engine/CMakeFiles/sage2_engine.dir/cmake_pch.hxx.cxx",
+          "output": "/Volumes/V93/SAGE2/build/m01-sanitize/engine/CMakeFiles/sage2_engine.dir/cmake_pch.hxx.pch"
+        },
+        {
+          "directory": "/Volumes/V93/SAGE2/build/m01-sanitize",
+          "command": "/opt/homebrew/opt/llvm/bin/clang++ -DENTT_USE_ATOMIC -DSAGE2_ENGINE_BUILD -Dsage2_engine_EXPORTS -I/Volumes/V93/SAGE2/include -I/Volumes/V93/SAGE2/vendor/entt/src -I/Volumes/V93/SAGE2/vendor/unordered_dense/include -g -std=c++23 -arch arm64 -fPIC -fvisibility=hidden -fvisibility-inlines-hidden -fno-exceptions -fno-rtti -Wall -Wextra -Wpedantic -fsanitize=address,undefined -fno-omit-frame-pointer -Winvalid-pch -Xclang -include-pch -Xclang /Volumes/V93/SAGE2/build/m01-sanitize/engine/CMakeFiles/sage2_engine.dir/cmake_pch.hxx.pch -Xclang -include -Xclang /Volumes/V93/SAGE2/build/m01-sanitize/engine/CMakeFiles/sage2_engine.dir/cmake_pch.hxx -o engine/CMakeFiles/sage2_engine.dir/src/engine.cpp.o -c /Volumes/V93/SAGE2/engine/src/engine.cpp",
+          "file": "/Volumes/V93/SAGE2/engine/src/engine.cpp",
+          "output": "/Volumes/V93/SAGE2/build/m01-sanitize/engine/CMakeFiles/sage2_engine.dir/src/engine.cpp.o"
+        },
+        {
+          "directory": "/Volumes/V93/SAGE2/build/m01-sanitize",
+          "command": "/opt/homebrew/opt/llvm/bin/clang++ -DENTT_USE_ATOMIC -I/Volumes/V93/SAGE2/engine/src -I/Volumes/V93/SAGE2/include -I/Volumes/V93/SAGE2/vendor/entt/src -I/Volumes/V93/SAGE2/vendor/unordered_dense/include -g -std=c++23 -arch arm64 -Wall -Wextra -Wpedantic -Werror -fsanitize=address,undefined -fno-omit-frame-pointer -o tests/CMakeFiles/assets_test.dir/assets_test.cpp.o -c /Volumes/V93/SAGE2/tests/assets_test.cpp",
+          "file": "/Volumes/V93/SAGE2/tests/assets_test.cpp",
+          "output": "/Volumes/V93/SAGE2/build/m01-sanitize/tests/CMakeFiles/assets_test.dir/assets_test.cpp.o"
+        },
+        {
+          "directory": "/Volumes/V93/SAGE2/build/m01-sanitize",
+          "command": "/opt/homebrew/opt/llvm/bin/clang++ -DENTT_USE_ATOMIC -I/Volumes/V93/SAGE2/engine/src -I/Volumes/V93/SAGE2/include -I/Volumes/V93/SAGE2/vendor/entt/src -I/Volumes/V93/SAGE2/vendor/unordered_dense/include -g -std=c++23 -arch arm64 -Wall -Wextra -Wpedantic -Werror -fsanitize=address,undefined -fno-omit-frame-pointer -o tests/CMakeFiles/scene_test.dir/scene_test.cpp.o -c /Volumes/V93/SAGE2/tests/scene_test.cpp",
+          "file": "/Volumes/V93/SAGE2/tests/scene_test.cpp",
+          "output": "/Volumes/V93/SAGE2/build/m01-sanitize/tests/CMakeFiles/scene_test.dir/scene_test.cpp.o"
+        },
+        {
+          "directory": "/Volumes/V93/SAGE2/build/m01-sanitize",
+          "command": "/opt/homebrew/opt/llvm/bin/clang -I/Volumes/V93/SAGE2/include -g -std=c11 -arch arm64 -Wall -Wextra -Wpedantic -Werror -fsanitize=address,undefined -fno-omit-frame-pointer -pedantic-errors -o tests/CMakeFiles/abi_c_test.dir/abi_c_test.c.o -c /Volumes/V93/SAGE2/tests/abi_c_test.c",
+          "file": "/Volumes/V93/SAGE2/tests/abi_c_test.c",
+          "output": "/Volumes/V93/SAGE2/build/m01-sanitize/tests/CMakeFiles/abi_c_test.dir/abi_c_test.c.o"
+        },
+        {
+          "directory": "/Volumes/V93/SAGE2/build/m01-sanitize",
+          "command": "/opt/homebrew/opt/llvm/bin/clang++ -I/Volumes/V93/SAGE2/include -g -std=c++23 -arch arm64 -Wall -Wextra -Wpedantic -Werror -fsanitize=address,undefined -fno-omit-frame-pointer -o tests/CMakeFiles/abi_cpp_test.dir/abi_cpp_test.cpp.o -c /Volumes/V93/SAGE2/tests/abi_cpp_test.cpp",
+          "file": "/Volumes/V93/SAGE2/tests/abi_cpp_test.cpp",
+          "output": "/Volumes/V93/SAGE2/build/m01-sanitize/tests/CMakeFiles/abi_cpp_test.dir/abi_cpp_test.cpp.o"
+        }
+      ],
+      "library_sha256": "703740fa5f764f9a1d0cc425029472f60ddc4f31dcf052e448989bfb513c830d"
+    },
+    {
+      "preset": "bootstrap",
+      "compiler": null,
+      "libcpp_header_version": null,
+      "asan_ubsan": false,
+      "tests_passed": 2,
+      "tests_total": 2,
+      "test_names": [
+        "bootstrap.vendor-integrity",
+        "bootstrap.legacy-provenance"
+      ],
+      "raw_log": "m01-bootstrap.log",
+      "raw_log_sha256": "640cef37d51fae8123880421ebb901cf865fd2b939823d1724ae4c6f02cf419b"
+    }
+  ],
+  "known_limits": [
+    "Linux and Windows recipes not executed",
+    "C# ABI mirrors and layout checks deferred to M0.2",
+    "No CoreCLR, AOT, Vulkan, SDL or Qt implementation in this gate",
+    "Generation identity budget is 2^32-2 entity/asset creations per loaded engine-library lifetime",
+    "Standard allocation exhaustion is fatal/unsupported; no out-of-memory recovery test",
+    "Thread sanitizer, leak sanitizer, fuzzing and performance qualification not run"
+  ],
+  "integration_findings": [
+    "Homebrew libc++ requires explicit <cstdlib> before unordered_dense for its no-exceptions ::abort path; no vendor patches",
+    "EnTT atomic type-registration option enabled privately for independent owner-thread worlds"
+  ]
+}

@@ -1,0 +1,50 @@
+Start testing: Dec 15 11:19 PST
+----------------------------------------------------------
+1/2 Testing: bootstrap.vendor-integrity
+1/2 Test: bootstrap.vendor-integrity
+Command: "/opt/homebrew/Frameworks/Python.framework/Versions/3.15/bin/python3.15" "/Volumes/V93/SAGE2/tools/vendor.py" "verify"
+Directory: /Volumes/V93/SAGE2/build/bootstrap
+"bootstrap.vendor-integrity" start time: Dec 15 11:19 PST
+Output:
+----------------------------------------------------------
+OK entt v3.16.0 b4e58bdd364a (95 files)
+OK sdl release-3.4.22 4efb4a0d95e8 (1565 files)
+OK jolt v5.7.0 cf16769bb0ed (623 files)
+OK unordered_dense v5.4.0 6d8ee70d02c1 (9 files)
+OK volk vulkan-sdk-1.4.363.0 54fc0d7a7288 (6 files)
+OK vma v3.5.0 0f1a757da579 (4 files)
+OK vulkan_headers vulkan-sdk-1.4.363.0 6802bb4733b6 (70 files)
+OK fmt 12.2.1 208219daff58 (46 files)
+OK fastgltf v1.0.2 b19b9b410bfe (37 files)
+OK stb master 21866938dc82 (3 files)
+OK simdjson v5.3.0 34f8a72e512a (306 files)
+OK simdutf v9.3.3 59589cd3df68 (332 files)
+<end of output>
+Test time =   0.17 sec
+----------------------------------------------------------
+Test Passed.
+"bootstrap.vendor-integrity" end time: Dec 15 11:19 PST
+"bootstrap.vendor-integrity" time elapsed: 00:00:00
+----------------------------------------------------------
+
+2/2 Testing: bootstrap.legacy-provenance
+2/2 Test: bootstrap.legacy-provenance
+Command: "/opt/homebrew/Frameworks/Python.framework/Versions/3.15/bin/python3.15" "/Volumes/V93/SAGE2/tools/check_bootstrap.py"
+Directory: /Volumes/V93/SAGE2/build/bootstrap
+"bootstrap.legacy-provenance" start time: Dec 15 11:19 PST
+Output:
+----------------------------------------------------------
+OK legacy SAGE 4bd0caded62919652bfb0170b7072fcf8f91c7a4 with both pinned submodules
+Bootstrap provenance verified; no SAGE2 M0 implementation tests were run.
+<end of output>
+Test time =   0.08 sec
+----------------------------------------------------------
+Test Passed.
+"bootstrap.legacy-provenance" end time: Dec 15 11:19 PST
+"bootstrap.legacy-provenance" time elapsed: 00:00:00
+----------------------------------------------------------
+
+End testing: Dec 15 11:19 PST
+
+bootstrap =   0.25 sec*proc
+

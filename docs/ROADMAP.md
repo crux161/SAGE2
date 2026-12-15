@@ -1,8 +1,9 @@
 # SAGE2 roadmap — one finished scene, then a game loop
 
 **Direction:** [SEED.md](../SEED.md). **Baseline date:** 2026-12-15.
-**Current delivery:** repository bootstrap, pinned sources, and migration plan.
-**Next task:** implement M0.1. No SAGE2 engine milestone has passed.
+**Current delivery:** bootstrap plus M0.1 C++23 core and C11 ABI.
+**Next task:** M0.2 dual-mode C# host. M0.1 passed on macOS arm64;
+M0 as a whole still requires M0.2/M0.3. See [gate evidence](evidence/M0.1-2026-12-15.md).
 
 SAGE v1 remains a frozen C99 baseline. SAGE2 starts a new C++23 engine with
 C#/.NET 10 gameplay, a pure C11 ABI, Vulkan 1.3+, and the Qt6 Widgets
@@ -15,16 +16,16 @@ Feature breadth and comparisons with RAGE or Unreal are not acceptance gates.
 | Stage | Status | Exit evidence |
 | --- | --- | --- |
 | Repository bootstrap | Complete | Fresh live-main SAGE reference, 12 pinned dependency snapshots, source hashes, layout, roadmap, bootstrap CTest checks |
-| M0.1 — workspace, core data, C11 ABI | Not started | Core and ABI CTests on the new engine |
-| M0.2 — C# JIT/reload and Native AOT | Blocked on M0.1 | Layout parity, 60 ticks in each execution mode, proven collectible unload and reload |
+| M0.1 — workspace, core data, C11 ABI | Passed on macOS arm64, 2026-12-15 | 7/7 CTests under Apple Clang 21; 7/7 under Clang 23 + ASan/UBSan; [report](evidence/M0.1-2026-12-15.md) |
+| M0.2 — C# JIT/reload and Native AOT | Ready to start | Layout parity, 60 ticks in each execution mode, proven collectible unload and reload |
 | M0.3 — Vulkan player and Qt shell | Blocked on M0.2 | Standalone presentation first, then the same renderer embedded in SAGE·Lab |
 | M1 — look-dev showcase | Blocked on M0 | One qualified scene, visual effects, shader iteration, reproducible captures and timings |
 | M2 — gameplay and authoring | Blocked on M1 | Generated C# inspectors, editor-only asset database/cooker, Jolt gameplay, exported runtime build |
 
 Run M0.1 → M0.2 → M0.3 in order, keeping earlier CTests green before advancing.
 The bootstrap's `bootstrap.*` tests only check repository provenance and source
-integrity. They cannot satisfy any M0 gate. Scaffold READMEs identify planned
-components; they do not represent implementations.
+integrity. They cannot satisfy any M0 gate. M0.1 now has its own `m01.*` tests;
+the managed SDK, player and editor scaffold still describe future work.
 
 ## Transition from SAGE v1
 
@@ -111,24 +112,28 @@ does not require a production asset database, gameplay framework or PBR scene.
 
 **Entry:** bootstrap checks pass; read the seed and architecture decision.
 
-- [ ] Enable C/CXX in CMake; keep C11/C++23 required and extensions off;
+**Passed on macOS arm64:** see the [M0.1 report](evidence/M0.1-2026-12-15.md)
+and [implemented ABI/lifetime contract](ABI.md). Native tests are complete;
+Linux/Windows execution and managed layout parity remain separate verification.
+
+- [x] Enable C/CXX in CMake; keep C11/C++23 required and extensions off;
   introduce Ninja build/test presets for actual engine builds.
-- [ ] Build `sage2_engine` from `engine/`. Apply `-fno-exceptions -fno-rtti`
+- [x] Build `sage2_engine` from `engine/`. Apply `-fno-exceptions -fno-rtti`
   privately on GCC/Clang; MSVC `/EHs-c- /D_HAS_EXCEPTIONS=0 /GR-` privately.
   No global `CMAKE_CXX_FLAGS` restrictions; third-party and Qt targets keep
   their own policies. Verify actual compile commands.
-- [ ] Integrate pinned EnTT v3.16.0, with
+- [x] Integrate pinned EnTT v3.16.0, with
   `entt::basic_registry<std::uint64_t>`, `Transform` and `Renderable`.
-- [ ] Implement load-time `AssetRegistry` using unordered_dense and typed
+- [x] Implement load-time `AssetRegistry` using unordered_dense and typed
   contiguous `AssetPool<T>` storage for meshes, textures, materials and
   shaders. Specify invalid handles, slot reuse, generation overflow and
   cross-pool/world lifetime. Components hold handles directly; frame-time
   resource access performs no GUID lookup or string comparison.
-- [ ] Write `sage2_abi.h`: `Sage2Entity`, `Sage2AssetHandle`, blittable PODs,
+- [x] Write `sage2_abi.h`: `Sage2Entity`, `Sage2AssetHandle`, blittable PODs,
   `Sage2Result`, UTF-8 `(data,len)` slices and caller-owned buffers.
   Include `abi_version`/`struct_size` in `Sage2EngineApi` and `Sage2GameApi`;
   document negotiation, Cdecl, threading and span lifetimes before consumers.
-- [ ] Expose logging, entity/transform queries, asset resolution and timing;
+- [x] Expose logging, entity/transform queries, asset resolution and timing;
   game table provides `init`, `shutdown`, `update(dt)`, `fixed_update(dt)`.
   No memory is freed by a different side of the ABI.
 
@@ -307,8 +312,9 @@ OS, GPU/driver, required features, content hash, test totals and known gaps.
 Do not report absent, skipped, fallback or inherited v1 tests as passed.
 Sanitizer results and performance captures are separate runs.
 
-The [bootstrap report](BOOTSTRAP.md) contains today's actual commands and
-observations. No cross-platform engine pass is asserted by this document.
+The [bootstrap report](BOOTSTRAP.md) preserves the initial import observations;
+the [M0.1 report](evidence/M0.1-2026-12-15.md) records native implementation commands.
+No cross-platform engine pass is asserted by this document.
 After M2, choose the next work from measured game/authoring needs. The v1
 backlog remains available as research; it does not create new SAGE2 milestones,
 delivery dates, multiplayer commitments or broad engine-parity claims.

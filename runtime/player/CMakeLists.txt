@@ -1,3 +1,4 @@
+if(SAGE2_BUILD_SCRIPTING)
 add_executable(sage2_player main.cpp script_host.cpp)
 target_include_directories(sage2_player PRIVATE "${SAGE2_HOSTING_NATIVE}")
 if(NOT WIN32)
@@ -36,4 +37,20 @@ if(BUILD_TESTING)
         "${SAGE2_MANAGED_DIR}/aot/${SAGE2_AOT_FILENAME}")
     set_tests_properties(m02.abi-parity m02.native-aot m02.coreclr-reload m02.aot-artifact
         PROPERTIES LABELS "m02" TIMEOUT 60)
+endif()
+
+else()
+    add_executable(sage2_player window_main.cpp)
+    target_link_libraries(sage2_player PRIVATE SAGE2::Engine Threads::Threads)
+endif()
+
+if(SAGE2_BUILD_GRAPHICS)
+    target_sources(sage2_player PRIVATE window.cpp)
+    target_link_libraries(sage2_player PRIVATE SDL3::SDL3-static Vulkan::Headers)
+    target_compile_definitions(sage2_player PRIVATE SAGE2_WITH_GRAPHICS SAGE2_VULKAN_LIBRARY="${SAGE2_VULKAN_LIBRARY}")
+    set_target_properties(sage2_player PROPERTIES MACOSX_BUNDLE TRUE MACOSX_BUNDLE_GUI_IDENTIFIER org.sage2.player)
+endif()
+
+if(SAGE2_BUILD_GRAPHICS)
+    add_custom_target(run-player COMMAND "${CMAKE_COMMAND}" -E env ${SAGE2_WINDOW_ENV} "$<TARGET_FILE:sage2_player>" --window DEPENDS sage2_player WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}" USES_TERMINAL VERBATIM)
 endif()

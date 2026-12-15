@@ -9,6 +9,7 @@
 #include <expected>
 #include <limits>
 #include <optional>
+#include <memory>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -121,6 +122,18 @@ public:
     }
     [[nodiscard]] Result<const T*> get(Handle handle) const noexcept { return get(handle.value); }
 
+    [[nodiscard]] Result<T*> edit(Sage2AssetHandle handle) noexcept {
+        const auto value = get(handle);
+        if (!value) return std::unexpected(value.error());
+        return const_cast<T*>(*value);
+    }
+    template<class F> void for_each(F&& callback) const {
+        for (std::uint32_t i = 0; i < slots_.size(); ++i) {
+            const auto& slot = slots_[i];
+            if (slot.value) callback(make_handle(i, slot.generation, Type), *slot.value);
+        }
+    }
+
     [[nodiscard]] Result<void> erase(Sage2AssetHandle handle) noexcept {
         const auto found = get(handle);
         if (!found) { return std::unexpected(found.error()); }
@@ -168,11 +181,13 @@ private:
     ankerl::unordered_dense::map<std::uint64_t, Sage2AssetHandle> handles_;
 };
 
-// Distinct resource types; GPU ownership is added when the renderer is built.
-struct MeshAsset { Sage2AssetGuid guid; Sage2AssetData data; };
-struct TextureAsset { Sage2AssetGuid guid; Sage2AssetData data; };
-struct MaterialAsset { Sage2AssetGuid guid; Sage2AssetData data; };
-struct ShaderAsset { Sage2AssetGuid guid; Sage2AssetData data; };
+// GPU payloads are private, reference-counted objects; their device stays alive
+// until the last allocation is released. CPU-only assets have empty payloads.
+struct GpuMesh; struct GpuTexture; struct GpuMaterial; struct GpuShader;
+struct MeshAsset { Sage2AssetGuid guid; Sage2AssetData data; std::shared_ptr<GpuMesh> gpu{}; };
+struct TextureAsset { Sage2AssetGuid guid; Sage2AssetData data; std::shared_ptr<GpuTexture> gpu{}; };
+struct MaterialAsset { Sage2AssetGuid guid; Sage2AssetData data; std::shared_ptr<GpuMaterial> gpu{}; };
+struct ShaderAsset { Sage2AssetGuid guid; Sage2AssetData data; std::shared_ptr<GpuShader> gpu{}; };
 
 class Assets {
 public:
@@ -224,6 +239,14 @@ public:
         case SAGE2_ASSET_SHADER: (void)shaders.erase(handle); break;
         }
         return registry.erase(record->guid);
+    }
+    [[nodiscard]] std::vector<Sage2AssetInfo> snapshot() const {
+        std::vector<Sage2AssetInfo> values;
+        const auto add = [&](const auto& pool) { pool.for_each([&](auto handle, const auto& value) {
+            values.push_back(Sage2AssetInfo{value.guid, handle, value.data, asset_type(handle), 0});
+        }); };
+        add(meshes); add(textures); add(materials); add(shaders);
+        return values;
     }
     AssetPool<MeshAsset, SAGE2_ASSET_MESH> meshes;
     AssetPool<TextureAsset, SAGE2_ASSET_TEXTURE> textures;

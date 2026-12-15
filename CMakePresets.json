@@ -44,6 +44,22 @@
       "cacheVariables": {
         "SAGE2_BUILD_SCRIPTING": "ON"
       }
+    },
+    {
+      "name": "m03-player",
+      "inherits": "m02",
+      "binaryDir": "${sourceDir}/build/m03",
+      "cacheVariables": {
+        "SAGE2_BUILD_GRAPHICS": "ON",
+        "SAGE2_BUILD_EDITOR": "OFF"
+      }
+    },
+    {
+      "name": "m03",
+      "inherits": "m03-player",
+      "cacheVariables": {
+        "SAGE2_BUILD_EDITOR": "ON"
+      }
     }
   ],
   "buildPresets": [
@@ -65,6 +81,14 @@
     {
       "name": "m02",
       "configurePreset": "m02"
+    },
+    {
+      "name": "m03-player",
+      "configurePreset": "m03-player"
+    },
+    {
+      "name": "m03",
+      "configurePreset": "m03"
     }
   ],
   "testPresets": [
@@ -101,6 +125,26 @@
     {
       "name": "m02",
       "configurePreset": "m02",
+      "output": {
+        "outputOnFailure": true
+      },
+      "execution": {
+        "noTestsAction": "error"
+      }
+    },
+    {
+      "name": "m03-player",
+      "configurePreset": "m03-player",
+      "output": {
+        "outputOnFailure": true
+      },
+      "execution": {
+        "noTestsAction": "error"
+      }
+    },
+    {
+      "name": "m03",
+      "configurePreset": "m03",
       "output": {
         "outputOnFailure": true
       },

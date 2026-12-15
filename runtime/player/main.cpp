@@ -8,6 +8,10 @@
 #include <thread>
 #include <vector>
 
+#ifdef SAGE2_WITH_GRAPHICS
+int run_window(int, char**);
+#endif
+
 namespace {
 using namespace sage2::player;
 constexpr std::uint64_t fixture_guid = UINT64_C(0xfedcba9876543210);
@@ -165,6 +169,9 @@ void run_coreclr(const std::filesystem::path& root, const std::filesystem::path&
 }
 int main(int argc, char** argv) {
     try {
+#ifdef SAGE2_WITH_GRAPHICS
+        if (argc == 1 || std::string{argv[1]} == "--window") return run_window(argc, argv);
+#endif
         if (argc == 3 && std::string{argv[1]} == "--aot") run_aot(std::filesystem::absolute(argv[2]));
         else if (argc == 7 && std::string{argv[1]} == "--coreclr")
             run_coreclr(std::filesystem::absolute(argv[2]), std::filesystem::absolute(argv[3]),

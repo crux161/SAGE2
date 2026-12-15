@@ -37,3 +37,21 @@ add_test(NAME m01.build-policy
     COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tools/check_m01_build.py"
         --build "${PROJECT_BINARY_DIR}" --library "$<TARGET_FILE:sage2_engine>")
 set_tests_properties(m01.build-policy PROPERTIES LABELS "m01" TIMEOUT 30)
+
+if(SAGE2_BUILD_GRAPHICS)
+    add_executable(graphics_abi_test graphics_abi_test.c)
+    target_link_libraries(graphics_abi_test PRIVATE SAGE2::Engine ${CMAKE_DL_LIBS})
+    target_compile_definitions(graphics_abi_test PRIVATE SAGE2_VULKAN_LIBRARY="${SAGE2_VULKAN_LIBRARY}")
+    if(NOT MSVC)
+        target_compile_options(graphics_abi_test PRIVATE -Wall -Wextra -Wpedantic -Werror -pedantic-errors)
+    endif()
+    add_test(NAME m03.capabilities-c11 COMMAND graphics_abi_test)
+    foreach(stage vertex fragment)
+        add_test(NAME m03.shader-${stage} COMMAND "${SAGE2_SPIRV_VAL}" --target-env vulkan1.3 "${SAGE2_SHADER_DIR}/triangle.${stage}.spv")
+        set_tests_properties(m03.shader-${stage} PROPERTIES LABELS m03)
+    endforeach()
+    add_test(NAME m03.sdl-window COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tools/check_window.py"
+        --program "$<TARGET_FILE:sage2_player>" --kind sdl --output "${PROJECT_BINARY_DIR}/captures/sdl")
+    set_tests_properties(m03.capabilities-c11 m03.sdl-window PROPERTIES LABELS m03 ENVIRONMENT "${SAGE2_WINDOW_ENV}" TIMEOUT 60)
+    set_tests_properties(m03.sdl-window PROPERTIES RUN_SERIAL TRUE)
+endif()

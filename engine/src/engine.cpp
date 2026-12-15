@@ -1,5 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "scene.hpp"
+#include <sage2/sage2_graphics_abi.h>
+#ifdef SAGE2_WITH_GRAPHICS
+#include "render/renderer.hpp"
+#endif
+#include <algorithm>
+#include <cstdio>
+#include <string>
 #include <cmath>
 #include <memory>
 #include <mutex>
@@ -16,6 +23,11 @@ struct Engine {
     Assets assets;
     Scene scene;
     Sage2Timing timing{};
+    std::string graphics_diagnostic;
+#ifdef SAGE2_WITH_GRAPHICS
+    std::unique_ptr<Renderer> renderer;
+    ~Engine() { if (renderer) { renderer->release_demo(assets, scene); renderer.reset(); } }
+#endif
 };
 
 GenerationSource generations;
@@ -128,7 +140,12 @@ Sage2Result SAGE2_CDECL asset_create(Sage2Engine token, Sage2AssetGuid guid, Sag
     return access(token, [&](Engine& engine) { return copy_result(engine.assets.create(guid, type, *data), output); });
 }
 Sage2Result SAGE2_CDECL asset_destroy(Sage2Engine token, Sage2AssetHandle handle) noexcept {
-    return access(token, [&](Engine& engine) { return engine.assets.erase(handle); });
+    return access(token, [&](Engine& engine) -> Result<void> {
+#ifdef SAGE2_WITH_GRAPHICS
+        if (engine.renderer) { const auto ready = engine.renderer->idle(); if (!ready) return ready; }
+#endif
+        return engine.assets.erase(handle);
+    });
 }
 Sage2Result SAGE2_CDECL asset_find(Sage2Engine token, Sage2AssetGuid guid, Sage2AssetType type,
                                  Sage2AssetHandle* output) noexcept {
@@ -153,10 +170,134 @@ Sage2Result SAGE2_CDECL timing_get(Sage2Engine token, Sage2Timing* output) noexc
     if (!output) { return SAGE2_ERROR_ARGUMENT; }
     return access(token, [&](Engine& engine) -> Result<void> { *output = engine.timing; return {}; });
 }
+
+Sage2Result SAGE2_CDECL graphics_create(Sage2Engine token, const Sage2GraphicsConfig* config) noexcept {
+    if (!config) return SAGE2_ERROR_ARGUMENT;
+    if (config->abi_version != SAGE2_GRAPHICS_ABI_VERSION) return SAGE2_ERROR_ABI_VERSION;
+    if (config->struct_size < sizeof(Sage2GraphicsConfig)) return SAGE2_ERROR_BUFFER_SIZE;
+    if (!config->get_instance_proc_addr || config->extension_count > 64 ||
+        (config->extension_count && !config->extensions) || config->enable_validation > 1) return SAGE2_ERROR_ARGUMENT;
+    return access(token, [&](Engine& engine) -> Result<void> {
+#ifdef SAGE2_WITH_GRAPHICS
+        if (engine.renderer) return std::unexpected(SAGE2_GRAPHICS_STATE);
+        auto renderer = std::make_unique<Renderer>();
+        const auto result = renderer->initialize(*config);
+        engine.graphics_diagnostic = renderer->info().diagnostic;
+        if (!result) return result;
+        engine.renderer = std::move(renderer); return {};
+#else
+        engine.graphics_diagnostic = "Vulkan support was not built";
+        return std::unexpected(SAGE2_GRAPHICS_UNSUPPORTED);
+#endif
+    });
+}
+Sage2Result SAGE2_CDECL graphics_destroy(Sage2Engine token) noexcept {
+    return access(token, [&](Engine& engine) -> Result<void> {
+#ifdef SAGE2_WITH_GRAPHICS
+        if (!engine.renderer) return std::unexpected(SAGE2_GRAPHICS_STATE);
+        engine.renderer->release_demo(engine.assets, engine.scene); engine.renderer.reset(); return {};
+#else
+        (void)engine; return std::unexpected(SAGE2_GRAPHICS_UNSUPPORTED);
+#endif
+    });
+}
+Sage2Result SAGE2_CDECL graphics_attach(Sage2Engine token, std::uint64_t surface) noexcept {
+    if (!surface) return SAGE2_ERROR_ARGUMENT;
+    return access(token, [&](Engine& engine) -> Result<void> {
+#ifdef SAGE2_WITH_GRAPHICS
+        if (!engine.renderer) return std::unexpected(SAGE2_GRAPHICS_STATE);
+        return engine.renderer->attach(surface, engine.assets, engine.scene);
+#else
+        (void)engine; return std::unexpected(SAGE2_GRAPHICS_UNSUPPORTED);
+#endif
+    });
+}
+Sage2Result SAGE2_CDECL graphics_detach(Sage2Engine token) noexcept {
+    return access(token, [&](Engine& engine) -> Result<void> {
+#ifdef SAGE2_WITH_GRAPHICS
+        if (!engine.renderer) return std::unexpected(SAGE2_GRAPHICS_STATE);
+        return engine.renderer->detach();
+#else
+        (void)engine; return std::unexpected(SAGE2_GRAPHICS_UNSUPPORTED);
+#endif
+    });
+}
+Sage2Result SAGE2_CDECL graphics_draw(Sage2Engine token, std::uint32_t width, std::uint32_t height,
+                                      std::uint32_t capture, Sage2GraphicsFrame* output) noexcept {
+    if (!output || capture > 1) return SAGE2_ERROR_ARGUMENT;
+    return access(token, [&](Engine& engine) -> Result<void> {
+#ifdef SAGE2_WITH_GRAPHICS
+        if (!engine.renderer) return std::unexpected(SAGE2_GRAPHICS_STATE);
+        return copy_result(engine.renderer->draw(engine.assets, engine.scene, width, height, capture != 0), output);
+#else
+        (void)engine; (void)width; (void)height; return std::unexpected(SAGE2_GRAPHICS_UNSUPPORTED);
+#endif
+    });
+}
+Sage2Result SAGE2_CDECL graphics_info(Sage2Engine token, Sage2GraphicsInfo* output) noexcept {
+    if (!output) return SAGE2_ERROR_ARGUMENT;
+    return access(token, [&](Engine& engine) -> Result<void> {
+        Sage2GraphicsInfo info{}; info.abi_version = SAGE2_GRAPHICS_ABI_VERSION; info.struct_size = sizeof(info);
+        std::snprintf(info.diagnostic, sizeof(info.diagnostic), "%s", engine.graphics_diagnostic.c_str());
+#ifdef SAGE2_WITH_GRAPHICS
+        if (engine.renderer) info = engine.renderer->info();
+#endif
+        *output = info; return {};
+    });
+}
+Sage2Result SAGE2_CDECL graphics_pixels(Sage2Engine token, std::uint8_t* output,
+                                        std::uint32_t capacity, std::uint32_t* required) noexcept {
+    if (!required || (!output && capacity)) return SAGE2_ERROR_ARGUMENT;
+    return access(token, [&](Engine& engine) -> Result<void> {
+#ifdef SAGE2_WITH_GRAPHICS
+        if (!engine.renderer) return std::unexpected(SAGE2_GRAPHICS_STATE);
+        const auto& pixels = engine.renderer->pixels();
+        if (!output && !capacity) { *required = static_cast<std::uint32_t>(pixels.size()); return {}; }
+        if (capacity < pixels.size()) return std::unexpected(SAGE2_ERROR_BUFFER_SIZE);
+        std::copy(pixels.begin(), pixels.end(), output); *required = static_cast<std::uint32_t>(pixels.size()); return {};
+#else
+        (void)engine; return std::unexpected(SAGE2_GRAPHICS_UNSUPPORTED);
+#endif
+    });
+}
+template<class T> Result<void> snapshot_copy(const std::vector<T>& values, T* output, std::uint32_t capacity, std::uint32_t* required) {
+    if (!output && !capacity) { *required = static_cast<std::uint32_t>(values.size()); return {}; }
+    if (capacity < values.size()) return std::unexpected(SAGE2_ERROR_BUFFER_SIZE);
+    std::copy(values.begin(), values.end(), output); *required = static_cast<std::uint32_t>(values.size()); return {};
+}
+Sage2Result SAGE2_CDECL graphics_scene(Sage2Engine token, Sage2SceneItem* output,
+                                       std::uint32_t capacity, std::uint32_t* required) noexcept {
+    if (!required || (!output && capacity)) return SAGE2_ERROR_ARGUMENT;
+    return access(token, [&](Engine& engine) -> Result<void> {
+        std::vector<Sage2SceneItem> values;
+        auto view = engine.scene.registry().view<Transform>();
+        for (auto entity : view) {
+            Sage2SceneItem item{}; item.entity = entity; item.transform = view.get<Transform>(entity);
+            if (const auto* renderable = engine.scene.registry().try_get<Renderable>(entity)) { item.renderable = *renderable; item.has_renderable = 1; }
+            values.push_back(item);
+        }
+        return snapshot_copy(values, output, capacity, required);
+    });
+}
+Sage2Result SAGE2_CDECL graphics_assets(Sage2Engine token, Sage2AssetInfo* output,
+                                        std::uint32_t capacity, std::uint32_t* required) noexcept {
+    if (!required || (!output && capacity)) return SAGE2_ERROR_ARGUMENT;
+    return access(token, [&](Engine& engine) { return snapshot_copy(engine.assets.snapshot(), output, capacity, required); });
+}
 } // namespace
 } // namespace sage2
 
 extern "C" {
+Sage2Result SAGE2_CDECL sage2_get_graphics_api(uint32_t version, uint32_t size, Sage2GraphicsApi* output) noexcept {
+    if (!output) return SAGE2_ERROR_ARGUMENT;
+    if (version != SAGE2_GRAPHICS_ABI_VERSION) return SAGE2_ERROR_ABI_VERSION;
+    if (size < sizeof(Sage2GraphicsApi)) return SAGE2_ERROR_BUFFER_SIZE;
+    *output = Sage2GraphicsApi{SAGE2_GRAPHICS_ABI_VERSION, sizeof(Sage2GraphicsApi),
+        sage2::graphics_create, sage2::graphics_destroy, sage2::graphics_attach, sage2::graphics_detach,
+        sage2::graphics_draw, sage2::graphics_info, sage2::graphics_pixels, sage2::graphics_scene, sage2::graphics_assets};
+    return SAGE2_OK;
+}
+
 Sage2Result SAGE2_CDECL sage2_get_engine_api(uint32_t version, uint32_t size, Sage2EngineApi* output) noexcept {
     if (!output) { return SAGE2_ERROR_ARGUMENT; }
     if (version != SAGE2_ABI_VERSION) { return SAGE2_ERROR_ABI_VERSION; }

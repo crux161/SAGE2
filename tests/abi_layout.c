@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 #include <sage2/sage2_host_abi.h>
+#include <sage2/sage2_graphics_abi.h>
 #include <stdio.h>
 #include <inttypes.h>
 int main(void) {
@@ -111,5 +112,70 @@ int main(void) {
     printf("constant.SAGE2_HOST_ERROR_UNLOAD\t%" PRIu64 "\n", (uint64_t)SAGE2_HOST_ERROR_UNLOAD);
     printf("constant.SAGE2_HOST_ERROR_MANAGED\t%" PRIu64 "\n", (uint64_t)SAGE2_HOST_ERROR_MANAGED);
     printf("constant.SAGE2_HOST_ERROR_STATE\t%" PRIu64 "\n", (uint64_t)SAGE2_HOST_ERROR_STATE);
+    printf("size.Sage2GraphicsConfig\t%zu\nalign.Sage2GraphicsConfig\t%zu\n", sizeof(Sage2GraphicsConfig), _Alignof(Sage2GraphicsConfig));
+    printf("offset.Sage2GraphicsConfig.abi_version\t%zu\n", offsetof(Sage2GraphicsConfig, abi_version));
+    printf("offset.Sage2GraphicsConfig.struct_size\t%zu\n", offsetof(Sage2GraphicsConfig, struct_size));
+    printf("offset.Sage2GraphicsConfig.get_instance_proc_addr\t%zu\n", offsetof(Sage2GraphicsConfig, get_instance_proc_addr));
+    printf("offset.Sage2GraphicsConfig.extensions\t%zu\n", offsetof(Sage2GraphicsConfig, extensions));
+    printf("offset.Sage2GraphicsConfig.extension_count\t%zu\n", offsetof(Sage2GraphicsConfig, extension_count));
+    printf("offset.Sage2GraphicsConfig.enable_validation\t%zu\n", offsetof(Sage2GraphicsConfig, enable_validation));
+    printf("size.Sage2GraphicsInfo\t%zu\nalign.Sage2GraphicsInfo\t%zu\n", sizeof(Sage2GraphicsInfo), _Alignof(Sage2GraphicsInfo));
+    printf("offset.Sage2GraphicsInfo.abi_version\t%zu\n", offsetof(Sage2GraphicsInfo, abi_version));
+    printf("offset.Sage2GraphicsInfo.struct_size\t%zu\n", offsetof(Sage2GraphicsInfo, struct_size));
+    printf("offset.Sage2GraphicsInfo.instance\t%zu\n", offsetof(Sage2GraphicsInfo, instance));
+    printf("offset.Sage2GraphicsInfo.api_version\t%zu\n", offsetof(Sage2GraphicsInfo, api_version));
+    printf("offset.Sage2GraphicsInfo.driver_version\t%zu\n", offsetof(Sage2GraphicsInfo, driver_version));
+    printf("offset.Sage2GraphicsInfo.vendor_id\t%zu\n", offsetof(Sage2GraphicsInfo, vendor_id));
+    printf("offset.Sage2GraphicsInfo.device_id\t%zu\n", offsetof(Sage2GraphicsInfo, device_id));
+    printf("offset.Sage2GraphicsInfo.dynamic_rendering\t%zu\n", offsetof(Sage2GraphicsInfo, dynamic_rendering));
+    printf("offset.Sage2GraphicsInfo.synchronization2\t%zu\n", offsetof(Sage2GraphicsInfo, synchronization2));
+    printf("offset.Sage2GraphicsInfo.runtime_descriptor_array\t%zu\n", offsetof(Sage2GraphicsInfo, runtime_descriptor_array));
+    printf("offset.Sage2GraphicsInfo.partially_bound\t%zu\n", offsetof(Sage2GraphicsInfo, partially_bound));
+    printf("offset.Sage2GraphicsInfo.nonuniform_sampled_images\t%zu\n", offsetof(Sage2GraphicsInfo, nonuniform_sampled_images));
+    printf("offset.Sage2GraphicsInfo.max_sampled_images\t%zu\n", offsetof(Sage2GraphicsInfo, max_sampled_images));
+    printf("offset.Sage2GraphicsInfo.portability_enumeration\t%zu\n", offsetof(Sage2GraphicsInfo, portability_enumeration));
+    printf("offset.Sage2GraphicsInfo.portability_subset\t%zu\n", offsetof(Sage2GraphicsInfo, portability_subset));
+    printf("offset.Sage2GraphicsInfo.validation_enabled\t%zu\n", offsetof(Sage2GraphicsInfo, validation_enabled));
+    printf("offset.Sage2GraphicsInfo.sync_validation\t%zu\n", offsetof(Sage2GraphicsInfo, sync_validation));
+    printf("offset.Sage2GraphicsInfo.frames\t%zu\n", offsetof(Sage2GraphicsInfo, frames));
+    printf("offset.Sage2GraphicsInfo.draw_calls\t%zu\n", offsetof(Sage2GraphicsInfo, draw_calls));
+    printf("offset.Sage2GraphicsInfo.swapchain_rebuilds\t%zu\n", offsetof(Sage2GraphicsInfo, swapchain_rebuilds));
+    printf("offset.Sage2GraphicsInfo.surface_attaches\t%zu\n", offsetof(Sage2GraphicsInfo, surface_attaches));
+    printf("offset.Sage2GraphicsInfo.validation_errors\t%zu\n", offsetof(Sage2GraphicsInfo, validation_errors));
+    printf("offset.Sage2GraphicsInfo.validation_warnings\t%zu\n", offsetof(Sage2GraphicsInfo, validation_warnings));
+    printf("offset.Sage2GraphicsInfo.vma_bytes\t%zu\n", offsetof(Sage2GraphicsInfo, vma_bytes));
+    printf("offset.Sage2GraphicsInfo.device_name\t%zu\n", offsetof(Sage2GraphicsInfo, device_name));
+    printf("offset.Sage2GraphicsInfo.diagnostic\t%zu\n", offsetof(Sage2GraphicsInfo, diagnostic));
+    printf("size.Sage2GraphicsFrame\t%zu\nalign.Sage2GraphicsFrame\t%zu\n", sizeof(Sage2GraphicsFrame), _Alignof(Sage2GraphicsFrame));
+    printf("offset.Sage2GraphicsFrame.frame_index\t%zu\n", offsetof(Sage2GraphicsFrame, frame_index));
+    printf("offset.Sage2GraphicsFrame.width\t%zu\n", offsetof(Sage2GraphicsFrame, width));
+    printf("offset.Sage2GraphicsFrame.height\t%zu\n", offsetof(Sage2GraphicsFrame, height));
+    printf("offset.Sage2GraphicsFrame.draw_count\t%zu\n", offsetof(Sage2GraphicsFrame, draw_count));
+    printf("offset.Sage2GraphicsFrame.skipped\t%zu\n", offsetof(Sage2GraphicsFrame, skipped));
+    printf("offset.Sage2GraphicsFrame.captured_bytes\t%zu\n", offsetof(Sage2GraphicsFrame, captured_bytes));
+    printf("offset.Sage2GraphicsFrame.reserved\t%zu\n", offsetof(Sage2GraphicsFrame, reserved));
+    printf("size.Sage2SceneItem\t%zu\nalign.Sage2SceneItem\t%zu\n", sizeof(Sage2SceneItem), _Alignof(Sage2SceneItem));
+    printf("offset.Sage2SceneItem.entity\t%zu\n", offsetof(Sage2SceneItem, entity));
+    printf("offset.Sage2SceneItem.transform\t%zu\n", offsetof(Sage2SceneItem, transform));
+    printf("offset.Sage2SceneItem.renderable\t%zu\n", offsetof(Sage2SceneItem, renderable));
+    printf("offset.Sage2SceneItem.has_renderable\t%zu\n", offsetof(Sage2SceneItem, has_renderable));
+    printf("offset.Sage2SceneItem.reserved\t%zu\n", offsetof(Sage2SceneItem, reserved));
+    printf("size.Sage2GraphicsApi\t%zu\nalign.Sage2GraphicsApi\t%zu\n", sizeof(Sage2GraphicsApi), _Alignof(Sage2GraphicsApi));
+    printf("offset.Sage2GraphicsApi.abi_version\t%zu\n", offsetof(Sage2GraphicsApi, abi_version));
+    printf("offset.Sage2GraphicsApi.struct_size\t%zu\n", offsetof(Sage2GraphicsApi, struct_size));
+    printf("offset.Sage2GraphicsApi.create\t%zu\n", offsetof(Sage2GraphicsApi, create));
+    printf("offset.Sage2GraphicsApi.destroy\t%zu\n", offsetof(Sage2GraphicsApi, destroy));
+    printf("offset.Sage2GraphicsApi.attach_surface\t%zu\n", offsetof(Sage2GraphicsApi, attach_surface));
+    printf("offset.Sage2GraphicsApi.detach_surface\t%zu\n", offsetof(Sage2GraphicsApi, detach_surface));
+    printf("offset.Sage2GraphicsApi.draw\t%zu\n", offsetof(Sage2GraphicsApi, draw));
+    printf("offset.Sage2GraphicsApi.info\t%zu\n", offsetof(Sage2GraphicsApi, info));
+    printf("offset.Sage2GraphicsApi.read_pixels\t%zu\n", offsetof(Sage2GraphicsApi, read_pixels));
+    printf("offset.Sage2GraphicsApi.scene_items\t%zu\n", offsetof(Sage2GraphicsApi, scene_items));
+    printf("offset.Sage2GraphicsApi.asset_items\t%zu\n", offsetof(Sage2GraphicsApi, asset_items));
+    printf("constant.graphics_version\t%u\n", SAGE2_GRAPHICS_ABI_VERSION);
+    printf("constant.graphics_unsupported\t%d\n", SAGE2_GRAPHICS_UNSUPPORTED);
+    printf("constant.graphics_error\t%d\n", SAGE2_GRAPHICS_ERROR);
+    printf("constant.graphics_surface_lost\t%d\n", SAGE2_GRAPHICS_SURFACE_LOST);
+    printf("constant.graphics_state\t%d\n", SAGE2_GRAPHICS_STATE);
     return 0;
 }

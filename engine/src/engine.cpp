@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "scene.hpp"
 #include <sage2/sage2_graphics_abi.h>
+#include <sage2/sage2_lookdev_abi.h>
 #ifdef SAGE2_WITH_GRAPHICS
 #include "render/renderer.hpp"
 #endif
@@ -284,10 +285,186 @@ Sage2Result SAGE2_CDECL graphics_assets(Sage2Engine token, Sage2AssetInfo* outpu
     if (!required || (!output && capacity)) return SAGE2_ERROR_ARGUMENT;
     return access(token, [&](Engine& engine) { return snapshot_copy(engine.assets.snapshot(), output, capacity, required); });
 }
+
+bool valid_string_view(Sage2StringView view) noexcept {
+    return view.reserved == 0 && (view.len == 0 || view.data != nullptr);
+}
+Sage2Result SAGE2_CDECL lookdev_settings_get(Sage2Engine token, Sage2RenderSettings* output) noexcept {
+    if (!output) return SAGE2_ERROR_ARGUMENT;
+    return access(token, [&](Engine& engine) -> Result<void> {
+#ifdef SAGE2_WITH_GRAPHICS
+        if (!engine.renderer) return std::unexpected(SAGE2_GRAPHICS_STATE);
+        *output = engine.renderer->settings();
+        return {};
+#else
+        (void)engine; return std::unexpected(SAGE2_GRAPHICS_UNSUPPORTED);
+#endif
+    });
+}
+Sage2Result SAGE2_CDECL lookdev_settings_set(Sage2Engine token, const Sage2RenderSettings* value) noexcept {
+    if (!value) return SAGE2_ERROR_ARGUMENT;
+    return access(token, [&](Engine& engine) -> Result<void> {
+#ifdef SAGE2_WITH_GRAPHICS
+        if (!engine.renderer) return std::unexpected(SAGE2_GRAPHICS_STATE);
+        return engine.renderer->set_settings(*value);
+#else
+        (void)engine; return std::unexpected(SAGE2_GRAPHICS_UNSUPPORTED);
+#endif
+    });
+}
+Sage2Result SAGE2_CDECL lookdev_camera_get(Sage2Engine token, Sage2Camera* output) noexcept {
+    if (!output) return SAGE2_ERROR_ARGUMENT;
+    return access(token, [&](Engine& engine) -> Result<void> {
+#ifdef SAGE2_WITH_GRAPHICS
+        if (!engine.renderer) return std::unexpected(SAGE2_GRAPHICS_STATE);
+        *output = engine.renderer->camera();
+        return {};
+#else
+        (void)engine; return std::unexpected(SAGE2_GRAPHICS_UNSUPPORTED);
+#endif
+    });
+}
+Sage2Result SAGE2_CDECL lookdev_camera_set(Sage2Engine token, const Sage2Camera* value) noexcept {
+    if (!value) return SAGE2_ERROR_ARGUMENT;
+    return access(token, [&](Engine& engine) -> Result<void> {
+#ifdef SAGE2_WITH_GRAPHICS
+        if (!engine.renderer) return std::unexpected(SAGE2_GRAPHICS_STATE);
+        return engine.renderer->set_camera(*value);
+#else
+        (void)engine; return std::unexpected(SAGE2_GRAPHICS_UNSUPPORTED);
+#endif
+    });
+}
+Sage2Result SAGE2_CDECL lookdev_material_get(Sage2Engine token, Sage2AssetHandle material,
+                                             Sage2MaterialParams* output) noexcept {
+    if (!output) return SAGE2_ERROR_ARGUMENT;
+    return access(token, [&](Engine& engine) -> Result<void> {
+#ifdef SAGE2_WITH_GRAPHICS
+        if (!engine.renderer) return std::unexpected(SAGE2_GRAPHICS_STATE);
+        return copy_result(engine.renderer->material_params(engine.assets, material), output);
+#else
+        (void)engine; (void)material; return std::unexpected(SAGE2_GRAPHICS_UNSUPPORTED);
+#endif
+    });
+}
+Sage2Result SAGE2_CDECL lookdev_material_set(Sage2Engine token, Sage2AssetHandle material,
+                                             const Sage2MaterialParams* value) noexcept {
+    if (!value) return SAGE2_ERROR_ARGUMENT;
+    return access(token, [&](Engine& engine) -> Result<void> {
+#ifdef SAGE2_WITH_GRAPHICS
+        if (!engine.renderer) return std::unexpected(SAGE2_GRAPHICS_STATE);
+        return engine.renderer->set_material_params(engine.assets, material, *value);
+#else
+        (void)engine; (void)material; return std::unexpected(SAGE2_GRAPHICS_UNSUPPORTED);
+#endif
+    });
+}
+Sage2Result SAGE2_CDECL lookdev_reset_accumulation(Sage2Engine token) noexcept {
+    return access(token, [&](Engine& engine) -> Result<void> {
+#ifdef SAGE2_WITH_GRAPHICS
+        if (!engine.renderer) return std::unexpected(SAGE2_GRAPHICS_STATE);
+        engine.renderer->reset_accumulation();
+        return {};
+#else
+        (void)engine; return std::unexpected(SAGE2_GRAPHICS_UNSUPPORTED);
+#endif
+    });
+}
+Sage2Result SAGE2_CDECL lookdev_load_showcase(Sage2Engine token, Sage2StringView gltf_path,
+                                              Sage2StringView hdr_path) noexcept {
+    if (!valid_string_view(gltf_path) || !valid_string_view(hdr_path)) return SAGE2_ERROR_ARGUMENT;
+    return access(token, [&](Engine& engine) -> Result<void> {
+#ifdef SAGE2_WITH_GRAPHICS
+        if (!engine.renderer) return std::unexpected(SAGE2_GRAPHICS_STATE);
+        const std::string_view gp = gltf_path.len ? std::string_view{gltf_path.data, gltf_path.len} : std::string_view{};
+        const std::string_view hp = hdr_path.len ? std::string_view{hdr_path.data, hdr_path.len} : std::string_view{};
+        return engine.renderer->load_showcase(engine.assets, engine.scene, gp, hp);
+#else
+        (void)engine; return std::unexpected(SAGE2_GRAPHICS_UNSUPPORTED);
+#endif
+    });
+}
+Sage2Result SAGE2_CDECL lookdev_load_gltf_mesh(Sage2Engine token, Sage2AssetGuid guid, Sage2StringView path,
+                                               Sage2AssetHandle* out_mesh, Sage2AssetHandle* out_material) noexcept {
+    if (!valid_string_view(path) || !path.len || !out_mesh || !out_material) return SAGE2_ERROR_ARGUMENT;
+    return access(token, [&](Engine& engine) -> Result<void> {
+#ifdef SAGE2_WITH_GRAPHICS
+        if (!engine.renderer) return std::unexpected(SAGE2_GRAPHICS_STATE);
+        auto res = engine.renderer->load_gltf_mesh(engine.assets, guid, {path.data, path.len});
+        if (!res) return std::unexpected(res.error());
+        *out_mesh = res->first;
+        *out_material = res->second;
+        return {};
+#else
+        (void)engine; (void)guid; return std::unexpected(SAGE2_GRAPHICS_UNSUPPORTED);
+#endif
+    });
+}
+Sage2Result SAGE2_CDECL lookdev_load_skybox_hdr(Sage2Engine token, Sage2StringView path) noexcept {
+    if (!valid_string_view(path) || !path.len) return SAGE2_ERROR_ARGUMENT;
+    return access(token, [&](Engine& engine) -> Result<void> {
+#ifdef SAGE2_WITH_GRAPHICS
+        if (!engine.renderer) return std::unexpected(SAGE2_GRAPHICS_STATE);
+        return engine.renderer->load_skybox_hdr({path.data, path.len});
+#else
+        (void)engine; return std::unexpected(SAGE2_GRAPHICS_UNSUPPORTED);
+#endif
+    });
+}
+Sage2Result SAGE2_CDECL lookdev_reload_shaders(Sage2Engine token) noexcept {
+    return access(token, [&](Engine& engine) -> Result<void> {
+#ifdef SAGE2_WITH_GRAPHICS
+        if (!engine.renderer) return std::unexpected(SAGE2_GRAPHICS_STATE);
+        return engine.renderer->reload_shaders();
+#else
+        (void)engine; return std::unexpected(SAGE2_GRAPHICS_UNSUPPORTED);
+#endif
+    });
+}
+Sage2Result SAGE2_CDECL lookdev_stats_get(Sage2Engine token, Sage2LookDevStats* output) noexcept {
+    if (!output) return SAGE2_ERROR_ARGUMENT;
+    return access(token, [&](Engine& engine) -> Result<void> {
+#ifdef SAGE2_WITH_GRAPHICS
+        if (!engine.renderer) return std::unexpected(SAGE2_GRAPHICS_STATE);
+        *output = engine.renderer->lookdev_stats();
+        return {};
+#else
+        (void)engine; return std::unexpected(SAGE2_GRAPHICS_UNSUPPORTED);
+#endif
+    });
+}
+Sage2Result SAGE2_CDECL lookdev_create_primitive_mesh(Sage2Engine token, Sage2AssetGuid guid,
+                                                      std::uint32_t kind, Sage2AssetHandle* out_mesh) noexcept {
+    if (!out_mesh) return SAGE2_ERROR_ARGUMENT;
+    return access(token, [&](Engine& engine) -> Result<void> {
+#ifdef SAGE2_WITH_GRAPHICS
+        if (!engine.renderer) return std::unexpected(SAGE2_GRAPHICS_STATE);
+        return copy_result(engine.renderer->create_primitive_mesh(engine.assets, guid, kind), out_mesh);
+#else
+        (void)engine; (void)guid; (void)kind; return std::unexpected(SAGE2_GRAPHICS_UNSUPPORTED);
+#endif
+    });
+}
 } // namespace
 } // namespace sage2
 
 extern "C" {
+Sage2Result SAGE2_CDECL sage2_get_lookdev_api(uint32_t version, uint32_t size, Sage2LookDevApi* output) noexcept {
+    if (!output) return SAGE2_ERROR_ARGUMENT;
+    if (version != SAGE2_LOOKDEV_ABI_VERSION) return SAGE2_ERROR_ABI_VERSION;
+    if (size < sizeof(Sage2LookDevApi)) return SAGE2_ERROR_BUFFER_SIZE;
+    *output = Sage2LookDevApi{
+        SAGE2_LOOKDEV_ABI_VERSION, sizeof(Sage2LookDevApi),
+        sage2::lookdev_settings_get, sage2::lookdev_settings_set,
+        sage2::lookdev_camera_get, sage2::lookdev_camera_set,
+        sage2::lookdev_material_get, sage2::lookdev_material_set,
+        sage2::lookdev_reset_accumulation, sage2::lookdev_load_showcase,
+        sage2::lookdev_load_gltf_mesh, sage2::lookdev_load_skybox_hdr,
+        sage2::lookdev_reload_shaders, sage2::lookdev_stats_get,
+        sage2::lookdev_create_primitive_mesh,
+    };
+    return SAGE2_OK;
+}
 Sage2Result SAGE2_CDECL sage2_get_graphics_api(uint32_t version, uint32_t size, Sage2GraphicsApi* output) noexcept {
     if (!output) return SAGE2_ERROR_ARGUMENT;
     if (version != SAGE2_GRAPHICS_ABI_VERSION) return SAGE2_ERROR_ABI_VERSION;

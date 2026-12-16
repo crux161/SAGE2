@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 #include <sage2/sage2_host_abi.h>
 #include <sage2/sage2_graphics_abi.h>
+#include <sage2/sage2_lookdev_abi.h>
 #include <stdio.h>
 #include <inttypes.h>
 int main(void) {
@@ -177,5 +178,65 @@ int main(void) {
     printf("constant.graphics_error\t%d\n", SAGE2_GRAPHICS_ERROR);
     printf("constant.graphics_surface_lost\t%d\n", SAGE2_GRAPHICS_SURFACE_LOST);
     printf("constant.graphics_state\t%d\n", SAGE2_GRAPHICS_STATE);
+    printf("size.Sage2RenderSettings\t%zu\nalign.Sage2RenderSettings\t%zu\n", sizeof(Sage2RenderSettings), _Alignof(Sage2RenderSettings));
+    printf("offset.Sage2RenderSettings.render_mode\t%zu\n", offsetof(Sage2RenderSettings, render_mode));
+    printf("offset.Sage2RenderSettings.debug_mode\t%zu\n", offsetof(Sage2RenderSettings, debug_mode));
+    printf("offset.Sage2RenderSettings.rays_per_pixel\t%zu\n", offsetof(Sage2RenderSettings, rays_per_pixel));
+    printf("offset.Sage2RenderSettings.bounces_per_ray\t%zu\n", offsetof(Sage2RenderSettings, bounces_per_ray));
+    printf("offset.Sage2RenderSettings.accumulate\t%zu\n", offsetof(Sage2RenderSettings, accumulate));
+    printf("offset.Sage2RenderSettings.aabb_heatmap_cutoff\t%zu\n", offsetof(Sage2RenderSettings, aabb_heatmap_cutoff));
+    printf("offset.Sage2RenderSettings.tri_heatmap_cutoff\t%zu\n", offsetof(Sage2RenderSettings, tri_heatmap_cutoff));
+    printf("offset.Sage2RenderSettings.tonemap_mode\t%zu\n", offsetof(Sage2RenderSettings, tonemap_mode));
+    printf("offset.Sage2RenderSettings.exposure_ev\t%zu\n", offsetof(Sage2RenderSettings, exposure_ev));
+    printf("offset.Sage2RenderSettings.sky_intensity\t%zu\n", offsetof(Sage2RenderSettings, sky_intensity));
+    printf("offset.Sage2RenderSettings.render_scale\t%zu\n", offsetof(Sage2RenderSettings, render_scale));
+    printf("offset.Sage2RenderSettings.reserved\t%zu\n", offsetof(Sage2RenderSettings, reserved));
+    printf("size.Sage2Camera\t%zu\nalign.Sage2Camera\t%zu\n", sizeof(Sage2Camera), _Alignof(Sage2Camera));
+    printf("offset.Sage2Camera.position\t%zu\n", offsetof(Sage2Camera, position));
+    printf("offset.Sage2Camera.fov_y_deg\t%zu\n", offsetof(Sage2Camera, fov_y_deg));
+    printf("offset.Sage2Camera.yaw_deg\t%zu\n", offsetof(Sage2Camera, yaw_deg));
+    printf("offset.Sage2Camera.pitch_deg\t%zu\n", offsetof(Sage2Camera, pitch_deg));
+    printf("offset.Sage2Camera.near_plane\t%zu\n", offsetof(Sage2Camera, near_plane));
+    printf("offset.Sage2Camera.far_plane\t%zu\n", offsetof(Sage2Camera, far_plane));
+    printf("offset.Sage2Camera.focal_length_mm\t%zu\n", offsetof(Sage2Camera, focal_length_mm));
+    printf("offset.Sage2Camera.aperture_fstop\t%zu\n", offsetof(Sage2Camera, aperture_fstop));
+    printf("offset.Sage2Camera.focus_distance_m\t%zu\n", offsetof(Sage2Camera, focus_distance_m));
+    printf("offset.Sage2Camera.reserved\t%zu\n", offsetof(Sage2Camera, reserved));
+    printf("size.Sage2MaterialParams\t%zu\nalign.Sage2MaterialParams\t%zu\n", sizeof(Sage2MaterialParams), _Alignof(Sage2MaterialParams));
+    printf("offset.Sage2MaterialParams.base_color\t%zu\n", offsetof(Sage2MaterialParams, base_color));
+    printf("offset.Sage2MaterialParams.emission\t%zu\n", offsetof(Sage2MaterialParams, emission));
+    printf("offset.Sage2MaterialParams.metallic\t%zu\n", offsetof(Sage2MaterialParams, metallic));
+    printf("offset.Sage2MaterialParams.roughness\t%zu\n", offsetof(Sage2MaterialParams, roughness));
+    printf("offset.Sage2MaterialParams.ior\t%zu\n", offsetof(Sage2MaterialParams, ior));
+    printf("offset.Sage2MaterialParams.reserved\t%zu\n", offsetof(Sage2MaterialParams, reserved));
+    printf("size.Sage2LookDevStats\t%zu\nalign.Sage2LookDevStats\t%zu\n", sizeof(Sage2LookDevStats), _Alignof(Sage2LookDevStats));
+    printf("offset.Sage2LookDevStats.accumulated_frames\t%zu\n", offsetof(Sage2LookDevStats, accumulated_frames));
+    printf("offset.Sage2LookDevStats.total_triangles\t%zu\n", offsetof(Sage2LookDevStats, total_triangles));
+    printf("offset.Sage2LookDevStats.total_bvh_nodes\t%zu\n", offsetof(Sage2LookDevStats, total_bvh_nodes));
+    printf("offset.Sage2LookDevStats.active_instances\t%zu\n", offsetof(Sage2LookDevStats, active_instances));
+    printf("offset.Sage2LookDevStats.skybox_width\t%zu\n", offsetof(Sage2LookDevStats, skybox_width));
+    printf("offset.Sage2LookDevStats.skybox_height\t%zu\n", offsetof(Sage2LookDevStats, skybox_height));
+    printf("offset.Sage2LookDevStats.shader_reloads\t%zu\n", offsetof(Sage2LookDevStats, shader_reloads));
+    printf("offset.Sage2LookDevStats.last_frame_ms\t%zu\n", offsetof(Sage2LookDevStats, last_frame_ms));
+    printf("offset.Sage2LookDevStats.avg_frame_ms\t%zu\n", offsetof(Sage2LookDevStats, avg_frame_ms));
+    printf("offset.Sage2LookDevStats.render_width\t%zu\n", offsetof(Sage2LookDevStats, render_width));
+    printf("offset.Sage2LookDevStats.render_height\t%zu\n", offsetof(Sage2LookDevStats, render_height));
+    printf("size.Sage2LookDevApi\t%zu\nalign.Sage2LookDevApi\t%zu\n", sizeof(Sage2LookDevApi), _Alignof(Sage2LookDevApi));
+    printf("offset.Sage2LookDevApi.abi_version\t%zu\n", offsetof(Sage2LookDevApi, abi_version));
+    printf("offset.Sage2LookDevApi.struct_size\t%zu\n", offsetof(Sage2LookDevApi, struct_size));
+    printf("offset.Sage2LookDevApi.settings_get\t%zu\n", offsetof(Sage2LookDevApi, settings_get));
+    printf("offset.Sage2LookDevApi.settings_set\t%zu\n", offsetof(Sage2LookDevApi, settings_set));
+    printf("offset.Sage2LookDevApi.camera_get\t%zu\n", offsetof(Sage2LookDevApi, camera_get));
+    printf("offset.Sage2LookDevApi.camera_set\t%zu\n", offsetof(Sage2LookDevApi, camera_set));
+    printf("offset.Sage2LookDevApi.material_get\t%zu\n", offsetof(Sage2LookDevApi, material_get));
+    printf("offset.Sage2LookDevApi.material_set\t%zu\n", offsetof(Sage2LookDevApi, material_set));
+    printf("offset.Sage2LookDevApi.reset_accumulation\t%zu\n", offsetof(Sage2LookDevApi, reset_accumulation));
+    printf("offset.Sage2LookDevApi.load_showcase\t%zu\n", offsetof(Sage2LookDevApi, load_showcase));
+    printf("offset.Sage2LookDevApi.load_gltf_mesh\t%zu\n", offsetof(Sage2LookDevApi, load_gltf_mesh));
+    printf("offset.Sage2LookDevApi.load_skybox_hdr\t%zu\n", offsetof(Sage2LookDevApi, load_skybox_hdr));
+    printf("offset.Sage2LookDevApi.reload_shaders\t%zu\n", offsetof(Sage2LookDevApi, reload_shaders));
+    printf("offset.Sage2LookDevApi.stats_get\t%zu\n", offsetof(Sage2LookDevApi, stats_get));
+    printf("offset.Sage2LookDevApi.create_primitive_mesh\t%zu\n", offsetof(Sage2LookDevApi, create_primitive_mesh));
+    printf("constant.lookdev_version\t%u\n", SAGE2_LOOKDEV_ABI_VERSION);
     return 0;
 }

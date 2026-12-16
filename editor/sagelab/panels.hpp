@@ -11,10 +11,12 @@
 
 class QCheckBox;
 class QComboBox;
+class QDoubleSpinBox;
 class QLineEdit;
 class QListWidget;
 class QPushButton;
 class QSlider;
+class QSpinBox;
 class QStackedWidget;
 class QTextEdit;
 class QTreeWidget;
@@ -44,7 +46,8 @@ private:
 class Inspector final : public QWidget {
 public:
     explicit Inspector(QWidget* parent = nullptr);
-    void showEntity(const EntityView& entity, const std::vector<AssetView>& assets);
+    void showEntity(const EntityView& entity, const std::vector<AssetView>& assets,
+                    const Sage2MaterialParams* material = nullptr);
     void updateTransform(const Sage2Transform& transform); // external change (undo, nudge)
     void showAsset(const AssetView& asset, const QStringList& users);
     void clear();
@@ -54,11 +57,14 @@ public:
     std::function<void(Sage2Entity, Sage2Transform)> transformReset;
     std::function<void(Sage2Entity, QString)> renamed;
     std::function<void(Sage2Entity, Sage2Renderable)> renderableChanged;
+    std::function<void(Sage2AssetHandle, Sage2MaterialParams)> materialEdited;
 private:
     Sage2Transform current() const;
+    Sage2MaterialParams currentMaterial() const;
     QStackedWidget* pages_{};
     // Entity page
     Sage2Entity entity_{};
+    Sage2AssetHandle materialHandle_{};
     mutable Sage2Quat lastRotation_{};
     QLineEdit* name_{};
     QLabel* entityId_{};
@@ -69,6 +75,12 @@ private:
     Section* renderSection_{};
     QComboBox* mesh_{};
     QComboBox* material_{};
+    Section* pbrSection_{};
+    Vec3Editor* baseColor_{};
+    QDoubleSpinBox* metallic_{};
+    QDoubleSpinBox* roughness_{};
+    Vec3Editor* emissionColor_{};
+    QDoubleSpinBox* emissionStrength_{};
     QPushButton* addRenderable_{};
     std::vector<AssetView> assets_;
     bool syncing_{};
@@ -145,6 +157,38 @@ private:
     QLabel *dynamic_{}, *sync2_{}, *runtimeArray_{}, *partial_{}, *nonuniform_{}, *portability_{};
     QLabel *frames_{}, *draws_{}, *rebuilds_{}, *attaches_{}, *vma_{}, *extent_{}, *fps_{};
     QLabel *validation_{}, *errors_{}, *warnings_{};
+};
+
+// ------------------------------------------------------- RenderSettingsPanel
+// Laura-inspired path-tracing & look-dev controls (all via C11 Look-Dev ABI).
+class RenderSettingsPanel final : public QWidget {
+public:
+    explicit RenderSettingsPanel(QWidget* parent = nullptr);
+    void setSettings(const Sage2RenderSettings& s);
+    void refreshStats(const Sage2LookDevStats& stats);
+    std::function<void(const Sage2RenderSettings&)> settingsChanged;
+    std::function<void()> resetAccumulation;
+    std::function<void()> loadShowcase;
+    std::function<void()> importGltf;
+    std::function<void()> loadSkybox;
+    std::function<void()> reloadShaders;
+private:
+    void emitSettings();
+    QLabel* statRow(Section* section, const QString& name);
+    QComboBox* renderMode_{};
+    QComboBox* debugMode_{};
+    QComboBox* tonemap_{};
+    QSpinBox* raysPerPixel_{};
+    QSpinBox* bouncesPerRay_{};
+    QCheckBox* accumulate_{};
+    QSpinBox* aabbCutoff_{};
+    QSpinBox* triCutoff_{};
+    QDoubleSpinBox* exposure_{};
+    QDoubleSpinBox* skyIntensity_{};
+    QSlider* renderScale_{};
+    QLabel* renderScaleLabel_{};
+    QLabel *samples_{}, *tris_{}, *bvhNodes_{}, *instances_{}, *skybox_{}, *reloads_{}, *renderExtent_{};
+    bool syncing_{};
 };
 
 // -------------------------------------------------------------------- Sculpt

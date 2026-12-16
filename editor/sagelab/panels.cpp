@@ -5,6 +5,7 @@
 #include <QCheckBox>
 #include <QClipboard>
 #include <QComboBox>
+#include <QDoubleSpinBox>
 #include <QFontDatabase>
 #include <QGridLayout>
 #include <QHBoxLayout>
@@ -303,6 +304,28 @@ Inspector::Inspector(QWidget* parent) : QWidget(parent) {
     renderSection_->addRow("Material", material_);
     v->addWidget(renderSection_);
 
+    pbrSection_ = new Section("Material (PBR & Emission)", Glyph::Material, theme::material);
+    baseColor_ = new Vec3Editor(0.02, 2);
+    metallic_ = new QDoubleSpinBox;
+    metallic_->setRange(0.0, 1.0);
+    metallic_->setSingleStep(0.05);
+    metallic_->setDecimals(2);
+    roughness_ = new QDoubleSpinBox;
+    roughness_->setRange(0.04, 1.0);
+    roughness_->setSingleStep(0.05);
+    roughness_->setDecimals(2);
+    emissionColor_ = new Vec3Editor(0.05, 2);
+    emissionStrength_ = new QDoubleSpinBox;
+    emissionStrength_->setRange(0.0, 50.0);
+    emissionStrength_->setSingleStep(0.25);
+    emissionStrength_->setDecimals(2);
+    pbrSection_->addRow("Base RGB", baseColor_);
+    pbrSection_->addRow("Metallic", metallic_);
+    pbrSection_->addRow("Roughness", roughness_);
+    pbrSection_->addRow("Emit RGB", emissionColor_);
+    pbrSection_->addRow("Emit Power", emissionStrength_);
+    v->addWidget(pbrSection_);
+
     auto addHost = new QWidget;
     auto al = new QVBoxLayout(addHost);
     al->setContentsMargins(12, 12, 12, 12);
@@ -363,6 +386,15 @@ Inspector::Inspector(QWidget* parent) : QWidget(parent) {
     };
     QObject::connect(mesh_, &QComboBox::currentIndexChanged, this, bind);
     QObject::connect(material_, &QComboBox::currentIndexChanged, this, bind);
+    auto emitMaterial = [this] {
+        if (syncing_ || !materialEdited || !materialHandle_) return;
+        materialEdited(materialHandle_, currentMaterial());
+    };
+    baseColor_->changed = emitMaterial;
+    emissionColor_->changed = emitMaterial;
+    QObject::connect(metallic_, &QDoubleSpinBox::valueChanged, this, emitMaterial);
+    QObject::connect(roughness_, &QDoubleSpinBox::valueChanged, this, emitMaterial);
+    QObject::connect(emissionStrength_, &QDoubleSpinBox::valueChanged, this, emitMaterial);
     QObject::connect(addRenderable_, &QPushButton::clicked, this, [this] {
         Sage2Renderable r{};
         for (const auto& a : assets_) {
@@ -373,15 +405,25 @@ Inspector::Inspector(QWidget* parent) : QWidget(parent) {
     });
 }
 
-void Inspector::showEntity(const EntityView& e, const std::vector<AssetView>& assets) {
+void Inspector::showEntity(const EntityView& e, const std::vector<AssetView>& assets,
+                           const Sage2MaterialParams* material) {
     syncing_ = true;
     entity_ = e.id;
+    materialHandle_ = e.hasRenderable ? e.renderable.material : 0;
     assets_ = assets;
     name_->setText(e.name);
     entityId_->setText(QString("#%1").arg(e.id));
     entityKind_->setText(e.hasRenderable ? "Renderable entity" : "Empty entity");
     updateTransform(e.transform);
     renderSection_->setVisible(e.hasRenderable);
+    pbrSection_->setVisible(e.hasRenderable && material != nullptr);
+    if (material) {
+        baseColor_->setValue({material->base_color[0], material->base_color[1], material->base_color[2]});
+        metallic_->setValue(material->metallic);
+        roughness_->setValue(material->roughness);
+        emissionColor_->setValue({material->emission[0], material->emission[1], material->emission[2]});
+        emissionStrength_->setValue(material->emission[3]);
+    }
     addRenderable_->parentWidget()->setVisible(!e.hasRenderable);
     auto fill = [&](QComboBox* box, Sage2AssetType type, Sage2AssetHandle selected) {
         box->clear();
@@ -424,6 +466,24 @@ Sage2Transform Inspector::current() const {
     t.rotation = same ? lastRotation_ : fromEuler(euler);
     lastRotation_ = t.rotation;
     return t;
+}
+
+Sage2MaterialParams Inspector::currentMaterial() const {
+    Sage2MaterialParams m{};
+    const auto bc = baseColor_->value();
+    const auto em = emissionColor_->value();
+    m.base_color[0] = std::clamp(static_cast<float>(bc[0]), 0.0f, 1.0f);
+    m.base_color[1] = std::clamp(static_cast<float>(bc[1]), 0.0f, 1.0f);
+    m.base_color[2] = std::clamp(static_cast<float>(bc[2]), 0.0f, 1.0f);
+    m.base_color[3] = 1.0f;
+    m.emission[0] = std::clamp(static_cast<float>(em[0]), 0.0f, 10.0f);
+    m.emission[1] = std::clamp(static_cast<float>(em[1]), 0.0f, 10.0f);
+    m.emission[2] = std::clamp(static_cast<float>(em[2]), 0.0f, 10.0f);
+    m.emission[3] = std::clamp(static_cast<float>(emissionStrength_->value()), 0.0f, 50.0f);
+    m.metallic = static_cast<float>(metallic_->value());
+    m.roughness = static_cast<float>(roughness_->value());
+    m.ior = 1.5f;
+    return m;
 }
 
 void Inspector::showAsset(const AssetView& a, const QStringList& users) {
@@ -760,6 +820,201 @@ void RendererPanel::refresh(const Sage2GraphicsInfo& info, QSize extent, double 
     warnings_->setText(QString::number(info.validation_warnings));
     errors_->setStyleSheet(info.validation_errors ? "color:#ef5f5f;" : "");
     warnings_->setStyleSheet(info.validation_warnings ? "color:#e7b84b;" : "");
+}
+
+// ------------------------------------------------------- RenderSettingsPanel
+RenderSettingsPanel::RenderSettingsPanel(QWidget* parent) : QWidget(parent) {
+    auto layout = new QVBoxLayout(this);
+    layout->setContentsMargins(0, 0, 0, 0);
+    auto content = new QWidget;
+    auto v = new QVBoxLayout(content);
+    v->setContentsMargins(0, 0, 0, 0);
+    v->setSpacing(0);
+
+    auto pt = new Section("Path Tracer (Laura M1)", Glyph::LookDev, theme::accentHi);
+    renderMode_ = new QComboBox;
+    renderMode_->addItems({"Raster Preview (M0.3)", "Path Trace (M1 Compute)"});
+    pt->addRow("Renderer", renderMode_);
+
+    raysPerPixel_ = new QSpinBox;
+    raysPerPixel_->setRange(1, 32);
+    raysPerPixel_->setValue(2);
+    pt->addRow("Rays / Pixel", raysPerPixel_);
+
+    bouncesPerRay_ = new QSpinBox;
+    bouncesPerRay_->setRange(1, 16);
+    bouncesPerRay_->setValue(5);
+    pt->addRow("Bounces / Ray", bouncesPerRay_);
+
+    auto accRow = new QWidget;
+    auto accL = new QHBoxLayout(accRow);
+    accL->setContentsMargins(0, 0, 0, 0);
+    accL->setSpacing(6);
+    accumulate_ = new QCheckBox("Progressive");
+    accumulate_->setChecked(true);
+    auto resetBtn = new QPushButton("Reset");
+    resetBtn->setObjectName("ghost");
+    resetBtn->setFixedHeight(22);
+    accL->addWidget(accumulate_, 1);
+    accL->addWidget(resetBtn);
+    pt->addRow("Accumulate", accRow);
+
+    auto scaleRow = new QWidget;
+    auto scaleL = new QHBoxLayout(scaleRow);
+    scaleL->setContentsMargins(0, 0, 0, 0);
+    scaleL->setSpacing(6);
+    renderScale_ = new QSlider(Qt::Horizontal);
+    renderScale_->setRange(25, 100);
+    renderScale_->setValue(100);
+    renderScaleLabel_ = label("100%", "mono");
+    renderScaleLabel_->setMinimumWidth(36);
+    scaleL->addWidget(renderScale_, 1);
+    scaleL->addWidget(renderScaleLabel_);
+    pt->addRow("Render Scale", scaleRow);
+    v->addWidget(pt);
+
+    auto diag = new Section("Look-Dev & Heatmaps", Glyph::Stats, theme::material);
+    debugMode_ = new QComboBox;
+    debugMode_->addItems({"Lit PBR", "AABB Heatmap", "Triangle Heatmap", "World Normals",
+                          "Albedo", "Rough / Metal / Emit", "Depth"});
+    diag->addRow("View Mode", debugMode_);
+
+    aabbCutoff_ = new QSpinBox;
+    aabbCutoff_->setRange(1, 10000);
+    aabbCutoff_->setSingleStep(16);
+    aabbCutoff_->setValue(160);
+    diag->addRow("AABB Cutoff", aabbCutoff_);
+
+    triCutoff_ = new QSpinBox;
+    triCutoff_->setRange(1, 2000);
+    triCutoff_->setSingleStep(8);
+    triCutoff_->setValue(48);
+    diag->addRow("Tri Cutoff", triCutoff_);
+
+    tonemap_ = new QComboBox;
+    tonemap_->addItems({"AgX Filmic", "ACES Filmic", "Reinhard", "Linear"});
+    diag->addRow("Tonemap", tonemap_);
+
+    exposure_ = new QDoubleSpinBox;
+    exposure_->setRange(-6.0, 6.0);
+    exposure_->setSingleStep(0.25);
+    exposure_->setDecimals(2);
+    exposure_->setSuffix(" EV");
+    diag->addRow("Exposure", exposure_);
+
+    skyIntensity_ = new QDoubleSpinBox;
+    skyIntensity_->setRange(0.0, 5.0);
+    skyIntensity_->setSingleStep(0.1);
+    skyIntensity_->setDecimals(2);
+    skyIntensity_->setValue(1.0);
+    diag->addRow("Sky Intensity", skyIntensity_);
+    v->addWidget(diag);
+
+    auto actions = new Section("Showcase & Shaders", Glyph::Shader, theme::shader);
+    auto btnBox = new QWidget;
+    auto bl = new QGridLayout(btnBox);
+    bl->setContentsMargins(0, 2, 0, 2);
+    bl->setSpacing(6);
+    auto showcaseBtn = new QPushButton("Load Showcase");
+    auto gltfBtn = new QPushButton("Import glTF...");
+    auto hdrBtn = new QPushButton("Load HDR Sky...");
+    auto reloadBtn = new QPushButton("Reload Shaders");
+    for (auto b : {showcaseBtn, gltfBtn, hdrBtn, reloadBtn}) {
+        b->setObjectName("ghost");
+        b->setCursor(Qt::PointingHandCursor);
+    }
+    bl->addWidget(showcaseBtn, 0, 0);
+    bl->addWidget(gltfBtn, 0, 1);
+    bl->addWidget(hdrBtn, 1, 0);
+    bl->addWidget(reloadBtn, 1, 1);
+    actions->body()->addWidget(btnBox);
+    v->addWidget(actions);
+
+    auto statsSec = new Section("Path Trace Telemetry", Glyph::Gpu, theme::ok);
+    samples_ = statRow(statsSec, "Accumulated");
+    renderExtent_ = statRow(statsSec, "Trace Target");
+    tris_ = statRow(statsSec, "Triangles");
+    bvhNodes_ = statRow(statsSec, "BVH Nodes");
+    instances_ = statRow(statsSec, "Instances");
+    skybox_ = statRow(statsSec, "HDR Skybox");
+    reloads_ = statRow(statsSec, "Shader Reloads");
+    v->addWidget(statsSec);
+    v->addStretch(1);
+    layout->addWidget(scroller(content));
+
+    auto changed = [this] { emitSettings(); };
+    QObject::connect(renderMode_, &QComboBox::currentIndexChanged, this, changed);
+    QObject::connect(debugMode_, &QComboBox::currentIndexChanged, this, changed);
+    QObject::connect(tonemap_, &QComboBox::currentIndexChanged, this, changed);
+    QObject::connect(raysPerPixel_, &QSpinBox::valueChanged, this, changed);
+    QObject::connect(bouncesPerRay_, &QSpinBox::valueChanged, this, changed);
+    QObject::connect(accumulate_, &QCheckBox::toggled, this, changed);
+    QObject::connect(aabbCutoff_, &QSpinBox::valueChanged, this, changed);
+    QObject::connect(triCutoff_, &QSpinBox::valueChanged, this, changed);
+    QObject::connect(exposure_, &QDoubleSpinBox::valueChanged, this, changed);
+    QObject::connect(skyIntensity_, &QDoubleSpinBox::valueChanged, this, changed);
+    QObject::connect(renderScale_, &QSlider::valueChanged, this, [this](int val) {
+        renderScaleLabel_->setText(QString("%1%").arg(val));
+        emitSettings();
+    });
+    QObject::connect(resetBtn, &QPushButton::clicked, this, [this] { if (resetAccumulation) resetAccumulation(); });
+    QObject::connect(showcaseBtn, &QPushButton::clicked, this, [this] { if (loadShowcase) loadShowcase(); });
+    QObject::connect(gltfBtn, &QPushButton::clicked, this, [this] { if (importGltf) importGltf(); });
+    QObject::connect(hdrBtn, &QPushButton::clicked, this, [this] { if (loadSkybox) loadSkybox(); });
+    QObject::connect(reloadBtn, &QPushButton::clicked, this, [this] { if (reloadShaders) reloadShaders(); });
+}
+
+QLabel* RenderSettingsPanel::statRow(Section* section, const QString& name) {
+    auto value = new QLabel("—");
+    value->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+    value->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    section->addRow(name, value);
+    return value;
+}
+
+void RenderSettingsPanel::setSettings(const Sage2RenderSettings& s) {
+    syncing_ = true;
+    renderMode_->setCurrentIndex(static_cast<int>(std::min<std::uint32_t>(s.render_mode, 1)));
+    debugMode_->setCurrentIndex(static_cast<int>(std::min<std::uint32_t>(s.debug_mode, 6)));
+    tonemap_->setCurrentIndex(static_cast<int>(std::min<std::uint32_t>(s.tonemap_mode, 3)));
+    raysPerPixel_->setValue(static_cast<int>(std::clamp(s.rays_per_pixel, 1u, 32u)));
+    bouncesPerRay_->setValue(static_cast<int>(std::clamp(s.bounces_per_ray, 1u, 16u)));
+    accumulate_->setChecked(s.accumulate != 0);
+    aabbCutoff_->setValue(static_cast<int>(std::clamp(s.aabb_heatmap_cutoff, 1u, 10000u)));
+    triCutoff_->setValue(static_cast<int>(std::clamp(s.tri_heatmap_cutoff, 1u, 2000u)));
+    exposure_->setValue(s.exposure_ev);
+    skyIntensity_->setValue(s.sky_intensity);
+    const int pct = std::clamp(static_cast<int>(std::round(s.render_scale * 100.0f)), 25, 100);
+    renderScale_->setValue(pct);
+    renderScaleLabel_->setText(QString("%1%").arg(pct));
+    syncing_ = false;
+}
+
+void RenderSettingsPanel::emitSettings() {
+    if (syncing_ || !settingsChanged) return;
+    Sage2RenderSettings s{};
+    s.render_mode = static_cast<std::uint32_t>(renderMode_->currentIndex());
+    s.debug_mode = static_cast<std::uint32_t>(debugMode_->currentIndex());
+    s.rays_per_pixel = static_cast<std::uint32_t>(raysPerPixel_->value());
+    s.bounces_per_ray = static_cast<std::uint32_t>(bouncesPerRay_->value());
+    s.accumulate = accumulate_->isChecked() ? 1u : 0u;
+    s.aabb_heatmap_cutoff = static_cast<std::uint32_t>(aabbCutoff_->value());
+    s.tri_heatmap_cutoff = static_cast<std::uint32_t>(triCutoff_->value());
+    s.tonemap_mode = static_cast<std::uint32_t>(tonemap_->currentIndex());
+    s.exposure_ev = static_cast<float>(exposure_->value());
+    s.sky_intensity = static_cast<float>(skyIntensity_->value());
+    s.render_scale = static_cast<float>(renderScale_->value()) * 0.01f;
+    settingsChanged(s);
+}
+
+void RenderSettingsPanel::refreshStats(const Sage2LookDevStats& st) {
+    samples_->setText(QString("%1 spp").arg(st.accumulated_frames));
+    renderExtent_->setText(st.render_width ? QString("%1 × %2").arg(st.render_width).arg(st.render_height) : "—");
+    tris_->setText(QString::number(st.total_triangles));
+    bvhNodes_->setText(QString::number(st.total_bvh_nodes));
+    instances_->setText(QString::number(st.active_instances));
+    skybox_->setText(st.skybox_width ? QString("%1 × %2 HDR").arg(st.skybox_width).arg(st.skybox_height) : "Procedural");
+    reloads_->setText(QString::number(st.shader_reloads));
 }
 
 // -------------------------------------------------------------------- Sculpt

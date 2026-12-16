@@ -40,6 +40,19 @@ if(SAGE2_SLANGC)
             COMMAND "${SAGE2_SPIRV_VAL}" --target-env vulkan1.3 "${SAGE2_SHADER_DIR}/triangle.${stage}.spv"
             DEPENDS "${PROJECT_SOURCE_DIR}/shaders/triangle.slang" VERBATIM)
     endforeach()
+    # M1 Look-Dev compute path tracer & HDR filmic present pass
+    add_custom_command(OUTPUT "${SAGE2_SHADER_DIR}/pathtrace.compute.spv"
+        COMMAND "${SAGE2_SLANGC}" "${PROJECT_SOURCE_DIR}/shaders/pathtrace.slang" -target spirv -profile spirv_1_5
+            -entry compute_main -stage compute -fvk-use-entrypoint-name -o "${SAGE2_SHADER_DIR}/pathtrace.compute.spv"
+        COMMAND "${SAGE2_SPIRV_VAL}" --target-env vulkan1.3 "${SAGE2_SHADER_DIR}/pathtrace.compute.spv"
+        DEPENDS "${PROJECT_SOURCE_DIR}/shaders/pathtrace.slang" VERBATIM)
+    foreach(stage vertex fragment)
+        add_custom_command(OUTPUT "${SAGE2_SHADER_DIR}/present.${stage}.spv"
+            COMMAND "${SAGE2_SLANGC}" "${PROJECT_SOURCE_DIR}/shaders/present.slang" -target spirv -profile spirv_1_5
+                -entry ${stage}_main -stage ${stage} -fvk-use-entrypoint-name -o "${SAGE2_SHADER_DIR}/present.${stage}.spv"
+            COMMAND "${SAGE2_SPIRV_VAL}" --target-env vulkan1.3 "${SAGE2_SHADER_DIR}/present.${stage}.spv"
+            DEPENDS "${PROJECT_SOURCE_DIR}/shaders/present.slang" VERBATIM)
+    endforeach()
 else()
     find_program(SAGE2_GLSLC glslc REQUIRED)
     set(SAGE2_SHADER_COMPILER "${SAGE2_GLSLC}")
@@ -64,7 +77,23 @@ add_custom_command(OUTPUT "${SAGE2_SHADER_DIR}/sage2_triangle_spv.hpp"
         --vertex-entry "${vertex_entry}" --fragment-entry "${fragment_entry}"
         --output "${SAGE2_SHADER_DIR}/sage2_triangle_spv.hpp"
     DEPENDS "${SAGE2_SHADER_DIR}/triangle.vertex.spv" "${SAGE2_SHADER_DIR}/triangle.fragment.spv" "${PROJECT_SOURCE_DIR}/tools/embed_spirv.py" VERBATIM)
-add_custom_target(sage2_shaders DEPENDS "${SAGE2_SHADER_DIR}/sage2_triangle_spv.hpp")
+if(SAGE2_SLANGC)
+    add_custom_command(OUTPUT "${SAGE2_SHADER_DIR}/sage2_lookdev_spv.hpp"
+        COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tools/embed_spirv.py"
+            --extra "pathtrace_compute=${SAGE2_SHADER_DIR}/pathtrace.compute.spv"
+            --extra "present_vertex=${SAGE2_SHADER_DIR}/present.vertex.spv"
+            --extra "present_fragment=${SAGE2_SHADER_DIR}/present.fragment.spv"
+            --output "${SAGE2_SHADER_DIR}/sage2_lookdev_spv.hpp"
+        DEPENDS "${SAGE2_SHADER_DIR}/pathtrace.compute.spv"
+                "${SAGE2_SHADER_DIR}/present.vertex.spv"
+                "${SAGE2_SHADER_DIR}/present.fragment.spv"
+                "${PROJECT_SOURCE_DIR}/tools/embed_spirv.py" VERBATIM)
+    add_custom_target(sage2_shaders DEPENDS
+        "${SAGE2_SHADER_DIR}/sage2_triangle_spv.hpp"
+        "${SAGE2_SHADER_DIR}/sage2_lookdev_spv.hpp")
+else()
+    add_custom_target(sage2_shaders DEPENDS "${SAGE2_SHADER_DIR}/sage2_triangle_spv.hpp")
+endif()
 set(SDL_SHARED OFF CACHE BOOL "" FORCE)
 set(SDL_STATIC ON CACHE BOOL "" FORCE)
 set(SDL_TEST_LIBRARY OFF CACHE BOOL "" FORCE)

@@ -3,77 +3,176 @@
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_vulkan.h>
 #include <vulkan/vulkan.h>
+#include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <thread>
 using sage2::window::Session;
+
 int run_window(int argc, char** argv) {
-    bool test=false;
-    std::filesystem::path captures="captures/sdl";
-    for (int i=1;i<argc;++i) {
-        if (std::string(argv[i])=="--self-test") test=true;
-        else if (std::string(argv[i])=="--capture-dir" && i+1<argc) captures=argv[++i];
+    bool test = false, lookdevTest = false, showcase = false;
+    std::filesystem::path captures = "captures/sdl";
+    std::string gltfPath, hdrPath;
+    for (int i = 1; i < argc; ++i) {
+        const std::string arg{argv[i]};
+        if (arg == "--self-test") test = true;
+        else if (arg == "--lookdev-self-test") { lookdevTest = true; showcase = true; }
+        else if (arg == "--showcase") showcase = true;
+        else if (arg == "--capture-dir" && i + 1 < argc) captures = argv[++i];
+        else if (arg == "--gltf" && i + 1 < argc) gltfPath = argv[++i];
+        else if (arg == "--hdr" && i + 1 < argc) hdrPath = argv[++i];
     }
     if (!SDL_Init(SDL_INIT_VIDEO)) throw std::runtime_error(SDL_GetError());
     if (!SDL_Vulkan_LoadLibrary(SAGE2_VULKAN_LIBRARY)) throw std::runtime_error(SDL_GetError());
-    auto window=SDL_CreateWindow("SAGE2 · SDL3 Vulkan player", 800, 600,
-        SDL_WINDOW_VULKAN|SDL_WINDOW_RESIZABLE|SDL_WINDOW_HIGH_PIXEL_DENSITY);
+    auto window = SDL_CreateWindow(showcase ? "SAGE2 · M1 Look-Dev Path Tracer (SDL3)" : "SAGE2 · SDL3 Vulkan player",
+        800, 600, SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
     if (!window) throw std::runtime_error(SDL_GetError());
-    int result=0;
+    int result = 0;
     {
         Session session;
         VkSurfaceKHR surface{};
-        bool attached=false;
+        bool attached = false;
         try {
-            Uint32 count{}; auto extensions=SDL_Vulkan_GetInstanceExtensions(&count);
+            Uint32 count{};
+            auto extensions = SDL_Vulkan_GetInstanceExtensions(&count);
             if (!extensions) throw std::runtime_error(SDL_GetError());
             session.create(reinterpret_cast<std::uint64_t>(SDL_Vulkan_GetVkGetInstanceProcAddr()),
-                           std::vector<const char*>(extensions, extensions+count), test);
-            const auto instance=reinterpret_cast<VkInstance>(session.info().instance);
-            auto attach=[&] {
+                           std::vector<const char*>(extensions, extensions + count), test || lookdevTest);
+            const auto instance = reinterpret_cast<VkInstance>(session.info().instance);
+            auto attach = [&] {
                 if (!SDL_Vulkan_CreateSurface(window, instance, nullptr, &surface)) throw std::runtime_error(SDL_GetError());
                 session.check(session.graphics.attach_surface(session.engine, reinterpret_cast<std::uint64_t>(surface)), "attach SDL surface");
-                attached=true;
+                attached = true;
             };
-            auto detach=[&] {
+            auto detach = [&] {
                 if (attached) session.check(session.graphics.detach_surface(session.engine), "detach SDL surface");
-                attached=false;
+                attached = false;
                 if (surface) SDL_Vulkan_DestroySurface(instance, surface, nullptr);
-                surface={};
+                surface = {};
             };
             attach();
-            bool running=true; unsigned tick=0, suspended=0;
+            if (showcase) {
+                const Sage2StringView gv{gltfPath.empty() ? nullptr : gltfPath.data(), static_cast<std::uint32_t>(gltfPath.size()), 0};
+                const Sage2StringView hv{hdrPath.empty() ? nullptr : hdrPath.data(), static_cast<std::uint32_t>(hdrPath.size()), 0};
+                session.check(session.lookdev.load_showcase(session.engine, gv, hv), "load M1 showcase");
+            }
+            bool running = true;
+            unsigned tick = 0, suspended = 0;
             while (running) {
                 SDL_Event event{};
-                while (SDL_PollEvent(&event)) if (event.type==SDL_EVENT_QUIT ||
-                    (event.type==SDL_EVENT_KEY_DOWN && event.key.key==SDLK_ESCAPE)) running=false;
+                while (SDL_PollEvent(&event)) {
+                    if (event.type == SDL_EVENT_QUIT ||
+                        (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_ESCAPE)) {
+                        running = false;
+                    } else if (showcase && !lookdevTest && event.type == SDL_EVENT_KEY_DOWN) {
+                        const SDL_Keycode k = event.key.key;
+                        if (k >= SDLK_1 && k <= SDLK_7) {
+                            Sage2RenderSettings rs{};
+                            if (session.lookdev.settings_get(session.engine, &rs) == SAGE2_OK) {
+                                rs.debug_mode = static_cast<std::uint32_t>(k - SDLK_1);
+                                (void)session.lookdev.settings_set(session.engine, &rs);
+                            }
+                        } else if (k == SDLK_F5) {
+                            (void)session.lookdev.reload_shaders(session.engine);
+                        } else if (k == SDLK_W || k == SDLK_S || k == SDLK_A || k == SDLK_D || k == SDLK_Q || k == SDLK_E) {
+                            Sage2Camera cam{};
+                            if (session.lookdev.camera_get(session.engine, &cam) == SAGE2_OK) {
+                                const float yaw = cam.yaw_deg * 0.0174532925f;
+                                const float fx = std::sin(yaw), fz = -std::cos(yaw);
+                                const float rx = std::cos(yaw), rz = std::sin(yaw);
+                                constexpr float step = 0.15f;
+                                if (k == SDLK_W) { cam.position.x += fx * step; cam.position.z += fz * step; }
+                                if (k == SDLK_S) { cam.position.x -= fx * step; cam.position.z -= fz * step; }
+                                if (k == SDLK_D) { cam.position.x += rx * step; cam.position.z += rz * step; }
+                                if (k == SDLK_A) { cam.position.x -= rx * step; cam.position.z -= rz * step; }
+                                if (k == SDLK_E) cam.position.y += step;
+                                if (k == SDLK_Q) cam.position.y -= step;
+                                (void)session.lookdev.camera_set(session.engine, &cam);
+                            }
+                        }
+                    }
+                }
                 ++tick;
-                if (test && tick==35) SDL_SetWindowSize(window, 960, 640);
-                if (test && tick==60) SDL_MinimizeWindow(window);
-                if (test && tick==67) SDL_RestoreWindow(window);
-                if (test && tick==90) { detach(); attach(); }
-                int width{},height{}; SDL_GetWindowSizeInPixels(window,&width,&height);
-                // Explicit suspension is tested even when the WM declines minimize (e.g. CI).
-                if ((SDL_GetWindowFlags(window)&SDL_WINDOW_MINIMIZED) || (test && tick>=60 && tick<67)) width=height=0;
-                const bool capture=test && (tick==25 || tick==50 || tick==110);
+                if (test && tick == 35) SDL_SetWindowSize(window, 960, 640);
+                if (test && tick == 60) SDL_MinimizeWindow(window);
+                if (test && tick == 67) SDL_RestoreWindow(window);
+                if (test && tick == 90) { detach(); attach(); }
+                if (lookdevTest) {
+                    if (tick == 20) {
+                        Sage2RenderSettings rs{};
+                        session.check(session.lookdev.settings_get(session.engine, &rs), "sdl lookdev settings");
+                        rs.debug_mode = SAGE2_DEBUG_AABB_HEATMAP;
+                        session.check(session.lookdev.settings_set(session.engine, &rs), "sdl aabb heatmap");
+                    } else if (tick == 24) {
+                        Sage2RenderSettings rs{};
+                        session.check(session.lookdev.settings_get(session.engine, &rs), "sdl lookdev settings");
+                        rs.debug_mode = SAGE2_DEBUG_TRI_HEATMAP;
+                        session.check(session.lookdev.settings_set(session.engine, &rs), "sdl tri heatmap");
+                    } else if (tick == 28) {
+                        Sage2RenderSettings rs{};
+                        session.check(session.lookdev.settings_get(session.engine, &rs), "sdl lookdev settings");
+                        rs.debug_mode = SAGE2_DEBUG_LIT;
+                        session.check(session.lookdev.settings_set(session.engine, &rs), "sdl lit restore");
+                    }
+                }
+                int width{}, height{};
+                SDL_GetWindowSizeInPixels(window, &width, &height);
+                if ((SDL_GetWindowFlags(window) & SDL_WINDOW_MINIMIZED) || (test && tick >= 60 && tick < 67)) width = height = 0;
+                const bool capture = (test && (tick == 25 || tick == 50 || tick == 110)) ||
+                                     (lookdevTest && (tick == 18 || tick == 22 || tick == 26 || tick == 38));
                 Sage2GraphicsFrame frame{};
-                auto status=session.graphics.draw(session.engine,static_cast<std::uint32_t>(width),static_cast<std::uint32_t>(height),capture?1:0,&frame);
-                if (status==SAGE2_GRAPHICS_SURFACE_LOST) { detach(); attach(); continue; }
-                session.check(status,"SDL draw");
+                auto status = session.graphics.draw(session.engine, static_cast<std::uint32_t>(width),
+                                                    static_cast<std::uint32_t>(height), capture ? 1 : 0, &frame);
+                if (status == SAGE2_GRAPHICS_SURFACE_LOST) { detach(); attach(); continue; }
+                session.check(status, "SDL draw");
                 if (frame.skipped) ++suspended;
-                if (capture && frame.captured_bytes) session.capture(captures/(std::to_string(tick)+".ppm"),frame);
-                if (test && tick>=120) { session.finish(captures,suspended); running=false; }
+                if (capture && frame.captured_bytes) {
+                    std::string fname = std::to_string(tick) + ".ppm";
+                    if (lookdevTest) {
+                        if (tick == 18) fname = "lit.ppm";
+                        else if (tick == 22) fname = "aabb_heatmap.ppm";
+                        else if (tick == 26) fname = "tri_heatmap.ppm";
+                        else if (tick == 38) fname = "accumulated.ppm";
+                    }
+                    session.capture(captures / fname, frame);
+                }
+                if (test && tick >= 120) { session.finish(captures, suspended); running = false; }
+                if (lookdevTest && tick >= 40) {
+                    const auto ginfo = session.info();
+                    Sage2LookDevStats st{};
+                    session.check(session.lookdev.stats_get(session.engine, &st), "sdl lookdev stats");
+                    if (ginfo.validation_errors || ginfo.validation_warnings)
+                        throw std::runtime_error("SDL Look-Dev validation errors/warnings");
+                    if (st.total_triangles == 0 || st.total_bvh_nodes == 0 || st.accumulated_frames < 5)
+                        throw std::runtime_error("SDL Look-Dev stats check failed");
+                    std::filesystem::create_directories(captures);
+                    auto* f = std::fopen((captures / "lookdev_result.json").string().c_str(), "w");
+                    if (f) {
+                        std::fprintf(f, "{\"device\":\"%s\",\"frames\":%llu,\"accumulated\":%llu,\"triangles\":%u,\"bvh_nodes\":%u,\"instances\":%u,\"skybox\":[%u,%u],\"last_frame_ms\":%.3f,\"validation_errors\":%llu,\"validation_warnings\":%llu}\n",
+                            ginfo.device_name, static_cast<unsigned long long>(ginfo.frames),
+                            static_cast<unsigned long long>(st.accumulated_frames), st.total_triangles, st.total_bvh_nodes,
+                            st.active_instances, st.skybox_width, st.skybox_height, st.last_frame_ms,
+                            static_cast<unsigned long long>(ginfo.validation_errors), static_cast<unsigned long long>(ginfo.validation_warnings));
+                        std::fclose(f);
+                    }
+                    std::puts("PASS SDL3 M1 Look-Dev Showcase (compute path tracer & heatmaps)");
+                    running = false;
+                }
                 std::this_thread::sleep_for(std::chrono::milliseconds(16));
             }
             detach();
-            session.check(session.graphics.destroy(session.engine),"graphics destroy");
+            session.check(session.graphics.destroy(session.engine), "graphics destroy");
             std::puts("PASS SDL3 Vulkan window and orderly surface/device teardown");
         } catch (const std::exception& e) {
-            std::fprintf(stderr,"SDL window: %s\n",e.what()); result=1;
+            std::fprintf(stderr, "SDL window: %s\n", e.what());
+            result = 1;
             if (attached) (void)session.graphics.detach_surface(session.engine);
-            if (surface) SDL_Vulkan_DestroySurface(reinterpret_cast<VkInstance>(session.info().instance),surface,nullptr);
+            if (surface) SDL_Vulkan_DestroySurface(reinterpret_cast<VkInstance>(session.info().instance), surface, nullptr);
             (void)session.graphics.destroy(session.engine);
         }
     }
-    SDL_DestroyWindow(window); SDL_Vulkan_UnloadLibrary(); SDL_Quit();
+    SDL_DestroyWindow(window);
+    SDL_Vulkan_UnloadLibrary();
+    SDL_Quit();
     return result;
 }

@@ -1,8 +1,8 @@
 # SAGE2 roadmap — one finished scene, then a game loop
 
 **Direction:** [SEED.md](../SEED.md). **Baseline date:** 2026-12-15.
-**Current delivery:** Milestone 0 complete on macOS arm64 (bootstrap, M0.1 C++23 core/C11 ABI, M0.2 dual-mode C# host, and M0.3 Vulkan 1.3+ player & redesigned SAGE·Lab Qt6 shell).
-**Next task:** M1 look-dev showcase. See [M0.3 gate evidence](evidence/M0.3-2026-12-15.md).
+**Current delivery:** Milestone 0 complete on macOS arm64; Milestone 1 vertical slice active (Laura-inspired Vulkan 1.3+ compute path tracer, SAH 32-byte BVH, glTF/HDR ingest, Sync2 scheduler, AgX/ACES post pass, live shader hot-reload, and SAGE·Lab Render Settings — 24/24 CTests passing).
+**Next task:** Complete remaining M1 polish (glTF PBR texture sampling, bloom/auto-exposure, moving-camera temporal stability & p50/p95/p99 qualification) before opening M2. See [M1 progress evidence](evidence/M1-progress-2026-12-15.md).
 
 SAGE v1 remains a frozen C99 baseline. SAGE2 starts a new C++23 engine with
 C#/.NET 10 gameplay, a pure C11 ABI, Vulkan 1.3+, and the Qt6 Widgets
@@ -18,7 +18,7 @@ Feature breadth and comparisons with RAGE or Unreal are not acceptance gates.
 | M0.1 — workspace, core data, C11 ABI | Passed on macOS arm64, 2026-12-15 | 7/7 CTests under Apple Clang 21; 7/7 under Clang 23 + ASan/UBSan; [report](evidence/M0.1-2026-12-15.md) |
 | M0.2 — C# JIT/reload and Native AOT | Passed on macOS arm64, 2026-12-15 | 11/11 combined CTests; C11/CoreCLR/AOT layout parity; AOT 60 ticks; six JIT runs, seven collected ALCs; [report](evidence/M0.2-2026-12-15.md) |
 | M0.3 — Vulkan player and Qt shell | Passed on macOS arm64, 2026-12-15 | 17/17 combined CTests; SDL3 & SAGE·Lab Qt6 live presentation, 0 validation errors/warnings, shared Qt audit; [report](evidence/M0.3-2026-12-15.md) |
-| M1 — look-dev showcase | Ready to start | One qualified scene, visual effects, shader iteration, reproducible captures and timings |
+| M1 — look-dev showcase | In progress (core slice verified on macOS arm64, 2026-12-15) | 24/24 combined CTests; glTF/HDR ingest, SAH BVH, Sync2 scheduler, Vulkan compute path tracer, AgX/ACES, heatmaps, live shader hot-reload; [progress report](evidence/M1-progress-2026-12-15.md) |
 | M2 — gameplay and authoring | Blocked on M1 | Generated C# inspectors, editor-only asset database/cooker, Jolt gameplay, exported runtime build |
 
 Run M0.1 → M0.2 → M0.3 in order, keeping earlier CTests green before advancing.

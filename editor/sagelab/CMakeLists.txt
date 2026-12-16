@@ -16,6 +16,9 @@ if(BUILD_TESTING)
     add_test(NAME m03.qt-policy COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tools/check_qt_policy.py"
         --source "${PROJECT_SOURCE_DIR}" --build "${PROJECT_BINARY_DIR}" --program "$<TARGET_FILE:sagelab>")
     set_tests_properties(m03.qt-policy PROPERTIES LABELS m03 TIMEOUT 30)
+    add_test(NAME m1.lookdev-qt COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tools/check_lookdev.py"
+        --program "$<TARGET_FILE:sagelab>" --kind qt --source "${PROJECT_SOURCE_DIR}" --output "${PROJECT_BINARY_DIR}/captures/m1-qt")
+    set_tests_properties(m1.lookdev-qt PROPERTIES LABELS m1 ENVIRONMENT "${SAGE2_WINDOW_ENV}" TIMEOUT 90 RUN_SERIAL TRUE)
 endif()
 
 add_custom_target(run-lab COMMAND "${CMAKE_COMMAND}" -E env ${SAGE2_WINDOW_ENV} "$<TARGET_FILE:sagelab>" DEPENDS sagelab WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}" USES_TERMINAL VERBATIM)

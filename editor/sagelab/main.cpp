@@ -8,6 +8,8 @@
 #include <QApplication>
 #include <QCloseEvent>
 #include <QElapsedTimer>
+#include <QFileDialog>
+#include <QFileInfo>
 #include <QHash>
 #include <QHBoxLayout>
 #include <QKeyEvent>
@@ -16,6 +18,7 @@
 #include <QMainWindow>
 #include <QMenuBar>
 #include <QMessageBox>
+#include <QMouseEvent>
 #include <QSettings>
 #include <QStatusBar>
 #include <QTimer>
@@ -24,9 +27,11 @@
 #include <QUndoStack>
 #include <QVBoxLayout>
 #include <QVulkanInstance>
+#include <QWheelEvent>
 #include <QWindow>
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <memory>
 #include <optional>
 #include <tuple>
@@ -41,9 +46,15 @@ public:
 protected:
     bool event(QEvent*) override;
     void keyPressEvent(QKeyEvent*) override;
-    void mousePressEvent(QMouseEvent*) override { requestActivate(); }
+    void mousePressEvent(QMouseEvent*) override;
+    void mouseMoveEvent(QMouseEvent*) override;
+    void mouseReleaseEvent(QMouseEvent*) override;
+    void wheelEvent(QWheelEvent*) override;
 private:
     Lab& lab_;
+    bool dragging_{};
+    Qt::MouseButton dragButton_{Qt::NoButton};
+    QPointF lastPos_{};
 };
 
 namespace {
@@ -61,8 +72,11 @@ bool same(const Sage2Transform& a, const Sage2Transform& b) {
 
 class Lab final : public QMainWindow {
 public:
-    Lab(bool test, std::filesystem::path captures)
-        : test_{test}, captures_{std::move(captures)}, loader_{QStringLiteral(SAGE2_VULKAN_LIBRARY)} {
+    Lab(bool test, bool lookdevTest, std::filesystem::path captures,
+        std::filesystem::path gltfPath = {}, std::filesystem::path hdrPath = {})
+        : test_{test}, lookdevTest_{lookdevTest}, captures_{std::move(captures)},
+          gltfPath_{std::move(gltfPath)}, hdrPath_{std::move(hdrPath)},
+          loader_{QStringLiteral(SAGE2_VULKAN_LIBRARY)} {
         setWindowTitle(QStringLiteral("SAGE·Lab"));
         resize(1440, 900);
         setDockOptions(AllowNestedDocks | AllowTabbedDocks | AnimatedDocks);
@@ -85,7 +99,7 @@ public:
         constexpr std::array candidates{"VK_KHR_surface", "VK_EXT_metal_surface", "VK_MVK_macos_surface",
             "VK_KHR_win32_surface", "VK_KHR_xcb_surface", "VK_KHR_xlib_surface", "VK_KHR_wayland_surface"};
         for (auto name : candidates) if (available.contains(name)) extensions.push_back(name);
-        session_->create(reinterpret_cast<std::uint64_t>(proc), extensions, test_);
+        session_->create(reinterpret_cast<std::uint64_t>(proc), extensions, test_ || lookdevTest_);
         instance_.setFlags(QVulkanInstance::NoDebugOutputRedirect);
         instance_.setVkInstance(reinterpret_cast<VkInstance>(session_->info().instance));
         if (!instance_.create()) throw std::runtime_error("Qt cannot adopt engine VkInstance");
@@ -106,6 +120,10 @@ public:
 
     // Keyboard input that reaches the native viewport window.
     void viewportKey(QKeyEvent* e) {
+        if (rightMouseHeld_) {
+            moveCameraKey(e->key());
+            return;
+        }
         switch (e->key()) {
         case Qt::Key_Q: setTool(Tool::Select); return;
         case Qt::Key_W: setTool(Tool::Move); return;
@@ -123,6 +141,43 @@ public:
         else if (e->key() == Qt::Key_Down) dy = -1;
         if ((dx || dy) && selected_) nudge(dx, dy, e->modifiers() & Qt::ShiftModifier);
     }
+
+    void viewportMouseDrag(Qt::MouseButton btn, float dx, float dy) {
+        if (!attached_) return;
+        Sage2Camera cam{};
+        if (session_->lookdev.camera_get(session_->engine, &cam) != SAGE2_OK) return;
+        if (btn == Qt::RightButton) {
+            cam.yaw_deg += dx * 0.28f;
+            cam.pitch_deg = std::clamp(cam.pitch_deg - dy * 0.28f, -85.0f, 85.0f);
+        } else if (btn == Qt::MiddleButton) {
+            const float yaw = cam.yaw_deg * 0.0174532925f;
+            const float rx = std::cos(yaw), rz = std::sin(yaw);
+            cam.position.x -= rx * dx * 0.008f;
+            cam.position.z -= rz * dx * 0.008f;
+            cam.position.y += dy * 0.008f;
+        } else {
+            return;
+        }
+        (void)session_->lookdev.camera_set(session_->engine, &cam);
+    }
+
+    void viewportWheel(float delta) {
+        if (!attached_) return;
+        Sage2Camera cam{};
+        if (session_->lookdev.camera_get(session_->engine, &cam) != SAGE2_OK) return;
+        const float yaw = cam.yaw_deg * 0.0174532925f;
+        const float pitch = cam.pitch_deg * 0.0174532925f;
+        const float fx = std::sin(yaw) * std::cos(pitch);
+        const float fy = std::sin(pitch);
+        const float fz = -std::cos(yaw) * std::cos(pitch);
+        const float step = delta * 0.003f;
+        cam.position.x += fx * step;
+        cam.position.y += fy * step;
+        cam.position.z += fz * step;
+        (void)session_->lookdev.camera_set(session_->engine, &cam);
+    }
+
+    void setRightMouseHeld(bool held) noexcept { rightMouseHeld_ = held; }
 
 private:
     // --------------------------------------------------------- undo commands
@@ -169,12 +224,14 @@ private:
         content_ = new ContentBrowser;
         library_ = new MaterialLibrary;
         rendererPanel_ = new RendererPanel;
+        renderSettings_ = new RenderSettingsPanel;
         shelf_ = new SculptShelf;
         sculptTools_ = new SculptTools;
 
         outlinerDock_ = new PanelDock("Outliner", this);
         outlinerDock_->addPage("Outliner", outliner_);
         rendererDock_ = new PanelDock("Renderer", this);
+        rendererDock_->addPage("Render Settings", renderSettings_);
         rendererDock_->addPage("Renderer", rendererPanel_);
         inspectorDock_ = new PanelDock("Inspector", this);
         inspectorDock_->addPage("Inspector", inspector_);
@@ -211,9 +268,9 @@ private:
         auto sceneIcon = new QLabel;
         sceneIcon->setPixmap(pixmap(Glyph::Scene, theme::accentHi, 14, devicePixelRatioF()));
         h->addWidget(sceneIcon);
-        auto crumb = new QLabel("<span style='color:#d9dbe1; font-weight:600'>Showcase Scene</span>"
-                                "<span style='color:#62666f'>&nbsp;&nbsp;/&nbsp;&nbsp;Clip-space preview</span>");
-        h->addWidget(crumb);
+        crumb_ = new QLabel("<span style='color:#d9dbe1; font-weight:600'>Showcase Scene</span>"
+                            "<span style='color:#62666f'>&nbsp;&nbsp;/&nbsp;&nbsp;Clip-space preview</span>");
+        h->addWidget(crumb_);
         h->addStretch(1);
         resolution_ = label({}, "mono");
         h->addWidget(resolution_);
@@ -327,9 +384,14 @@ private:
         edit->addAction(icon(Glyph::Trash), "Delete", QKeySequence::Delete, this, [this] { removeSelected(); });
 
         auto scene = menuBar()->addMenu("&Scene");
+        scene->addAction(icon(Glyph::LookDev, theme::accentHi), "Load M1 Look-Dev Showcase", this, [this] { loadShowcaseScene(); });
+        scene->addAction(icon(Glyph::Mesh, theme::mesh), "Import glTF / GLB Mesh...", this, [this] { importGltfDialog(); });
+        scene->addAction(icon(Glyph::Texture, theme::texture), "Load HDR Skybox...", this, [this] { loadSkyboxDialog(); });
+        scene->addSeparator();
         scene->addAction(icon(Glyph::Entity), "Add Empty Entity", QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_N), this, [this] { addEntity(false); });
         scene->addAction(icon(Glyph::Mesh, theme::mesh), "Add Triangle Renderable", this, [this] { addEntity(true); });
         scene->addSeparator();
+        scene->addAction(icon(Glyph::Shader, theme::shader), "Hot-Reload Shaders", QKeySequence(Qt::CTRL | Qt::Key_R), this, [this] { hotReloadShaders(); });
         scene->addAction(icon(Glyph::Refresh), "Refresh From Engine", QKeySequence(Qt::Key_F5), this, [this] { if (attached_) snapshots(); });
 
         auto view = menuBar()->addMenu("&View");
@@ -394,6 +456,25 @@ private:
             if (view && view->hasRenderable) before = view->renderable;
             undo_.push(new RenderableCommand(*this, e, before, r));
         };
+        inspector_->materialEdited = [this](Sage2AssetHandle mat, Sage2MaterialParams p) {
+            if (!attached_) return;
+            if (session_->lookdev.material_set(session_->engine, mat, &p) != SAGE2_OK) {
+                console_->append(SAGE2_LOG_WARNING, "Material update rejected by engine.");
+            }
+        };
+        renderSettings_->settingsChanged = [this](const Sage2RenderSettings& s) {
+            if (!attached_) return;
+            if (session_->lookdev.settings_set(session_->engine, &s) != SAGE2_OK) {
+                console_->append(SAGE2_LOG_WARNING, "Render settings rejected by engine.");
+            }
+        };
+        renderSettings_->resetAccumulation = [this] {
+            if (attached_) (void)session_->lookdev.reset_accumulation(session_->engine);
+        };
+        renderSettings_->loadShowcase = [this] { loadShowcaseScene(); };
+        renderSettings_->importGltf = [this] { importGltfDialog(); };
+        renderSettings_->loadSkybox = [this] { loadSkyboxDialog(); };
+        renderSettings_->reloadShaders = [this] { hotReloadShaders(); };
         content_->selected = [this](Sage2AssetGuid guid) { selectAsset(guid); };
         library_->selected = [this](Sage2AssetGuid guid) { selectAsset(guid); };
         shelf_->changed = [this](const BrushState& s) {
@@ -453,21 +534,21 @@ private:
     }
 
     void restoreLayout() {
-        int ws = Layout;
-        if (!test_) {
+        int ws = (test_ ? Layout : LookDev);
+        if (!test_ && !lookdevTest_) {
             QSettings settings("SAGE2", "SAGE·Lab");
             settings.beginGroup(kSettingsVersion);
             restoreGeometry(settings.value("geometry").toByteArray());
             for (int i = 0; i < 3; ++i)
                 if (auto s = settings.value(QString("workspace%1").arg(i)).toByteArray(); !s.isEmpty()) states_[i] = s;
-            ws = std::clamp(settings.value("current", 0).toInt(), 0, 2);
+            ws = std::clamp(settings.value("current", static_cast<int>(LookDev)).toInt(), 0, 2);
         }
         workspaces_->setCurrent(ws);
         switchWorkspace(ws);
     }
 
     void saveLayout() {
-        if (test_ || !layoutReady_) return;
+        if (test_ || lookdevTest_ || !layoutReady_) return;
         states_[workspace_] = saveState();
         QSettings settings("SAGE2", "SAGE·Lab");
         settings.beginGroup(kSettingsVersion);
@@ -520,12 +601,22 @@ private:
     }
 
     // ------------------------------------------------------------ selection
+    void showEntityInInspector(const EntityView& view) {
+        Sage2MaterialParams mat{};
+        const Sage2MaterialParams* ptr = nullptr;
+        if (view.hasRenderable && attached_ &&
+            session_->lookdev.material_get(session_->engine, view.renderable.material, &mat) == SAGE2_OK) {
+            ptr = &mat;
+        }
+        inspector_->showEntity(view, assets_, ptr);
+    }
+
     void select(Sage2Entity entity) {
         commitEdit();
         selected_ = entity;
         selectedAsset_ = 0;
         outliner_->select(entity);
-        if (auto view = cached(entity)) inspector_->showEntity(*view, assets_);
+        if (auto view = cached(entity)) showEntityInInspector(*view);
         else inspector_->clear();
     }
 
@@ -570,7 +661,7 @@ private:
         names_[entity] = name;
         if (auto view = cached(entity)) view->name = name;
         outliner_->setEntities(entities_, selected_);
-        if (entity == selected_) if (auto view = cached(entity)) inspector_->showEntity(*view, assets_);
+        if (entity == selected_) if (auto view = cached(entity)) showEntityInInspector(*view);
     }
 
     void rename(Sage2Entity entity, QString name) {
@@ -671,6 +762,16 @@ private:
         case 0x5341474532000003: return "Gradient Unlit";
         case 0x5341474532000004: return "Gradient";
         case 0x5341474532000005: return "Gradient Shadow";
+        case 0x534147454D310001: return "Studio Floor";
+        case 0x534147454D310002: return "UV Sphere";
+        case 0x534147454D310003: return "Emitter Box";
+        case 0x534147454D310004: return "Hero glTF Mesh";
+        case 0x534147454D31000A: return "Hero Satin Gold";
+        case 0x534147454D31000B: return "Studio Matte";
+        case 0x534147454D31000C: return "Brushed Chrome";
+        case 0x534147454D31000D: return "Terracotta Clay";
+        case 0x534147454D31000E: return "Warm Key Softbox";
+        case 0x534147454D31000F: return "Cool Rim Panel";
         default: return QString("%1 %2").arg(typeName(a.type)).arg(a.guid & 0xffff, 4, 16, QChar('0'));
         }
     }
@@ -707,8 +808,102 @@ private:
         content_->setAssets(assets_);
         library_->setAssets(assets_);
         if (selectedAsset_) selectAsset(selectedAsset_);
-        else if (auto view = cached(selected_)) inspector_->showEntity(*view, assets_);
+        else if (auto view = cached(selected_)) showEntityInInspector(*view);
         else { selected_ = 0; inspector_->clear(); }
+        if (attached_) {
+            Sage2RenderSettings rs{};
+            if (session_->lookdev.settings_get(session_->engine, &rs) == SAGE2_OK) renderSettings_->setSettings(rs);
+        }
+    }
+
+    void moveCameraKey(int key) {
+        if (!attached_) return;
+        Sage2Camera cam{};
+        if (session_->lookdev.camera_get(session_->engine, &cam) != SAGE2_OK) return;
+        const float yaw = cam.yaw_deg * 0.0174532925f;
+        const float pitch = cam.pitch_deg * 0.0174532925f;
+        const float fx = std::sin(yaw) * std::cos(pitch), fy = std::sin(pitch), fz = -std::cos(yaw) * std::cos(pitch);
+        const float rx = std::cos(yaw), rz = std::sin(yaw);
+        constexpr float step = 0.15f;
+        if (key == Qt::Key_W) { cam.position.x += fx * step; cam.position.y += fy * step; cam.position.z += fz * step; }
+        else if (key == Qt::Key_S) { cam.position.x -= fx * step; cam.position.y -= fy * step; cam.position.z -= fz * step; }
+        else if (key == Qt::Key_D) { cam.position.x += rx * step; cam.position.z += rz * step; }
+        else if (key == Qt::Key_A) { cam.position.x -= rx * step; cam.position.z -= rz * step; }
+        else if (key == Qt::Key_E) { cam.position.y += step; }
+        else if (key == Qt::Key_Q) { cam.position.y -= step; }
+        else return;
+        (void)session_->lookdev.camera_set(session_->engine, &cam);
+    }
+
+    void loadShowcaseScene() {
+        if (!attached_) return;
+        const std::string gp = gltfPath_.empty() ? std::string{} : gltfPath_.string();
+        const std::string hp = hdrPath_.empty() ? std::string{} : hdrPath_.string();
+        const Sage2StringView gv{gp.empty() ? nullptr : gp.data(), static_cast<std::uint32_t>(gp.size()), 0};
+        const Sage2StringView hv{hp.empty() ? nullptr : hp.data(), static_cast<std::uint32_t>(hp.size()), 0};
+        if (session_->lookdev.load_showcase(session_->engine, gv, hv) != SAGE2_OK) {
+            console_->append(SAGE2_LOG_ERROR, "Failed to load M1 showcase scene.");
+            return;
+        }
+        names_.clear();
+        selected_ = 0;
+        snapshots();
+        const QStringList labels{"Studio Floor", "Hero Subject", "Chrome Sphere", "Clay Sphere", "Warm Key Light", "Cool Rim Light"};
+        for (std::size_t i = 0; i < entities_.size() && i < static_cast<std::size_t>(labels.size()); ++i) {
+            names_[entities_[i].id] = labels[static_cast<int>(i)];
+            entities_[i].name = labels[static_cast<int>(i)];
+        }
+        outliner_->setEntities(entities_, selected_);
+        if (auto v = cached(selected_)) showEntityInInspector(*v);
+        console_->append(SAGE2_LOG_INFO, "Loaded M1 Look-Dev Showcase (Laura-inspired Vulkan 1.3+ Compute Path Tracer).");
+    }
+
+    void importGltfDialog() {
+        if (!attached_) return;
+        const QString path = QFileDialog::getOpenFileName(this, "Import glTF / GLB Mesh", {}, "glTF 2.0 (*.glb *.gltf)");
+        if (path.isEmpty()) return;
+        const QByteArray utf8 = path.toUtf8();
+        const Sage2StringView view{utf8.constData(), static_cast<std::uint32_t>(utf8.size()), 0};
+        const Sage2AssetGuid guid = 0x53414745474C0000ULL + static_cast<std::uint64_t>(++importedGltf_);
+        Sage2AssetHandle mh{}, math{};
+        if (session_->lookdev.load_gltf_mesh(session_->engine, guid, view, &mh, &math) != SAGE2_OK) {
+            console_->append(SAGE2_LOG_ERROR, QString("glTF import failed: %1").arg(QString::fromUtf8(session_->info().diagnostic)));
+            return;
+        }
+        Sage2Entity ent{};
+        if (session_->core.entity_create(session_->engine, &ent) == SAGE2_OK) {
+            Sage2Transform t{}; t.rotation.w = 1.0f; t.scale = {1, 1, 1};
+            (void)session_->core.transform_set(session_->engine, ent, &t);
+            const Sage2Renderable r{mh, math};
+            (void)session_->core.renderable_set(session_->engine, ent, &r);
+            names_[ent] = QFileInfo(path).baseName();
+            snapshots();
+            select(ent);
+            console_->append(SAGE2_LOG_INFO, QString("Imported glTF mesh %1").arg(path));
+        }
+    }
+
+    void loadSkyboxDialog() {
+        if (!attached_) return;
+        const QString path = QFileDialog::getOpenFileName(this, "Load Equirectangular HDR Skybox", {}, "Radiance HDR (*.hdr)");
+        if (path.isEmpty()) return;
+        const QByteArray utf8 = path.toUtf8();
+        const Sage2StringView view{utf8.constData(), static_cast<std::uint32_t>(utf8.size()), 0};
+        if (session_->lookdev.load_skybox_hdr(session_->engine, view) != SAGE2_OK) {
+            console_->append(SAGE2_LOG_ERROR, QString("HDR load failed: %1").arg(QString::fromUtf8(session_->info().diagnostic)));
+            return;
+        }
+        console_->append(SAGE2_LOG_INFO, QString("Loaded HDR skybox: %1").arg(path));
+    }
+
+    void hotReloadShaders() {
+        if (!attached_) return;
+        if (session_->lookdev.reload_shaders(session_->engine) != SAGE2_OK) {
+            console_->append(SAGE2_LOG_ERROR, QString("Shader reload failed (previous pipeline retained): %1")
+                .arg(QString::fromUtf8(session_->info().diagnostic)));
+            return;
+        }
+        console_->append(SAGE2_LOG_INFO, "Hot-reloaded M1 Look-Dev shaders cleanly.");
     }
 
     void make_viewport() {
@@ -744,7 +939,22 @@ private:
         else if (info.validation_errors) validation_->set(theme::error, QString("%1 validation errors").arg(info.validation_errors));
         else if (info.validation_warnings) validation_->set(theme::warning, QString("%1 validation warnings").arg(info.validation_warnings));
         else validation_->set(theme::ok, "Validation clean");
-        if (rendererDock_->isVisible()) rendererPanel_->refresh(info, size, fps_, frame.draw_count);
+        if (rendererDock_->isVisible()) {
+            rendererPanel_->refresh(info, size, fps_, frame.draw_count);
+            Sage2LookDevStats st{};
+            if (session_->lookdev.stats_get(session_->engine, &st) == SAGE2_OK) {
+                renderSettings_->refreshStats(st);
+                Sage2RenderSettings rs{};
+                if (session_->lookdev.settings_get(session_->engine, &rs) == SAGE2_OK && rs.render_mode == SAGE2_RENDER_MODE_PATH_TRACE) {
+                    crumb_->setText(QString("<span style='color:#d9dbe1; font-weight:600'>Showcase Scene</span>"
+                                            "<span style='color:#62666f'>&nbsp;&nbsp;/&nbsp;&nbsp;Path Trace · %1 spp · %2 ms</span>")
+                                        .arg(st.accumulated_frames).arg(st.last_frame_ms, 0, 'f', 1));
+                } else {
+                    crumb_->setText("<span style='color:#d9dbe1; font-weight:600'>Showcase Scene</span>"
+                                    "<span style='color:#62666f'>&nbsp;&nbsp;/&nbsp;&nbsp;Clip-space preview</span>");
+                }
+            }
+        }
     }
 
     void tick() {
@@ -784,10 +994,40 @@ private:
                 session_->check(session_->graphics.attach_surface(session_->engine, reinterpret_cast<std::uint64_t>(surface)), "Qt attach");
                 attached_ = true;
                 snapshots();
+                if (!test_ && !showcaseBooted_) {
+                    showcaseBooted_ = true;
+                    loadShowcaseScene();
+                }
+            }
+            if (lookdevTest_ && attached_) {
+                if (ticks_ == 24) {
+                    Sage2RenderSettings rs{};
+                    session_->check(session_->lookdev.settings_get(session_->engine, &rs), "lookdev settings");
+                    rs.debug_mode = SAGE2_DEBUG_AABB_HEATMAP;
+                    session_->check(session_->lookdev.settings_set(session_->engine, &rs), "aabb debug mode");
+                } else if (ticks_ == 30) {
+                    Sage2RenderSettings rs{};
+                    session_->check(session_->lookdev.settings_get(session_->engine, &rs), "lookdev settings");
+                    rs.debug_mode = SAGE2_DEBUG_TRI_HEATMAP;
+                    session_->check(session_->lookdev.settings_set(session_->engine, &rs), "tri debug mode");
+                } else if (ticks_ == 36) {
+                    Sage2RenderSettings rs{};
+                    session_->check(session_->lookdev.settings_get(session_->engine, &rs), "lookdev settings");
+                    rs.debug_mode = SAGE2_DEBUG_NORMALS;
+                    session_->check(session_->lookdev.settings_set(session_->engine, &rs), "normals debug mode");
+                } else if (ticks_ == 42) {
+                    session_->check(session_->lookdev.reload_shaders(session_->engine), "live shader hot-reload");
+                    Sage2RenderSettings rs{};
+                    session_->check(session_->lookdev.settings_get(session_->engine, &rs), "lookdev settings");
+                    rs.debug_mode = SAGE2_DEBUG_LIT;
+                    session_->check(session_->lookdev.settings_set(session_->engine, &rs), "restore lit mode");
+                }
             }
             const bool suspend = isMinimized() || (test_ && ticks_ >= 60 && ticks_ < 67);
             const auto size = viewport_->size() * viewport_->devicePixelRatio();
-            const bool capture = captureRequested_ || (test_ && (ticks_ == 25 || ticks_ == 50 || ticks_ == 110));
+            const bool capture = captureRequested_ ||
+                (test_ && (ticks_ == 25 || ticks_ == 50 || ticks_ == 110)) ||
+                (lookdevTest_ && (ticks_ == 22 || ticks_ == 26 || ticks_ == 32 || ticks_ == 38 || ticks_ == 50));
             Sage2GraphicsFrame frame{};
             instance_.presentAboutToBeQueued(viewport_);
             const auto status = session_->graphics.draw(session_->engine, suspend ? 0 : static_cast<std::uint32_t>(size.width()),
@@ -798,10 +1038,40 @@ private:
             if (frame.skipped) ++suspended_;
             else updateStats(frame, size);
             if (capture && frame.captured_bytes) {
-                const auto path = captures_ / (std::to_string(ticks_) + ".ppm");
+                std::string fname = std::to_string(ticks_) + ".ppm";
+                if (lookdevTest_) {
+                    if (ticks_ == 22) fname = "lit.ppm";
+                    else if (ticks_ == 26) fname = "aabb_heatmap.ppm";
+                    else if (ticks_ == 32) fname = "tri_heatmap.ppm";
+                    else if (ticks_ == 38) fname = "normals.ppm";
+                    else if (ticks_ == 50) fname = "reloaded_lit.ppm";
+                }
+                const auto path = captures_ / fname;
                 session_->capture(path, frame);
                 console_->append(SAGE2_LOG_INFO, QString("Captured %1 × %2 viewport → %3").arg(frame.width).arg(frame.height).arg(QString::fromStdString(path.string())));
                 captureRequested_ = false;
+            }
+            if (lookdevTest_ && ticks_ >= 52) {
+                const auto ginfo = session_->info();
+                Sage2LookDevStats st{};
+                session_->check(session_->lookdev.stats_get(session_->engine, &st), "lookdev stats");
+                if (ginfo.validation_errors || ginfo.validation_warnings)
+                    throw std::runtime_error("Look-Dev validation errors/warnings detected");
+                if (st.total_triangles == 0 || st.total_bvh_nodes == 0 || st.active_instances < 5 || st.shader_reloads < 1)
+                    throw std::runtime_error("Look-Dev telemetry assertions failed");
+                std::filesystem::create_directories(captures_);
+                auto* f = std::fopen((captures_ / "lookdev_result.json").string().c_str(), "w");
+                if (f) {
+                    std::fprintf(f, "{\"device\":\"%s\",\"frames\":%llu,\"accumulated\":%llu,\"triangles\":%u,\"bvh_nodes\":%u,\"instances\":%u,\"skybox\":[%u,%u],\"shader_reloads\":%u,\"last_frame_ms\":%.3f,\"validation_errors\":%llu,\"validation_warnings\":%llu}\n",
+                        ginfo.device_name, static_cast<unsigned long long>(ginfo.frames),
+                        static_cast<unsigned long long>(st.accumulated_frames), st.total_triangles, st.total_bvh_nodes,
+                        st.active_instances, st.skybox_width, st.skybox_height, st.shader_reloads, st.last_frame_ms,
+                        static_cast<unsigned long long>(ginfo.validation_errors), static_cast<unsigned long long>(ginfo.validation_warnings));
+                    std::fclose(f);
+                }
+                std::puts("PASS Qt M1 Look-Dev Showcase (compute path tracer, heatmaps, live shader hot-reload)");
+                timer_.stop();
+                close();
             }
             if (test_ && ticks_ >= 120) {
                 session_->finish(captures_, suspended_);
@@ -840,8 +1110,8 @@ private:
     }
 
     // State.
-    bool test_{}, attached_{}, captureRequested_{}, layoutReady_{};
-    std::filesystem::path captures_;
+    bool test_{}, lookdevTest_{}, attached_{}, captureRequested_{}, layoutReady_{}, showcaseBooted_{}, rightMouseHeld_{};
+    std::filesystem::path captures_, gltfPath_, hdrPath_;
     QLibrary loader_;
     QVulkanInstance instance_;
     std::unique_ptr<Session> session_;
@@ -850,7 +1120,7 @@ private:
     QVBoxLayout* frameLayout_{};
     QTimer timer_;
     unsigned ticks_{}, suspended_{};
-    int created_{};
+    int created_{}, importedGltf_{};
     QElapsedTimer fpsClock_;
     int fpsFrames_{};
     double fps_{};
@@ -873,13 +1143,14 @@ private:
     MaterialLibrary* library_{};
     Console* console_{};
     RendererPanel* rendererPanel_{};
+    RenderSettingsPanel* renderSettings_{};
     SculptShelf* shelf_{};
     SculptTools* sculptTools_{};
     PanelDock *outlinerDock_{}, *rendererDock_{}, *inspectorDock_{}, *libraryDock_{}, *browserDock_{}, *sculptDock_{}, *shelfDock_{};
     std::vector<PanelDock*> docks_;
     Segmented* workspaces_{};
     std::array<QToolButton*, 5> railButtons_{};
-    QLabel *status_{}, *device_{}, *fpsLabel_{}, *resolution_{};
+    QLabel *status_{}, *device_{}, *fpsLabel_{}, *resolution_{}, *crumb_{};
     StatusPill *validation_{}, *drawPill_{};
 };
 
@@ -892,20 +1163,54 @@ bool Viewport::event(QEvent* event) {
 
 void Viewport::keyPressEvent(QKeyEvent* e) { lab_.viewportKey(e); }
 
+void Viewport::mousePressEvent(QMouseEvent* e) {
+    requestActivate();
+    if (e->button() == Qt::RightButton || e->button() == Qt::MiddleButton) {
+        dragging_ = true;
+        dragButton_ = e->button();
+        lastPos_ = e->position();
+        if (e->button() == Qt::RightButton) lab_.setRightMouseHeld(true);
+    }
+}
+
+void Viewport::mouseMoveEvent(QMouseEvent* e) {
+    if (!dragging_) return;
+    const QPointF delta = e->position() - lastPos_;
+    lastPos_ = e->position();
+    lab_.viewportMouseDrag(dragButton_, static_cast<float>(delta.x()), static_cast<float>(delta.y()));
+}
+
+void Viewport::mouseReleaseEvent(QMouseEvent* e) {
+    if (e->button() == dragButton_) {
+        dragging_ = false;
+        dragButton_ = Qt::NoButton;
+        if (e->button() == Qt::RightButton) lab_.setRightMouseHeld(false);
+    }
+}
+
+void Viewport::wheelEvent(QWheelEvent* e) {
+    lab_.viewportWheel(static_cast<float>(e->angleDelta().y()));
+}
+
 int main(int argc, char** argv) {
     qputenv("QT_VULKAN_LIB", QByteArray(SAGE2_VULKAN_LIBRARY));
     QApplication app(argc, argv);
     theme::apply(app);
     app.setApplicationName("SAGE·Lab");
     app.setOrganizationName("SAGE2");
-    bool test = false;
+    bool test = false, lookdevTest = false;
     std::filesystem::path captures = "captures/qt";
+    std::filesystem::path gltfPath, hdrPath;
     for (int i = 1; i < argc; ++i) {
-        if (std::string(argv[i]) == "--self-test") test = true;
-        else if (std::string(argv[i]) == "--capture-dir" && i + 1 < argc) captures = argv[++i];
+        const std::string arg{argv[i]};
+        if (arg == "--self-test") test = true;
+        else if (arg == "--lookdev-self-test") lookdevTest = true;
+        else if (arg == "--capture-dir" && i + 1 < argc) captures = argv[++i];
+        else if (arg == "--gltf" && i + 1 < argc) gltfPath = argv[++i];
+        else if (arg == "--hdr" && i + 1 < argc) hdrPath = argv[++i];
     }
     try {
-        Lab lab(test, captures);
+        Lab lab(test, lookdevTest, captures, gltfPath, hdrPath);
         lab.show();
         return app.exec();
     } catch (const std::exception& e) {

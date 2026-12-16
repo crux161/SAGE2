@@ -5,6 +5,7 @@
 #include "icons.hpp"
 #include "theme.hpp"
 #include <sage2/sage2_graphics_abi.h>
+#include <sage2/sage2_lookdev_abi.h>
 #include <QString>
 #include <array>
 

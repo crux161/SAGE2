@@ -1,9 +1,8 @@
 # SAGE2 roadmap — one finished scene, then a game loop
 
 **Direction:** [SEED.md](../SEED.md). **Baseline date:** 2026-12-15.
-**Current delivery:** bootstrap, M0.1 C++23 core/C11 ABI, and M0.2 dual-mode C# host.
-**Next task:** M0.3 Vulkan/SDL player and Qt shell. M0.1/M0.2 passed on macOS arm64;
-M0 as a whole still requires M0.3. See [managed gate evidence](evidence/M0.2-2026-12-15.md).
+**Current delivery:** Milestone 0 complete on macOS arm64 (bootstrap, M0.1 C++23 core/C11 ABI, M0.2 dual-mode C# host, and M0.3 Vulkan 1.3+ player & redesigned SAGE·Lab Qt6 shell).
+**Next task:** M1 look-dev showcase. See [M0.3 gate evidence](evidence/M0.3-2026-12-15.md).
 
 SAGE v1 remains a frozen C99 baseline. SAGE2 starts a new C++23 engine with
 C#/.NET 10 gameplay, a pure C11 ABI, Vulkan 1.3+, and the Qt6 Widgets
@@ -18,8 +17,8 @@ Feature breadth and comparisons with RAGE or Unreal are not acceptance gates.
 | Repository bootstrap | Complete | Fresh live-main SAGE reference, 12 pinned dependency snapshots, source hashes, layout, roadmap, bootstrap CTest checks |
 | M0.1 — workspace, core data, C11 ABI | Passed on macOS arm64, 2026-12-15 | 7/7 CTests under Apple Clang 21; 7/7 under Clang 23 + ASan/UBSan; [report](evidence/M0.1-2026-12-15.md) |
 | M0.2 — C# JIT/reload and Native AOT | Passed on macOS arm64, 2026-12-15 | 11/11 combined CTests; C11/CoreCLR/AOT layout parity; AOT 60 ticks; six JIT runs, seven collected ALCs; [report](evidence/M0.2-2026-12-15.md) |
-| M0.3 — Vulkan player and Qt shell | Ready to start | Standalone presentation first, then the same renderer embedded in SAGE·Lab |
-| M1 — look-dev showcase | Blocked on M0 | One qualified scene, visual effects, shader iteration, reproducible captures and timings |
+| M0.3 — Vulkan player and Qt shell | Passed on macOS arm64, 2026-12-15 | 17/17 combined CTests; SDL3 & SAGE·Lab Qt6 live presentation, 0 validation errors/warnings, shared Qt audit; [report](evidence/M0.3-2026-12-15.md) |
+| M1 — look-dev showcase | Ready to start | One qualified scene, visual effects, shader iteration, reproducible captures and timings |
 | M2 — gameplay and authoring | Blocked on M1 | Generated C# inspectors, editor-only asset database/cooker, Jolt gameplay, exported runtime build |
 
 Run M0.1 → M0.2 → M0.3 in order, keeping earlier CTests green before advancing.
@@ -187,28 +186,33 @@ or stale callbacks; test an incompatible ABI table. M0.1 stays green.
 
 **Entry:** M0.1 and M0.2 pass. Install the external Vulkan tools and dynamic Qt.
 
-- [ ] Bring up the SDL3 player **first** using volk, VMA, the pinned Vulkan
+**Passed on macOS arm64:** see the [M0.3 report](evidence/M0.3-2026-12-15.md).
+Both live SDL3 and Qt6 SAGE·Lab windows passed validation (0 errors, 0 warnings)
+and the redesigned SAGE·Lab shell is folded into `main`. Linux/Windows GUI
+execution remains separate verification.
+
+- [x] Bring up the SDL3 player **first** using volk, VMA, the pinned Vulkan
   headers and a Vulkan 1.3+ device. Draw a clear and triangle using dynamic
   rendering/Sync2. Make resize, minimized windows, surface loss and orderly
   shutdown explicit. Establish the Reverse-Z convention now.
-- [ ] Query and enable required feature structs and descriptor limits;
+- [x] Query and enable required feature structs and descriptor limits;
   `descriptorBindingPartiallyBound` and `runtimeDescriptorArray` are required,
   along with the descriptor-type indexing features the shaders use. A Vulkan
   API version alone is insufficient. No silent fallback to another API.
-- [ ] On portability devices enable instance portability enumeration and its
+- [x] On portability devices enable instance portability enumeration and its
   instance flag, and device portability subset when advertised. Resolve
   promoted core features by API version, not by assuming the original
   extension names must still be listed. Capture MoltenVK feature/limit facts.
-- [ ] Choose the Slang or GLSL/glslc SPIR-V route and record the compiler,
+- [x] Choose the Slang or GLSL/glslc SPIR-V route and record the compiler,
   target environment and shader sources. Bind the minimal draw to resources
   extracted from an EnTT `view<Transform, Renderable>()` through AssetPools.
-- [ ] Build SAGE·Lab using exactly
+- [x] Build SAGE·Lab using exactly
   `find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets)` and reject a
   `Qt6::Widgets` target whose `TYPE` is not `SHARED_LIBRARY`. No QML, Qt Quick
   or GPL-only modules (including those enumerated in SEED).
-- [ ] Add a `QMainWindow` with Scene Hierarchy, in-memory Asset Registry and
+- [x] Add a `QMainWindow` with Scene Hierarchy, in-memory Asset Registry and
   Log docks through the C11 ABI. The M0 registry view is not a SQLite browser.
-- [ ] Adopt the engine instance via `QVulkanInstance::setVkInstance()`;
+- [x] Adopt the engine instance via `QVulkanInstance::setVkInstance()`;
   use a Vulkan-surface `QWindow`, `QWidget::createWindowContainer()` and
   `QVulkanInstance::surfaceForWindow()`. Handle instance/surface lifetimes and
   loader identity deliberately. Share the player renderer; never feed Vulkan
@@ -322,6 +326,7 @@ Sanitizer results and performance captures are separate runs.
 The [bootstrap report](BOOTSTRAP.md) preserves the initial import observations;
 the [M0.1 report](evidence/M0.1-2026-12-15.md) records native implementation commands.
 The [M0.2 report](evidence/M0.2-2026-12-15.md) records managed hosting and reload proof.
+The [M0.3 report](evidence/M0.3-2026-12-15.md) records live Vulkan 1.3+ and SAGE·Lab verification.
 No cross-platform engine pass is asserted by this document.
 After M2, choose the next work from measured game/authoring needs. The v1
 backlog remains available as research; it does not create new SAGE2 milestones,

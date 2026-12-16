@@ -40,12 +40,17 @@ if(SAGE2_SLANGC)
             COMMAND "${SAGE2_SPIRV_VAL}" --target-env vulkan1.3 "${SAGE2_SHADER_DIR}/triangle.${stage}.spv"
             DEPENDS "${PROJECT_SOURCE_DIR}/shaders/triangle.slang" VERBATIM)
     endforeach()
-    # M1 Look-Dev compute path tracer & HDR filmic present pass
+    # M1 Look-Dev compute path tracer, post-process denoiser/bloom & HDR filmic present pass
     add_custom_command(OUTPUT "${SAGE2_SHADER_DIR}/pathtrace.compute.spv"
         COMMAND "${SAGE2_SLANGC}" "${PROJECT_SOURCE_DIR}/shaders/pathtrace.slang" -target spirv -profile spirv_1_5
             -entry compute_main -stage compute -fvk-use-entrypoint-name -o "${SAGE2_SHADER_DIR}/pathtrace.compute.spv"
         COMMAND "${SAGE2_SPIRV_VAL}" --target-env vulkan1.3 "${SAGE2_SHADER_DIR}/pathtrace.compute.spv"
         DEPENDS "${PROJECT_SOURCE_DIR}/shaders/pathtrace.slang" VERBATIM)
+    add_custom_command(OUTPUT "${SAGE2_SHADER_DIR}/postprocess.compute.spv"
+        COMMAND "${SAGE2_SLANGC}" "${PROJECT_SOURCE_DIR}/shaders/postprocess.slang" -target spirv -profile spirv_1_5
+            -entry compute_main -stage compute -fvk-use-entrypoint-name -o "${SAGE2_SHADER_DIR}/postprocess.compute.spv"
+        COMMAND "${SAGE2_SPIRV_VAL}" --target-env vulkan1.3 "${SAGE2_SHADER_DIR}/postprocess.compute.spv"
+        DEPENDS "${PROJECT_SOURCE_DIR}/shaders/postprocess.slang" VERBATIM)
     foreach(stage vertex fragment)
         add_custom_command(OUTPUT "${SAGE2_SHADER_DIR}/present.${stage}.spv"
             COMMAND "${SAGE2_SLANGC}" "${PROJECT_SOURCE_DIR}/shaders/present.slang" -target spirv -profile spirv_1_5
@@ -81,10 +86,12 @@ if(SAGE2_SLANGC)
     add_custom_command(OUTPUT "${SAGE2_SHADER_DIR}/sage2_lookdev_spv.hpp"
         COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tools/embed_spirv.py"
             --extra "pathtrace_compute=${SAGE2_SHADER_DIR}/pathtrace.compute.spv"
+            --extra "postprocess_compute=${SAGE2_SHADER_DIR}/postprocess.compute.spv"
             --extra "present_vertex=${SAGE2_SHADER_DIR}/present.vertex.spv"
             --extra "present_fragment=${SAGE2_SHADER_DIR}/present.fragment.spv"
             --output "${SAGE2_SHADER_DIR}/sage2_lookdev_spv.hpp"
         DEPENDS "${SAGE2_SHADER_DIR}/pathtrace.compute.spv"
+                "${SAGE2_SHADER_DIR}/postprocess.compute.spv"
                 "${SAGE2_SHADER_DIR}/present.vertex.spv"
                 "${SAGE2_SHADER_DIR}/present.fragment.spv"
                 "${PROJECT_SOURCE_DIR}/tools/embed_spirv.py" VERBATIM)

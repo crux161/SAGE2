@@ -76,6 +76,17 @@ typedef struct Sage2LookDevStats {
     uint32_t render_height;
 } Sage2LookDevStats;
 
+typedef struct Sage2PostSettings {
+    float bloom_intensity;
+    float bloom_threshold;
+    float fog_density;
+    float fog_height_falloff;
+    uint32_t denoise_enabled;
+    uint32_t auto_exposure;
+    uint32_t fog_enabled;
+    uint32_t reserved;
+} Sage2PostSettings;
+
 typedef struct Sage2LookDevApi {
     uint32_t abi_version;
     uint32_t struct_size;
@@ -94,6 +105,8 @@ typedef struct Sage2LookDevApi {
     Sage2Result (SAGE2_CDECL *stats_get)(Sage2Engine, Sage2LookDevStats*);
     Sage2Result (SAGE2_CDECL *create_primitive_mesh)(Sage2Engine, Sage2AssetGuid guid, uint32_t kind,
                                                      Sage2AssetHandle* out_mesh);
+    Sage2Result (SAGE2_CDECL *post_get)(Sage2Engine, Sage2PostSettings*);
+    Sage2Result (SAGE2_CDECL *post_set)(Sage2Engine, const Sage2PostSettings*);
 } Sage2LookDevApi;
 
 #ifdef __cplusplus
@@ -101,12 +114,12 @@ extern "C" {
 SAGE2_EXPORT Sage2Result SAGE2_CDECL sage2_get_lookdev_api(uint32_t, uint32_t, Sage2LookDevApi*) noexcept;
 }
 static_assert(sizeof(Sage2RenderSettings) == 48 && sizeof(Sage2Camera) == 48, "LookDev POD layout");
-static_assert(sizeof(Sage2MaterialParams) == 48 && sizeof(Sage2LookDevStats) == 48, "LookDev stats/material layout");
-static_assert(sizeof(Sage2LookDevApi) == 112, "LookDev table layout");
+static_assert(sizeof(Sage2MaterialParams) == 48 && sizeof(Sage2LookDevStats) == 48 && sizeof(Sage2PostSettings) == 32, "LookDev stats/material/post layout");
+static_assert(sizeof(Sage2LookDevApi) == 128, "LookDev table layout");
 #else
 SAGE2_EXPORT Sage2Result SAGE2_CDECL sage2_get_lookdev_api(uint32_t, uint32_t, Sage2LookDevApi*);
 _Static_assert(sizeof(Sage2RenderSettings) == 48 && sizeof(Sage2Camera) == 48, "LookDev POD layout");
-_Static_assert(sizeof(Sage2MaterialParams) == 48 && sizeof(Sage2LookDevStats) == 48, "LookDev stats/material layout");
-_Static_assert(sizeof(Sage2LookDevApi) == 112, "LookDev table layout");
+_Static_assert(sizeof(Sage2MaterialParams) == 48 && sizeof(Sage2LookDevStats) == 48 && sizeof(Sage2PostSettings) == 32, "LookDev stats/material/post layout");
+_Static_assert(sizeof(Sage2LookDevApi) == 128, "LookDev table layout");
 #endif
 #endif

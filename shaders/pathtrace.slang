@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 // SAGE2 M1 Look-Dev Compute Path Tracer (Slang -> SPIR-V 1.5 / Vulkan 1.3+).
-// Architecture inspired by Laura's PathTracing.comp (SAH 32-byte linear BVH,
-// progressive accumulation, equirectangular HDR skybox, spectral AABB/triangle
-// heatmaps), upgraded with physically-based GGX + Fresnel + Oren-Nayar rough
-// diffuse BSDF (adapted from legacy SAGE sage_material.c), smooth normals,
-// precomputed inverse transforms, and per-instance world AABB culling.
+// Laura-inspired SAH 32-byte linear BVH + progressive accumulation + spectral
+// heatmaps + equirectangular HDR skybox, upgraded with bindless glTF PBR
+// textures (baseColor, metallicRoughness, normal), Halton(2,3) jitter (legacy
+// SAGE), Oren-Nayar + GGX BSDF, height volumetric fog, and G-buffer output.
 
 static const float kPi = 3.14159265359;
 static const float kInvPi = 0.31830988618;
 static const float kInvTwoPi = 0.15915494309;
 static const float kInfT = 1e30;
 static const float kSurfaceBias = 1e-4;
+static const uint kNoTex = 0xFFFFFFFFu;
 
 struct BvhNode {
     float3 bmin;
@@ -20,12 +20,12 @@ struct BvhNode {
 };
 
 struct GpuTriangle {
-    float4 v0;
-    float4 v1;
-    float4 v2;
-    float4 n0;
-    float4 n1;
-    float4 n2;
+    float4 v0; // xyz=pos, w=u0
+    float4 v1; // xyz=pos, w=u1
+    float4 v2; // xyz=pos, w=u2
+    float4 n0; // xyz=nrm, w=v0
+    float4 n1; // xyz=nrm, w=v1
+    float4 n2; // xyz=nrm, w=v2
 };
 
 struct EntityEntry {
@@ -59,6 +59,10 @@ struct PbrMaterial {
     float roughness;
     float ior;
     float pad0;
+    uint base_color_tex;
+    uint mr_tex;
+    uint normal_tex;
+    uint flags;
 };
 
 struct CameraParams {
@@ -85,6 +89,10 @@ struct RenderParams {
     uint width;
     uint height;
     uint frame_seed;
+    float fog_density;
+    float fog_height_falloff;
+    uint fog_enabled;
+    uint pad0;
 };
 
 [[vk::binding(0, 0)]] RWTexture2D<float4> accum_image;
@@ -98,6 +106,9 @@ struct RenderParams {
 [[vk::binding(8, 0)]] StructuredBuffer<GpuTriangle> triangles;
 [[vk::binding(9, 0)]] StructuredBuffer<BvhNode> nodes;
 [[vk::binding(10, 0)]] StructuredBuffer<uint> tri_indices;
+[[vk::binding(11, 0)]] Texture2D<float4> material_textures[32];
+[[vk::binding(12, 0)]] SamplerState material_sampler;
+[[vk::binding(13, 0)]] RWTexture2D<float4> gbuf_image;
 
 float3 mul_point(float4 c0, float4 c1, float4 c2, float4 c3, float3 p) {
     return c0.xyz * p.x + c1.xyz * p.y + c2.xyz * p.z + c3.xyz;
@@ -132,6 +143,19 @@ float3 intersections_to_rgb(uint hits, uint cutoff) {
         return pow(max(color + factor * float3(1.0, 1.0, 1.0), 0.0), float3(0.8, 0.8, 0.8));
     }
     return pow(max(factor * color, 0.0), float3(0.8, 0.8, 0.8));
+}
+
+// Low-discrepancy Halton sequence (adapted from legacy SAGE sage_r3d_temporal.c).
+float halton(uint index, uint base_n) {
+    float f = 1.0;
+    float r = 0.0;
+    uint i = index;
+    while (i > 0u) {
+        f /= float(base_n);
+        r += f * float(i % base_n);
+        i /= base_n;
+    }
+    return r;
 }
 
 uint pcg_hash(uint v) {
@@ -203,6 +227,24 @@ float3 sample_skybox(float3 dir) {
     return skybox_tex.SampleLevel(skybox_sampler, float2(u, v), 0.0).rgb * params.sky_intensity;
 }
 
+// Analytical height-exponential atmospheric fog (Beer-Lambert transmittance + sky/sun in-scattering).
+void apply_height_fog(float3 origin, float3 dir, float dist, inout float3 radiance) {
+    if (params.fog_enabled == 0u || params.fog_density <= 1e-5) return;
+    float d = min(dist, 40.0);
+    float falloff = max(params.fog_height_falloff, 0.05);
+    float y0 = max(origin.y, 0.0);
+    float y1 = max(origin.y + dir.y * d, 0.0);
+    float avg_h = 0.5 * (y0 + y1);
+    float optical_depth = params.fog_density * d * exp(-falloff * avg_h);
+    float transmittance = exp(-optical_depth);
+
+    float3 fog_col = sample_skybox(normalize(float3(dir.x, max(dir.y, 0.08), dir.z)));
+    float3 sun_dir = normalize(float3(0.55, 0.40, 0.72));
+    float hg = pow(max(dot(dir, sun_dir), 0.0), 6.0);
+    fog_col = fog_col * 0.65 + float3(0.95, 0.85, 0.72) * (0.28 * hg * params.sky_intensity);
+    radiance = lerp(fog_col, radiance, transmittance);
+}
+
 float intersect_aabb(float3 origin, float3 inv_dir, float3 bmin, float3 bmax, float ray_t_max) {
     float3 t1 = (bmin - origin) * inv_dir;
     float3 t2 = (bmax - origin) * inv_dir;
@@ -216,6 +258,8 @@ float intersect_aabb(float3 origin, float3 inv_dir, float3 bmin, float3 bmax, fl
 struct HitInfo {
     float t;
     float3 normal;
+    float3 tangent;
+    float2 uv;
     uint material_idx;
 };
 
@@ -266,6 +310,15 @@ void traverse_bvh(float3 origin, float3 dir, EntityEntry ent, inout HitInfo loca
                     float w = 1.0 - u - v;
                     local_hit.t = t;
                     local_hit.normal = normalize(tri.n0.xyz * w + tri.n1.xyz * u + tri.n2.xyz * v);
+                    float2 uv0 = float2(tri.v0.w, tri.n0.w);
+                    float2 uv1 = float2(tri.v1.w, tri.n1.w);
+                    float2 uv2 = float2(tri.v2.w, tri.n2.w);
+                    local_hit.uv = uv0 * w + uv1 * u + uv2 * v;
+                    float2 duv1 = uv1 - uv0;
+                    float2 duv2 = uv2 - uv0;
+                    float r = duv1.x * duv2.y - duv2.x * duv1.y;
+                    float3 tang = abs(r) > 1e-7 ? normalize((e1 * duv2.y - e2 * duv1.y) / r) : normalize(e1);
+                    local_hit.tangent = tang;
                     local_hit.material_idx = ent.material_idx;
                 }
             }
@@ -301,6 +354,8 @@ HitInfo trace_scene(float3 ray_origin, float3 ray_dir, inout uint aabb_hits, ino
     HitInfo best;
     best.t = kInfT;
     best.normal = float3(0.0, 1.0, 0.0);
+    best.tangent = float3(1.0, 0.0, 0.0);
+    best.uv = float2(0.0, 0.0);
     best.material_idx = 0;
 
     float3 world_inv_dir = float3(
@@ -323,6 +378,8 @@ HitInfo trace_scene(float3 ray_origin, float3 ray_dir, inout uint aabb_hits, ino
         HitInfo local_hit;
         local_hit.t = kInfT;
         local_hit.normal = float3(0.0, 1.0, 0.0);
+        local_hit.tangent = float3(1.0, 0.0, 0.0);
+        local_hit.uv = float2(0.0, 0.0);
         local_hit.material_idx = ent.material_idx;
 
         traverse_bvh(local_origin, local_dir, ent, local_hit, aabb_hits, tri_hits);
@@ -333,9 +390,13 @@ HitInfo trace_scene(float3 ray_origin, float3 ray_dir, inout uint aabb_hits, ino
             float world_t = length(hit_world - ray_origin);
             if (world_t < best.t) {
                 float3 wn = normalize(mul_inv_transpose(xf.inv_c0, xf.inv_c1, xf.inv_c2, local_hit.normal));
+                float3 wt = normalize(mul_dir(xf.model_c0, xf.model_c1, xf.model_c2, local_hit.tangent));
                 if (dot(wn, ray_dir) > 0.0) wn = -wn;
+                wt = normalize(wt - wn * dot(wt, wn));
                 best.t = world_t;
                 best.normal = wn;
+                best.tangent = wt;
+                best.uv = local_hit.uv;
                 best.material_idx = local_hit.material_idx;
             }
         }
@@ -343,9 +404,53 @@ HitInfo trace_scene(float3 ray_origin, float3 ray_dir, inout uint aabb_hits, ino
     return best;
 }
 
-float3 trace_path(float3 origin, float3 dir, inout uint state, inout uint aabb_hits, inout uint tri_hits) {
+struct EvaluatedSurface {
+    float3 albedo;
+    float3 normal;
+    float3 emission;
+    float metallic;
+    float roughness;
+    float ior;
+};
+
+EvaluatedSurface eval_surface(HitInfo hit, PbrMaterial mat) {
+    EvaluatedSurface s;
+    s.albedo = max(mat.base_color.xyz, float3(0.0, 0.0, 0.0));
+    s.metallic = saturate(mat.metallic);
+    s.roughness = clamp(mat.roughness, 0.04, 1.0);
+    s.emission = mat.emission.xyz * mat.emission.w;
+    s.normal = hit.normal;
+    s.ior = mat.ior;
+
+    if (mat.base_color_tex != kNoTex && mat.base_color_tex < 32u) {
+        float4 tex = material_textures[NonUniformResourceIndex(mat.base_color_tex)].SampleLevel(material_sampler, hit.uv, 0.0);
+        s.albedo *= tex.rgb;
+    }
+    if (mat.mr_tex != kNoTex && mat.mr_tex < 32u) {
+        float4 mr = material_textures[NonUniformResourceIndex(mat.mr_tex)].SampleLevel(material_sampler, hit.uv, 0.0);
+        // glTF 2.0 metallicRoughnessTexture: G = roughness, B = metallic
+        s.roughness = clamp(s.roughness * mr.g, 0.04, 1.0);
+        s.metallic = saturate(s.metallic * mr.b);
+    }
+    if (mat.normal_tex != kNoTex && mat.normal_tex < 32u) {
+        float3 n_ts = material_textures[NonUniformResourceIndex(mat.normal_tex)].SampleLevel(material_sampler, hit.uv, 0.0).xyz * 2.0 - 1.0;
+        float3 t = hit.tangent;
+        float3 b = cross(hit.normal, t);
+        if (dot(b, b) > 1e-6) {
+            float3 perturbed = normalize(t * n_ts.x + normalize(b) * n_ts.y + hit.normal * max(n_ts.z, 0.1));
+            if (dot(perturbed, hit.normal) > 0.0) s.normal = perturbed;
+        }
+    }
+    return s;
+}
+
+float3 trace_path(float3 origin, float3 dir, inout uint state, inout uint aabb_hits, inout uint tri_hits,
+                  inout float4 primary_gbuf, bool capture_gbuf) {
     float3 throughput = float3(1.0, 1.0, 1.0);
     float3 radiance = float3(0.0, 0.0, 0.0);
+    float3 primary_origin = origin;
+    float3 primary_dir = dir;
+    float primary_dist = kInfT;
 
     for (uint bounce = 0; bounce < params.bounces_per_ray; ++bounce) {
         HitInfo hit = trace_scene(origin, dir, aabb_hits, tri_hits);
@@ -355,29 +460,29 @@ float3 trace_path(float3 origin, float3 dir, inout uint state, inout uint aabb_h
         }
 
         PbrMaterial mat = materials[hit.material_idx];
-        radiance += throughput * (mat.emission.xyz * mat.emission.w);
+        EvaluatedSurface surf = eval_surface(hit, mat);
+        if (bounce == 0u) {
+            primary_dist = hit.t;
+            if (capture_gbuf) primary_gbuf = float4(surf.normal, hit.t);
+        }
+
+        radiance += throughput * surf.emission;
 
         float3 hit_pos = origin + dir * hit.t;
-        float3 n = hit.normal;
+        float3 n = surf.normal;
         float3 v = -dir;
         float n_dot_v = max(dot(n, v), 1e-4);
 
-        float roughness = clamp(mat.roughness, 0.04, 1.0);
-        float metallic = saturate(mat.metallic);
-        float3 albedo = max(mat.base_color.xyz, float3(0.0, 0.0, 0.0));
-        float f0_dielectric = pow((mat.ior - 1.0) / max(mat.ior + 1.0, 1e-3), 2.0);
-        float3 f0 = lerp(float3(f0_dielectric, f0_dielectric, f0_dielectric), albedo, metallic);
+        float f0_dielectric = pow((surf.ior - 1.0) / max(surf.ior + 1.0, 1e-3), 2.0);
+        float3 f0 = lerp(float3(f0_dielectric, f0_dielectric, f0_dielectric), surf.albedo, surf.metallic);
         float3 fresnel = fresnel_schlick(n_dot_v, f0);
 
-        // Energy-conserving lobe selection weighted by Fresnel + metallic; avoids
-        // extreme 1/p firefly amplification on rough dielectrics.
         float f_luma = dot(fresnel, float3(0.2126, 0.7152, 0.0722));
-        float spec_prob = clamp(lerp(f_luma, 1.0, metallic), 0.04, 0.96);
+        float spec_prob = clamp(lerp(f_luma, 1.0, surf.metallic), 0.04, 0.96);
 
         float3 next_dir;
         if (rand01(state) < spec_prob) {
-            // GGX microfacet specular reflection (with grazing roughness preservation).
-            float alpha = roughness * roughness;
+            float alpha = surf.roughness * surf.roughness;
             float3 h = sample_ggx_half(n, alpha, state);
             next_dir = reflect(-v, h);
             if (dot(next_dir, n) <= 0.0) {
@@ -387,19 +492,17 @@ float3 trace_path(float3 origin, float3 dir, inout uint state, inout uint aabb_h
             float3 f_spec = fresnel_schlick(h_dot_v, f0);
             throughput *= min(f_spec / max(spec_prob, 0.08), float3(2.5, 2.5, 2.5));
         } else {
-            // Oren-Nayar modulated rough diffuse reflection.
             next_dir = sample_cosine_hemisphere(n, state);
             float n_dot_l = max(dot(n, next_dir), 1e-4);
             float l_dot_v = dot(next_dir, v);
-            float on = oren_nayar_factor(n_dot_l, n_dot_v, l_dot_v, roughness);
-            float3 kd = (1.0 - fresnel) * (1.0 - metallic);
-            throughput *= min((albedo * kd * on) / max(1.0 - spec_prob, 0.08), float3(2.5, 2.5, 2.5));
+            float on = oren_nayar_factor(n_dot_l, n_dot_v, l_dot_v, surf.roughness);
+            float3 kd = (1.0 - fresnel) * (1.0 - surf.metallic);
+            throughput *= min((surf.albedo * kd * on) / max(1.0 - spec_prob, 0.08), float3(2.5, 2.5, 2.5));
         }
 
-        origin = hit_pos + n * kSurfaceBias;
+        origin = hit_pos + hit.normal * kSurfaceBias;
         dir = normalize(next_dir);
 
-        // Russian roulette termination after bounce 2.
         if (bounce >= 2u) {
             float p = clamp(max(max(throughput.r, throughput.g), throughput.b), 0.05, 0.95);
             if (rand01(state) > p) break;
@@ -407,7 +510,9 @@ float3 trace_path(float3 origin, float3 dir, inout uint state, inout uint aabb_h
         }
     }
 
-    // Gentle firefly clamp to keep progressive accumulation clean.
+    if (primary_dist < kInfT) {
+        apply_height_fog(primary_origin, primary_dir, primary_dist, radiance);
+    }
     return min(radiance, float3(24.0, 24.0, 24.0));
 }
 
@@ -419,38 +524,40 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
     uint aabb_hits = 0;
     uint tri_hits = 0;
     float3 pixel_color = float3(0.0, 0.0, 0.0);
+    float4 primary_gbuf = float4(0.0, 0.0, 0.0, 0.0);
 
     if (params.debug_mode >= 3u) {
-        // Primary-ray G-buffer / Look-Dev diagnostic views.
         float ndc_x = ((float(tid.x) + 0.5) / float(params.width)) * 2.0 - 1.0;
         float ndc_y = 1.0 - ((float(tid.y) + 0.5) / float(params.height)) * 2.0;
         float3 dir = normalize(cam.right.xyz * (ndc_x * cam.aspect) + cam.up.xyz * ndc_y + cam.forward.xyz * cam.focal_length);
         HitInfo hit = trace_scene(cam.origin.xyz, dir, aabb_hits, tri_hits);
         if (hit.t < kInfT) {
-            PbrMaterial mat = materials[hit.material_idx];
-            if (params.debug_mode == 3u) pixel_color = hit.normal * 0.5 + 0.5;
-            else if (params.debug_mode == 4u) pixel_color = mat.base_color.xyz;
-            else if (params.debug_mode == 5u) pixel_color = float3(saturate(mat.emission.w * 0.25), mat.roughness, mat.metallic);
+            EvaluatedSurface surf = eval_surface(hit, materials[hit.material_idx]);
+            primary_gbuf = float4(surf.normal, hit.t);
+            if (params.debug_mode == 3u) pixel_color = surf.normal * 0.5 + 0.5;
+            else if (params.debug_mode == 4u) pixel_color = surf.albedo;
+            else if (params.debug_mode == 5u) pixel_color = float3(saturate(length(surf.emission) * 0.25), surf.roughness, surf.metallic);
             else pixel_color = float3(1.0 / (1.0 + hit.t * 0.25), 1.0 / (1.0 + hit.t * 0.25), 1.0 / (1.0 + hit.t * 0.25));
         } else {
             pixel_color = params.debug_mode == 6u ? float3(0.0, 0.0, 0.0) : float3(0.04, 0.05, 0.07);
         }
         accum_image[tid.xy] = float4(pixel_color, 1.0);
+        gbuf_image[tid.xy] = primary_gbuf;
         return;
     }
 
     uint spp = max(params.rays_per_pixel, 1u);
     for (uint s = 0; s < spp; ++s) {
         uint state = init_rng(tid.xy, params.frame_seed, s);
-        float jx = params.accumulate != 0 ? rand01(state) : 0.5;
-        float jy = params.accumulate != 0 ? rand01(state) : 0.5;
+        uint halton_idx = ((params.frame_seed * spp + s) & 63u) + 1u;
+        float jx = params.accumulate != 0 ? halton(halton_idx, 2u) : 0.5;
+        float jy = params.accumulate != 0 ? halton(halton_idx, 3u) : 0.5;
         float ndc_x = ((float(tid.x) + jx) / float(params.width)) * 2.0 - 1.0;
         float ndc_y = 1.0 - ((float(tid.y) + jy) / float(params.height)) * 2.0;
 
         float3 dir = normalize(cam.right.xyz * (ndc_x * cam.aspect) + cam.up.xyz * ndc_y + cam.forward.xyz * cam.focal_length);
         float3 ray_origin = cam.origin.xyz;
 
-        // Thin-lens depth-of-field when aperture_radius > 0 (adapted from legacy SAGE physical lens).
         if (cam.aperture_radius > 1e-4) {
             float3 focal_point = ray_origin + dir * cam.focus_distance;
             float angle = 2.0 * kPi * rand01(state);
@@ -460,7 +567,7 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
             dir = normalize(focal_point - ray_origin);
         }
 
-        pixel_color += trace_path(ray_origin, dir, state, aabb_hits, tri_hits);
+        pixel_color += trace_path(ray_origin, dir, state, aabb_hits, tri_hits, primary_gbuf, s == 0u);
     }
 
     if (params.debug_mode == 0u) {
@@ -477,4 +584,5 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
         pixel_color = lerp(prev, pixel_color, weight);
     }
     accum_image[tid.xy] = float4(pixel_color, 1.0);
+    gbuf_image[tid.xy] = primary_gbuf;
 }

@@ -36,9 +36,9 @@ if '[Vulkan validation]' in r.stdout or 'Validation Error' in r.stdout or 'VUID-
 
 expected = ['lit.ppm', 'aabb_heatmap.ppm', 'tri_heatmap.ppm']
 if a.kind == 'qt':
-    expected += ['normals.ppm', 'reloaded_lit.ppm']
+    expected += ['normals.ppm', 'albedo.ppm', 'reloaded_lit.ppm']
 else:
-    expected += ['accumulated.ppm']
+    expected += ['accumulated.ppm', 'orbit_0.ppm', 'orbit_1.ppm', 'orbit_2.ppm']
 
 def load_ppm(path: Path):
     with path.open('rb') as f:
@@ -80,6 +80,8 @@ def diff_ratio(d1: bytes, d2: bytes) -> float:
 
 assert diff_ratio(frames['lit.ppm']['data'], frames['aabb_heatmap.ppm']['data']) > 0.25, 'AABB heatmap must differ from lit pass'
 assert diff_ratio(frames['aabb_heatmap.ppm']['data'], frames['tri_heatmap.ppm']['data']) > 0.10, 'Triangle heatmap must differ from AABB heatmap'
+if a.kind == 'sdl':
+    assert diff_ratio(frames['orbit_0.ppm']['data'], frames['orbit_2.ppm']['data']) > 0.15, 'Moving camera orbit must change viewpoint'
 
 res = json.loads((a.output / 'lookdev_result.json').read_text())
 assert res['validation_errors'] == 0 and res['validation_warnings'] == 0

@@ -58,6 +58,7 @@ int run_window(int argc, char** argv) {
             }
             bool running = true;
             unsigned tick = 0, suspended = 0;
+            std::vector<float> frameTimes;
             while (running) {
                 SDL_Event event{};
                 while (SDL_PollEvent(&event)) {
@@ -113,18 +114,41 @@ int run_window(int argc, char** argv) {
                         session.check(session.lookdev.settings_get(session.engine, &rs), "sdl lookdev settings");
                         rs.debug_mode = SAGE2_DEBUG_LIT;
                         session.check(session.lookdev.settings_set(session.engine, &rs), "sdl lit restore");
+                    } else if (tick >= 41 && tick <= 70) {
+                        // Moving-camera orbital sequence exercising À-Trous temporal stability,
+                        // volumetric height fog, bloom, grazing highlights, and reflections.
+                        const float t = static_cast<float>(tick - 41) / 29.0f;
+                        const float angle = (t - 0.5f) * 1.4f; // ~80 deg arc around hero
+                        Sage2Camera cam{};
+                        session.check(session.lookdev.camera_get(session.engine, &cam), "sdl orbit camera");
+                        constexpr float radius = 3.9f;
+                        cam.position = {std::sin(angle) * radius, 1.25f + 0.25f * std::sin(t * 3.14159f), std::cos(angle) * radius};
+                        cam.yaw_deg = -angle * (180.0f / 3.14159265f);
+                        cam.pitch_deg = -11.0f;
+                        session.check(session.lookdev.camera_set(session.engine, &cam), "sdl orbit camera set");
+                        if (tick == 56) {
+                            Sage2PostSettings ps{};
+                            session.check(session.lookdev.post_get(session.engine, &ps), "sdl post get");
+                            ps.auto_exposure = 1;
+                            session.check(session.lookdev.post_set(session.engine, &ps), "sdl auto exposure");
+                        }
                     }
                 }
                 int width{}, height{};
                 SDL_GetWindowSizeInPixels(window, &width, &height);
                 if ((SDL_GetWindowFlags(window) & SDL_WINDOW_MINIMIZED) || (test && tick >= 60 && tick < 67)) width = height = 0;
                 const bool capture = (test && (tick == 25 || tick == 50 || tick == 110)) ||
-                                     (lookdevTest && (tick == 18 || tick == 22 || tick == 26 || tick == 38));
+                                     (lookdevTest && (tick == 18 || tick == 22 || tick == 26 || tick == 38 ||
+                                                      tick == 46 || tick == 58 || tick == 70));
                 Sage2GraphicsFrame frame{};
                 auto status = session.graphics.draw(session.engine, static_cast<std::uint32_t>(width),
                                                     static_cast<std::uint32_t>(height), capture ? 1 : 0, &frame);
                 if (status == SAGE2_GRAPHICS_SURFACE_LOST) { detach(); attach(); continue; }
                 session.check(status, "SDL draw");
+                if (lookdevTest && !frame.skipped) {
+                    Sage2LookDevStats st{};
+                    if (session.lookdev.stats_get(session.engine, &st) == SAGE2_OK) frameTimes.push_back(st.last_frame_ms);
+                }
                 if (frame.skipped) ++suspended;
                 if (capture && frame.captured_bytes) {
                     std::string fname = std::to_string(tick) + ".ppm";
@@ -133,29 +157,41 @@ int run_window(int argc, char** argv) {
                         else if (tick == 22) fname = "aabb_heatmap.ppm";
                         else if (tick == 26) fname = "tri_heatmap.ppm";
                         else if (tick == 38) fname = "accumulated.ppm";
+                        else if (tick == 46) fname = "orbit_0.ppm";
+                        else if (tick == 58) fname = "orbit_1.ppm";
+                        else if (tick == 70) fname = "orbit_2.ppm";
                     }
                     session.capture(captures / fname, frame);
                 }
                 if (test && tick >= 120) { session.finish(captures, suspended); running = false; }
-                if (lookdevTest && tick >= 40) {
+                if (lookdevTest && tick >= 72) {
                     const auto ginfo = session.info();
                     Sage2LookDevStats st{};
                     session.check(session.lookdev.stats_get(session.engine, &st), "sdl lookdev stats");
                     if (ginfo.validation_errors || ginfo.validation_warnings)
                         throw std::runtime_error("SDL Look-Dev validation errors/warnings");
-                    if (st.total_triangles == 0 || st.total_bvh_nodes == 0 || st.accumulated_frames < 5)
+                    if (st.total_triangles == 0 || st.total_bvh_nodes == 0 || frameTimes.size() < 40)
                         throw std::runtime_error("SDL Look-Dev stats check failed");
+                    std::sort(frameTimes.begin(), frameTimes.end());
+                    auto pct = [&](double q) {
+                        const std::size_t idx = std::min(frameTimes.size() - 1, static_cast<std::size_t>(q * static_cast<double>(frameTimes.size() - 1)));
+                        return frameTimes[idx];
+                    };
+                    unsigned hitches = 0;
+                    for (float ms : frameTimes) if (ms > 33.33f) ++hitches;
                     std::filesystem::create_directories(captures);
                     auto* f = std::fopen((captures / "lookdev_result.json").string().c_str(), "w");
                     if (f) {
-                        std::fprintf(f, "{\"device\":\"%s\",\"frames\":%llu,\"accumulated\":%llu,\"triangles\":%u,\"bvh_nodes\":%u,\"instances\":%u,\"skybox\":[%u,%u],\"last_frame_ms\":%.3f,\"validation_errors\":%llu,\"validation_warnings\":%llu}\n",
+                        std::fprintf(f, "{\"device\":\"%s\",\"frames\":%llu,\"accumulated\":%llu,\"triangles\":%u,\"bvh_nodes\":%u,\"instances\":%u,\"skybox\":[%u,%u],\"p50_ms\":%.3f,\"p95_ms\":%.3f,\"p99_ms\":%.3f,\"max_ms\":%.3f,\"hitches_over_33ms\":%u,\"vma_bytes\":%llu,\"validation_errors\":%llu,\"validation_warnings\":%llu}\n",
                             ginfo.device_name, static_cast<unsigned long long>(ginfo.frames),
                             static_cast<unsigned long long>(st.accumulated_frames), st.total_triangles, st.total_bvh_nodes,
-                            st.active_instances, st.skybox_width, st.skybox_height, st.last_frame_ms,
+                            st.active_instances, st.skybox_width, st.skybox_height,
+                            pct(0.50), pct(0.95), pct(0.99), frameTimes.back(), hitches,
+                            static_cast<unsigned long long>(ginfo.vma_bytes),
                             static_cast<unsigned long long>(ginfo.validation_errors), static_cast<unsigned long long>(ginfo.validation_warnings));
                         std::fclose(f);
                     }
-                    std::puts("PASS SDL3 M1 Look-Dev Showcase (compute path tracer & heatmaps)");
+                    std::puts("PASS SDL3 M1 Look-Dev Showcase (fixed stills, moving-camera orbit, p50/p95/p99)");
                     running = false;
                 }
                 std::this_thread::sleep_for(std::chrono::milliseconds(16));

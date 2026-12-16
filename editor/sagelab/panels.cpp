@@ -910,6 +910,41 @@ RenderSettingsPanel::RenderSettingsPanel(QWidget* parent) : QWidget(parent) {
     diag->addRow("Sky Intensity", skyIntensity_);
     v->addWidget(diag);
 
+    auto postSec = new Section("Atmosphere & Post (M1)", Glyph::LookDev, theme::texture);
+    denoise_ = new QCheckBox("À-Trous Edge Denoiser");
+    denoise_->setChecked(true);
+    postSec->addRow("Denoise", denoise_);
+    autoExposure_ = new QCheckBox("Log-Luma Auto Exposure");
+    postSec->addRow("Auto Exp", autoExposure_);
+    fogEnabled_ = new QCheckBox("Height Volumetric Fog");
+    fogEnabled_->setChecked(true);
+    postSec->addRow("Fog", fogEnabled_);
+    fogDensity_ = new QDoubleSpinBox;
+    fogDensity_->setRange(0.0, 0.5);
+    fogDensity_->setSingleStep(0.005);
+    fogDensity_->setDecimals(3);
+    fogDensity_->setValue(0.018);
+    postSec->addRow("Fog Density", fogDensity_);
+    fogFalloff_ = new QDoubleSpinBox;
+    fogFalloff_->setRange(0.05, 4.0);
+    fogFalloff_->setSingleStep(0.05);
+    fogFalloff_->setDecimals(2);
+    fogFalloff_->setValue(0.45);
+    postSec->addRow("Fog Falloff", fogFalloff_);
+    bloomIntensity_ = new QDoubleSpinBox;
+    bloomIntensity_->setRange(0.0, 2.0);
+    bloomIntensity_->setSingleStep(0.05);
+    bloomIntensity_->setDecimals(2);
+    bloomIntensity_->setValue(0.22);
+    postSec->addRow("Bloom Gain", bloomIntensity_);
+    bloomThreshold_ = new QDoubleSpinBox;
+    bloomThreshold_->setRange(0.2, 10.0);
+    bloomThreshold_->setSingleStep(0.1);
+    bloomThreshold_->setDecimals(2);
+    bloomThreshold_->setValue(1.60);
+    postSec->addRow("Bloom Knee", bloomThreshold_);
+    v->addWidget(postSec);
+
     auto actions = new Section("Showcase & Shaders", Glyph::Shader, theme::shader);
     auto btnBox = new QWidget;
     auto bl = new QGridLayout(btnBox);
@@ -957,6 +992,14 @@ RenderSettingsPanel::RenderSettingsPanel(QWidget* parent) : QWidget(parent) {
         renderScaleLabel_->setText(QString("%1%").arg(val));
         emitSettings();
     });
+    auto postChanged = [this] { emitPostSettings(); };
+    QObject::connect(denoise_, &QCheckBox::toggled, this, postChanged);
+    QObject::connect(autoExposure_, &QCheckBox::toggled, this, postChanged);
+    QObject::connect(fogEnabled_, &QCheckBox::toggled, this, postChanged);
+    QObject::connect(fogDensity_, &QDoubleSpinBox::valueChanged, this, postChanged);
+    QObject::connect(fogFalloff_, &QDoubleSpinBox::valueChanged, this, postChanged);
+    QObject::connect(bloomIntensity_, &QDoubleSpinBox::valueChanged, this, postChanged);
+    QObject::connect(bloomThreshold_, &QDoubleSpinBox::valueChanged, this, postChanged);
     QObject::connect(resetBtn, &QPushButton::clicked, this, [this] { if (resetAccumulation) resetAccumulation(); });
     QObject::connect(showcaseBtn, &QPushButton::clicked, this, [this] { if (loadShowcase) loadShowcase(); });
     QObject::connect(gltfBtn, &QPushButton::clicked, this, [this] { if (importGltf) importGltf(); });
@@ -1005,6 +1048,31 @@ void RenderSettingsPanel::emitSettings() {
     s.sky_intensity = static_cast<float>(skyIntensity_->value());
     s.render_scale = static_cast<float>(renderScale_->value()) * 0.01f;
     settingsChanged(s);
+}
+
+void RenderSettingsPanel::setPostSettings(const Sage2PostSettings& p) {
+    syncing_ = true;
+    denoise_->setChecked(p.denoise_enabled != 0);
+    autoExposure_->setChecked(p.auto_exposure != 0);
+    fogEnabled_->setChecked(p.fog_enabled != 0);
+    fogDensity_->setValue(p.fog_density);
+    fogFalloff_->setValue(p.fog_height_falloff);
+    bloomIntensity_->setValue(p.bloom_intensity);
+    bloomThreshold_->setValue(p.bloom_threshold);
+    syncing_ = false;
+}
+
+void RenderSettingsPanel::emitPostSettings() {
+    if (syncing_ || !postSettingsChanged) return;
+    Sage2PostSettings p{};
+    p.bloom_intensity = static_cast<float>(bloomIntensity_->value());
+    p.bloom_threshold = static_cast<float>(bloomThreshold_->value());
+    p.fog_density = static_cast<float>(fogDensity_->value());
+    p.fog_height_falloff = static_cast<float>(fogFalloff_->value());
+    p.denoise_enabled = denoise_->isChecked() ? 1u : 0u;
+    p.auto_exposure = autoExposure_->isChecked() ? 1u : 0u;
+    p.fog_enabled = fogEnabled_->isChecked() ? 1u : 0u;
+    postSettingsChanged(p);
 }
 
 void RenderSettingsPanel::refreshStats(const Sage2LookDevStats& st) {

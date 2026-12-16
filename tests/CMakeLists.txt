@@ -75,9 +75,10 @@ if(SAGE2_BUILD_GRAPHICS)
 
     if(SAGE2_SLANGC)
         add_test(NAME m1.shader-pathtrace COMMAND "${SAGE2_SPIRV_VAL}" --target-env vulkan1.3 "${SAGE2_SHADER_DIR}/pathtrace.compute.spv")
+        add_test(NAME m1.shader-postprocess COMMAND "${SAGE2_SPIRV_VAL}" --target-env vulkan1.3 "${SAGE2_SHADER_DIR}/postprocess.compute.spv")
         add_test(NAME m1.shader-present-vertex COMMAND "${SAGE2_SPIRV_VAL}" --target-env vulkan1.3 "${SAGE2_SHADER_DIR}/present.vertex.spv")
         add_test(NAME m1.shader-present-fragment COMMAND "${SAGE2_SPIRV_VAL}" --target-env vulkan1.3 "${SAGE2_SHADER_DIR}/present.fragment.spv")
-        set_tests_properties(m1.shader-pathtrace m1.shader-present-vertex m1.shader-present-fragment PROPERTIES LABELS m1)
+        set_tests_properties(m1.shader-pathtrace m1.shader-postprocess m1.shader-present-vertex m1.shader-present-fragment PROPERTIES LABELS m1)
     endif()
     add_test(NAME m1.lookdev-sdl COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tools/check_lookdev.py"
         --program "$<TARGET_FILE:sage2_player>" --kind sdl --source "${PROJECT_SOURCE_DIR}" --output "${PROJECT_BINARY_DIR}/captures/m1-sdl")

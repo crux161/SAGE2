@@ -263,6 +263,18 @@ internal static unsafe class Program {
         Emit("offset.Sage2LookDevApi.reload_shaders", (ulong)((byte*)&vLA.reload_shaders - (byte*)&vLA));
         Emit("offset.Sage2LookDevApi.stats_get", (ulong)((byte*)&vLA.stats_get - (byte*)&vLA));
         Emit("offset.Sage2LookDevApi.create_primitive_mesh", (ulong)((byte*)&vLA.create_primitive_mesh - (byte*)&vLA));
+        Emit("offset.Sage2LookDevApi.post_get", (ulong)((byte*)&vLA.post_get - (byte*)&vLA));
+        Emit("offset.Sage2LookDevApi.post_set", (ulong)((byte*)&vLA.post_set - (byte*)&vLA));
+        Emit("size.Sage2PostSettings", (ulong)sizeof(Sage2PostSettings)); Emit("align.Sage2PostSettings", Align<Sage2PostSettings>());
+        Sage2PostSettings vPS = default;
+        Emit("offset.Sage2PostSettings.bloom_intensity", (ulong)((byte*)&vPS.bloom_intensity - (byte*)&vPS));
+        Emit("offset.Sage2PostSettings.bloom_threshold", (ulong)((byte*)&vPS.bloom_threshold - (byte*)&vPS));
+        Emit("offset.Sage2PostSettings.fog_density", (ulong)((byte*)&vPS.fog_density - (byte*)&vPS));
+        Emit("offset.Sage2PostSettings.fog_height_falloff", (ulong)((byte*)&vPS.fog_height_falloff - (byte*)&vPS));
+        Emit("offset.Sage2PostSettings.denoise_enabled", (ulong)((byte*)&vPS.denoise_enabled - (byte*)&vPS));
+        Emit("offset.Sage2PostSettings.auto_exposure", (ulong)((byte*)&vPS.auto_exposure - (byte*)&vPS));
+        Emit("offset.Sage2PostSettings.fog_enabled", (ulong)((byte*)&vPS.fog_enabled - (byte*)&vPS));
+        Emit("offset.Sage2PostSettings.reserved", (ulong)((byte*)&vPS.reserved - (byte*)&vPS));
         Emit("constant.lookdev_version", LookDevAbi.Version);
     }
 }

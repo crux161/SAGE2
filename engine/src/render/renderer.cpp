@@ -25,6 +25,8 @@ namespace sage2 {
 namespace {
 std::mutex loader_mutex;
 constexpr std::uint32_t texture_capacity = 16;
+constexpr std::uint32_t material_texture_capacity = 32;
+constexpr std::uint32_t kNoTex = 0xFFFFFFFFu;
 
 // M0.3 Raster Preview vertex & push constants (preserved for M0.3 compatibility).
 struct Vertex { float position[2], color[3], uv[2]; };
@@ -62,8 +64,12 @@ struct alignas(16) GpuPbrMaterial {
     float roughness{0.45f};
     float ior{1.5f};
     float pad0{0.0f};
+    std::uint32_t base_color_tex{kNoTex};
+    std::uint32_t mr_tex{kNoTex};
+    std::uint32_t normal_tex{kNoTex};
+    std::uint32_t flags{0};
 };
-static_assert(sizeof(GpuPbrMaterial) == 48);
+static_assert(sizeof(GpuPbrMaterial) == 64);
 
 struct alignas(16) GpuCameraParams {
     float right[4]{};
@@ -90,8 +96,37 @@ struct alignas(16) GpuRenderParams {
     std::uint32_t width{1};
     std::uint32_t height{1};
     std::uint32_t frame_seed{0};
+    float fog_density{0.018f};
+    float fog_height_falloff{0.45f};
+    std::uint32_t fog_enabled{1};
+    std::uint32_t pad0{0};
 };
-static_assert(sizeof(GpuRenderParams) == 48);
+static_assert(sizeof(GpuRenderParams) == 64);
+
+struct alignas(16) GpuPostParams {
+    std::uint32_t width{1};
+    std::uint32_t height{1};
+    std::uint32_t debug_mode{0};
+    std::uint32_t accumulated_frames{0};
+    float bloom_intensity{0.22f};
+    float bloom_threshold{1.6f};
+    std::uint32_t denoise_enabled{1};
+    std::uint32_t auto_exposure{0};
+};
+static_assert(sizeof(GpuPostParams) == 32);
+
+Sage2PostSettings default_post_settings() noexcept {
+    Sage2PostSettings p{};
+    p.bloom_intensity = 0.22f;
+    p.bloom_threshold = 1.6f;
+    p.fog_density = 0.018f;
+    p.fog_height_falloff = 0.45f;
+    p.denoise_enabled = 1;
+    p.auto_exposure = 0;
+    p.fog_enabled = 1;
+    p.reserved = 0;
+    return p;
+}
 
 struct PresentPush {
     float exposure_ev{0.0f};
@@ -216,12 +251,18 @@ struct VulkanState {
     VkSampler sampler{};
     VkFormat pipeline_format{};
 
-    // M1 Look-Dev compute path tracer & present resources
+    // M1 Look-Dev compute path tracer, post-process & present resources
     VkDescriptorSetLayout pt_set_layout{};
     VkDescriptorPool pt_descriptor_pool{};
     VkDescriptorSet pt_descriptor_set{};
     VkPipelineLayout pt_pipeline_layout{};
     VkPipeline pt_pipeline{};
+
+    VkDescriptorSetLayout post_set_layout{};
+    VkDescriptorPool post_descriptor_pool{};
+    VkDescriptorSet post_descriptor_set{};
+    VkPipelineLayout post_pipeline_layout{};
+    VkPipeline post_pipeline{};
 
     VkDescriptorSetLayout present_set_layout{};
     VkDescriptorPool present_descriptor_pool{};
@@ -231,13 +272,29 @@ struct VulkanState {
     VkFormat present_pipeline_format{};
     VkSampler skybox_sampler{};
     VkSampler accum_sampler{};
+    VkSampler material_sampler{};
     bool rgba32f_linear_filter{};
 
     VkImage accum_image{};
     VmaAllocation accum_memory{};
     VkImageView accum_view{};
+    VkImage gbuf_image{};
+    VmaAllocation gbuf_memory{};
+    VkImageView gbuf_view{};
+    VkImage post_image{};
+    VmaAllocation post_memory{};
+    VkImageView post_view{};
     VkExtent2D accum_extent{};
     bool accum_initialized{};
+    bool gbuf_initialized{};
+    bool post_initialized{};
+
+    struct MaterialTexSlot {
+        VkImage image{};
+        VmaAllocation memory{};
+        VkImageView view{};
+    };
+    std::vector<MaterialTexSlot> material_textures;
 
     VkImage skybox_image{};
     VmaAllocation skybox_memory{};
@@ -247,6 +304,7 @@ struct VulkanState {
 
     DynamicBuffer camera_ubo{};
     DynamicBuffer render_ubo{};
+    DynamicBuffer post_ubo{};
     DynamicBuffer entities_ssbo{};
     DynamicBuffer transforms_ssbo{};
     DynamicBuffer materials_ssbo{};
@@ -256,11 +314,13 @@ struct VulkanState {
 
     // Cached SPIR-V for rebuilding present pipeline on swapchain format change
     std::vector<std::uint32_t> pt_spv;
+    std::vector<std::uint32_t> post_spv;
     std::vector<std::uint32_t> pv_spv;
     std::vector<std::uint32_t> pf_spv;
 
     // Look-Dev runtime state
     Sage2RenderSettings render_settings{default_render_settings()};
+    Sage2PostSettings post_settings{default_post_settings()};
     Sage2Camera camera{default_camera()};
     Sage2LookDevStats lookdev_stats{};
     std::uint64_t geometry_revision{1};
@@ -296,26 +356,40 @@ struct VulkanState {
             (void)d.vkDeviceWaitIdle(device);
             destroy_buffer(allocator, camera_ubo);
             destroy_buffer(allocator, render_ubo);
+            destroy_buffer(allocator, post_ubo);
             destroy_buffer(allocator, entities_ssbo);
             destroy_buffer(allocator, transforms_ssbo);
             destroy_buffer(allocator, materials_ssbo);
             destroy_buffer(allocator, triangles_ssbo);
             destroy_buffer(allocator, nodes_ssbo);
             destroy_buffer(allocator, indices_ssbo);
+            for (auto& slot : material_textures) {
+                if (slot.view) d.vkDestroyImageView(device, slot.view, nullptr);
+                if (slot.image) vmaDestroyImage(allocator, slot.image, slot.memory);
+            }
             if (accum_view) d.vkDestroyImageView(device, accum_view, nullptr);
             if (accum_image) vmaDestroyImage(allocator, accum_image, accum_memory);
+            if (gbuf_view) d.vkDestroyImageView(device, gbuf_view, nullptr);
+            if (gbuf_image) vmaDestroyImage(allocator, gbuf_image, gbuf_memory);
+            if (post_view) d.vkDestroyImageView(device, post_view, nullptr);
+            if (post_image) vmaDestroyImage(allocator, post_image, post_memory);
             if (skybox_view) d.vkDestroyImageView(device, skybox_view, nullptr);
             if (skybox_image) vmaDestroyImage(allocator, skybox_image, skybox_memory);
             if (pt_pipeline) d.vkDestroyPipeline(device, pt_pipeline, nullptr);
             if (pt_pipeline_layout) d.vkDestroyPipelineLayout(device, pt_pipeline_layout, nullptr);
             if (pt_descriptor_pool) d.vkDestroyDescriptorPool(device, pt_descriptor_pool, nullptr);
             if (pt_set_layout) d.vkDestroyDescriptorSetLayout(device, pt_set_layout, nullptr);
+            if (post_pipeline) d.vkDestroyPipeline(device, post_pipeline, nullptr);
+            if (post_pipeline_layout) d.vkDestroyPipelineLayout(device, post_pipeline_layout, nullptr);
+            if (post_descriptor_pool) d.vkDestroyDescriptorPool(device, post_descriptor_pool, nullptr);
+            if (post_set_layout) d.vkDestroyDescriptorSetLayout(device, post_set_layout, nullptr);
             if (present_pipeline) d.vkDestroyPipeline(device, present_pipeline, nullptr);
             if (present_pipeline_layout) d.vkDestroyPipelineLayout(device, present_pipeline_layout, nullptr);
             if (present_descriptor_pool) d.vkDestroyDescriptorPool(device, present_descriptor_pool, nullptr);
             if (present_set_layout) d.vkDestroyDescriptorSetLayout(device, present_set_layout, nullptr);
             if (skybox_sampler) d.vkDestroySampler(device, skybox_sampler, nullptr);
             if (accum_sampler) d.vkDestroySampler(device, accum_sampler, nullptr);
+            if (material_sampler) d.vkDestroySampler(device, material_sampler, nullptr);
 
             if (sampler) d.vkDestroySampler(device, sampler, nullptr);
             if (pipeline_layout) d.vkDestroyPipelineLayout(device, pipeline_layout, nullptr);
@@ -368,6 +442,9 @@ struct GpuMaterial {
         1.5f,
         0
     };
+    std::uint32_t base_color_tex{kNoTex};
+    std::uint32_t mr_tex{kNoTex};
+    std::uint32_t normal_tex{kNoTex};
 };
 
 struct GpuShader {
@@ -475,6 +552,7 @@ std::expected<std::vector<std::uint32_t>, std::string> compile_slang_stage(
 
 Renderer::Renderer() : state_{std::make_shared<VulkanState>()} {
     state_->pt_spv.assign(std::begin(pathtrace_compute), std::end(pathtrace_compute));
+    state_->post_spv.assign(std::begin(postprocess_compute), std::end(postprocess_compute));
     state_->pv_spv.assign(std::begin(present_vertex), std::end(present_vertex));
     state_->pf_spv.assign(std::begin(present_fragment), std::end(present_fragment));
 }
@@ -651,8 +729,14 @@ Result<void> Renderer::init_lookdev_resources() {
     acc_samp.addressModeU = acc_samp.addressModeV = acc_samp.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
     VK_TRY(s.d.vkCreateSampler(s.device, &acc_samp, nullptr, &s.accum_sampler));
 
-    // Path-trace compute descriptor set layout (bindings 0..10 matching shaders/pathtrace.slang)
-    const std::array<VkDescriptorSetLayoutBinding, 11> pt_bindings{{
+    VkSamplerCreateInfo mat_samp{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
+    mat_samp.magFilter = mat_samp.minFilter = VK_FILTER_LINEAR;
+    mat_samp.mipmapMode = VK_SAMPLER_MIPMAP_MODE_LINEAR;
+    mat_samp.addressModeU = mat_samp.addressModeV = mat_samp.addressModeW = VK_SAMPLER_ADDRESS_MODE_REPEAT;
+    VK_TRY(s.d.vkCreateSampler(s.device, &mat_samp, nullptr, &s.material_sampler));
+
+    // Path-trace compute descriptor set layout (bindings 0..13 matching shaders/pathtrace.slang)
+    const std::array<VkDescriptorSetLayoutBinding, 14> pt_bindings{{
         {0, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr},
         {1, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr},
         {2, VK_DESCRIPTOR_TYPE_SAMPLER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr},
@@ -664,16 +748,26 @@ Result<void> Renderer::init_lookdev_resources() {
         {8, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr},
         {9, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr},
         {10, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr},
+        {11, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, material_texture_capacity, VK_SHADER_STAGE_COMPUTE_BIT, nullptr},
+        {12, VK_DESCRIPTOR_TYPE_SAMPLER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr},
+        {13, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr},
     }};
+    std::array<VkDescriptorBindingFlags, 14> pt_bflags{};
+    pt_bflags[11] = VK_DESCRIPTOR_BINDING_PARTIALLY_BOUND_BIT;
+    VkDescriptorSetLayoutBindingFlagsCreateInfo pt_bfci{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_BINDING_FLAGS_CREATE_INFO};
+    pt_bfci.bindingCount = static_cast<std::uint32_t>(pt_bflags.size());
+    pt_bfci.pBindingFlags = pt_bflags.data();
+
     VkDescriptorSetLayoutCreateInfo pt_layout_ci{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
+    pt_layout_ci.pNext = &pt_bfci;
     pt_layout_ci.bindingCount = static_cast<std::uint32_t>(pt_bindings.size());
     pt_layout_ci.pBindings = pt_bindings.data();
     VK_TRY(s.d.vkCreateDescriptorSetLayout(s.device, &pt_layout_ci, nullptr, &s.pt_set_layout));
 
     const std::array<VkDescriptorPoolSize, 5> pt_pool_sizes{{
-        {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1},
-        {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1},
-        {VK_DESCRIPTOR_TYPE_SAMPLER, 1},
+        {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 2},
+        {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1 + material_texture_capacity},
+        {VK_DESCRIPTOR_TYPE_SAMPLER, 2},
         {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 2},
         {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 6},
     }};
@@ -693,6 +787,40 @@ Result<void> Renderer::init_lookdev_resources() {
     pt_pl.setLayoutCount = 1;
     pt_pl.pSetLayouts = &s.pt_set_layout;
     VK_TRY(s.d.vkCreatePipelineLayout(s.device, &pt_pl, nullptr, &s.pt_pipeline_layout));
+
+    // Post-process compute descriptor set layout (bindings 0..3 matching shaders/postprocess.slang)
+    const std::array<VkDescriptorSetLayoutBinding, 4> post_bindings{{
+        {0, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr},
+        {1, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr},
+        {2, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr},
+        {3, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr},
+    }};
+    VkDescriptorSetLayoutCreateInfo post_layout_ci{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
+    post_layout_ci.bindingCount = static_cast<std::uint32_t>(post_bindings.size());
+    post_layout_ci.pBindings = post_bindings.data();
+    VK_TRY(s.d.vkCreateDescriptorSetLayout(s.device, &post_layout_ci, nullptr, &s.post_set_layout));
+
+    const std::array<VkDescriptorPoolSize, 3> post_pool_sizes{{
+        {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 2},
+        {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1},
+        {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1},
+    }};
+    VkDescriptorPoolCreateInfo post_pool_ci{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
+    post_pool_ci.maxSets = 1;
+    post_pool_ci.poolSizeCount = static_cast<std::uint32_t>(post_pool_sizes.size());
+    post_pool_ci.pPoolSizes = post_pool_sizes.data();
+    VK_TRY(s.d.vkCreateDescriptorPool(s.device, &post_pool_ci, nullptr, &s.post_descriptor_pool));
+
+    VkDescriptorSetAllocateInfo post_alloc{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+    post_alloc.descriptorPool = s.post_descriptor_pool;
+    post_alloc.descriptorSetCount = 1;
+    post_alloc.pSetLayouts = &s.post_set_layout;
+    VK_TRY(s.d.vkAllocateDescriptorSets(s.device, &post_alloc, &s.post_descriptor_set));
+
+    VkPipelineLayoutCreateInfo post_pl{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+    post_pl.setLayoutCount = 1;
+    post_pl.pSetLayouts = &s.post_set_layout;
+    VK_TRY(s.d.vkCreatePipelineLayout(s.device, &post_pl, nullptr, &s.post_pipeline_layout));
 
     // Present fullscreen pass descriptor set layout (bindings 0..1)
     const std::array<VkDescriptorSetLayoutBinding, 2> pr_bindings{{
@@ -731,12 +859,17 @@ Result<void> Renderer::init_lookdev_resources() {
     // Pre-allocate minimum host-visible UBO/SSBO buffers so descriptors are always valid.
     VK_TRY(ensure_host_buffer(s.allocator, s.camera_ubo, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, sizeof(GpuCameraParams)));
     VK_TRY(ensure_host_buffer(s.allocator, s.render_ubo, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, sizeof(GpuRenderParams)));
+    VK_TRY(ensure_host_buffer(s.allocator, s.post_ubo, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, sizeof(GpuPostParams)));
     VK_TRY(ensure_host_buffer(s.allocator, s.entities_ssbo, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, sizeof(GpuEntityEntry)));
     VK_TRY(ensure_host_buffer(s.allocator, s.transforms_ssbo, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, sizeof(GpuTransformPair)));
     VK_TRY(ensure_host_buffer(s.allocator, s.materials_ssbo, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, sizeof(GpuPbrMaterial)));
     VK_TRY(ensure_host_buffer(s.allocator, s.triangles_ssbo, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, sizeof(render::GpuTriangle)));
     VK_TRY(ensure_host_buffer(s.allocator, s.nodes_ssbo, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, sizeof(render::BvhNode)));
     VK_TRY(ensure_host_buffer(s.allocator, s.indices_ssbo, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, sizeof(std::uint32_t)));
+
+    // Bind default 1x1 white texture into slot 0 of the bindless material array.
+    const std::array<std::uint8_t, 4> white_px{255, 255, 255, 255};
+    if (auto wt = upload_material_texture(1, 1, false, white_px); !wt) return std::unexpected(wt.error());
 
     // Upload default procedural HDR skybox so Path Trace mode works immediately with zero external files.
     const auto sky = render::generate_procedural_skybox(256, 128);
@@ -747,14 +880,16 @@ Result<void> Renderer::init_lookdev_resources() {
 }
 
 Result<void> Renderer::build_lookdev_pipelines(std::span<const std::uint32_t> pt_spv,
+                                               std::span<const std::uint32_t> post_spv,
                                                std::span<const std::uint32_t> pv_spv,
                                                std::span<const std::uint32_t> pf_spv) {
     auto& s = *state_;
     if (!s.device || !s.lookdev_ready) return std::unexpected(SAGE2_GRAPHICS_STATE);
 
-    VkShaderModule pt_mod{}, pv_mod{}, pf_mod{};
+    VkShaderModule pt_mod{}, post_mod{}, pv_mod{}, pf_mod{};
     auto destroy_mods = [&]() {
         if (pt_mod) s.d.vkDestroyShaderModule(s.device, pt_mod, nullptr);
+        if (post_mod) s.d.vkDestroyShaderModule(s.device, post_mod, nullptr);
         if (pv_mod) s.d.vkDestroyShaderModule(s.device, pv_mod, nullptr);
         if (pf_mod) s.d.vkDestroyShaderModule(s.device, pf_mod, nullptr);
     };
@@ -763,6 +898,10 @@ Result<void> Renderer::build_lookdev_pipelines(std::span<const std::uint32_t> pt
     mci.codeSize = pt_spv.size_bytes(); mci.pCode = pt_spv.data();
     if (auto r = s.d.vkCreateShaderModule(s.device, &mci, nullptr, &pt_mod); r != VK_SUCCESS) {
         destroy_mods(); return s.fail("pathtrace compute module", r);
+    }
+    mci.codeSize = post_spv.size_bytes(); mci.pCode = post_spv.data();
+    if (auto r = s.d.vkCreateShaderModule(s.device, &mci, nullptr, &post_mod); r != VK_SUCCESS) {
+        destroy_mods(); return s.fail("postprocess compute module", r);
     }
     mci.codeSize = pv_spv.size_bytes(); mci.pCode = pv_spv.data();
     if (auto r = s.d.vkCreateShaderModule(s.device, &mci, nullptr, &pv_mod); r != VK_SUCCESS) {
@@ -773,7 +912,7 @@ Result<void> Renderer::build_lookdev_pipelines(std::span<const std::uint32_t> pt
         destroy_mods(); return s.fail("present fragment module", r);
     }
 
-    VkPipeline new_pt{};
+    VkPipeline new_pt{}, new_post{};
     VkComputePipelineCreateInfo cpci{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
     cpci.stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
     cpci.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
@@ -782,6 +921,12 @@ Result<void> Renderer::build_lookdev_pipelines(std::span<const std::uint32_t> pt
     cpci.layout = s.pt_pipeline_layout;
     if (auto r = s.d.vkCreateComputePipelines(s.device, VK_NULL_HANDLE, 1, &cpci, nullptr, &new_pt); r != VK_SUCCESS) {
         destroy_mods(); return s.fail("pathtrace compute pipeline", r);
+    }
+    cpci.stage.module = post_mod;
+    cpci.layout = s.post_pipeline_layout;
+    if (auto r = s.d.vkCreateComputePipelines(s.device, VK_NULL_HANDLE, 1, &cpci, nullptr, &new_post); r != VK_SUCCESS) {
+        s.d.vkDestroyPipeline(s.device, new_pt, nullptr);
+        destroy_mods(); return s.fail("postprocess compute pipeline", r);
     }
 
     VkPipeline new_present{};
@@ -819,6 +964,7 @@ Result<void> Renderer::build_lookdev_pipelines(std::span<const std::uint32_t> pt
 
         if (auto r = s.d.vkCreateGraphicsPipelines(s.device, VK_NULL_HANDLE, 1, &gpci, nullptr, &new_present); r != VK_SUCCESS) {
             s.d.vkDestroyPipeline(s.device, new_pt, nullptr);
+            s.d.vkDestroyPipeline(s.device, new_post, nullptr);
             destroy_mods();
             return s.fail("present graphics pipeline", r);
         }
@@ -827,11 +973,14 @@ Result<void> Renderer::build_lookdev_pipelines(std::span<const std::uint32_t> pt
     destroy_mods();
     if (auto w = idle(); !w) {
         s.d.vkDestroyPipeline(s.device, new_pt, nullptr);
+        s.d.vkDestroyPipeline(s.device, new_post, nullptr);
         if (new_present) s.d.vkDestroyPipeline(s.device, new_present, nullptr);
         return w;
     }
     if (s.pt_pipeline) s.d.vkDestroyPipeline(s.device, s.pt_pipeline, nullptr);
     s.pt_pipeline = new_pt;
+    if (s.post_pipeline) s.d.vkDestroyPipeline(s.device, s.post_pipeline, nullptr);
+    s.post_pipeline = new_post;
     if (new_present) {
         if (s.present_pipeline) s.d.vkDestroyPipeline(s.device, s.present_pipeline, nullptr);
         s.present_pipeline = new_present;
@@ -844,39 +993,62 @@ Result<void> Renderer::ensure_accum_image(std::uint32_t width, std::uint32_t hei
     auto& s = *state_;
     width = std::max(width, 1u);
     height = std::max(height, 1u);
-    if (s.accum_image && s.accum_extent.width == width && s.accum_extent.height == height) return {};
+    if (s.accum_image && s.gbuf_image && s.post_image &&
+        s.accum_extent.width == width && s.accum_extent.height == height) return {};
 
     if (auto w = idle(); !w) return w;
-    if (s.accum_view) { s.d.vkDestroyImageView(s.device, s.accum_view, nullptr); s.accum_view = {}; }
-    if (s.accum_image) { vmaDestroyImage(s.allocator, s.accum_image, s.accum_memory); s.accum_image = {}; s.accum_memory = {}; }
+    auto release_target = [&](VkImage& img, VmaAllocation& mem, VkImageView& view) {
+        if (view) { s.d.vkDestroyImageView(s.device, view, nullptr); view = {}; }
+        if (img) { vmaDestroyImage(s.allocator, img, mem); img = {}; mem = {}; }
+    };
+    release_target(s.accum_image, s.accum_memory, s.accum_view);
+    release_target(s.gbuf_image, s.gbuf_memory, s.gbuf_view);
+    release_target(s.post_image, s.post_memory, s.post_view);
 
-    VkImageCreateInfo img{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
-    img.imageType = VK_IMAGE_TYPE_2D;
-    img.format = VK_FORMAT_R32G32B32A32_SFLOAT;
-    img.extent = {width, height, 1};
-    img.mipLevels = img.arrayLayers = 1;
-    img.samples = VK_SAMPLE_COUNT_1_BIT;
-    img.tiling = VK_IMAGE_TILING_OPTIMAL;
-    img.usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
-    VmaAllocationCreateInfo alloc{};
-    alloc.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
-    VK_TRY(vmaCreateImage(s.allocator, &img, &alloc, &s.accum_image, &s.accum_memory, nullptr));
+    auto create_target = [&](VkFormat fmt, VkImage& img, VmaAllocation& mem, VkImageView& view) -> Result<void> {
+        VkImageCreateInfo ci{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+        ci.imageType = VK_IMAGE_TYPE_2D; ci.format = fmt; ci.extent = {width, height, 1};
+        ci.mipLevels = ci.arrayLayers = 1; ci.samples = VK_SAMPLE_COUNT_1_BIT; ci.tiling = VK_IMAGE_TILING_OPTIMAL;
+        ci.usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+        VmaAllocationCreateInfo alloc{}; alloc.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
+        VK_TRY(vmaCreateImage(s.allocator, &ci, &alloc, &img, &mem, nullptr));
+        VkImageViewCreateInfo vci{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+        vci.image = img; vci.viewType = VK_IMAGE_VIEW_TYPE_2D; vci.format = fmt;
+        vci.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+        VK_TRY(s.d.vkCreateImageView(s.device, &vci, nullptr, &view));
+        return {};
+    };
 
-    VkImageViewCreateInfo view{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
-    view.image = s.accum_image;
-    view.viewType = VK_IMAGE_VIEW_TYPE_2D;
-    view.format = img.format;
-    view.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
-    VK_TRY(s.d.vkCreateImageView(s.device, &view, nullptr, &s.accum_view));
+    if (auto r = create_target(VK_FORMAT_R32G32B32A32_SFLOAT, s.accum_image, s.accum_memory, s.accum_view); !r) return r;
+    if (auto r = create_target(VK_FORMAT_R16G16B16A16_SFLOAT, s.gbuf_image, s.gbuf_memory, s.gbuf_view); !r) return r;
+    if (auto r = create_target(VK_FORMAT_R32G32B32A32_SFLOAT, s.post_image, s.post_memory, s.post_view); !r) return r;
 
     s.accum_extent = {width, height};
-    s.accum_initialized = false;
+    s.accum_initialized = s.gbuf_initialized = s.post_initialized = false;
     s.lookdev_stats.accumulated_frames = 0;
     s.lookdev_stats.render_width = width;
     s.lookdev_stats.render_height = height;
 
-    // Update present descriptor set for the new accumulation image
-    const VkDescriptorImageInfo pr_img{VK_NULL_HANDLE, s.accum_view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+    // Update post-process descriptor set (reads accum + gbuf, writes post_image)
+    const VkDescriptorImageInfo src_hdr_info{VK_NULL_HANDLE, s.accum_view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+    const VkDescriptorImageInfo src_gbuf_info{VK_NULL_HANDLE, s.gbuf_view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+    const VkDescriptorImageInfo dst_hdr_info{VK_NULL_HANDLE, s.post_view, VK_IMAGE_LAYOUT_GENERAL};
+    const VkDescriptorBufferInfo post_ubo_info{s.post_ubo.buffer, 0, sizeof(GpuPostParams)};
+    std::array<VkWriteDescriptorSet, 4> post_writes{};
+    for (std::uint32_t bi = 0; bi < post_writes.size(); ++bi) {
+        post_writes[bi].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+        post_writes[bi].dstSet = s.post_descriptor_set;
+        post_writes[bi].dstBinding = bi;
+        post_writes[bi].descriptorCount = 1;
+    }
+    post_writes[0].descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE; post_writes[0].pImageInfo = &src_hdr_info;
+    post_writes[1].descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE; post_writes[1].pImageInfo = &src_gbuf_info;
+    post_writes[2].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE; post_writes[2].pImageInfo = &dst_hdr_info;
+    post_writes[3].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER; post_writes[3].pBufferInfo = &post_ubo_info;
+    s.d.vkUpdateDescriptorSets(s.device, static_cast<std::uint32_t>(post_writes.size()), post_writes.data(), 0, nullptr);
+
+    // Update present descriptor set (samples post_image)
+    const VkDescriptorImageInfo pr_img{VK_NULL_HANDLE, s.post_view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
     const VkDescriptorImageInfo pr_samp{s.accum_sampler, VK_NULL_HANDLE, VK_IMAGE_LAYOUT_UNDEFINED};
     std::array<VkWriteDescriptorSet, 2> pr_writes{};
     for (auto& w : pr_writes) { w.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET; w.dstSet = s.present_descriptor_set; w.descriptorCount = 1; }
@@ -884,6 +1056,81 @@ Result<void> Renderer::ensure_accum_image(std::uint32_t width, std::uint32_t hei
     pr_writes[1].dstBinding = 1; pr_writes[1].descriptorType = VK_DESCRIPTOR_TYPE_SAMPLER; pr_writes[1].pImageInfo = &pr_samp;
     s.d.vkUpdateDescriptorSets(s.device, 2, pr_writes.data(), 0, nullptr);
     return {};
+}
+
+Result<std::uint32_t> Renderer::upload_material_texture(std::uint32_t width, std::uint32_t height,
+                                                        bool srgb, std::span<const std::uint8_t> rgba8) {
+    auto& s = *state_;
+    if (!s.device || !width || !height || rgba8.size() < std::size_t{width} * height * 4u)
+        return std::unexpected(SAGE2_ERROR_ARGUMENT);
+    if (s.material_textures.size() >= material_texture_capacity)
+        return std::unexpected(SAGE2_ERROR_CAPACITY);
+    if (auto w = idle(); !w) return std::unexpected(w.error());
+
+    const VkDeviceSize bytes = static_cast<VkDeviceSize>(width) * height * 4u;
+    DynamicBuffer staging{};
+    VK_TRY(ensure_host_buffer(s.allocator, staging, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, bytes));
+    std::memcpy(staging.mapped, rgba8.data(), bytes);
+    VK_TRY(vmaFlushAllocation(s.allocator, staging.allocation, 0, VK_WHOLE_SIZE));
+
+    VulkanState::MaterialTexSlot slot{};
+    VkImageCreateInfo ci{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+    ci.imageType = VK_IMAGE_TYPE_2D;
+    ci.format = srgb ? VK_FORMAT_R8G8B8A8_SRGB : VK_FORMAT_R8G8B8A8_UNORM;
+    ci.extent = {width, height, 1};
+    ci.mipLevels = ci.arrayLayers = 1;
+    ci.samples = VK_SAMPLE_COUNT_1_BIT;
+    ci.tiling = VK_IMAGE_TILING_OPTIMAL;
+    ci.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+    VmaAllocationCreateInfo alloc{}; alloc.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
+    if (auto r = vmaCreateImage(s.allocator, &ci, &alloc, &slot.image, &slot.memory, nullptr); r != VK_SUCCESS) {
+        destroy_buffer(s.allocator, staging);
+        return s.fail("material texture image", r);
+    }
+    VkImageViewCreateInfo vci{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+    vci.image = slot.image; vci.viewType = VK_IMAGE_VIEW_TYPE_2D; vci.format = ci.format;
+    vci.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+    if (auto r = s.d.vkCreateImageView(s.device, &vci, nullptr, &slot.view); r != VK_SUCCESS) {
+        vmaDestroyImage(s.allocator, slot.image, slot.memory);
+        destroy_buffer(s.allocator, staging);
+        return s.fail("material texture view", r);
+    }
+
+    VK_TRY(s.d.vkResetCommandBuffer(s.command, 0));
+    VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+    begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+    VK_TRY(s.d.vkBeginCommandBuffer(s.command, &begin));
+    auto b1 = image_barrier(slot.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED,
+                            VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_PIPELINE_STAGE_2_NONE, 0,
+                            VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
+    barriers(s, {&b1, 1});
+    VkBufferImageCopy copy{}; copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}; copy.imageExtent = {width, height, 1};
+    s.d.vkCmdCopyBufferToImage(s.command, staging.buffer, slot.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copy);
+    auto b2 = image_barrier(slot.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                            VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_2_COPY_BIT,
+                            VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                            VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+    barriers(s, {&b2, 1});
+    VK_TRY(s.d.vkEndCommandBuffer(s.command));
+    VkCommandBufferSubmitInfo cmd{VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO}; cmd.commandBuffer = s.command;
+    VkSubmitInfo2 submit{VK_STRUCTURE_TYPE_SUBMIT_INFO_2}; submit.commandBufferInfoCount = 1; submit.pCommandBufferInfos = &cmd;
+    VK_TRY(s.d.vkQueueSubmit2(s.queue, 1, &submit, VK_NULL_HANDLE));
+    VK_TRY(s.d.vkQueueWaitIdle(s.queue));
+    destroy_buffer(s.allocator, staging);
+
+    const std::uint32_t index = static_cast<std::uint32_t>(s.material_textures.size());
+    s.material_textures.push_back(slot);
+
+    const VkDescriptorImageInfo desc{VK_NULL_HANDLE, slot.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+    VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+    write.dstSet = s.pt_descriptor_set;
+    write.dstBinding = 11;
+    write.dstArrayElement = index;
+    write.descriptorCount = 1;
+    write.descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
+    write.pImageInfo = &desc;
+    s.d.vkUpdateDescriptorSets(s.device, 1, &write, 0, nullptr);
+    return index;
 }
 
 Result<void> Renderer::upload_skybox(std::uint32_t width, std::uint32_t height, std::span<const float> rgba32f) {
@@ -1151,8 +1398,8 @@ Result<void> Renderer::pipeline(Assets& assets) {
             s.pipeline_format = s.format;
         }
     }
-    if (s.lookdev_ready && (!s.pt_pipeline || !s.present_pipeline || s.present_pipeline_format != s.format)) {
-        return build_lookdev_pipelines(s.pt_spv, s.pv_spv, s.pf_spv);
+    if (s.lookdev_ready && (!s.pt_pipeline || !s.post_pipeline || !s.present_pipeline || s.present_pipeline_format != s.format)) {
+        return build_lookdev_pipelines(s.pt_spv, s.post_spv, s.pv_spv, s.pf_spv);
     }
     return {};
 }
@@ -1267,12 +1514,16 @@ Result<void> Renderer::draw_pathtrace(Assets& assets, Scene& scene, std::uint32_
 
         GpuPbrMaterial mat{};
         if ((*material)->gpu) {
-            const auto& p = (*material)->gpu->pbr;
+            const auto& gm_mat = *(*material)->gpu;
+            const auto& p = gm_mat.pbr;
             std::memcpy(mat.base_color, p.base_color, sizeof(mat.base_color));
             std::memcpy(mat.emission, p.emission, sizeof(mat.emission));
             mat.metallic = p.metallic;
             mat.roughness = p.roughness;
             mat.ior = p.ior;
+            mat.base_color_tex = gm_mat.base_color_tex;
+            mat.mr_tex = gm_mat.mr_tex;
+            mat.normal_tex = gm_mat.normal_tex;
         }
         gpu_materials.push_back(mat);
     }
@@ -1280,9 +1531,11 @@ Result<void> Renderer::draw_pathtrace(Assets& assets, Scene& scene, std::uint32_
     const std::uint32_t entity_count = static_cast<std::uint32_t>(gpu_entities.size());
     s.lookdev_stats.active_instances = entity_count;
 
-    // Detect any scene/camera/material/settings change to reset progressive accumulation cleanly.
+    // Detect any scene/camera/material/settings/fog change to reset progressive accumulation cleanly.
     std::uint64_t scene_hash = fnv1a_bytes(&s.camera, sizeof(s.camera));
     scene_hash = fnv1a_bytes(&s.render_settings, sizeof(s.render_settings), scene_hash);
+    scene_hash = fnv1a_bytes(&s.post_settings.fog_density, sizeof(float) * 2, scene_hash);
+    scene_hash = fnv1a_bytes(&s.post_settings.fog_enabled, sizeof(std::uint32_t), scene_hash);
     if (!gpu_entities.empty()) scene_hash = fnv1a_bytes(gpu_entities.data(), gpu_entities.size() * sizeof(GpuEntityEntry), scene_hash);
     if (!gpu_transforms.empty()) scene_hash = fnv1a_bytes(gpu_transforms.data(), gpu_transforms.size() * sizeof(GpuTransformPair), scene_hash);
     if (!gpu_materials.empty()) scene_hash = fnv1a_bytes(gpu_materials.data(), gpu_materials.size() * sizeof(GpuPbrMaterial), scene_hash);
@@ -1344,10 +1597,25 @@ Result<void> Renderer::draw_pathtrace(Assets& assets, Scene& scene, std::uint32_
     ren_ubo.width = rw;
     ren_ubo.height = rh;
     ren_ubo.frame_seed = s.frame_seed++;
+    ren_ubo.fog_density = std::max(s.post_settings.fog_density, 0.0f);
+    ren_ubo.fog_height_falloff = std::max(s.post_settings.fog_height_falloff, 0.05f);
+    ren_ubo.fog_enabled = s.post_settings.fog_enabled ? 1u : 0u;
     std::memcpy(s.render_ubo.mapped, &ren_ubo, sizeof(ren_ubo));
     VK_TRY(vmaFlushAllocation(s.allocator, s.render_ubo.allocation, 0, VK_WHOLE_SIZE));
 
-    // Update path-trace descriptor set bindings 0..10
+    GpuPostParams post_ubo{};
+    post_ubo.width = rw;
+    post_ubo.height = rh;
+    post_ubo.debug_mode = s.render_settings.debug_mode;
+    post_ubo.accumulated_frames = ren_ubo.accumulated_frames;
+    post_ubo.bloom_intensity = std::max(s.post_settings.bloom_intensity, 0.0f);
+    post_ubo.bloom_threshold = std::max(s.post_settings.bloom_threshold, 0.1f);
+    post_ubo.denoise_enabled = s.post_settings.denoise_enabled ? 1u : 0u;
+    post_ubo.auto_exposure = s.post_settings.auto_exposure ? 1u : 0u;
+    std::memcpy(s.post_ubo.mapped, &post_ubo, sizeof(post_ubo));
+    VK_TRY(vmaFlushAllocation(s.allocator, s.post_ubo.allocation, 0, VK_WHOLE_SIZE));
+
+    // Update path-trace descriptor set bindings 0..10, 12, 13 (binding 11 is updated incrementally on texture upload)
     const VkDescriptorImageInfo accum_desc{VK_NULL_HANDLE, s.accum_view, VK_IMAGE_LAYOUT_GENERAL};
     const VkDescriptorImageInfo sky_desc{VK_NULL_HANDLE, s.skybox_view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
     const VkDescriptorImageInfo sky_samp_desc{s.skybox_sampler, VK_NULL_HANDLE, VK_IMAGE_LAYOUT_UNDEFINED};
@@ -1359,34 +1627,47 @@ Result<void> Renderer::draw_pathtrace(Assets& assets, Scene& scene, std::uint32_
     const VkDescriptorBufferInfo tri_desc{s.triangles_ssbo.buffer, 0, VK_WHOLE_SIZE};
     const VkDescriptorBufferInfo nod_desc{s.nodes_ssbo.buffer, 0, VK_WHOLE_SIZE};
     const VkDescriptorBufferInfo idx_desc{s.indices_ssbo.buffer, 0, VK_WHOLE_SIZE};
+    const VkDescriptorImageInfo mat_samp_desc{s.material_sampler, VK_NULL_HANDLE, VK_IMAGE_LAYOUT_UNDEFINED};
+    const VkDescriptorImageInfo gbuf_desc{VK_NULL_HANDLE, s.gbuf_view, VK_IMAGE_LAYOUT_GENERAL};
 
-    std::array<VkWriteDescriptorSet, 11> writes{};
-    for (std::uint32_t bi = 0; bi < writes.size(); ++bi) {
-        writes[bi].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-        writes[bi].dstSet = s.pt_descriptor_set;
-        writes[bi].dstBinding = bi;
-        writes[bi].descriptorCount = 1;
+    std::array<VkWriteDescriptorSet, 13> writes{};
+    for (auto& w : writes) {
+        w.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+        w.dstSet = s.pt_descriptor_set;
+        w.descriptorCount = 1;
     }
-    writes[0].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;  writes[0].pImageInfo = &accum_desc;
-    writes[1].descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;  writes[1].pImageInfo = &sky_desc;
-    writes[2].descriptorType = VK_DESCRIPTOR_TYPE_SAMPLER;        writes[2].pImageInfo = &sky_samp_desc;
-    writes[3].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER; writes[3].pBufferInfo = &cam_desc;
-    writes[4].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER; writes[4].pBufferInfo = &ren_desc;
-    writes[5].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER; writes[5].pBufferInfo = &ent_desc;
-    writes[6].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER; writes[6].pBufferInfo = &xf_desc;
-    writes[7].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER; writes[7].pBufferInfo = &mat_desc;
-    writes[8].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER; writes[8].pBufferInfo = &tri_desc;
-    writes[9].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER; writes[9].pBufferInfo = &nod_desc;
-    writes[10].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER; writes[10].pBufferInfo = &idx_desc;
+    writes[0].dstBinding = 0;  writes[0].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;  writes[0].pImageInfo = &accum_desc;
+    writes[1].dstBinding = 1;  writes[1].descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;  writes[1].pImageInfo = &sky_desc;
+    writes[2].dstBinding = 2;  writes[2].descriptorType = VK_DESCRIPTOR_TYPE_SAMPLER;        writes[2].pImageInfo = &sky_samp_desc;
+    writes[3].dstBinding = 3;  writes[3].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER; writes[3].pBufferInfo = &cam_desc;
+    writes[4].dstBinding = 4;  writes[4].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER; writes[4].pBufferInfo = &ren_desc;
+    writes[5].dstBinding = 5;  writes[5].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER; writes[5].pBufferInfo = &ent_desc;
+    writes[6].dstBinding = 6;  writes[6].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER; writes[6].pBufferInfo = &xf_desc;
+    writes[7].dstBinding = 7;  writes[7].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER; writes[7].pBufferInfo = &mat_desc;
+    writes[8].dstBinding = 8;  writes[8].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER; writes[8].pBufferInfo = &tri_desc;
+    writes[9].dstBinding = 9;  writes[9].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER; writes[9].pBufferInfo = &nod_desc;
+    writes[10].dstBinding = 10; writes[10].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER; writes[10].pBufferInfo = &idx_desc;
+    writes[11].dstBinding = 12; writes[11].descriptorType = VK_DESCRIPTOR_TYPE_SAMPLER;        writes[11].pImageInfo = &mat_samp_desc;
+    writes[12].dstBinding = 13; writes[12].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;  writes[12].pImageInfo = &gbuf_desc;
     s.d.vkUpdateDescriptorSets(s.device, static_cast<std::uint32_t>(writes.size()), writes.data(), 0, nullptr);
 
-    // Schedule frame passes via Sync2Scheduler (salvaged state/hazard tracking discipline)
+    // Schedule 3-pass M1 frame via Sync2Scheduler: PathTrace -> PostProcess (À-Trous/Bloom/AutoExp) -> Present
     render::Sync2Scheduler scheduler;
     const std::uint32_t accum_id = scheduler.register_image(
         s.accum_image, VK_IMAGE_ASPECT_COLOR_BIT,
         s.accum_initialized ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_UNDEFINED,
-        s.accum_initialized ? VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT : VK_PIPELINE_STAGE_2_NONE,
+        s.accum_initialized ? VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT : VK_PIPELINE_STAGE_2_NONE,
         s.accum_initialized ? VK_ACCESS_2_SHADER_SAMPLED_READ_BIT : 0);
+    const std::uint32_t gbuf_id = scheduler.register_image(
+        s.gbuf_image, VK_IMAGE_ASPECT_COLOR_BIT,
+        s.gbuf_initialized ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_UNDEFINED,
+        s.gbuf_initialized ? VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT : VK_PIPELINE_STAGE_2_NONE,
+        s.gbuf_initialized ? VK_ACCESS_2_SHADER_SAMPLED_READ_BIT : 0);
+    const std::uint32_t post_id = scheduler.register_image(
+        s.post_image, VK_IMAGE_ASPECT_COLOR_BIT,
+        s.post_initialized ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_UNDEFINED,
+        s.post_initialized ? VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT : VK_PIPELINE_STAGE_2_NONE,
+        s.post_initialized ? VK_ACCESS_2_SHADER_SAMPLED_READ_BIT : 0);
     const std::uint32_t swap_id = scheduler.register_image(
         s.images[index], VK_IMAGE_ASPECT_COLOR_BIT,
         s.initialized[index] ? VK_IMAGE_LAYOUT_PRESENT_SRC_KHR : VK_IMAGE_LAYOUT_UNDEFINED,
@@ -1394,8 +1675,11 @@ Result<void> Renderer::draw_pathtrace(Assets& assets, Scene& scene, std::uint32_
 
     std::vector<VkImageMemoryBarrier2> pass_barriers;
 
-    // Pass 1: Compute Path Tracing -> HDR RGBA32F accumulation image
-    const std::array<render::PassImageUse, 1> pt_uses{{{accum_id, render::ImageUsage::ComputeStorageReadWrite}}};
+    // Pass 1: Compute Path Tracing -> HDR RGBA32F accumulation image + RGBA16F G-buffer
+    const std::array<render::PassImageUse, 2> pt_uses{{
+        {accum_id, render::ImageUsage::ComputeStorageReadWrite},
+        {gbuf_id, render::ImageUsage::ComputeStorageWrite},
+    }};
     (void)scheduler.plan_pass(pt_uses, pass_barriers);
     barriers(s, pass_barriers);
 
@@ -1403,9 +1687,22 @@ Result<void> Renderer::draw_pathtrace(Assets& assets, Scene& scene, std::uint32_
     s.d.vkCmdBindDescriptorSets(s.command, VK_PIPELINE_BIND_POINT_COMPUTE, s.pt_pipeline_layout, 0, 1, &s.pt_descriptor_set, 0, nullptr);
     s.d.vkCmdDispatch(s.command, (rw + 7u) / 8u, (rh + 3u) / 4u, 1u);
 
-    // Pass 2: HDR Filmic Tonemap (AgX / ACES / Reinhard / Linear) -> Swapchain via Dynamic Rendering
+    // Pass 2: Compute Post-Processing (À-Trous edge-preserving denoiser + HDR bloom + auto-exposure)
+    const std::array<render::PassImageUse, 3> post_uses{{
+        {accum_id, render::ImageUsage::ComputeSampledRead},
+        {gbuf_id, render::ImageUsage::ComputeSampledRead},
+        {post_id, render::ImageUsage::ComputeStorageWrite},
+    }};
+    (void)scheduler.plan_pass(post_uses, pass_barriers);
+    barriers(s, pass_barriers);
+
+    s.d.vkCmdBindPipeline(s.command, VK_PIPELINE_BIND_POINT_COMPUTE, s.post_pipeline);
+    s.d.vkCmdBindDescriptorSets(s.command, VK_PIPELINE_BIND_POINT_COMPUTE, s.post_pipeline_layout, 0, 1, &s.post_descriptor_set, 0, nullptr);
+    s.d.vkCmdDispatch(s.command, (rw + 7u) / 8u, (rh + 7u) / 8u, 1u);
+
+    // Pass 3: HDR Filmic Tonemap (AgX / ACES / Reinhard / Linear) -> Swapchain via Dynamic Rendering
     const std::array<render::PassImageUse, 2> present_uses{{
-        {accum_id, render::ImageUsage::FragmentSampledRead},
+        {post_id, render::ImageUsage::FragmentSampledRead},
         {swap_id, render::ImageUsage::ColorAttachmentWrite},
     }};
     (void)scheduler.plan_pass(present_uses, pass_barriers);
@@ -1467,7 +1764,7 @@ Result<void> Renderer::draw_pathtrace(Assets& assets, Scene& scene, std::uint32_
     (void)scheduler.plan_pass(fin_uses, pass_barriers);
     barriers(s, pass_barriers);
 
-    s.accum_initialized = true;
+    s.accum_initialized = s.gbuf_initialized = s.post_initialized = true;
     if (s.render_settings.accumulate && s.render_settings.debug_mode == SAGE2_DEBUG_LIT) {
         ++s.lookdev_stats.accumulated_frames;
     } else {
@@ -1497,7 +1794,7 @@ Result<Sage2GraphicsFrame> Renderer::draw(Assets& assets, Scene& scene, std::uin
     VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO}; begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
     VK_TRY(s.d.vkBeginCommandBuffer(s.command, &begin));
 
-    if (s.render_settings.render_mode == SAGE2_RENDER_MODE_PATH_TRACE && s.pt_pipeline && s.present_pipeline) {
+    if (s.render_settings.render_mode == SAGE2_RENDER_MODE_PATH_TRACE && s.pt_pipeline && s.post_pipeline && s.present_pipeline) {
         if (auto r = draw_pathtrace(assets, scene, index, capture, frame); !r) return std::unexpected(r.error());
     } else {
         // M0.3 Reverse-Z Raster Preview pass (preserved verbatim for M0.3 regression tests)
@@ -1620,6 +1917,20 @@ Result<void> Renderer::set_settings(const Sage2RenderSettings& s) {
     return {};
 }
 
+Sage2PostSettings Renderer::post_settings() const noexcept { return state_->post_settings; }
+
+Result<void> Renderer::set_post_settings(const Sage2PostSettings& p) {
+    if (p.reserved != 0 || p.denoise_enabled > 1 || p.auto_exposure > 1 || p.fog_enabled > 1 ||
+        !std::isfinite(p.bloom_intensity) || p.bloom_intensity < 0.0f || p.bloom_intensity > 4.0f ||
+        !std::isfinite(p.bloom_threshold) || p.bloom_threshold < 0.1f || p.bloom_threshold > 20.0f ||
+        !std::isfinite(p.fog_density) || p.fog_density < 0.0f || p.fog_density > 2.0f ||
+        !std::isfinite(p.fog_height_falloff) || p.fog_height_falloff < 0.05f || p.fog_height_falloff > 10.0f) {
+        return std::unexpected(SAGE2_ERROR_ARGUMENT);
+    }
+    state_->post_settings = p;
+    return {};
+}
+
 Sage2Camera Renderer::camera() const noexcept { return state_->camera; }
 
 Result<void> Renderer::set_camera(const Sage2Camera& cam) {
@@ -1724,6 +2035,29 @@ Result<std::pair<Sage2AssetHandle, Sage2AssetHandle>> Renderer::load_gltf_mesh(
     gmat->pbr.metallic = loaded->material.metallic;
     gmat->pbr.roughness = loaded->material.roughness;
     gmat->pbr.ior = loaded->material.ior;
+    if (state_->device) {
+        if (!loaded->material.base_color_tex.rgba8.empty()) {
+            if (auto idx = upload_material_texture(loaded->material.base_color_tex.width,
+                                                   loaded->material.base_color_tex.height,
+                                                   true, loaded->material.base_color_tex.rgba8)) {
+                gmat->base_color_tex = *idx;
+            }
+        }
+        if (!loaded->material.metallic_roughness_tex.rgba8.empty()) {
+            if (auto idx = upload_material_texture(loaded->material.metallic_roughness_tex.width,
+                                                   loaded->material.metallic_roughness_tex.height,
+                                                   false, loaded->material.metallic_roughness_tex.rgba8)) {
+                gmat->mr_tex = *idx;
+            }
+        }
+        if (!loaded->material.normal_tex.rgba8.empty()) {
+            if (auto idx = upload_material_texture(loaded->material.normal_tex.width,
+                                                   loaded->material.normal_tex.height,
+                                                   false, loaded->material.normal_tex.rgba8)) {
+                gmat->normal_tex = *idx;
+            }
+        }
+    }
     (*assets.materials.edit(*mat_h))->gpu = std::move(gmat);
 
     ++state_->geometry_revision;
@@ -1750,6 +2084,15 @@ Result<void> Renderer::load_showcase(Assets& assets, Scene& scene, std::string_v
     // Remove previous demo/showcase entities (keep base shader/texture handles alive).
     for (auto e : s.owned_entities) (void)scene.destroy(e);
     s.owned_entities.clear();
+
+    // Release prior showcase glTF textures (keep slot 0 white fallback).
+    if (s.device && s.material_textures.size() > 1) {
+        for (std::size_t i = 1; i < s.material_textures.size(); ++i) {
+            if (s.material_textures[i].view) s.d.vkDestroyImageView(s.device, s.material_textures[i].view, nullptr);
+            if (s.material_textures[i].image) vmaDestroyImage(s.allocator, s.material_textures[i].image, s.material_textures[i].memory);
+        }
+        s.material_textures.resize(1);
+    }
 
     // Erase any prior showcase assets (GUID range 0x534147454D310000..0x534147454D3100FF)
     constexpr std::uint64_t kBaseGuid = 0x534147454D310000ULL;
@@ -1797,17 +2140,21 @@ Result<void> Renderer::load_showcase(Assets& assets, Scene& scene, std::string_v
             hero_mat = g->second;
             s.owned_assets.push_back(g->first);
             s.owned_assets.push_back(g->second);
-            // Tune neutral glTF defaults into a sculpted satin bronze look-dev material.
-            if (auto p = material_params(assets, hero_mat)) {
-                auto tuned = *p;
-                if (tuned.base_color[0] > 0.85f && tuned.base_color[1] > 0.85f && tuned.base_color[2] > 0.85f) {
-                    tuned.base_color[0] = 0.78f; tuned.base_color[1] = 0.58f; tuned.base_color[2] = 0.34f;
-                    tuned.metallic = 0.72f;
-                    tuned.roughness = 0.24f;
-                } else {
-                    tuned.roughness = std::clamp(tuned.roughness, 0.16f, 0.50f);
+            // Only tune untextured neutral glTF defaults; textured PBR models use their own maps.
+            const auto mat_rec = assets.materials.get(hero_mat);
+            const bool has_tex = mat_rec && (*mat_rec)->gpu && (*mat_rec)->gpu->base_color_tex != kNoTex;
+            if (!has_tex) {
+                if (auto p = material_params(assets, hero_mat)) {
+                    auto tuned = *p;
+                    if (tuned.base_color[0] > 0.85f && tuned.base_color[1] > 0.85f && tuned.base_color[2] > 0.85f) {
+                        tuned.base_color[0] = 0.78f; tuned.base_color[1] = 0.58f; tuned.base_color[2] = 0.34f;
+                        tuned.metallic = 0.72f;
+                        tuned.roughness = 0.24f;
+                    } else {
+                        tuned.roughness = std::clamp(tuned.roughness, 0.16f, 0.50f);
+                    }
+                    (void)set_material_params(assets, hero_mat, tuned);
                 }
-                (void)set_material_params(assets, hero_mat, tuned);
             }
             loaded_gltf = true;
         }
@@ -1869,20 +2216,23 @@ Result<void> Renderer::reload_shaders() {
     const std::filesystem::path dir{SAGE2_SHADER_SOURCE_DIR};
     auto pt = compile_slang_stage(dir / "pathtrace.slang", "compute_main", "compute");
     if (!pt) { s.set_diagnostic(pt.error()); return std::unexpected(SAGE2_GRAPHICS_ERROR); }
+    auto post = compile_slang_stage(dir / "postprocess.slang", "compute_main", "compute");
+    if (!post) { s.set_diagnostic(post.error()); return std::unexpected(SAGE2_GRAPHICS_ERROR); }
     auto pv = compile_slang_stage(dir / "present.slang", "vertex_main", "vertex");
     if (!pv) { s.set_diagnostic(pv.error()); return std::unexpected(SAGE2_GRAPHICS_ERROR); }
     auto pf = compile_slang_stage(dir / "present.slang", "fragment_main", "fragment");
     if (!pf) { s.set_diagnostic(pf.error()); return std::unexpected(SAGE2_GRAPHICS_ERROR); }
 
-    auto rebuilt = build_lookdev_pipelines(*pt, *pv, *pf);
+    auto rebuilt = build_lookdev_pipelines(*pt, *post, *pv, *pf);
     if (!rebuilt) return rebuilt;
 
     s.pt_spv = std::move(*pt);
+    s.post_spv = std::move(*post);
     s.pv_spv = std::move(*pv);
     s.pf_spv = std::move(*pf);
     ++s.lookdev_stats.shader_reloads;
     s.lookdev_stats.accumulated_frames = 0;
-    s.set_diagnostic("Hot-reloaded M1 Look-Dev shaders cleanly (pathtrace + present)");
+    s.set_diagnostic("Hot-reloaded M1 Look-Dev shaders cleanly (pathtrace + postprocess + present)");
     return {};
 #endif
 }

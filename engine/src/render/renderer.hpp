@@ -29,6 +29,8 @@ public:
     // M1 Look-Dev API (Laura-inspired compute path tracer + live shader hot-reload)
     Sage2RenderSettings settings() const noexcept;
     Result<void> set_settings(const Sage2RenderSettings& s);
+    Sage2PostSettings post_settings() const noexcept;
+    Result<void> set_post_settings(const Sage2PostSettings& s);
     Sage2Camera camera() const noexcept;
     Result<void> set_camera(const Sage2Camera& cam);
     Result<Sage2MaterialParams> material_params(const Assets& assets, Sage2AssetHandle material) const;
@@ -49,10 +51,13 @@ private:
     Result<void> pipeline(Assets&);
     Result<void> init_lookdev_resources();
     Result<void> build_lookdev_pipelines(std::span<const std::uint32_t> pt_spv,
+                                         std::span<const std::uint32_t> post_spv,
                                          std::span<const std::uint32_t> pv_spv,
                                          std::span<const std::uint32_t> pf_spv);
     Result<void> ensure_accum_image(std::uint32_t width, std::uint32_t height);
     Result<void> upload_skybox(std::uint32_t width, std::uint32_t height, std::span<const float> rgba32f);
+    Result<std::uint32_t> upload_material_texture(std::uint32_t width, std::uint32_t height,
+                                                  bool srgb, std::span<const std::uint8_t> rgba8);
     Result<void> sync_geometry_buffers(Assets& assets);
     Result<void> draw_pathtrace(Assets& assets, Scene& scene, std::uint32_t image_index, bool capture,
                                 Sage2GraphicsFrame& frame);

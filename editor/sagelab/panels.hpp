@@ -165,8 +165,10 @@ class RenderSettingsPanel final : public QWidget {
 public:
     explicit RenderSettingsPanel(QWidget* parent = nullptr);
     void setSettings(const Sage2RenderSettings& s);
+    void setPostSettings(const Sage2PostSettings& p);
     void refreshStats(const Sage2LookDevStats& stats);
     std::function<void(const Sage2RenderSettings&)> settingsChanged;
+    std::function<void(const Sage2PostSettings&)> postSettingsChanged;
     std::function<void()> resetAccumulation;
     std::function<void()> loadShowcase;
     std::function<void()> importGltf;
@@ -174,6 +176,7 @@ public:
     std::function<void()> reloadShaders;
 private:
     void emitSettings();
+    void emitPostSettings();
     QLabel* statRow(Section* section, const QString& name);
     QComboBox* renderMode_{};
     QComboBox* debugMode_{};
@@ -187,6 +190,13 @@ private:
     QDoubleSpinBox* skyIntensity_{};
     QSlider* renderScale_{};
     QLabel* renderScaleLabel_{};
+    QCheckBox* denoise_{};
+    QCheckBox* autoExposure_{};
+    QCheckBox* fogEnabled_{};
+    QDoubleSpinBox* fogDensity_{};
+    QDoubleSpinBox* fogFalloff_{};
+    QDoubleSpinBox* bloomIntensity_{};
+    QDoubleSpinBox* bloomThreshold_{};
     QLabel *samples_{}, *tris_{}, *bvhNodes_{}, *instances_{}, *skybox_{}, *reloads_{}, *renderExtent_{};
     bool syncing_{};
 };

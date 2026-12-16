@@ -16,17 +16,33 @@ int main() {
 
     std::vector<VkImageMemoryBarrier2> barriers;
 
-    // Pass 1: Compute path tracer writes HDR accum image (UNDEFINED -> GENERAL)
-    const std::array<PassImageUse, 1> p1{{{accum, ImageUsage::ComputeStorageReadWrite}}};
+    // Pass 1: Compute path tracer writes HDR accum + G-buffer
+    const auto gbuf = sched.register_image(reinterpret_cast<VkImage>(0x3003), VK_IMAGE_ASPECT_COLOR_BIT);
+    const auto post = sched.register_image(reinterpret_cast<VkImage>(0x4004), VK_IMAGE_ASPECT_COLOR_BIT);
+    const std::array<PassImageUse, 2> p1{{
+        {accum, ImageUsage::ComputeStorageReadWrite},
+        {gbuf, ImageUsage::ComputeStorageWrite},
+    }};
     REQUIRE(sched.plan_pass(p1, barriers));
-    REQUIRE(barriers.size() == 1);
+    REQUIRE(barriers.size() == 2);
     REQUIRE(barriers[0].oldLayout == VK_IMAGE_LAYOUT_UNDEFINED);
     REQUIRE(barriers[0].newLayout == VK_IMAGE_LAYOUT_GENERAL);
     REQUIRE(barriers[0].dstStageMask == VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT);
 
-    // Pass 2: Present pass reads HDR accum + writes swapchain color attachment
+    // Pass 1.5: Compute post-process reads accum + gbuf, writes post
+    const std::array<PassImageUse, 3> p1b{{
+        {accum, ImageUsage::ComputeSampledRead},
+        {gbuf, ImageUsage::ComputeSampledRead},
+        {post, ImageUsage::ComputeStorageWrite},
+    }};
+    REQUIRE(sched.plan_pass(p1b, barriers));
+    REQUIRE(barriers.size() == 3);
+    REQUIRE(barriers[0].newLayout == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    REQUIRE(barriers[2].newLayout == VK_IMAGE_LAYOUT_GENERAL);
+
+    // Pass 2: Present pass reads post HDR + writes swapchain color attachment
     const std::array<PassImageUse, 2> p2{{
-        {accum, ImageUsage::FragmentSampledRead},
+        {post, ImageUsage::FragmentSampledRead},
         {swap, ImageUsage::ColorAttachmentWrite},
     }};
     REQUIRE(sched.plan_pass(p2, barriers));
@@ -37,8 +53,8 @@ int main() {
     REQUIRE(barriers[0].dstStageMask == VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT);
     REQUIRE(barriers[1].newLayout == VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
 
-    // Redundant read-after-read on accum emits 0 barriers
-    const std::array<PassImageUse, 1> p2b{{{accum, ImageUsage::FragmentSampledRead}}};
+    // Redundant read-after-read on post emits 0 barriers
+    const std::array<PassImageUse, 1> p2b{{{post, ImageUsage::FragmentSampledRead}}};
     REQUIRE(sched.plan_pass(p2b, barriers));
     REQUIRE(barriers.empty());
 

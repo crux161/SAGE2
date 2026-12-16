@@ -237,6 +237,17 @@ int main(void) {
     printf("offset.Sage2LookDevApi.reload_shaders\t%zu\n", offsetof(Sage2LookDevApi, reload_shaders));
     printf("offset.Sage2LookDevApi.stats_get\t%zu\n", offsetof(Sage2LookDevApi, stats_get));
     printf("offset.Sage2LookDevApi.create_primitive_mesh\t%zu\n", offsetof(Sage2LookDevApi, create_primitive_mesh));
+    printf("offset.Sage2LookDevApi.post_get\t%zu\n", offsetof(Sage2LookDevApi, post_get));
+    printf("offset.Sage2LookDevApi.post_set\t%zu\n", offsetof(Sage2LookDevApi, post_set));
+    printf("size.Sage2PostSettings\t%zu\nalign.Sage2PostSettings\t%zu\n", sizeof(Sage2PostSettings), _Alignof(Sage2PostSettings));
+    printf("offset.Sage2PostSettings.bloom_intensity\t%zu\n", offsetof(Sage2PostSettings, bloom_intensity));
+    printf("offset.Sage2PostSettings.bloom_threshold\t%zu\n", offsetof(Sage2PostSettings, bloom_threshold));
+    printf("offset.Sage2PostSettings.fog_density\t%zu\n", offsetof(Sage2PostSettings, fog_density));
+    printf("offset.Sage2PostSettings.fog_height_falloff\t%zu\n", offsetof(Sage2PostSettings, fog_height_falloff));
+    printf("offset.Sage2PostSettings.denoise_enabled\t%zu\n", offsetof(Sage2PostSettings, denoise_enabled));
+    printf("offset.Sage2PostSettings.auto_exposure\t%zu\n", offsetof(Sage2PostSettings, auto_exposure));
+    printf("offset.Sage2PostSettings.fog_enabled\t%zu\n", offsetof(Sage2PostSettings, fog_enabled));
+    printf("offset.Sage2PostSettings.reserved\t%zu\n", offsetof(Sage2PostSettings, reserved));
     printf("constant.lookdev_version\t%u\n", SAGE2_LOOKDEV_ABI_VERSION);
     return 0;
 }

@@ -33,6 +33,62 @@ math::Vec3 transform_normal(const math::Mat4& inv_m, math::Vec3 n) noexcept {
     });
 }
 
+LoadedTexture2D decode_gltf_image(const fastgltf::Asset& gltf, const std::filesystem::path& base_dir,
+                                  std::size_t texture_idx, bool srgb) {
+    LoadedTexture2D out{};
+    out.srgb = srgb;
+    if (texture_idx >= gltf.textures.size()) return out;
+    const auto& tex = gltf.textures[texture_idx];
+    if (!tex.imageIndex.has_value() || *tex.imageIndex >= gltf.images.size()) return out;
+    const auto& img = gltf.images[*tex.imageIndex];
+
+    int w = 0, h = 0, comp = 0;
+    stbi_uc* pixels = nullptr;
+
+    auto decode_bytes = [&](const std::byte* bytes, std::size_t size) {
+        if (!bytes || size == 0 || size > static_cast<std::size_t>(INT_MAX)) return;
+        pixels = stbi_load_from_memory(reinterpret_cast<const stbi_uc*>(bytes), static_cast<int>(size), &w, &h, &comp, 4);
+    };
+
+    if (const auto* bv_src = std::get_if<fastgltf::sources::BufferView>(&img.data)) {
+        if (bv_src->bufferViewIndex < gltf.bufferViews.size()) {
+            const auto& bv = gltf.bufferViews[bv_src->bufferViewIndex];
+            if (bv.bufferIndex < gltf.buffers.size()) {
+                const auto& buf = gltf.buffers[bv.bufferIndex];
+                if (const auto* arr = std::get_if<fastgltf::sources::Array>(&buf.data)) {
+                    if (bv.byteOffset + bv.byteLength <= arr->bytes.size())
+                        decode_bytes(arr->bytes.data() + bv.byteOffset, bv.byteLength);
+                } else if (const auto* vec = std::get_if<fastgltf::sources::Vector>(&buf.data)) {
+                    if (bv.byteOffset + bv.byteLength <= vec->bytes.size())
+                        decode_bytes(vec->bytes.data() + bv.byteOffset, bv.byteLength);
+                } else if (const auto* view = std::get_if<fastgltf::sources::ByteView>(&buf.data)) {
+                    if (bv.byteOffset + bv.byteLength <= view->bytes.size())
+                        decode_bytes(view->bytes.data() + bv.byteOffset, bv.byteLength);
+                }
+            }
+        }
+    } else if (const auto* arr = std::get_if<fastgltf::sources::Array>(&img.data)) {
+        decode_bytes(arr->bytes.data(), arr->bytes.size());
+    } else if (const auto* vec = std::get_if<fastgltf::sources::Vector>(&img.data)) {
+        decode_bytes(vec->bytes.data(), vec->bytes.size());
+    } else if (const auto* view = std::get_if<fastgltf::sources::ByteView>(&img.data)) {
+        decode_bytes(view->bytes.data(), view->bytes.size());
+    } else if (const auto* uri = std::get_if<fastgltf::sources::URI>(&img.data)) {
+        if (uri->uri->isLocalPath()) {
+            const auto full = base_dir / uri->uri->fspath();
+            pixels = stbi_load(full.string().c_str(), &w, &h, &comp, 4);
+        }
+    }
+
+    if (pixels && w > 0 && h > 0) {
+        out.width = static_cast<std::uint32_t>(w);
+        out.height = static_cast<std::uint32_t>(h);
+        out.rgba8.assign(pixels, pixels + static_cast<std::size_t>(w) * h * 4u);
+    }
+    if (pixels) stbi_image_free(pixels);
+    return out;
+}
+
 } // namespace
 
 std::expected<LoadedGltfMesh, std::string> load_gltf_mesh(std::string_view path,
@@ -57,6 +113,7 @@ std::expected<LoadedGltfMesh, std::string> load_gltf_mesh(std::string_view path,
     fastgltf::Parser parser{extensions};
     constexpr auto options =
         fastgltf::Options::LoadExternalBuffers |
+        fastgltf::Options::LoadGLBBuffers |
         fastgltf::Options::DecomposeNodeMatrices;
     auto asset = parser.loadGltf(data.get(), fs_path.parent_path(), options);
     if (asset.error() != fastgltf::Error::None) {
@@ -95,8 +152,22 @@ std::expected<LoadedGltfMesh, std::string> load_gltf_mesh(std::string_view path,
                 primary_mat.emission[1] = m.emissiveFactor[1];
                 primary_mat.emission[2] = m.emissiveFactor[2];
                 const float em_max = std::max({m.emissiveFactor[0], m.emissiveFactor[1], m.emissiveFactor[2]});
-                primary_mat.emission[3] = em_max > 0.0f ? m.emissiveStrength : 0.0f;
+                // Avoid turning textured glTF emissiveFactor=[1,1,1] into a solid white lamp
+                // when emissiveTexture is not sampled as a mask.
+                primary_mat.emission[3] = (em_max > 0.0f && !m.emissiveTexture.has_value()) ? m.emissiveStrength : 0.0f;
                 primary_mat.ior = m.ior;
+                if (m.pbrData.baseColorTexture.has_value()) {
+                    primary_mat.base_color_tex = decode_gltf_image(
+                        gltf, fs_path.parent_path(), m.pbrData.baseColorTexture->textureIndex, true);
+                }
+                if (m.pbrData.metallicRoughnessTexture.has_value()) {
+                    primary_mat.metallic_roughness_tex = decode_gltf_image(
+                        gltf, fs_path.parent_path(), m.pbrData.metallicRoughnessTexture->textureIndex, false);
+                }
+                if (m.normalTexture.has_value()) {
+                    primary_mat.normal_tex = decode_gltf_image(
+                        gltf, fs_path.parent_path(), m.normalTexture->textureIndex, false);
+                }
                 captured_material = true;
             }
 

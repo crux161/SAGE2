@@ -468,6 +468,12 @@ private:
                 console_->append(SAGE2_LOG_WARNING, "Render settings rejected by engine.");
             }
         };
+        renderSettings_->postSettingsChanged = [this](const Sage2PostSettings& p) {
+            if (!attached_) return;
+            if (session_->lookdev.post_set(session_->engine, &p) != SAGE2_OK) {
+                console_->append(SAGE2_LOG_WARNING, "Post/atmosphere settings rejected by engine.");
+            }
+        };
         renderSettings_->resetAccumulation = [this] {
             if (attached_) (void)session_->lookdev.reset_accumulation(session_->engine);
         };
@@ -813,6 +819,8 @@ private:
         if (attached_) {
             Sage2RenderSettings rs{};
             if (session_->lookdev.settings_get(session_->engine, &rs) == SAGE2_OK) renderSettings_->setSettings(rs);
+            Sage2PostSettings ps{};
+            if (session_->lookdev.post_get(session_->engine, &ps) == SAGE2_OK) renderSettings_->setPostSettings(ps);
         }
     }
 
@@ -1015,7 +1023,12 @@ private:
                     session_->check(session_->lookdev.settings_get(session_->engine, &rs), "lookdev settings");
                     rs.debug_mode = SAGE2_DEBUG_NORMALS;
                     session_->check(session_->lookdev.settings_set(session_->engine, &rs), "normals debug mode");
-                } else if (ticks_ == 42) {
+                } else if (ticks_ == 40) {
+                    Sage2RenderSettings rs{};
+                    session_->check(session_->lookdev.settings_get(session_->engine, &rs), "lookdev settings");
+                    rs.debug_mode = SAGE2_DEBUG_ALBEDO;
+                    session_->check(session_->lookdev.settings_set(session_->engine, &rs), "albedo debug mode");
+                } else if (ticks_ == 44) {
                     session_->check(session_->lookdev.reload_shaders(session_->engine), "live shader hot-reload");
                     Sage2RenderSettings rs{};
                     session_->check(session_->lookdev.settings_get(session_->engine, &rs), "lookdev settings");
@@ -1027,7 +1040,7 @@ private:
             const auto size = viewport_->size() * viewport_->devicePixelRatio();
             const bool capture = captureRequested_ ||
                 (test_ && (ticks_ == 25 || ticks_ == 50 || ticks_ == 110)) ||
-                (lookdevTest_ && (ticks_ == 22 || ticks_ == 26 || ticks_ == 32 || ticks_ == 38 || ticks_ == 50));
+                (lookdevTest_ && (ticks_ == 22 || ticks_ == 26 || ticks_ == 32 || ticks_ == 38 || ticks_ == 42 || ticks_ == 54));
             Sage2GraphicsFrame frame{};
             instance_.presentAboutToBeQueued(viewport_);
             const auto status = session_->graphics.draw(session_->engine, suspend ? 0 : static_cast<std::uint32_t>(size.width()),
@@ -1035,6 +1048,10 @@ private:
             instance_.presentQueued(viewport_);
             if (status == SAGE2_GRAPHICS_SURFACE_LOST) { replace_viewport(); return; }
             session_->check(status, "Qt draw");
+            if (lookdevTest_ && !frame.skipped) {
+                Sage2LookDevStats st{};
+                if (session_->lookdev.stats_get(session_->engine, &st) == SAGE2_OK) lookdevFrameMs_.push_back(st.last_frame_ms);
+            }
             if (frame.skipped) ++suspended_;
             else updateStats(frame, size);
             if (capture && frame.captured_bytes) {
@@ -1044,14 +1061,15 @@ private:
                     else if (ticks_ == 26) fname = "aabb_heatmap.ppm";
                     else if (ticks_ == 32) fname = "tri_heatmap.ppm";
                     else if (ticks_ == 38) fname = "normals.ppm";
-                    else if (ticks_ == 50) fname = "reloaded_lit.ppm";
+                    else if (ticks_ == 42) fname = "albedo.ppm";
+                    else if (ticks_ == 54) fname = "reloaded_lit.ppm";
                 }
                 const auto path = captures_ / fname;
                 session_->capture(path, frame);
                 console_->append(SAGE2_LOG_INFO, QString("Captured %1 × %2 viewport → %3").arg(frame.width).arg(frame.height).arg(QString::fromStdString(path.string())));
                 captureRequested_ = false;
             }
-            if (lookdevTest_ && ticks_ >= 52) {
+            if (lookdevTest_ && ticks_ >= 56) {
                 const auto ginfo = session_->info();
                 Sage2LookDevStats st{};
                 session_->check(session_->lookdev.stats_get(session_->engine, &st), "lookdev stats");
@@ -1059,17 +1077,24 @@ private:
                     throw std::runtime_error("Look-Dev validation errors/warnings detected");
                 if (st.total_triangles == 0 || st.total_bvh_nodes == 0 || st.active_instances < 5 || st.shader_reloads < 1)
                     throw std::runtime_error("Look-Dev telemetry assertions failed");
+                std::sort(lookdevFrameMs_.begin(), lookdevFrameMs_.end());
+                auto pct = [&](double q) {
+                    if (lookdevFrameMs_.empty()) return 0.0f;
+                    const std::size_t idx = std::min(lookdevFrameMs_.size() - 1, static_cast<std::size_t>(q * static_cast<double>(lookdevFrameMs_.size() - 1)));
+                    return lookdevFrameMs_[idx];
+                };
                 std::filesystem::create_directories(captures_);
                 auto* f = std::fopen((captures_ / "lookdev_result.json").string().c_str(), "w");
                 if (f) {
-                    std::fprintf(f, "{\"device\":\"%s\",\"frames\":%llu,\"accumulated\":%llu,\"triangles\":%u,\"bvh_nodes\":%u,\"instances\":%u,\"skybox\":[%u,%u],\"shader_reloads\":%u,\"last_frame_ms\":%.3f,\"validation_errors\":%llu,\"validation_warnings\":%llu}\n",
+                    std::fprintf(f, "{\"device\":\"%s\",\"frames\":%llu,\"accumulated\":%llu,\"triangles\":%u,\"bvh_nodes\":%u,\"instances\":%u,\"skybox\":[%u,%u],\"shader_reloads\":%u,\"p50_ms\":%.3f,\"p95_ms\":%.3f,\"p99_ms\":%.3f,\"vma_bytes\":%llu,\"validation_errors\":%llu,\"validation_warnings\":%llu}\n",
                         ginfo.device_name, static_cast<unsigned long long>(ginfo.frames),
                         static_cast<unsigned long long>(st.accumulated_frames), st.total_triangles, st.total_bvh_nodes,
-                        st.active_instances, st.skybox_width, st.skybox_height, st.shader_reloads, st.last_frame_ms,
+                        st.active_instances, st.skybox_width, st.skybox_height, st.shader_reloads,
+                        pct(0.50), pct(0.95), pct(0.99), static_cast<unsigned long long>(ginfo.vma_bytes),
                         static_cast<unsigned long long>(ginfo.validation_errors), static_cast<unsigned long long>(ginfo.validation_warnings));
                     std::fclose(f);
                 }
-                std::puts("PASS Qt M1 Look-Dev Showcase (compute path tracer, heatmaps, live shader hot-reload)");
+                std::puts("PASS Qt M1 Look-Dev Showcase (textured glTF, fog/bloom/denoise, heatmaps, live shader hot-reload)");
                 timer_.stop();
                 close();
             }
@@ -1129,6 +1154,7 @@ private:
     Sage2AssetGuid selectedAsset_{};
     std::vector<EntityView> entities_;
     std::vector<AssetView> assets_;
+    std::vector<float> lookdevFrameMs_;
     QHash<Sage2Entity, QString> names_;
     QUndoStack undo_;
     struct { Sage2Entity entity{}; Sage2Transform before{}; bool active{}; } edit_;

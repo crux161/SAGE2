@@ -13,12 +13,22 @@
 
 namespace sage2::render {
 
+struct LoadedTexture2D {
+    std::uint32_t width{};
+    std::uint32_t height{};
+    bool srgb{true};
+    std::vector<std::uint8_t> rgba8; // width * height * 4
+};
+
 struct LoadedMaterial {
     float base_color[4]{0.82f, 0.82f, 0.82f, 1.0f};
     float emission[4]{0.0f, 0.0f, 0.0f, 0.0f}; // rgb + strength
     float metallic{0.0f};
     float roughness{0.45f};
     float ior{1.5f};
+    LoadedTexture2D base_color_tex;
+    LoadedTexture2D metallic_roughness_tex;
+    LoadedTexture2D normal_tex;
 };
 
 struct LoadedGltfMesh {

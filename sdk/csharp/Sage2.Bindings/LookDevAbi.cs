@@ -71,6 +71,19 @@ public struct Sage2LookDevStats
 }
 
 [StructLayout(LayoutKind.Sequential)]
+public struct Sage2PostSettings
+{
+    public float bloom_intensity;
+    public float bloom_threshold;
+    public float fog_density;
+    public float fog_height_falloff;
+    public uint denoise_enabled;
+    public uint auto_exposure;
+    public uint fog_enabled;
+    public uint reserved;
+}
+
+[StructLayout(LayoutKind.Sequential)]
 public unsafe struct Sage2LookDevApi
 {
     public uint abi_version, struct_size;
@@ -87,4 +100,6 @@ public unsafe struct Sage2LookDevApi
     public delegate* unmanaged[Cdecl]<ulong, int> reload_shaders;
     public delegate* unmanaged[Cdecl]<ulong, Sage2LookDevStats*, int> stats_get;
     public delegate* unmanaged[Cdecl]<ulong, ulong, uint, ulong*, int> create_primitive_mesh;
+    public delegate* unmanaged[Cdecl]<ulong, Sage2PostSettings*, int> post_get;
+    public delegate* unmanaged[Cdecl]<ulong, Sage2PostSettings*, int> post_set;
 }

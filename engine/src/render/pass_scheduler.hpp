@@ -17,6 +17,7 @@ enum class ImageUsage : std::uint8_t {
     Undefined = 0,
     ComputeStorageWrite,
     ComputeStorageReadWrite,
+    ComputeSampledRead,
     FragmentSampledRead,
     ColorAttachmentWrite,
     DepthAttachmentReadWrite,
@@ -126,6 +127,9 @@ private:
         case ImageUsage::ComputeStorageReadWrite:
             return {VK_IMAGE_LAYOUT_GENERAL, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
                     VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT};
+        case ImageUsage::ComputeSampledRead:
+            return {VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                    VK_ACCESS_2_SHADER_SAMPLED_READ_BIT};
         case ImageUsage::FragmentSampledRead:
             return {VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
                     VK_ACCESS_2_SHADER_SAMPLED_READ_BIT};

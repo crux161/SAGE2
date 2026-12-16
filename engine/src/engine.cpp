@@ -445,6 +445,29 @@ Sage2Result SAGE2_CDECL lookdev_create_primitive_mesh(Sage2Engine token, Sage2As
 #endif
     });
 }
+Sage2Result SAGE2_CDECL lookdev_post_get(Sage2Engine token, Sage2PostSettings* output) noexcept {
+    if (!output) return SAGE2_ERROR_ARGUMENT;
+    return access(token, [&](Engine& engine) -> Result<void> {
+#ifdef SAGE2_WITH_GRAPHICS
+        if (!engine.renderer) return std::unexpected(SAGE2_GRAPHICS_STATE);
+        *output = engine.renderer->post_settings();
+        return {};
+#else
+        (void)engine; return std::unexpected(SAGE2_GRAPHICS_UNSUPPORTED);
+#endif
+    });
+}
+Sage2Result SAGE2_CDECL lookdev_post_set(Sage2Engine token, const Sage2PostSettings* value) noexcept {
+    if (!value) return SAGE2_ERROR_ARGUMENT;
+    return access(token, [&](Engine& engine) -> Result<void> {
+#ifdef SAGE2_WITH_GRAPHICS
+        if (!engine.renderer) return std::unexpected(SAGE2_GRAPHICS_STATE);
+        return engine.renderer->set_post_settings(*value);
+#else
+        (void)engine; return std::unexpected(SAGE2_GRAPHICS_UNSUPPORTED);
+#endif
+    });
+}
 } // namespace
 } // namespace sage2
 
@@ -462,6 +485,7 @@ Sage2Result SAGE2_CDECL sage2_get_lookdev_api(uint32_t version, uint32_t size, S
         sage2::lookdev_load_gltf_mesh, sage2::lookdev_load_skybox_hdr,
         sage2::lookdev_reload_shaders, sage2::lookdev_stats_get,
         sage2::lookdev_create_primitive_mesh,
+        sage2::lookdev_post_get, sage2::lookdev_post_set,
     };
     return SAGE2_OK;
 }

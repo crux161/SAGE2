@@ -2,9 +2,15 @@
 // SAGE·Lab main window. The editor reaches the engine only through the C11
 // engine/graphics ABI; panels see copied editor-side views (model.hpp).
 #include "../../runtime/common/window_support.hpp"
+#include "../assetdb/asset_db.hpp"
+#ifdef SAGE2_WITH_SCRIPTING
+#include "../../runtime/player/script_host.hpp"
+#endif
 #include "panels.hpp"
 #include "theme.hpp"
 #include "widgets.hpp"
+#include <fstream>
+#include <sstream>
 #include <QApplication>
 #include <QCloseEvent>
 #include <QElapsedTimer>
@@ -72,9 +78,9 @@ bool same(const Sage2Transform& a, const Sage2Transform& b) {
 
 class Lab final : public QMainWindow {
 public:
-    Lab(bool test, bool lookdevTest, std::filesystem::path captures,
+    Lab(bool test, bool lookdevTest, bool m2Test, std::filesystem::path captures,
         std::filesystem::path gltfPath = {}, std::filesystem::path hdrPath = {})
-        : test_{test}, lookdevTest_{lookdevTest}, captures_{std::move(captures)},
+        : test_{test}, lookdevTest_{lookdevTest}, m2Test_{m2Test}, captures_{std::move(captures)},
           gltfPath_{std::move(gltfPath)}, hdrPath_{std::move(hdrPath)},
           loader_{QStringLiteral(SAGE2_VULKAN_LIBRARY)} {
         setWindowTitle(QStringLiteral("SAGE·Lab"));
@@ -99,13 +105,14 @@ public:
         constexpr std::array candidates{"VK_KHR_surface", "VK_EXT_metal_surface", "VK_MVK_macos_surface",
             "VK_KHR_win32_surface", "VK_KHR_xcb_surface", "VK_KHR_xlib_surface", "VK_KHR_wayland_surface"};
         for (auto name : candidates) if (available.contains(name)) extensions.push_back(name);
-        session_->create(reinterpret_cast<std::uint64_t>(proc), extensions, test_ || lookdevTest_);
+        session_->create(reinterpret_cast<std::uint64_t>(proc), extensions, test_ || lookdevTest_ || m2Test_);
         instance_.setFlags(QVulkanInstance::NoDebugOutputRedirect);
         instance_.setVkInstance(reinterpret_cast<VkInstance>(session_->info().instance));
         if (!instance_.create()) throw std::runtime_error("Qt cannot adopt engine VkInstance");
         make_viewport();
-        const std::string message = "SAGE·Lab connected through C11 ABI · in-memory registry · Reverse-Z";
+        const std::string message = "SAGE·Lab connected through C11 ABI · SQLite editor AssetDB · Jolt + C# M2";
         session_->check(session_->core.log(session_->engine, SAGE2_LOG_INFO, {message.data(), static_cast<std::uint32_t>(message.size()), 0}), "C11 log");
+        initAssetDatabase();
 
         restoreLayout();
         fpsClock_.start();
@@ -120,6 +127,18 @@ public:
 
     // Keyboard input that reaches the native viewport window.
     void viewportKey(QKeyEvent* e) {
+        if (playing_ && attached_) {
+            Sage2InputState inp{};
+            (void)session_->gameplay.input_get(session_->engine, &inp);
+            if (e->key() == Qt::Key_W || e->key() == Qt::Key_Up) inp.move_y = -1.0f;
+            else if (e->key() == Qt::Key_S || e->key() == Qt::Key_Down) inp.move_y = 1.0f;
+            else if (e->key() == Qt::Key_A || e->key() == Qt::Key_Left) inp.move_x = -1.0f;
+            else if (e->key() == Qt::Key_D || e->key() == Qt::Key_Right) inp.move_x = 1.0f;
+            else if (e->key() == Qt::Key_Space) inp.buttons |= SAGE2_INPUT_BTN_JUMP;
+            else if (e->key() == Qt::Key_R) inp.buttons |= SAGE2_INPUT_BTN_RESET;
+            (void)session_->gameplay.input_set(session_->engine, &inp);
+            return;
+        }
         if (rightMouseHeld_) {
             moveCameraKey(e->key());
             return;
@@ -225,6 +244,7 @@ private:
         library_ = new MaterialLibrary;
         rendererPanel_ = new RendererPanel;
         renderSettings_ = new RenderSettingsPanel;
+        gameplayPanel_ = new GameplayPanel;
         shelf_ = new SculptShelf;
         sculptTools_ = new SculptTools;
 
@@ -232,6 +252,7 @@ private:
         outlinerDock_->addPage("Outliner", outliner_);
         rendererDock_ = new PanelDock("Renderer", this);
         rendererDock_->addPage("Render Settings", renderSettings_);
+        rendererDock_->addPage("Gameplay (M2)", gameplayPanel_);
         rendererDock_->addPage("Renderer", rendererPanel_);
         inspectorDock_ = new PanelDock("Inspector", this);
         inspectorDock_->addPage("Inspector", inspector_);
@@ -364,6 +385,12 @@ private:
 
         // Menus.
         auto file = menuBar()->addMenu("&File");
+        file->addAction(icon(Glyph::Folder), "Open Scene (.sage2scene)...", QKeySequence::Open, this, [this] { openSceneDialog(); });
+        file->addAction(icon(Glyph::Folder), "Save Scene (.sage2scene)...", QKeySequence::Save, this, [this] { saveSceneDialog(); });
+        file->addSeparator();
+        file->addAction(icon(Glyph::Refresh), "Reimport SQLite Assets", this, [this] { reimportAssetDb(); });
+        file->addAction(icon(Glyph::Mesh, theme::accentHi), "Cook & Export Binary Manifest...", this, [this] { cookManifestDialog(); });
+        file->addSeparator();
         file->addAction(icon(Glyph::Capture), "Capture Viewport", QKeySequence(Qt::Key_F12), this, [this] { captureRequested_ = true; });
         file->addSeparator();
         file->addAction("Close Window", QKeySequence::Close, this, &QWidget::close);
@@ -385,7 +412,8 @@ private:
 
         auto scene = menuBar()->addMenu("&Scene");
         scene->addAction(icon(Glyph::LookDev, theme::accentHi), "Load M1 Look-Dev Showcase", this, [this] { loadShowcaseScene(); });
-        scene->addAction(icon(Glyph::Mesh, theme::mesh), "Import glTF / GLB Mesh...", this, [this] { importGltfDialog(); });
+        scene->addAction(icon(Glyph::Material, theme::accentHi), "Load Glass Dragon Showcase (OBJ)", this, [this] { loadGlassDragonShowcase(); });
+        scene->addAction(icon(Glyph::Mesh, theme::mesh), "Import Mesh (glTF / GLB / OBJ)...", this, [this] { importGltfDialog(); });
         scene->addAction(icon(Glyph::Texture, theme::texture), "Load HDR Skybox...", this, [this] { loadSkyboxDialog(); });
         scene->addSeparator();
         scene->addAction(icon(Glyph::Entity), "Add Empty Entity", QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_N), this, [this] { addEntity(false); });
@@ -481,6 +509,18 @@ private:
         renderSettings_->importGltf = [this] { importGltfDialog(); };
         renderSettings_->loadSkybox = [this] { loadSkyboxDialog(); };
         renderSettings_->reloadShaders = [this] { hotReloadShaders(); };
+        gameplayPanel_->playToggled = [this] { togglePlayMode(); };
+        gameplayPanel_->hotReload = [this] { hotReloadGameplay(); };
+        gameplayPanel_->loadGlassDragon = [this] { loadGlassDragonShowcase(); };
+        gameplayPanel_->saveScene = [this] { saveSceneDialog(); };
+        gameplayPanel_->openScene = [this] { openSceneDialog(); };
+        gameplayPanel_->cookManifest = [this] { cookManifestDialog(); };
+        gameplayPanel_->propertyEdited = [this](std::uint32_t tid, std::uint32_t pidx, float val) {
+            if (!attached_) return;
+            if (session_->gameplay.script_property_set_f32(session_->engine, tid, pidx, val) != SAGE2_OK) {
+                console_->append(SAGE2_LOG_WARNING, "Script property update rejected by engine.");
+            }
+        };
         content_->selected = [this](Sage2AssetGuid guid) { selectAsset(guid); };
         library_->selected = [this](Sage2AssetGuid guid) { selectAsset(guid); };
         shelf_->changed = [this](const BrushState& s) {
@@ -856,19 +896,334 @@ private:
         names_.clear();
         selected_ = 0;
         snapshots();
-        const QStringList labels{"Studio Floor", "Hero Subject", "Chrome Sphere", "Clay Sphere", "Warm Key Light", "Cool Rim Light"};
+        const QStringList labels{"Studio Floor", "Hero Subject", "Chrome Sphere", "Clay Sphere", "Glass Sphere", "Warm Key Light", "Cool Rim Light"};
         for (std::size_t i = 0; i < entities_.size() && i < static_cast<std::size_t>(labels.size()); ++i) {
             names_[entities_[i].id] = labels[static_cast<int>(i)];
             entities_[i].name = labels[static_cast<int>(i)];
         }
         outliner_->setEntities(entities_, selected_);
         if (auto v = cached(selected_)) showEntityInInspector(*v);
-        console_->append(SAGE2_LOG_INFO, "Loaded M1 Look-Dev Showcase (Laura-inspired Vulkan 1.3+ Compute Path Tracer).");
+        console_->append(SAGE2_LOG_INFO, "Loaded Look-Dev Showcase (Vulkan 1.3+ Compute Path Tracer · Glass & Checkerboard).");
+    }
+
+    void loadGlassDragonShowcase() {
+        if (!attached_) return;
+        const std::filesystem::path srcRoot{SAGE2_SOURCE_DIR};
+        const std::filesystem::path dragonObj = srcRoot / "reference/Ray-Tracing/Assets/Graphics/Dragon_80K.obj";
+        const std::filesystem::path skyHdr = hdrPath_.empty()
+            ? (srcRoot / "reference/Laura/SampleModels/kloofendal_48d_partly_cloudy_puresky_4k.hdr")
+            : hdrPath_;
+        const std::string dp = std::filesystem::exists(dragonObj) ? dragonObj.string() : std::string{};
+        const std::string hp = std::filesystem::exists(skyHdr) ? skyHdr.string() : std::string{};
+        const Sage2StringView dv{dp.empty() ? nullptr : dp.data(), static_cast<std::uint32_t>(dp.size()), 0};
+        const Sage2StringView hv{hp.empty() ? nullptr : hp.data(), static_cast<std::uint32_t>(hp.size()), 0};
+        if (session_->lookdev.load_showcase(session_->engine, dv, hv) != SAGE2_OK) {
+            console_->append(SAGE2_LOG_ERROR, "Failed to load Glass Dragon showcase.");
+            return;
+        }
+        names_.clear();
+        selected_ = 0;
+        snapshots();
+        // Configure Dragon_80K hero material deterministically via its AssetGUID as Beer-Lambert Emerald Glass.
+        constexpr Sage2AssetGuid kHeroMatGuid = (0x534147454D310000ULL + 4ULL) ^ 0xA5A5000000000001ULL;
+        Sage2AssetHandle heroMat{};
+        if (session_->core.asset_find(session_->engine, kHeroMatGuid, SAGE2_ASSET_MATERIAL, &heroMat) == SAGE2_OK) {
+            Sage2MaterialParams glass{};
+            glass.base_color[0] = 0.96f; glass.base_color[1] = 1.0f; glass.base_color[2] = 0.98f; glass.base_color[3] = 1.0f;
+            glass.absorption[0] = 0.85f; glass.absorption[1] = 0.14f; glass.absorption[2] = 0.28f; glass.absorption[3] = 3.0f;
+            glass.metallic = 0.0f;
+            glass.roughness = 0.02f;
+            glass.ior = 1.52f;
+            glass.flags = SAGE2_MAT_FLAG_GLASS;
+            (void)session_->lookdev.material_set(session_->engine, heroMat, &glass);
+            Sage2RenderSettings rs{};
+            if (session_->lookdev.settings_get(session_->engine, &rs) == SAGE2_OK) {
+                rs.bounces_per_ray = 10;
+                rs.rays_per_pixel = 4;
+                (void)session_->lookdev.settings_set(session_->engine, &rs);
+            }
+            for (auto& e : entities_) {
+                if (e.hasRenderable && e.renderable.material == heroMat) {
+                    // Rotate Dragon ~65 deg around Y so its profile faces the camera clearly.
+                    auto xf = e.transform;
+                    xf.rotation = {0.0f, 0.5373f, 0.0f, 0.8434f};
+                    (void)session_->core.transform_set(session_->engine, e.id, &xf);
+                    names_[e.id] = "Glass Dragon (80K OBJ)";
+                    e.name = "Glass Dragon (80K OBJ)";
+                    break;
+                }
+            }
+        }
+        outliner_->setEntities(entities_, selected_);
+        if (auto v = cached(selected_)) showEntityInInspector(*v);
+        console_->append(SAGE2_LOG_INFO, "Loaded Glass Dragon showcase (Dragon_80K.obj + Beer-Lambert refraction + Checkerboard floor).");
+    }
+
+    // --------------------------------------------------------- M2 Asset DB & Scene Save/Load
+    void initAssetDatabase() {
+        const std::filesystem::path dbPath = m2Test_
+            ? (captures_ / "sage2_assets.db")
+            : (std::filesystem::path{SAGE2_SOURCE_DIR} / "build/sagelab_assets.db");
+        std::string err;
+        if (!assetDb_.open(dbPath, &err)) {
+            console_->append(SAGE2_LOG_WARNING, QString("SQLite AssetDB open failed: %1").arg(QString::fromStdString(err)));
+            return;
+        }
+        const std::filesystem::path srcRoot{SAGE2_SOURCE_DIR};
+        const std::array<std::tuple<const char*, std::filesystem::path, Sage2AssetType>, 3> seeds{{
+            {"meshes/stanford_bunny_pbr.glb", srcRoot / "reference/Laura/SampleModels/stanford_bunny_pbr.glb", SAGE2_ASSET_MESH},
+            {"meshes/dragon_80k.obj", srcRoot / "reference/Ray-Tracing/Assets/Graphics/Dragon_80K.obj", SAGE2_ASSET_MESH},
+            {"skyboxes/kloofendal_4k.hdr", srcRoot / "reference/Laura/SampleModels/kloofendal_48d_partly_cloudy_puresky_4k.hdr", SAGE2_ASSET_TEXTURE},
+        }};
+        for (const auto& [logical, full, ty] : seeds) {
+            if (std::filesystem::exists(full)) {
+                (void)assetDb_.import_asset(logical, full, ty);
+            }
+        }
+        refreshAssetDbSummary();
+    }
+
+    void refreshAssetDbSummary() {
+        if (!assetDb_.is_open()) return;
+        const auto rows = assetDb_.search();
+        std::size_t dirty = 0;
+        for (const auto& r : rows) if (r.dirty) ++dirty;
+        gameplayPanel_->setAssetDbSummary(QString("SQLite · %1 assets (%2 dirty)").arg(rows.size()).arg(dirty));
+    }
+
+    void reimportAssetDb() {
+        if (!assetDb_.is_open()) return;
+        sage2::assetdb::ReimportReport rep{};
+        std::string err;
+        if (assetDb_.reimport_all(&rep, &err)) {
+            refreshAssetDbSummary();
+            console_->append(SAGE2_LOG_INFO, QString("SQLite reimport: scanned=%1 changed=%2 invalidated_deps=%3")
+                .arg(rep.scanned).arg(rep.changed).arg(rep.invalidated_dependents));
+        }
+    }
+
+    bool cookManifestTo(const std::filesystem::path& outPath) {
+        if (!assetDb_.is_open()) return false;
+        sage2::assetdb::CookReport rep{};
+        std::string err;
+        if (!assetDb_.cook_manifest(outPath, &rep, &err)) {
+            console_->append(SAGE2_LOG_ERROR, QString("Cook failed: %1").arg(QString::fromStdString(err)));
+            return false;
+        }
+        refreshAssetDbSummary();
+        console_->append(SAGE2_LOG_INFO, QString("Cooked flat binary manifest %1 (%2 entries, %3 bytes, checksum=0x%4)")
+            .arg(QString::fromStdString(outPath.string())).arg(rep.entry_count).arg(rep.manifest_bytes)
+            .arg(static_cast<qulonglong>(rep.content_checksum), 16, 16, QChar('0')));
+        return true;
+    }
+
+    void cookManifestDialog() {
+        const QString out = QFileDialog::getSaveFileName(this, "Cook Binary Manifest", "scene.sage2manifest", "SAGE2 Manifest (*.sage2manifest)");
+        if (!out.isEmpty()) (void)cookManifestTo(std::filesystem::path{out.toStdString()});
+    }
+
+    bool saveSceneTo(const std::filesystem::path& path) {
+        if (!attached_) return false;
+        std::filesystem::create_directories(path.parent_path());
+        std::ofstream out{path, std::ios::trunc};
+        if (!out) return false;
+        out << "SAGE2SCENE 1\n";
+        for (const auto& e : entities_) {
+            const auto& t = e.transform;
+            out << "ENTITY " << e.id << " "
+                << t.position.x << " " << t.position.y << " " << t.position.z << " "
+                << t.rotation.x << " " << t.rotation.y << " " << t.rotation.z << " " << t.rotation.w << " "
+                << t.scale.x << " " << t.scale.y << " " << t.scale.z << "\n";
+            if (e.hasRenderable) {
+                Sage2MaterialParams m{};
+                if (session_->lookdev.material_get(session_->engine, e.renderable.material, &m) == SAGE2_OK) {
+                    out << "MATERIAL " << e.id << " "
+                        << m.base_color[0] << " " << m.base_color[1] << " " << m.base_color[2] << " "
+                        << m.absorption[0] << " " << m.absorption[1] << " " << m.absorption[2] << " " << m.absorption[3] << " "
+                        << m.metallic << " " << m.roughness << " " << m.ior << " " << m.flags << "\n";
+                }
+            }
+        }
+        std::uint32_t stCount = 0;
+        if (session_->gameplay.script_type_count(session_->engine, &stCount) == SAGE2_OK) {
+            for (std::uint32_t i = 0; i < stCount; ++i) {
+                Sage2ScriptTypeDesc td{};
+                if (session_->gameplay.script_get_type(session_->engine, i, &td) != SAGE2_OK) continue;
+                for (std::uint32_t p = 0; p < td.property_count; ++p) {
+                    float v = 0.0f;
+                    if (session_->gameplay.script_property_get_f32(session_->engine, td.type_id, p, &v) == SAGE2_OK) {
+                        out << "SCRIPT_PROP " << td.type_id << " " << p << " " << v << "\n";
+                    }
+                }
+            }
+        }
+        return static_cast<bool>(out);
+    }
+
+    bool openSceneFrom(const std::filesystem::path& path) {
+        if (!attached_) return false;
+        std::ifstream in{path};
+        if (!in) return false;
+        std::string magic;
+        int ver = 0;
+        if (!(in >> magic >> ver) || magic != "SAGE2SCENE" || ver != 1) return false;
+        std::string tag;
+        while (in >> tag) {
+            if (tag == "ENTITY") {
+                Sage2Entity id{};
+                Sage2Transform t{};
+                if (in >> id >> t.position.x >> t.position.y >> t.position.z
+                       >> t.rotation.x >> t.rotation.y >> t.rotation.z >> t.rotation.w
+                       >> t.scale.x >> t.scale.y >> t.scale.z) {
+                    (void)session_->core.transform_set(session_->engine, id, &t);
+                }
+            } else if (tag == "MATERIAL") {
+                Sage2Entity id{};
+                Sage2MaterialParams m{};
+                m.base_color[3] = 1.0f;
+                if (in >> id >> m.base_color[0] >> m.base_color[1] >> m.base_color[2]
+                       >> m.absorption[0] >> m.absorption[1] >> m.absorption[2] >> m.absorption[3]
+                       >> m.metallic >> m.roughness >> m.ior >> m.flags) {
+                    Sage2Renderable r{};
+                    if (session_->core.renderable_get(session_->engine, id, &r) == SAGE2_OK) {
+                        (void)session_->lookdev.material_set(session_->engine, r.material, &m);
+                    }
+                }
+            } else if (tag == "SCRIPT_PROP") {
+                std::uint32_t tid{}, pidx{};
+                float v{};
+                if (in >> tid >> pidx >> v) {
+                    (void)session_->gameplay.script_property_set_f32(session_->engine, tid, pidx, v);
+                }
+            }
+        }
+        snapshots();
+        refreshScriptInspector();
+        return true;
+    }
+
+    void saveSceneDialog() {
+        const QString out = QFileDialog::getSaveFileName(this, "Save SAGE2 Scene", "showcase.sage2scene", "SAGE2 Scene (*.sage2scene)");
+        if (!out.isEmpty() && saveSceneTo(std::filesystem::path{out.toStdString()}))
+            console_->append(SAGE2_LOG_INFO, QString("Saved scene to %1").arg(out));
+    }
+
+    void openSceneDialog() {
+        const QString in = QFileDialog::getOpenFileName(this, "Open SAGE2 Scene", {}, "SAGE2 Scene (*.sage2scene)");
+        if (!in.isEmpty() && openSceneFrom(std::filesystem::path{in.toStdString()}))
+            console_->append(SAGE2_LOG_INFO, QString("Loaded scene from %1").arg(in));
+    }
+
+    // --------------------------------------------------------- M2 Play / Reload / Stop (CoreCLR + Jolt)
+    void refreshScriptInspector() {
+        std::vector<ScriptTypeView> views;
+        std::uint32_t count = 0;
+        if (session_->gameplay.script_type_count(session_->engine, &count) == SAGE2_OK) {
+            for (std::uint32_t i = 0; i < count; ++i) {
+                ScriptTypeView sv{};
+                if (session_->gameplay.script_get_type(session_->engine, i, &sv.desc) != SAGE2_OK) continue;
+                for (std::uint32_t p = 0; p < sv.desc.property_count; ++p) {
+                    ScriptPropertyView pv{};
+                    if (session_->gameplay.script_get_property(session_->engine, sv.desc.type_id, p, &pv.desc) != SAGE2_OK) continue;
+                    (void)session_->gameplay.script_property_get_f32(session_->engine, sv.desc.type_id, p, &pv.value);
+                    sv.props.push_back(pv);
+                }
+                views.push_back(std::move(sv));
+            }
+        }
+        gameplayPanel_->setScripts(views);
+    }
+
+    void togglePlayMode() {
+        if (playing_) stopPlayMode();
+        else startPlayMode(1);
+    }
+
+    void startPlayMode(int revision) {
+#ifdef SAGE2_WITH_SCRIPTING
+        if (!attached_ || playing_) return;
+        prePlaySnapshot_.clear();
+        for (const auto& e : entities_) prePlaySnapshot_.emplace_back(e.id, e.transform);
+        if (!scriptHost_) {
+            const std::filesystem::path managed{SAGE2_MANAGED_DIR};
+            scriptHost_ = std::make_unique<sage2::player::CoreClrHost>(
+                std::filesystem::path{SAGE2_DOTNET_ROOT}, managed / "host/Sage2.Host.dll");
+        }
+        const std::filesystem::path dll = std::filesystem::path{SAGE2_MANAGED_DIR} /
+            (revision == 2 ? "game-v2/Sage2.SampleGame.dll" : "game-v1/Sage2.SampleGame.dll");
+        if (scriptHost_->load(dll) != SAGE2_OK) {
+            console_->append(SAGE2_LOG_ERROR, "Failed to load C# gameplay assembly into collectible ALC.");
+            return;
+        }
+        if (scriptHost_->initialize(session_->core, session_->engine, &session_->gameplay) != SAGE2_OK) {
+            std::uint32_t cyc{};
+            (void)scriptHost_->unload(&cyc);
+            console_->append(SAGE2_LOG_ERROR, "C# gameplay init failed.");
+            return;
+        }
+        playing_ = true;
+        playRevision_ = revision;
+        gameplayPanel_->setPlaying(true, revision);
+        refreshScriptInspector();
+        snapshots();
+        console_->append(SAGE2_LOG_INFO, QString("PIE started (CoreCLR collectible ALC v%1 + Jolt Physics 60Hz).").arg(revision));
+#else
+        (void)revision;
+        console_->append(SAGE2_LOG_WARNING, "Build with SAGE2_BUILD_SCRIPTING=ON to enable C# Play-In-Editor.");
+#endif
+    }
+
+    void stopPlayMode() {
+#ifdef SAGE2_WITH_SCRIPTING
+        if (!playing_ || !scriptHost_) return;
+        (void)session_->gameplay.physics_quiesce(session_->engine);
+        std::uint32_t cycles = 0;
+        (void)scriptHost_->unload(&cycles);
+        playing_ = false;
+        // Restore authored pre-Play transforms cleanly.
+        for (const auto& [id, xf] : prePlaySnapshot_) {
+            (void)session_->core.transform_set(session_->engine, id, &xf);
+        }
+        prePlaySnapshot_.clear();
+        gameplayPanel_->setPlaying(false, playRevision_);
+        snapshots();
+        console_->append(SAGE2_LOG_INFO, QString("PIE stopped cleanly · collectible ALC unloaded in %1 GC cycles · scene restored.").arg(cycles));
+#endif
+    }
+
+    void hotReloadGameplay() {
+#ifdef SAGE2_WITH_SCRIPTING
+        if (!playing_ || !scriptHost_) return;
+        const int nextRev = (playRevision_ == 1) ? 2 : 1;
+        (void)session_->gameplay.physics_quiesce(session_->engine);
+        std::uint32_t cycles = 0;
+        if (scriptHost_->unload(&cycles) != SAGE2_OK) {
+            console_->append(SAGE2_LOG_ERROR, "Hot-reload ALC unload failed.");
+            playing_ = false;
+            gameplayPanel_->setPlaying(false, playRevision_);
+            return;
+        }
+        const std::filesystem::path dll = std::filesystem::path{SAGE2_MANAGED_DIR} /
+            (nextRev == 2 ? "game-v2/Sage2.SampleGame.dll" : "game-v1/Sage2.SampleGame.dll");
+        if (scriptHost_->load(dll) != SAGE2_OK ||
+            scriptHost_->initialize(session_->core, session_->engine, &session_->gameplay) != SAGE2_OK) {
+            console_->append(SAGE2_LOG_ERROR, "Hot-reload failed to load/init new C# revision.");
+            playing_ = false;
+            gameplayPanel_->setPlaying(false, playRevision_);
+            return;
+        }
+        playRevision_ = nextRev;
+        ++scriptReloadCount_;
+        gameplayPanel_->setPlaying(true, nextRev);
+        refreshScriptInspector();
+        snapshots();
+        console_->append(SAGE2_LOG_INFO, QString("Hot-reloaded C# gameplay -> v%1 (ALC collected in %2 GC cycles).").arg(nextRev).arg(cycles));
+#endif
     }
 
     void importGltfDialog() {
         if (!attached_) return;
-        const QString path = QFileDialog::getOpenFileName(this, "Import glTF / GLB Mesh", {}, "glTF 2.0 (*.glb *.gltf)");
+        const QString path = QFileDialog::getOpenFileName(this, "Import 3D Mesh (glTF / GLB / OBJ)", {}, "3D Meshes (*.glb *.gltf *.obj)");
         if (path.isEmpty()) return;
         const QByteArray utf8 = path.toUtf8();
         const Sage2StringView view{utf8.constData(), static_cast<std::uint32_t>(utf8.size()), 0};
@@ -1004,7 +1359,80 @@ private:
                 snapshots();
                 if (!test_ && !showcaseBooted_) {
                     showcaseBooted_ = true;
-                    loadShowcaseScene();
+                    if (m2Test_) loadGlassDragonShowcase();
+                    else loadShowcaseScene();
+                }
+            }
+#ifdef SAGE2_WITH_SCRIPTING
+            if (playing_ && scriptHost_ && scriptHost_->is_initialized()) {
+                constexpr float dt = 1.0f / 60.0f;
+                (void)session_->core.advance_time(session_->engine, dt);
+                (void)scriptHost_->game().update(&session_->gameplay, dt);
+                (void)scriptHost_->game().fixed_update(&session_->gameplay, dt);
+                if (ticks_ % 4 == 0) snapshots();
+            }
+#endif
+            if (m2Test_ && attached_) {
+                if (ticks_ == 12) {
+                    // Verify deterministic dual cook -> byte-for-byte identical binary manifests.
+                    const auto m1 = captures_ / "manifest_a.sage2manifest";
+                    const auto m2 = captures_ / "manifest_b.sage2manifest";
+                    if (!cookManifestTo(m1) || !cookManifestTo(m2))
+                        throw std::runtime_error("M2 editor cook failed");
+                    std::ifstream f1{m1, std::ios::binary}, f2{m2, std::ios::binary};
+                    std::string b1{std::istreambuf_iterator<char>{f1}, {}}, b2{std::istreambuf_iterator<char>{f2}, {}};
+                    if (b1.empty() || b1 != b2) throw std::runtime_error("M2 cooked manifests are not deterministic");
+                }
+                if (ticks_ == 24) {
+                    // Start PIE (CoreCLR v1 + Jolt MarbleController) and edit Roslyn-generated Roll Force.
+                    startPlayMode(1);
+                    if (!playing_) throw std::runtime_error("M2 PIE failed to start");
+                    std::uint32_t stCount = 0;
+                    session_->check(session_->gameplay.script_type_count(session_->engine, &stCount), "M2 script_type_count");
+                    if (stCount < 1) throw std::runtime_error("Roslyn SourceGen did not register MarbleController");
+                    Sage2ScriptTypeDesc td{};
+                    session_->check(session_->gameplay.script_get_type(session_->engine, 0, &td), "M2 script_get_type");
+                    session_->check(session_->gameplay.script_property_set_f32(session_->engine, td.type_id, 0, 29.5f), "M2 edit Roll Force");
+                    Sage2InputState inp{}; inp.move_x = 1.0f;
+                    session_->check(session_->gameplay.input_set(session_->engine, &inp), "M2 input_set");
+                }
+                if (ticks_ == 40) {
+                    // Hot-reload C# v1 -> v2 while playing and verify authored Roll Force persisted!
+                    hotReloadGameplay();
+                    if (!playing_ || playRevision_ != 2) throw std::runtime_error("M2 hot-reload to v2 failed");
+                    Sage2ScriptTypeDesc td{};
+                    session_->check(session_->gameplay.script_get_type(session_->engine, 0, &td), "M2 post-reload get_type");
+                    float persisted = 0.0f;
+                    session_->check(session_->gameplay.script_property_get_f32(session_->engine, td.type_id, 0, &persisted), "M2 post-reload prop");
+                    if (std::abs(persisted - 29.5f) > 1e-3f) throw std::runtime_error("Authored property lost across hot-reload");
+                }
+                if (ticks_ == 55) {
+                    // Save scene, stop PIE (restore scene), reopen scene and confirm round-trip!
+                    const auto sceneFile = captures_ / "m2_showcase.sage2scene";
+                    if (!saveSceneTo(sceneFile)) throw std::runtime_error("M2 saveScene failed");
+                    stopPlayMode();
+                    if (playing_) throw std::runtime_error("M2 stopPlayMode failed");
+                    if (!openSceneFrom(sceneFile)) throw std::runtime_error("M2 openScene failed");
+                }
+                if (ticks_ == 36 || ticks_ == 86) {
+                    captureRequested_ = true;
+                }
+                if (ticks_ >= 90) {
+                    const auto ginfo = session_->info();
+                    if (ginfo.validation_errors || ginfo.validation_warnings)
+                        throw std::runtime_error("M2 Qt Vulkan validation errors/warnings");
+                    std::filesystem::create_directories(captures_);
+                    if (auto* f = std::fopen((captures_ / "m2_result.json").string().c_str(), "w")) {
+                        std::fprintf(f, "{\"device\":\"%s\",\"frames\":%llu,\"script_reloads\":%u,\"validation_errors\":%llu,\"validation_warnings\":%llu}\n",
+                            ginfo.device_name, static_cast<unsigned long long>(ginfo.frames), scriptReloadCount_,
+                            static_cast<unsigned long long>(ginfo.validation_errors),
+                            static_cast<unsigned long long>(ginfo.validation_warnings));
+                        std::fclose(f);
+                    }
+                    std::puts("PASS Qt M2 Authoring Loop (SQLite DB + deterministic cook + Glass Dragon OBJ + PIE + Roslyn Inspector + C# hot-reload + scene save/reopen)");
+                    timer_.stop();
+                    close();
+                    return;
                 }
             }
             if (lookdevTest_ && attached_) {
@@ -1063,6 +1491,8 @@ private:
                     else if (ticks_ == 38) fname = "normals.ppm";
                     else if (ticks_ == 42) fname = "albedo.ppm";
                     else if (ticks_ == 54) fname = "reloaded_lit.ppm";
+                } else if (m2Test_) {
+                    fname = (ticks_ < 50) ? "marble_play.ppm" : "dragon_glass.ppm";
                 }
                 const auto path = captures_ / fname;
                 session_->capture(path, frame);
@@ -1116,6 +1546,11 @@ private:
     void shutdown() noexcept {
         if (!session_) return;
         timer_.stop();
+        if (playing_) stopPlayMode();
+#ifdef SAGE2_WITH_SCRIPTING
+        scriptHost_.reset();
+#endif
+        assetDb_.close();
         if (attached_) { (void)session_->graphics.detach_surface(session_->engine); attached_ = false; }
         // Qt destroys its surface before the adopted engine instance is released.
         delete container_;
@@ -1135,8 +1570,16 @@ private:
     }
 
     // State.
-    bool test_{}, lookdevTest_{}, attached_{}, captureRequested_{}, layoutReady_{}, showcaseBooted_{}, rightMouseHeld_{};
+    bool test_{}, lookdevTest_{}, m2Test_{}, attached_{}, captureRequested_{}, layoutReady_{}, showcaseBooted_{}, rightMouseHeld_{};
+    bool playing_{};
+    int playRevision_{1};
+    unsigned scriptReloadCount_{};
     std::filesystem::path captures_, gltfPath_, hdrPath_;
+    sage2::assetdb::AssetDatabase assetDb_;
+#ifdef SAGE2_WITH_SCRIPTING
+    std::unique_ptr<sage2::player::CoreClrHost> scriptHost_;
+#endif
+    std::vector<std::pair<Sage2Entity, Sage2Transform>> prePlaySnapshot_;
     QLibrary loader_;
     QVulkanInstance instance_;
     std::unique_ptr<Session> session_;
@@ -1170,6 +1613,7 @@ private:
     Console* console_{};
     RendererPanel* rendererPanel_{};
     RenderSettingsPanel* renderSettings_{};
+    GameplayPanel* gameplayPanel_{};
     SculptShelf* shelf_{};
     SculptTools* sculptTools_{};
     PanelDock *outlinerDock_{}, *rendererDock_{}, *inspectorDock_{}, *libraryDock_{}, *browserDock_{}, *sculptDock_{}, *shelfDock_{};
@@ -1224,19 +1668,20 @@ int main(int argc, char** argv) {
     theme::apply(app);
     app.setApplicationName("SAGE·Lab");
     app.setOrganizationName("SAGE2");
-    bool test = false, lookdevTest = false;
+    bool test = false, lookdevTest = false, m2Test = false;
     std::filesystem::path captures = "captures/qt";
     std::filesystem::path gltfPath, hdrPath;
     for (int i = 1; i < argc; ++i) {
         const std::string arg{argv[i]};
         if (arg == "--self-test") test = true;
         else if (arg == "--lookdev-self-test") lookdevTest = true;
+        else if (arg == "--m2-self-test") m2Test = true;
         else if (arg == "--capture-dir" && i + 1 < argc) captures = argv[++i];
         else if (arg == "--gltf" && i + 1 < argc) gltfPath = argv[++i];
         else if (arg == "--hdr" && i + 1 < argc) hdrPath = argv[++i];
     }
     try {
-        Lab lab(test, lookdevTest, captures, gltfPath, hdrPath);
+        Lab lab(test, lookdevTest, m2Test, captures, gltfPath, hdrPath);
         lab.show();
         return app.exec();
     } catch (const std::exception& e) {

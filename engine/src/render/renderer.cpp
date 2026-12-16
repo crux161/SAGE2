@@ -60,6 +60,7 @@ static_assert(sizeof(GpuTransformPair) == 128);
 struct alignas(16) GpuPbrMaterial {
     float base_color[4]{0.82f, 0.82f, 0.82f, 1.0f};
     float emission[4]{0.0f, 0.0f, 0.0f, 0.0f};
+    float absorption[4]{0.0f, 0.0f, 0.0f, 0.0f};
     float metallic{0.0f};
     float roughness{0.45f};
     float ior{1.5f};
@@ -69,7 +70,7 @@ struct alignas(16) GpuPbrMaterial {
     std::uint32_t normal_tex{kNoTex};
     std::uint32_t flags{0};
 };
-static_assert(sizeof(GpuPbrMaterial) == 64);
+static_assert(sizeof(GpuPbrMaterial) == 80);
 
 struct alignas(16) GpuCameraParams {
     float right[4]{};
@@ -437,10 +438,11 @@ struct GpuMaterial {
     Sage2MaterialParams pbr{
         {0.82f, 0.82f, 0.82f, 1.0f},
         {0.0f, 0.0f, 0.0f, 0.0f},
+        {0.0f, 0.0f, 0.0f, 0.0f},
         0.0f,
         0.45f,
         1.5f,
-        0
+        SAGE2_MAT_FLAG_DEFAULT
     };
     std::uint32_t base_color_tex{kNoTex};
     std::uint32_t mr_tex{kNoTex};
@@ -1518,12 +1520,14 @@ Result<void> Renderer::draw_pathtrace(Assets& assets, Scene& scene, std::uint32_
             const auto& p = gm_mat.pbr;
             std::memcpy(mat.base_color, p.base_color, sizeof(mat.base_color));
             std::memcpy(mat.emission, p.emission, sizeof(mat.emission));
+            std::memcpy(mat.absorption, p.absorption, sizeof(mat.absorption));
             mat.metallic = p.metallic;
             mat.roughness = p.roughness;
             mat.ior = p.ior;
             mat.base_color_tex = gm_mat.base_color_tex;
             mat.mr_tex = gm_mat.mr_tex;
             mat.normal_tex = gm_mat.normal_tex;
+            mat.flags = p.flags;
         }
         gpu_materials.push_back(mat);
     }
@@ -1951,18 +1955,18 @@ Result<Sage2MaterialParams> Renderer::material_params(const Assets& assets, Sage
     const auto rec = assets.materials.get(material);
     if (!rec) return std::unexpected(rec.error());
     if (!(*rec)->gpu) {
-        return Sage2MaterialParams{{0.82f, 0.82f, 0.82f, 1.0f}, {0, 0, 0, 0}, 0.0f, 0.45f, 1.5f, 0};
+        return Sage2MaterialParams{{0.82f, 0.82f, 0.82f, 1.0f}, {0, 0, 0, 0}, {0, 0, 0, 0}, 0.0f, 0.45f, 1.5f, SAGE2_MAT_FLAG_DEFAULT};
     }
     return (*rec)->gpu->pbr;
 }
 
 Result<void> Renderer::set_material_params(Assets& assets, Sage2AssetHandle material, const Sage2MaterialParams& params) {
-    if (params.reserved != 0 || !std::isfinite(params.metallic) || !std::isfinite(params.roughness) ||
+    if (params.flags > SAGE2_MAT_FLAG_GLASS || !std::isfinite(params.metallic) || !std::isfinite(params.roughness) ||
         !std::isfinite(params.ior) || params.ior < 1.0f || params.ior > 4.0f) {
         return std::unexpected(SAGE2_ERROR_ARGUMENT);
     }
     for (int i = 0; i < 4; ++i) {
-        if (!std::isfinite(params.base_color[i]) || !std::isfinite(params.emission[i]))
+        if (!std::isfinite(params.base_color[i]) || !std::isfinite(params.emission[i]) || !std::isfinite(params.absorption[i]))
             return std::unexpected(SAGE2_ERROR_ARGUMENT);
     }
     auto rec = assets.materials.edit(material);
@@ -2160,17 +2164,18 @@ Result<void> Renderer::load_showcase(Assets& assets, Scene& scene, std::string_v
         }
     }
     if (!loaded_gltf) {
-        auto m = make_mat(10, {{0.88f, 0.72f, 0.42f, 1.0f}, {0, 0, 0, 0}, 0.85f, 0.18f, 1.5f, 0});
+        auto m = make_mat(10, {{0.88f, 0.72f, 0.42f, 1.0f}, {0, 0, 0, 0}, {0, 0, 0, 0}, 0.85f, 0.18f, 1.5f, SAGE2_MAT_FLAG_DEFAULT});
         if (!m) return std::unexpected(m.error());
         hero_mat = *m;
     }
 
-    auto floor_mat = make_mat(11, {{0.14f, 0.15f, 0.18f, 1.0f}, {0, 0, 0, 0}, 0.05f, 0.68f, 1.5f, 0});
-    auto chrome_mat = make_mat(12, {{0.90f, 0.92f, 0.96f, 1.0f}, {0, 0, 0, 0}, 0.98f, 0.07f, 1.5f, 0});
-    auto clay_mat = make_mat(13, {{0.68f, 0.22f, 0.16f, 1.0f}, {0, 0, 0, 0}, 0.0f, 0.78f, 1.5f, 0});
-    auto key_light_mat = make_mat(14, {{1.0f, 0.94f, 0.86f, 1.0f}, {1.0f, 0.90f, 0.74f, 6.5f}, 0.0f, 0.5f, 1.5f, 0});
-    auto rim_light_mat = make_mat(15, {{0.55f, 0.78f, 1.0f, 1.0f}, {0.38f, 0.68f, 1.0f, 4.5f}, 0.0f, 0.5f, 1.5f, 0});
-    if (!floor_mat || !chrome_mat || !clay_mat || !key_light_mat || !rim_light_mat)
+    auto floor_mat = make_mat(11, {{0.14f, 0.15f, 0.18f, 1.0f}, {0, 0, 0, 0}, {0.07f, 0.08f, 0.10f, 1.25f}, 0.05f, 0.62f, 1.5f, SAGE2_MAT_FLAG_CHECKERED});
+    auto chrome_mat = make_mat(12, {{0.90f, 0.92f, 0.96f, 1.0f}, {0, 0, 0, 0}, {0, 0, 0, 0}, 0.98f, 0.07f, 1.5f, SAGE2_MAT_FLAG_DEFAULT});
+    auto clay_mat = make_mat(13, {{0.68f, 0.22f, 0.16f, 1.0f}, {0, 0, 0, 0}, {0, 0, 0, 0}, 0.0f, 0.78f, 1.5f, SAGE2_MAT_FLAG_DEFAULT});
+    auto glass_mat = make_mat(16, {{0.95f, 0.99f, 0.98f, 1.0f}, {0, 0, 0, 0}, {0.82f, 0.14f, 0.24f, 2.2f}, 0.0f, 0.03f, 1.52f, SAGE2_MAT_FLAG_GLASS});
+    auto key_light_mat = make_mat(14, {{1.0f, 0.94f, 0.86f, 1.0f}, {1.0f, 0.90f, 0.74f, 6.5f}, {0, 0, 0, 0}, 0.0f, 0.5f, 1.5f, SAGE2_MAT_FLAG_DEFAULT});
+    auto rim_light_mat = make_mat(15, {{0.55f, 0.78f, 1.0f, 1.0f}, {0.38f, 0.68f, 1.0f, 4.5f}, {0, 0, 0, 0}, 0.0f, 0.5f, 1.5f, SAGE2_MAT_FLAG_DEFAULT});
+    if (!floor_mat || !chrome_mat || !clay_mat || !glass_mat || !key_light_mat || !rim_light_mat)
         return std::unexpected(SAGE2_ERROR_ENGINE);
 
     auto spawn = [&](Sage2AssetHandle mesh, Sage2AssetHandle mat, Sage2Vec3 pos, Sage2Vec3 scale) -> Result<void> {
@@ -2190,6 +2195,7 @@ Result<void> Renderer::load_showcase(Assets& assets, Scene& scene, std::string_v
                        loaded_gltf ? Sage2Vec3{1.0f, 1.0f, 1.0f} : Sage2Vec3{1.42f, 1.42f, 1.42f}); !r) return r;
     if (auto r = spawn(*sphere_m, *chrome_mat, {-1.65f, 0.55f, -0.35f}, {1.0f, 1.0f, 1.0f}); !r) return r;
     if (auto r = spawn(*sphere_m, *clay_mat, {1.65f, 0.55f, -0.25f}, {1.0f, 1.0f, 1.0f}); !r) return r;
+    if (auto r = spawn(*sphere_m, *glass_mat, {-0.88f, 0.40f, 1.15f}, {0.72f, 0.72f, 0.72f}); !r) return r;
     if (auto r = spawn(*box_m, *key_light_mat, {-2.6f, 3.15f, 1.95f}, {1.5f, 0.12f, 1.5f}); !r) return r;
     if (auto r = spawn(*box_m, *rim_light_mat, {3.1f, 2.95f, -1.95f}, {1.2f, 0.8f, 0.12f}); !r) return r;
 
@@ -2200,6 +2206,7 @@ Result<void> Renderer::load_showcase(Assets& assets, Scene& scene, std::string_v
     s.camera = default_camera();
     s.render_settings.render_mode = SAGE2_RENDER_MODE_PATH_TRACE;
     s.render_settings.rays_per_pixel = 4;
+    s.render_settings.bounces_per_ray = 6;
     s.render_settings.exposure_ev = -0.75f;
     s.render_settings.sky_intensity = 0.65f;
     s.lookdev_stats.accumulated_frames = 0;

@@ -7,9 +7,13 @@
 #define STBI_NO_SIMD
 #include <stb_image.h>
 #include <algorithm>
+#include <cctype>
 #include <cfloat>
 #include <cmath>
+#include <cstdlib>
+#include <cstring>
 #include <filesystem>
+#include <fstream>
 
 namespace sage2::render {
 namespace {
@@ -89,12 +93,191 @@ LoadedTexture2D decode_gltf_image(const fastgltf::Asset& gltf, const std::filesy
     return out;
 }
 
+void normalize_triangles_unit(std::vector<GpuTriangle>& tris) noexcept {
+    math::Vec3 bmin{FLT_MAX, FLT_MAX, FLT_MAX}, bmax{-FLT_MAX, -FLT_MAX, -FLT_MAX};
+    for (const auto& t : tris) {
+        bmin = math::min3(bmin, {t.v0[0], t.v0[1], t.v0[2]});
+        bmin = math::min3(bmin, {t.v1[0], t.v1[1], t.v1[2]});
+        bmin = math::min3(bmin, {t.v2[0], t.v2[1], t.v2[2]});
+        bmax = math::max3(bmax, {t.v0[0], t.v0[1], t.v0[2]});
+        bmax = math::max3(bmax, {t.v1[0], t.v1[1], t.v1[2]});
+        bmax = math::max3(bmax, {t.v2[0], t.v2[1], t.v2[2]});
+    }
+    const math::Vec3 size = bmax - bmin;
+    const float max_dim = std::max({size.x, size.y, size.z, 1e-6f});
+    const float scale = 1.6f / max_dim;
+    const math::Vec3 center{(bmin.x + bmax.x) * 0.5f, bmin.y, (bmin.z + bmax.z) * 0.5f};
+    for (auto& t : tris) {
+        auto remap = [&](float v[4]) {
+            v[0] = (v[0] - center.x) * scale;
+            v[1] = (v[1] - center.y) * scale;
+            v[2] = (v[2] - center.z) * scale;
+        };
+        remap(t.v0); remap(t.v1); remap(t.v2);
+    }
+}
+
+bool has_obj_extension(const std::filesystem::path& p) noexcept {
+    std::string ext = p.extension().string();
+    for (char& c : ext) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return ext == ".obj";
+}
+
 } // namespace
+
+std::expected<LoadedGltfMesh, std::string> load_obj_mesh(std::string_view path,
+                                                         bool normalize_to_unit) {
+    if (path.empty()) return std::unexpected("OBJ path is empty");
+    const std::filesystem::path fs_path{path};
+    std::ifstream in{fs_path, std::ios::binary};
+    if (!in) return std::unexpected("Failed to open OBJ file: " + std::string{path});
+
+    std::vector<math::Vec3> positions;
+    std::vector<math::Vec3> normals;
+    std::vector<std::array<float, 2>> uvs;
+    struct FaceVert { int v{-1}, vt{-1}, vn{-1}; };
+    struct RawTri { FaceVert a, b, c; };
+    std::vector<RawTri> raw_tris;
+    positions.reserve(16384);
+    raw_tris.reserve(32768);
+
+    auto resolve_idx = [](int idx, std::size_t count) noexcept -> int {
+        if (idx > 0) return (static_cast<std::size_t>(idx - 1) < count) ? (idx - 1) : -1;
+        if (idx < 0) {
+            const long long r = static_cast<long long>(count) + idx;
+            return (r >= 0 && static_cast<std::size_t>(r) < count) ? static_cast<int>(r) : -1;
+        }
+        return -1;
+    };
+
+    std::string line;
+    std::vector<FaceVert> poly;
+    while (std::getline(in, line)) {
+        const char* p = line.c_str();
+        while (*p == ' ' || *p == '\t') ++p;
+        if (*p == '\0' || *p == '#' || *p == '\r' || *p == '\n') continue;
+
+        if (p[0] == 'v' && (p[1] == ' ' || p[1] == '\t')) {
+            char* end = nullptr;
+            const float x = std::strtof(p + 1, &end);
+            const float y = std::strtof(end, &end);
+            const float z = std::strtof(end, &end);
+            positions.push_back({x, y, z});
+        } else if (p[0] == 'v' && p[1] == 'n' && (p[2] == ' ' || p[2] == '\t')) {
+            char* end = nullptr;
+            const float x = std::strtof(p + 2, &end);
+            const float y = std::strtof(end, &end);
+            const float z = std::strtof(end, &end);
+            normals.push_back(math::normalize({x, y, z}));
+        } else if (p[0] == 'v' && p[1] == 't' && (p[2] == ' ' || p[2] == '\t')) {
+            char* end = nullptr;
+            const float u = std::strtof(p + 2, &end);
+            const float v = std::strtof(end, &end);
+            uvs.push_back({u, v});
+        } else if (p[0] == 'f' && (p[1] == ' ' || p[1] == '\t')) {
+            poly.clear();
+            const char* cur = p + 1;
+            while (*cur) {
+                while (*cur == ' ' || *cur == '\t') ++cur;
+                if (*cur == '\0' || *cur == '\r' || *cur == '\n' || *cur == '#') break;
+                char* next = nullptr;
+                const int vi = static_cast<int>(std::strtol(cur, &next, 10));
+                if (next == cur) break;
+                int vti = 0, vni = 0;
+                cur = next;
+                if (*cur == '/') {
+                    ++cur;
+                    if (*cur != '/' && *cur != ' ' && *cur != '\t' && *cur != '\0' && *cur != '\r') {
+                        vti = static_cast<int>(std::strtol(cur, &next, 10));
+                        cur = next;
+                    }
+                    if (*cur == '/') {
+                        ++cur;
+                        if (*cur != ' ' && *cur != '\t' && *cur != '\0' && *cur != '\r') {
+                            vni = static_cast<int>(std::strtol(cur, &next, 10));
+                            cur = next;
+                        }
+                    }
+                }
+                while (*cur && *cur != ' ' && *cur != '\t' && *cur != '\r' && *cur != '\n') ++cur;
+                poly.push_back({
+                    resolve_idx(vi, positions.size()),
+                    resolve_idx(vti, uvs.size()),
+                    resolve_idx(vni, normals.size()),
+                });
+            }
+            for (std::size_t i = 1; i + 1 < poly.size(); ++i) {
+                if (poly[0].v >= 0 && poly[i].v >= 0 && poly[i + 1].v >= 0) {
+                    raw_tris.push_back({poly[0], poly[i], poly[i + 1]});
+                }
+            }
+        }
+    }
+
+    if (raw_tris.empty()) return std::unexpected("OBJ contained no valid triangles: " + std::string{path});
+
+    std::vector<math::Vec3> smooth_normals;
+    if (normals.empty()) {
+        smooth_normals.assign(positions.size(), {0.0f, 0.0f, 0.0f});
+        for (const auto& rt : raw_tris) {
+            const math::Vec3 p0 = positions[static_cast<std::size_t>(rt.a.v)];
+            const math::Vec3 p1 = positions[static_cast<std::size_t>(rt.b.v)];
+            const math::Vec3 p2 = positions[static_cast<std::size_t>(rt.c.v)];
+            const math::Vec3 fn = math::cross(p1 - p0, p2 - p0);
+            smooth_normals[static_cast<std::size_t>(rt.a.v)] = smooth_normals[static_cast<std::size_t>(rt.a.v)] + fn;
+            smooth_normals[static_cast<std::size_t>(rt.b.v)] = smooth_normals[static_cast<std::size_t>(rt.b.v)] + fn;
+            smooth_normals[static_cast<std::size_t>(rt.c.v)] = smooth_normals[static_cast<std::size_t>(rt.c.v)] + fn;
+        }
+        for (auto& sn : smooth_normals) {
+            sn = math::dot(sn, sn) > 1e-16f ? math::normalize(sn) : math::Vec3{0.0f, 1.0f, 0.0f};
+        }
+    }
+
+    std::vector<GpuTriangle> tris;
+    tris.reserve(raw_tris.size());
+    for (const auto& rt : raw_tris) {
+        const math::Vec3 p0 = positions[static_cast<std::size_t>(rt.a.v)];
+        const math::Vec3 p1 = positions[static_cast<std::size_t>(rt.b.v)];
+        const math::Vec3 p2 = positions[static_cast<std::size_t>(rt.c.v)];
+        const math::Vec3 geo_n = math::cross(p1 - p0, p2 - p0);
+        if (math::dot(geo_n, geo_n) <= 1e-16f) continue;
+        const math::Vec3 flat_n = math::normalize(geo_n);
+        auto pick_n = [&](const FaceVert& fv) -> math::Vec3 {
+            if (fv.vn >= 0) return normals[static_cast<std::size_t>(fv.vn)];
+            if (!smooth_normals.empty()) return smooth_normals[static_cast<std::size_t>(fv.v)];
+            return flat_n;
+        };
+        const math::Vec3 n0 = pick_n(rt.a);
+        const math::Vec3 n1 = pick_n(rt.b);
+        const math::Vec3 n2 = pick_n(rt.c);
+        const auto uv0 = rt.a.vt >= 0 ? uvs[static_cast<std::size_t>(rt.a.vt)] : std::array<float, 2>{0.0f, 0.0f};
+        const auto uv1 = rt.b.vt >= 0 ? uvs[static_cast<std::size_t>(rt.b.vt)] : std::array<float, 2>{0.0f, 0.0f};
+        const auto uv2 = rt.c.vt >= 0 ? uvs[static_cast<std::size_t>(rt.c.vt)] : std::array<float, 2>{0.0f, 0.0f};
+
+        GpuTriangle t{};
+        t.v0[0] = p0.x; t.v0[1] = p0.y; t.v0[2] = p0.z; t.v0[3] = uv0[0];
+        t.v1[0] = p1.x; t.v1[1] = p1.y; t.v1[2] = p1.z; t.v1[3] = uv1[0];
+        t.v2[0] = p2.x; t.v2[1] = p2.y; t.v2[2] = p2.z; t.v2[3] = uv2[0];
+        t.n0[0] = n0.x; t.n0[1] = n0.y; t.n0[2] = n0.z; t.n0[3] = uv0[1];
+        t.n1[0] = n1.x; t.n1[1] = n1.y; t.n1[2] = n1.z; t.n1[3] = uv1[1];
+        t.n2[0] = n2.x; t.n2[1] = n2.y; t.n2[2] = n2.z; t.n2[3] = uv2[1];
+        tris.push_back(t);
+    }
+
+    if (tris.empty()) return std::unexpected("OBJ contained only degenerate triangles");
+    if (normalize_to_unit) normalize_triangles_unit(tris);
+
+    LoadedGltfMesh result{};
+    result.bvh = build_bvh(std::move(tris));
+    result.name = fs_path.stem().string();
+    return result;
+}
 
 std::expected<LoadedGltfMesh, std::string> load_gltf_mesh(std::string_view path,
                                                           bool normalize_to_unit) {
-    if (path.empty()) return std::unexpected("glTF path is empty");
+    if (path.empty()) return std::unexpected("Mesh path is empty");
     const std::filesystem::path fs_path{path};
+    if (has_obj_extension(fs_path)) return load_obj_mesh(path, normalize_to_unit);
     std::error_code ec;
     if (!std::filesystem::exists(fs_path, ec)) {
         return std::unexpected("glTF file not found: " + std::string{path});
@@ -260,27 +443,7 @@ std::expected<LoadedGltfMesh, std::string> load_gltf_mesh(std::string_view path,
     }
 
     if (normalize_to_unit) {
-        math::Vec3 bmin{FLT_MAX, FLT_MAX, FLT_MAX}, bmax{-FLT_MAX, -FLT_MAX, -FLT_MAX};
-        for (const auto& t : tris) {
-            bmin = math::min3(bmin, {t.v0[0], t.v0[1], t.v0[2]});
-            bmin = math::min3(bmin, {t.v1[0], t.v1[1], t.v1[2]});
-            bmin = math::min3(bmin, {t.v2[0], t.v2[1], t.v2[2]});
-            bmax = math::max3(bmax, {t.v0[0], t.v0[1], t.v0[2]});
-            bmax = math::max3(bmax, {t.v1[0], t.v1[1], t.v1[2]});
-            bmax = math::max3(bmax, {t.v2[0], t.v2[1], t.v2[2]});
-        }
-        const math::Vec3 size = bmax - bmin;
-        const float max_dim = std::max({size.x, size.y, size.z, 1e-6f});
-        const float scale = 1.6f / max_dim;
-        const math::Vec3 center{(bmin.x + bmax.x) * 0.5f, bmin.y, (bmin.z + bmax.z) * 0.5f};
-        for (auto& t : tris) {
-            auto remap = [&](float v[4]) {
-                v[0] = (v[0] - center.x) * scale;
-                v[1] = (v[1] - center.y) * scale;
-                v[2] = (v[2] - center.z) * scale;
-            };
-            remap(t.v0); remap(t.v1); remap(t.v2);
-        }
+        normalize_triangles_unit(tris);
     }
 
     LoadedGltfMesh result{};

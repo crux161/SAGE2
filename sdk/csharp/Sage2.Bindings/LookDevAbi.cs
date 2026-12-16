@@ -9,6 +9,7 @@ public static class LookDevAbi
     public const uint DebugLit = 0, DebugAabbHeatmap = 1, DebugTriHeatmap = 2, DebugNormals = 3, DebugAlbedo = 4, DebugRoughnessMetallic = 5, DebugDepth = 6;
     public const uint TonemapAgx = 0, TonemapAces = 1, TonemapReinhard = 2, TonemapLinear = 3;
     public const uint PrimitiveSphere = 0, PrimitiveBox = 1, PrimitiveQuad = 2;
+    public const uint MatFlagDefault = 0, MatFlagCheckered = 1, MatFlagGlass = 2;
 }
 
 [StructLayout(LayoutKind.Sequential)]
@@ -48,10 +49,11 @@ public unsafe struct Sage2MaterialParams
 {
     public fixed float base_color[4];
     public fixed float emission[4];
+    public fixed float absorption[4];
     public float metallic;
     public float roughness;
     public float ior;
-    public uint reserved;
+    public uint flags;
 }
 
 [StructLayout(LayoutKind.Sequential)]

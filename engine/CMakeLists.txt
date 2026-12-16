@@ -1,6 +1,27 @@
-add_library(sage2_engine SHARED src/engine.cpp)
+add_library(sage2_engine SHARED src/engine.cpp src/physics.cpp)
 add_library(SAGE2::Engine ALIAS sage2_engine)
 target_include_directories(sage2_engine PUBLIC "${PROJECT_SOURCE_DIR}/include")
+target_include_directories(sage2_engine PRIVATE "${PROJECT_SOURCE_DIR}/vendor/Jolt")
+file(GLOB_RECURSE SAGE2_JOLT_SOURCES
+    "${PROJECT_SOURCE_DIR}/vendor/Jolt/Jolt/AABBTree/*.cpp"
+    "${PROJECT_SOURCE_DIR}/vendor/Jolt/Jolt/Core/*.cpp"
+    "${PROJECT_SOURCE_DIR}/vendor/Jolt/Jolt/Geometry/*.cpp"
+    "${PROJECT_SOURCE_DIR}/vendor/Jolt/Jolt/Math/*.cpp"
+    "${PROJECT_SOURCE_DIR}/vendor/Jolt/Jolt/Physics/*.cpp"
+    "${PROJECT_SOURCE_DIR}/vendor/Jolt/Jolt/Skeleton/*.cpp"
+    "${PROJECT_SOURCE_DIR}/vendor/Jolt/Jolt/TriangleSplitter/*.cpp"
+)
+list(APPEND SAGE2_JOLT_SOURCES
+    "${PROJECT_SOURCE_DIR}/vendor/Jolt/Jolt/ObjectStream/SerializableObject.cpp"
+    "${PROJECT_SOURCE_DIR}/vendor/Jolt/Jolt/RegisterTypes.cpp"
+)
+target_sources(sage2_engine PRIVATE ${SAGE2_JOLT_SOURCES})
+set_source_files_properties(${SAGE2_JOLT_SOURCES} src/physics.cpp PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
+if(MSVC)
+    set_source_files_properties(${SAGE2_JOLT_SOURCES} PROPERTIES COMPILE_OPTIONS "/w")
+else()
+    set_source_files_properties(${SAGE2_JOLT_SOURCES} PROPERTIES COMPILE_OPTIONS "-w")
+endif()
 target_link_libraries(sage2_engine PRIVATE EnTT::EnTT unordered_dense::unordered_dense Threads::Threads)
 target_compile_definitions(sage2_engine PRIVATE SAGE2_ENGINE_BUILD ENTT_USE_ATOMIC)
 set_target_properties(sage2_engine PROPERTIES

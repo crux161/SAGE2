@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
+#include <sage2/sage2_gameplay_abi.h>
 #include <sage2/sage2_graphics_abi.h>
 #include <sage2/sage2_lookdev_abi.h>
 #include <cstdio>
@@ -13,11 +14,13 @@ struct Session {
     Sage2EngineApi core{};
     Sage2GraphicsApi graphics{};
     Sage2LookDevApi lookdev{};
+    Sage2GameplayApi gameplay{};
     Sage2Engine engine{};
     Session(void (SAGE2_CDECL *callback)(void*, Sage2LogLevel, Sage2StringView) = &log, void* user = nullptr) {
         check(sage2_get_engine_api(SAGE2_ABI_VERSION, sizeof(core), &core), "core API");
         check(sage2_get_graphics_api(SAGE2_GRAPHICS_ABI_VERSION, sizeof(graphics), &graphics), "graphics API");
         check(sage2_get_lookdev_api(SAGE2_LOOKDEV_ABI_VERSION, sizeof(lookdev), &lookdev), "lookdev API");
+        check(sage2_get_gameplay_api(SAGE2_GAMEPLAY_ABI_VERSION, sizeof(gameplay), &gameplay), "gameplay API");
         const Sage2EngineConfig config{SAGE2_ABI_VERSION, sizeof(config), 64, 64, callback, user};
         check(core.create(&config, &engine), "engine create");
     }

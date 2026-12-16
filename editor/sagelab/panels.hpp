@@ -4,6 +4,7 @@
 #pragma once
 #include "model.hpp"
 #include "widgets.hpp"
+#include <sage2/sage2_gameplay_abi.h>
 #include <QDateTime>
 #include <QWidget>
 #include <functional>
@@ -21,6 +22,7 @@ class QStackedWidget;
 class QTextEdit;
 class QTreeWidget;
 class QTreeWidgetItem;
+class QVBoxLayout;
 
 namespace lab {
 // ------------------------------------------------------------------ Outliner
@@ -76,9 +78,13 @@ private:
     QComboBox* mesh_{};
     QComboBox* material_{};
     Section* pbrSection_{};
+    QComboBox* matType_{};
     Vec3Editor* baseColor_{};
     QDoubleSpinBox* metallic_{};
     QDoubleSpinBox* roughness_{};
+    QDoubleSpinBox* ior_{};
+    Vec3Editor* absorptionColor_{};
+    QDoubleSpinBox* absorptionStrength_{};
     Vec3Editor* emissionColor_{};
     QDoubleSpinBox* emissionStrength_{};
     QPushButton* addRenderable_{};
@@ -232,4 +238,38 @@ public:
 };
 
 QPixmap brushPreview(int index, int size, qreal dpr);
+
+// ------------------------------------------------------------- GameplayPanel
+// M2 Roslyn-generated Script Inspector + PIE / Hot-Reload / Asset DB controls.
+struct ScriptPropertyView {
+    Sage2PropertyDesc desc{};
+    float value{};
+};
+struct ScriptTypeView {
+    Sage2ScriptTypeDesc desc{};
+    std::vector<ScriptPropertyView> props;
+};
+
+class GameplayPanel final : public QWidget {
+public:
+    explicit GameplayPanel(QWidget* parent = nullptr);
+    void setPlaying(bool playing, int revision);
+    void setScripts(const std::vector<ScriptTypeView>& scripts);
+    void setAssetDbSummary(const QString& summary);
+    std::function<void()> playToggled;
+    std::function<void()> hotReload;
+    std::function<void()> loadGlassDragon;
+    std::function<void()> saveScene;
+    std::function<void()> openScene;
+    std::function<void()> cookManifest;
+    std::function<void(std::uint32_t typeId, std::uint32_t propIndex, float value)> propertyEdited;
+private:
+    QPushButton* playBtn_{};
+    QPushButton* reloadBtn_{};
+    QLabel* stateLabel_{};
+    QLabel* dbLabel_{};
+    QWidget* propsHost_{};
+    QVBoxLayout* propsLayout_{};
+    bool syncing_{};
+};
 } // namespace lab

@@ -84,3 +84,53 @@ if(SAGE2_BUILD_GRAPHICS)
         --program "$<TARGET_FILE:sage2_player>" --kind sdl --source "${PROJECT_SOURCE_DIR}" --output "${PROJECT_BINARY_DIR}/captures/m1-sdl")
     set_tests_properties(m1.lookdev-sdl PROPERTIES LABELS m1 ENVIRONMENT "${SAGE2_WINDOW_ENV}" TIMEOUT 90 RUN_SERIAL TRUE)
 endif()
+
+# M2 Gameplay, Physics, AssetDB/Cooker, Roslyn SourceGen, and Authoring Loop tests
+add_executable(physics_test physics_test.cpp)
+target_link_libraries(physics_test PRIVATE SAGE2::Engine Threads::Threads)
+if(MSVC)
+    target_compile_options(physics_test PRIVATE /W4 /WX)
+else()
+    target_compile_options(physics_test PRIVATE -Wall -Wextra -Wpedantic -Werror)
+endif()
+add_test(NAME m2.physics-jolt COMMAND physics_test)
+set_tests_properties(m2.physics-jolt PROPERTIES LABELS m2 TIMEOUT 30)
+
+if(SAGE2_BUILD_EDITOR)
+    add_executable(assetdb_test assetdb_test.cpp)
+    target_link_libraries(assetdb_test PRIVATE SAGE2::AssetDb SAGE2::Engine Threads::Threads)
+    if(MSVC)
+        target_compile_options(assetdb_test PRIVATE /W4 /WX)
+    else()
+        target_compile_options(assetdb_test PRIVATE -Wall -Wextra -Wpedantic -Werror)
+    endif()
+    add_test(NAME m2.assetdb-cooker COMMAND assetdb_test)
+    set_tests_properties(m2.assetdb-cooker PROPERTIES LABELS m2 TIMEOUT 30)
+endif()
+
+if(SAGE2_BUILD_SCRIPTING)
+    add_test(NAME m2.sourcegen-diagnostics
+        COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tools/check_sourcegen.py"
+            --dotnet "${SAGE2_DOTNET}" --source "${PROJECT_SOURCE_DIR}")
+    set_tests_properties(m2.sourcegen-diagnostics PROPERTIES LABELS m2 TIMEOUT 60)
+endif()
+
+if(SAGE2_BUILD_SCRIPTING AND SAGE2_BUILD_EDITOR)
+    add_test(NAME m2.player-policy
+        COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tools/check_m2_player.py"
+            --player "$<TARGET_FILE:sage2_player>"
+            --cooker "$<TARGET_FILE:sage2_cooker>"
+            --source "${PROJECT_SOURCE_DIR}"
+            --dotnet-root "${SAGE2_DOTNET_ROOT}"
+            --host-dll "${SAGE2_MANAGED_DIR}/host/Sage2.Host.dll"
+            --game-v1 "${SAGE2_MANAGED_DIR}/game-v1/Sage2.SampleGame.dll"
+            --game-v2 "${SAGE2_MANAGED_DIR}/game-v2/Sage2.SampleGame.dll"
+            --aot-lib "${SAGE2_MANAGED_DIR}/aot/${SAGE2_AOT_FILENAME}")
+    set_tests_properties(m2.player-policy PROPERTIES LABELS m2 TIMEOUT 60)
+
+    add_test(NAME m2.editor-loop
+        COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tools/check_m2_editor.py"
+            --program "$<TARGET_FILE:sagelab>"
+            --output "${PROJECT_BINARY_DIR}/captures/m2-qt")
+    set_tests_properties(m2.editor-loop PROPERTIES LABELS m2 ENVIRONMENT "${SAGE2_WINDOW_ENV}" TIMEOUT 120 RUN_SERIAL TRUE)
+endif()

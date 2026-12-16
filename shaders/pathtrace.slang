@@ -54,7 +54,8 @@ struct TransformPair {
 
 struct PbrMaterial {
     float4 base_color;
-    float4 emission; // xyz = color, w = strength
+    float4 emission;   // xyz = color, w = strength
+    float4 absorption; // glass: xyz=Beer-Lambert RGB, w=strength; checkered: xyz=alt RGB, w=scale
     float metallic;
     float roughness;
     float ior;
@@ -64,6 +65,10 @@ struct PbrMaterial {
     uint normal_tex;
     uint flags;
 };
+
+static const uint kMatFlagDefault   = 0u;
+static const uint kMatFlagCheckered = 1u;
+static const uint kMatFlagGlass     = 2u;
 
 struct CameraParams {
     float4 right;
@@ -255,12 +260,37 @@ float intersect_aabb(float3 origin, float3 inv_dir, float3 bmin, float3 bmax, fl
     return (t_far >= t_near && t_near < ray_t_max && t_far > 0.0) ? max(t_near, 0.0) : kInfT;
 }
 
+// Physically exact unpolarized dielectric Fresnel reflectance (adapted from reference/Ray-Tracing).
+float calc_fresnel_dielectric(float3 in_dir, float3 normal, float ior_a, float ior_b) {
+    float eta = ior_a / max(ior_b, 1e-4);
+    float cos_i = clamp(-dot(in_dir, normal), 0.0, 1.0);
+    float sin2_t = eta * eta * max(0.0, 1.0 - cos_i * cos_i);
+    if (sin2_t >= 1.0) return 1.0; // Total internal reflection
+    float cos_t = sqrt(max(0.0, 1.0 - sin2_t));
+    float d_perp = ior_a * cos_i + ior_b * cos_t;
+    float d_par  = ior_b * cos_i + ior_a * cos_t;
+    if (min(d_perp, d_par) < 1e-6) return 1.0;
+    float r_perp = (ior_a * cos_i - ior_b * cos_t) / d_perp;
+    float r_par  = (ior_b * cos_i - ior_a * cos_t) / d_par;
+    return clamp(0.5 * (r_perp * r_perp + r_par * r_par), 0.0, 1.0);
+}
+
+float3 refract_dielectric(float3 in_dir, float3 normal, float ior_a, float ior_b) {
+    float eta = ior_a / max(ior_b, 1e-4);
+    float cos_i = clamp(-dot(in_dir, normal), 0.0, 1.0);
+    float sin2_t = eta * eta * max(0.0, 1.0 - cos_i * cos_i);
+    if (sin2_t >= 1.0) return reflect(in_dir, normal);
+    float cos_t = sqrt(max(0.0, 1.0 - sin2_t));
+    return normalize(eta * in_dir + (eta * cos_i - cos_t) * normal);
+}
+
 struct HitInfo {
     float t;
     float3 normal;
     float3 tangent;
     float2 uv;
     uint material_idx;
+    uint is_backface;
 };
 
 void traverse_bvh(float3 origin, float3 dir, EntityEntry ent, inout HitInfo local_hit,
@@ -357,6 +387,7 @@ HitInfo trace_scene(float3 ray_origin, float3 ray_dir, inout uint aabb_hits, ino
     best.tangent = float3(1.0, 0.0, 0.0);
     best.uv = float2(0.0, 0.0);
     best.material_idx = 0;
+    best.is_backface = 0u;
 
     float3 world_inv_dir = float3(
         abs(ray_dir.x) > 1e-8 ? 1.0 / ray_dir.x : (ray_dir.x < 0.0 ? -1e8 : 1e8),
@@ -381,6 +412,7 @@ HitInfo trace_scene(float3 ray_origin, float3 ray_dir, inout uint aabb_hits, ino
         local_hit.tangent = float3(1.0, 0.0, 0.0);
         local_hit.uv = float2(0.0, 0.0);
         local_hit.material_idx = ent.material_idx;
+        local_hit.is_backface = 0u;
 
         traverse_bvh(local_origin, local_dir, ent, local_hit, aabb_hits, tri_hits);
 
@@ -391,13 +423,18 @@ HitInfo trace_scene(float3 ray_origin, float3 ray_dir, inout uint aabb_hits, ino
             if (world_t < best.t) {
                 float3 wn = normalize(mul_inv_transpose(xf.inv_c0, xf.inv_c1, xf.inv_c2, local_hit.normal));
                 float3 wt = normalize(mul_dir(xf.model_c0, xf.model_c1, xf.model_c2, local_hit.tangent));
-                if (dot(wn, ray_dir) > 0.0) wn = -wn;
+                uint backface = 0u;
+                if (dot(wn, ray_dir) > 0.0) {
+                    wn = -wn;
+                    backface = 1u;
+                }
                 wt = normalize(wt - wn * dot(wt, wn));
                 best.t = world_t;
                 best.normal = wn;
                 best.tangent = wt;
                 best.uv = local_hit.uv;
                 best.material_idx = local_hit.material_idx;
+                best.is_backface = backface;
             }
         }
     }
@@ -411,16 +448,32 @@ struct EvaluatedSurface {
     float metallic;
     float roughness;
     float ior;
+    uint flags;
 };
 
-EvaluatedSurface eval_surface(HitInfo hit, PbrMaterial mat) {
+EvaluatedSurface eval_surface(HitInfo hit, float3 hit_pos, PbrMaterial mat) {
     EvaluatedSurface s;
     s.albedo = max(mat.base_color.xyz, float3(0.0, 0.0, 0.0));
     s.metallic = saturate(mat.metallic);
-    s.roughness = clamp(mat.roughness, 0.04, 1.0);
+    s.roughness = clamp(mat.roughness, 0.02, 1.0);
     s.emission = mat.emission.xyz * mat.emission.w;
     s.normal = hit.normal;
-    s.ior = mat.ior;
+    s.ior = max(mat.ior, 1.0);
+    s.flags = mat.flags;
+
+    if (mat.flags == kMatFlagCheckered) {
+        // Triplanar procedural checkerboard (adapted from reference/Ray-Tracing RayCommon.hlsl).
+        float2 cp = hit_pos.xz;
+        if (abs(hit.normal.x) > abs(hit.normal.y)) cp = hit_pos.zy;
+        if (abs(hit.normal.z) > max(abs(hit.normal.x), abs(hit.normal.y))) cp = hit_pos.xy;
+        float scale = mat.absorption.w > 0.01 ? mat.absorption.w : 1.5;
+        float2 tile = floor(cp * scale);
+        float2 parity = tile - 2.0 * floor(tile * 0.5);
+        float3 alt_col = (mat.absorption.x + mat.absorption.y + mat.absorption.z) > 1e-4
+                         ? max(mat.absorption.xyz, float3(0.0, 0.0, 0.0))
+                         : (s.albedo * 0.35 + float3(0.02, 0.02, 0.025));
+        s.albedo = (abs(parity.x - parity.y) < 0.5) ? s.albedo : alt_col;
+    }
 
     if (mat.base_color_tex != kNoTex && mat.base_color_tex < 32u) {
         float4 tex = material_textures[NonUniformResourceIndex(mat.base_color_tex)].SampleLevel(material_sampler, hit.uv, 0.0);
@@ -459,51 +512,81 @@ float3 trace_path(float3 origin, float3 dir, inout uint state, inout uint aabb_h
             break;
         }
 
+        float3 hit_pos = origin + dir * hit.t;
         PbrMaterial mat = materials[hit.material_idx];
-        EvaluatedSurface surf = eval_surface(hit, mat);
+        EvaluatedSurface surf = eval_surface(hit, hit_pos, mat);
         if (bounce == 0u) {
             primary_dist = hit.t;
             if (capture_gbuf) primary_gbuf = float4(surf.normal, hit.t);
         }
 
         radiance += throughput * surf.emission;
-
-        float3 hit_pos = origin + dir * hit.t;
         float3 n = surf.normal;
-        float3 v = -dir;
-        float n_dot_v = max(dot(n, v), 1e-4);
 
-        float f0_dielectric = pow((surf.ior - 1.0) / max(surf.ior + 1.0, 1e-3), 2.0);
-        float3 f0 = lerp(float3(f0_dielectric, f0_dielectric, f0_dielectric), surf.albedo, surf.metallic);
-        float3 fresnel = fresnel_schlick(n_dot_v, f0);
-
-        float f_luma = dot(fresnel, float3(0.2126, 0.7152, 0.0722));
-        float spec_prob = clamp(lerp(f_luma, 1.0, surf.metallic), 0.04, 0.96);
-
-        float3 next_dir;
-        if (rand01(state) < spec_prob) {
-            float alpha = surf.roughness * surf.roughness;
-            float3 h = sample_ggx_half(n, alpha, state);
-            next_dir = reflect(-v, h);
-            if (dot(next_dir, n) <= 0.0) {
-                next_dir = sample_cosine_hemisphere(n, state);
+        if (surf.flags == kMatFlagGlass) {
+            // Dielectric Glass with Beer-Lambert volumetric interior absorption + exact Fresnel + frosted scatter.
+            if (hit.is_backface != 0u) {
+                float3 absorb = max(mat.absorption.rgb, float3(0.0, 0.0, 0.0)) * max(mat.absorption.w, 0.0);
+                throughput *= exp(-hit.t * absorb);
             }
-            float h_dot_v = max(dot(h, v), 1e-4);
-            float3 f_spec = fresnel_schlick(h_dot_v, f0);
-            throughput *= min(f_spec / max(spec_prob, 0.08), float3(2.5, 2.5, 2.5));
+
+            float ior_a = hit.is_backface != 0u ? surf.ior : 1.0;
+            float ior_b = hit.is_backface != 0u ? 1.0 : surf.ior;
+            float reflect_weight = calc_fresnel_dielectric(dir, n, ior_a, ior_b);
+            float3 refl_dir = reflect(dir, n);
+            float3 refr_dir = refract_dielectric(dir, n, ior_a, ior_b);
+
+            float frost = saturate(surf.roughness * surf.roughness);
+            if (frost > 1e-4) {
+                float3 diff_hemi = sample_cosine_hemisphere(n, state);
+                refl_dir = normalize(lerp(refl_dir, diff_hemi, frost));
+                refr_dir = normalize(lerp(refr_dir, -diff_hemi, frost));
+            }
+
+            bool do_reflect = rand01(state) < reflect_weight;
+            float3 next_dir = do_reflect ? refl_dir : refr_dir;
+            if (!do_reflect) {
+                throughput *= lerp(float3(1.0, 1.0, 1.0), max(surf.albedo, float3(0.05, 0.05, 0.05)), 0.12);
+            }
+            float offset_sign = dot(hit.normal, next_dir) >= 0.0 ? 1.0 : -1.0;
+            origin = hit_pos + hit.normal * (offset_sign * 5e-4);
+            dir = normalize(next_dir);
         } else {
-            next_dir = sample_cosine_hemisphere(n, state);
-            float n_dot_l = max(dot(n, next_dir), 1e-4);
-            float l_dot_v = dot(next_dir, v);
-            float on = oren_nayar_factor(n_dot_l, n_dot_v, l_dot_v, surf.roughness);
-            float3 kd = (1.0 - fresnel) * (1.0 - surf.metallic);
-            throughput *= min((surf.albedo * kd * on) / max(1.0 - spec_prob, 0.08), float3(2.5, 2.5, 2.5));
+            float3 v = -dir;
+            float n_dot_v = max(dot(n, v), 1e-4);
+
+            float f0_dielectric = pow((surf.ior - 1.0) / max(surf.ior + 1.0, 1e-3), 2.0);
+            float3 f0 = lerp(float3(f0_dielectric, f0_dielectric, f0_dielectric), surf.albedo, surf.metallic);
+            float3 fresnel = fresnel_schlick(n_dot_v, f0);
+
+            float f_luma = dot(fresnel, float3(0.2126, 0.7152, 0.0722));
+            float spec_prob = clamp(lerp(f_luma, 1.0, surf.metallic), 0.04, 0.96);
+
+            float3 next_dir;
+            if (rand01(state) < spec_prob) {
+                float alpha = surf.roughness * surf.roughness;
+                float3 h = sample_ggx_half(n, alpha, state);
+                next_dir = reflect(-v, h);
+                if (dot(next_dir, n) <= 0.0) {
+                    next_dir = sample_cosine_hemisphere(n, state);
+                }
+                float h_dot_v = max(dot(h, v), 1e-4);
+                float3 f_spec = fresnel_schlick(h_dot_v, f0);
+                throughput *= min(f_spec / max(spec_prob, 0.08), float3(2.5, 2.5, 2.5));
+            } else {
+                next_dir = sample_cosine_hemisphere(n, state);
+                float n_dot_l = max(dot(n, next_dir), 1e-4);
+                float l_dot_v = dot(next_dir, v);
+                float on = oren_nayar_factor(n_dot_l, n_dot_v, l_dot_v, surf.roughness);
+                float3 kd = (1.0 - fresnel) * (1.0 - surf.metallic);
+                throughput *= min((surf.albedo * kd * on) / max(1.0 - spec_prob, 0.08), float3(2.5, 2.5, 2.5));
+            }
+
+            origin = hit_pos + hit.normal * kSurfaceBias;
+            dir = normalize(next_dir);
         }
 
-        origin = hit_pos + hit.normal * kSurfaceBias;
-        dir = normalize(next_dir);
-
-        if (bounce >= 2u) {
+        if (bounce >= 3u) {
             float p = clamp(max(max(throughput.r, throughput.g), throughput.b), 0.05, 0.95);
             if (rand01(state) > p) break;
             throughput /= p;
@@ -532,7 +615,8 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
         float3 dir = normalize(cam.right.xyz * (ndc_x * cam.aspect) + cam.up.xyz * ndc_y + cam.forward.xyz * cam.focal_length);
         HitInfo hit = trace_scene(cam.origin.xyz, dir, aabb_hits, tri_hits);
         if (hit.t < kInfT) {
-            EvaluatedSurface surf = eval_surface(hit, materials[hit.material_idx]);
+            float3 hit_pos = cam.origin.xyz + dir * hit.t;
+            EvaluatedSurface surf = eval_surface(hit, hit_pos, materials[hit.material_idx]);
             primary_gbuf = float4(surf.normal, hit.t);
             if (params.debug_mode == 3u) pixel_color = surf.normal * 0.5 + 0.5;
             else if (params.debug_mode == 4u) pixel_color = surf.albedo;

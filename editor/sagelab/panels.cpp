@@ -304,24 +304,39 @@ Inspector::Inspector(QWidget* parent) : QWidget(parent) {
     renderSection_->addRow("Material", material_);
     v->addWidget(renderSection_);
 
-    pbrSection_ = new Section("Material (PBR & Emission)", Glyph::Material, theme::material);
+    pbrSection_ = new Section("Material (PBR, Glass & Emission)", Glyph::Material, theme::material);
+    matType_ = new QComboBox;
+    matType_->addItems({"Standard PBR", "Checkerboard", "Glass (Beer-Lambert)"});
     baseColor_ = new Vec3Editor(0.02, 2);
     metallic_ = new QDoubleSpinBox;
     metallic_->setRange(0.0, 1.0);
     metallic_->setSingleStep(0.05);
     metallic_->setDecimals(2);
     roughness_ = new QDoubleSpinBox;
-    roughness_->setRange(0.04, 1.0);
+    roughness_->setRange(0.02, 1.0);
     roughness_->setSingleStep(0.05);
     roughness_->setDecimals(2);
+    ior_ = new QDoubleSpinBox;
+    ior_->setRange(1.0, 3.0);
+    ior_->setSingleStep(0.05);
+    ior_->setDecimals(2);
+    absorptionColor_ = new Vec3Editor(0.05, 2);
+    absorptionStrength_ = new QDoubleSpinBox;
+    absorptionStrength_->setRange(0.0, 20.0);
+    absorptionStrength_->setSingleStep(0.2);
+    absorptionStrength_->setDecimals(2);
     emissionColor_ = new Vec3Editor(0.05, 2);
     emissionStrength_ = new QDoubleSpinBox;
     emissionStrength_->setRange(0.0, 50.0);
     emissionStrength_->setSingleStep(0.25);
     emissionStrength_->setDecimals(2);
+    pbrSection_->addRow("Surface", matType_);
     pbrSection_->addRow("Base RGB", baseColor_);
     pbrSection_->addRow("Metallic", metallic_);
     pbrSection_->addRow("Roughness", roughness_);
+    pbrSection_->addRow("IOR", ior_);
+    pbrSection_->addRow("Absorb / Alt", absorptionColor_);
+    pbrSection_->addRow("Absorb / Scale", absorptionStrength_);
     pbrSection_->addRow("Emit RGB", emissionColor_);
     pbrSection_->addRow("Emit Power", emissionStrength_);
     v->addWidget(pbrSection_);
@@ -391,9 +406,13 @@ Inspector::Inspector(QWidget* parent) : QWidget(parent) {
         materialEdited(materialHandle_, currentMaterial());
     };
     baseColor_->changed = emitMaterial;
+    absorptionColor_->changed = emitMaterial;
     emissionColor_->changed = emitMaterial;
+    QObject::connect(matType_, &QComboBox::currentIndexChanged, this, emitMaterial);
     QObject::connect(metallic_, &QDoubleSpinBox::valueChanged, this, emitMaterial);
     QObject::connect(roughness_, &QDoubleSpinBox::valueChanged, this, emitMaterial);
+    QObject::connect(ior_, &QDoubleSpinBox::valueChanged, this, emitMaterial);
+    QObject::connect(absorptionStrength_, &QDoubleSpinBox::valueChanged, this, emitMaterial);
     QObject::connect(emissionStrength_, &QDoubleSpinBox::valueChanged, this, emitMaterial);
     QObject::connect(addRenderable_, &QPushButton::clicked, this, [this] {
         Sage2Renderable r{};
@@ -418,9 +437,13 @@ void Inspector::showEntity(const EntityView& e, const std::vector<AssetView>& as
     renderSection_->setVisible(e.hasRenderable);
     pbrSection_->setVisible(e.hasRenderable && material != nullptr);
     if (material) {
+        matType_->setCurrentIndex(static_cast<int>(std::min<std::uint32_t>(material->flags, SAGE2_MAT_FLAG_GLASS)));
         baseColor_->setValue({material->base_color[0], material->base_color[1], material->base_color[2]});
         metallic_->setValue(material->metallic);
         roughness_->setValue(material->roughness);
+        ior_->setValue(material->ior);
+        absorptionColor_->setValue({material->absorption[0], material->absorption[1], material->absorption[2]});
+        absorptionStrength_->setValue(material->absorption[3]);
         emissionColor_->setValue({material->emission[0], material->emission[1], material->emission[2]});
         emissionStrength_->setValue(material->emission[3]);
     }
@@ -471,18 +494,24 @@ Sage2Transform Inspector::current() const {
 Sage2MaterialParams Inspector::currentMaterial() const {
     Sage2MaterialParams m{};
     const auto bc = baseColor_->value();
+    const auto ab = absorptionColor_->value();
     const auto em = emissionColor_->value();
     m.base_color[0] = std::clamp(static_cast<float>(bc[0]), 0.0f, 1.0f);
     m.base_color[1] = std::clamp(static_cast<float>(bc[1]), 0.0f, 1.0f);
     m.base_color[2] = std::clamp(static_cast<float>(bc[2]), 0.0f, 1.0f);
     m.base_color[3] = 1.0f;
+    m.absorption[0] = std::clamp(static_cast<float>(ab[0]), 0.0f, 10.0f);
+    m.absorption[1] = std::clamp(static_cast<float>(ab[1]), 0.0f, 10.0f);
+    m.absorption[2] = std::clamp(static_cast<float>(ab[2]), 0.0f, 10.0f);
+    m.absorption[3] = std::clamp(static_cast<float>(absorptionStrength_->value()), 0.0f, 20.0f);
     m.emission[0] = std::clamp(static_cast<float>(em[0]), 0.0f, 10.0f);
     m.emission[1] = std::clamp(static_cast<float>(em[1]), 0.0f, 10.0f);
     m.emission[2] = std::clamp(static_cast<float>(em[2]), 0.0f, 10.0f);
     m.emission[3] = std::clamp(static_cast<float>(emissionStrength_->value()), 0.0f, 50.0f);
     m.metallic = static_cast<float>(metallic_->value());
     m.roughness = static_cast<float>(roughness_->value());
-    m.ior = 1.5f;
+    m.ior = std::clamp(static_cast<float>(ior_->value()), 1.0f, 3.0f);
+    m.flags = static_cast<std::uint32_t>(std::clamp(matType_->currentIndex(), 0, 2));
     return m;
 }
 
@@ -1322,5 +1351,129 @@ SculptTools::SculptTools(QWidget* parent) : QWidget(parent) {
     v->addWidget(remesh);
     v->addStretch(1);
     layout->addWidget(scroller(content));
+}
+
+// =========================================================== GameplayPanel
+GameplayPanel::GameplayPanel(QWidget* parent) : QWidget(parent) {
+    auto layout = new QVBoxLayout(this);
+    layout->setContentsMargins(0, 0, 0, 0);
+    auto content = new QWidget;
+    auto v = new QVBoxLayout(content);
+    v->setContentsMargins(0, 0, 0, 0);
+    v->setSpacing(0);
+
+    auto pie = new Section("Play-In-Editor & C# Reload (M2)", Glyph::LookDev, theme::accentHi);
+    stateLabel_ = label("Stopped (Edit Mode)", "mono");
+    pie->addRow("Simulation", stateLabel_);
+
+    auto btnRow = new QWidget;
+    auto hl = new QHBoxLayout(btnRow);
+    hl->setContentsMargins(0, 4, 0, 4);
+    hl->setSpacing(6);
+    playBtn_ = new QPushButton("Play (Jolt + C#)");
+    playBtn_->setObjectName("primary");
+    playBtn_->setCursor(Qt::PointingHandCursor);
+    reloadBtn_ = new QPushButton("Hot-Reload C#");
+    reloadBtn_->setCursor(Qt::PointingHandCursor);
+    reloadBtn_->setEnabled(false);
+    hl->addWidget(playBtn_, 1);
+    hl->addWidget(reloadBtn_, 1);
+    pie->body()->addWidget(btnRow);
+    v->addWidget(pie);
+
+    auto scripts = new Section("Generated Script Inspector (Roslyn)", Glyph::Shader, theme::shader);
+    propsHost_ = new QWidget;
+    propsLayout_ = new QVBoxLayout(propsHost_);
+    propsLayout_->setContentsMargins(0, 2, 0, 2);
+    propsLayout_->setSpacing(4);
+    propsLayout_->addWidget(label("Press Play to load Roslyn-generated C# metadata.", "emptyHint"));
+    scripts->body()->addWidget(propsHost_);
+    v->addWidget(scripts);
+
+    auto author = new Section("SQLite Asset DB & Export (Editor-Only)", Glyph::Folder, theme::mesh);
+    dbLabel_ = label("SQLite DB ready", "mono");
+    dbLabel_->setWordWrap(true);
+    author->addRow("Asset DB", dbLabel_);
+    auto gridHost = new QWidget;
+    auto grid = new QGridLayout(gridHost);
+    grid->setContentsMargins(0, 4, 0, 4);
+    grid->setSpacing(6);
+    auto bDragon = new QPushButton("Glass Dragon (OBJ)");
+    auto bSave = new QPushButton("Save Scene");
+    auto bOpen = new QPushButton("Open Scene");
+    auto bCook = new QPushButton("Cook Manifest");
+    grid->addWidget(bDragon, 0, 0);
+    grid->addWidget(bCook, 0, 1);
+    grid->addWidget(bSave, 1, 0);
+    grid->addWidget(bOpen, 1, 1);
+    author->body()->addWidget(gridHost);
+    v->addWidget(author);
+    v->addStretch(1);
+    layout->addWidget(scroller(content));
+
+    QObject::connect(playBtn_, &QPushButton::clicked, this, [this] { if (playToggled) playToggled(); });
+    QObject::connect(reloadBtn_, &QPushButton::clicked, this, [this] { if (hotReload) hotReload(); });
+    QObject::connect(bDragon, &QPushButton::clicked, this, [this] { if (loadGlassDragon) loadGlassDragon(); });
+    QObject::connect(bSave, &QPushButton::clicked, this, [this] { if (saveScene) saveScene(); });
+    QObject::connect(bOpen, &QPushButton::clicked, this, [this] { if (openScene) openScene(); });
+    QObject::connect(bCook, &QPushButton::clicked, this, [this] { if (cookManifest) cookManifest(); });
+}
+
+void GameplayPanel::setPlaying(bool playing, int revision) {
+    playBtn_->setText(playing ? "Stop (Restore Scene)" : "Play (Jolt + C#)");
+    reloadBtn_->setEnabled(playing);
+    stateLabel_->setText(playing ? QString("Playing · CoreCLR v%1 · Jolt 60Hz").arg(revision)
+                                 : QString("Stopped (Edit Mode)"));
+}
+
+void GameplayPanel::setAssetDbSummary(const QString& summary) {
+    dbLabel_->setText(summary);
+}
+
+void GameplayPanel::setScripts(const std::vector<ScriptTypeView>& scripts) {
+    syncing_ = true;
+    while (QLayoutItem* item = propsLayout_->takeAt(0)) {
+        if (QWidget* w = item->widget()) w->deleteLater();
+        delete item;
+    }
+    if (scripts.empty()) {
+        propsLayout_->addWidget(label("Press Play to load Roslyn-generated C# metadata.", "emptyHint"));
+        syncing_ = false;
+        return;
+    }
+    for (const auto& st : scripts) {
+        auto header = label(QString("%1  (id=0x%2)").arg(QString::fromUtf8(st.desc.name))
+                                .arg(st.desc.type_id, 8, 16, QChar('0')), "badge");
+        propsLayout_->addWidget(header);
+        for (const auto& p : st.props) {
+            auto row = new QWidget;
+            auto rl = new QHBoxLayout(row);
+            rl->setContentsMargins(0, 0, 0, 0);
+            rl->setSpacing(8);
+            rl->addWidget(new QLabel(QString::fromUtf8(p.desc.name)), 1);
+            const std::uint32_t tid = st.desc.type_id;
+            const std::uint32_t pidx = p.desc.property_index;
+            if (p.desc.type == SAGE2_PROP_BOOL) {
+                auto cb = new QCheckBox;
+                cb->setChecked(p.value != 0.0f);
+                QObject::connect(cb, &QCheckBox::toggled, this, [this, tid, pidx](bool on) {
+                    if (!syncing_ && propertyEdited) propertyEdited(tid, pidx, on ? 1.0f : 0.0f);
+                });
+                rl->addWidget(cb);
+            } else {
+                auto sp = new QDoubleSpinBox;
+                sp->setRange(p.desc.min_value, p.desc.max_value);
+                sp->setSingleStep(p.desc.step_value > 0.0f ? p.desc.step_value : 0.1);
+                sp->setDecimals(p.desc.type == SAGE2_PROP_INT ? 0 : 2);
+                sp->setValue(p.value);
+                QObject::connect(sp, &QDoubleSpinBox::valueChanged, this, [this, tid, pidx](double val) {
+                    if (!syncing_ && propertyEdited) propertyEdited(tid, pidx, static_cast<float>(val));
+                });
+                rl->addWidget(sp);
+            }
+            propsLayout_->addWidget(row);
+        }
+    }
+    syncing_ = false;
 }
 } // namespace lab

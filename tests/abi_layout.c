@@ -2,6 +2,7 @@
 #include <sage2/sage2_host_abi.h>
 #include <sage2/sage2_graphics_abi.h>
 #include <sage2/sage2_lookdev_abi.h>
+#include <sage2/sage2_gameplay_abi.h>
 #include <stdio.h>
 #include <inttypes.h>
 int main(void) {
@@ -205,10 +206,11 @@ int main(void) {
     printf("size.Sage2MaterialParams\t%zu\nalign.Sage2MaterialParams\t%zu\n", sizeof(Sage2MaterialParams), _Alignof(Sage2MaterialParams));
     printf("offset.Sage2MaterialParams.base_color\t%zu\n", offsetof(Sage2MaterialParams, base_color));
     printf("offset.Sage2MaterialParams.emission\t%zu\n", offsetof(Sage2MaterialParams, emission));
+    printf("offset.Sage2MaterialParams.absorption\t%zu\n", offsetof(Sage2MaterialParams, absorption));
     printf("offset.Sage2MaterialParams.metallic\t%zu\n", offsetof(Sage2MaterialParams, metallic));
     printf("offset.Sage2MaterialParams.roughness\t%zu\n", offsetof(Sage2MaterialParams, roughness));
     printf("offset.Sage2MaterialParams.ior\t%zu\n", offsetof(Sage2MaterialParams, ior));
-    printf("offset.Sage2MaterialParams.reserved\t%zu\n", offsetof(Sage2MaterialParams, reserved));
+    printf("offset.Sage2MaterialParams.flags\t%zu\n", offsetof(Sage2MaterialParams, flags));
     printf("size.Sage2LookDevStats\t%zu\nalign.Sage2LookDevStats\t%zu\n", sizeof(Sage2LookDevStats), _Alignof(Sage2LookDevStats));
     printf("offset.Sage2LookDevStats.accumulated_frames\t%zu\n", offsetof(Sage2LookDevStats, accumulated_frames));
     printf("offset.Sage2LookDevStats.total_triangles\t%zu\n", offsetof(Sage2LookDevStats, total_triangles));
@@ -249,5 +251,34 @@ int main(void) {
     printf("offset.Sage2PostSettings.fog_enabled\t%zu\n", offsetof(Sage2PostSettings, fog_enabled));
     printf("offset.Sage2PostSettings.reserved\t%zu\n", offsetof(Sage2PostSettings, reserved));
     printf("constant.lookdev_version\t%u\n", SAGE2_LOOKDEV_ABI_VERSION);
+    printf("size.Sage2PhysicsBodyDesc\t%zu\nalign.Sage2PhysicsBodyDesc\t%zu\n", sizeof(Sage2PhysicsBodyDesc), _Alignof(Sage2PhysicsBodyDesc));
+    printf("offset.Sage2PhysicsBodyDesc.half_extents\t%zu\n", offsetof(Sage2PhysicsBodyDesc, half_extents));
+    printf("offset.Sage2PhysicsBodyDesc.mass\t%zu\n", offsetof(Sage2PhysicsBodyDesc, mass));
+    printf("offset.Sage2PhysicsBodyDesc.angular_damping\t%zu\n", offsetof(Sage2PhysicsBodyDesc, angular_damping));
+    printf("size.Sage2ContactEvent\t%zu\nalign.Sage2ContactEvent\t%zu\n", sizeof(Sage2ContactEvent), _Alignof(Sage2ContactEvent));
+    printf("offset.Sage2ContactEvent.entity_b\t%zu\n", offsetof(Sage2ContactEvent, entity_b));
+    printf("offset.Sage2ContactEvent.point\t%zu\n", offsetof(Sage2ContactEvent, point));
+    printf("offset.Sage2ContactEvent.normal\t%zu\n", offsetof(Sage2ContactEvent, normal));
+    printf("offset.Sage2ContactEvent.is_trigger\t%zu\n", offsetof(Sage2ContactEvent, is_trigger));
+    printf("size.Sage2InputState\t%zu\nalign.Sage2InputState\t%zu\n", sizeof(Sage2InputState), _Alignof(Sage2InputState));
+    printf("offset.Sage2InputState.buttons\t%zu\n", offsetof(Sage2InputState, buttons));
+    printf("size.Sage2PropertyDesc\t%zu\nalign.Sage2PropertyDesc\t%zu\n", sizeof(Sage2PropertyDesc), _Alignof(Sage2PropertyDesc));
+    printf("offset.Sage2PropertyDesc.type\t%zu\n", offsetof(Sage2PropertyDesc, type));
+    printf("offset.Sage2PropertyDesc.default_value\t%zu\n", offsetof(Sage2PropertyDesc, default_value));
+    printf("size.Sage2ScriptTypeDesc\t%zu\nalign.Sage2ScriptTypeDesc\t%zu\n", sizeof(Sage2ScriptTypeDesc), _Alignof(Sage2ScriptTypeDesc));
+    printf("offset.Sage2ScriptTypeDesc.type_id\t%zu\n", offsetof(Sage2ScriptTypeDesc, type_id));
+    printf("offset.Sage2ScriptTypeDesc.property_count\t%zu\n", offsetof(Sage2ScriptTypeDesc, property_count));
+    printf("size.Sage2ManifestHeader\t%zu\nalign.Sage2ManifestHeader\t%zu\n", sizeof(Sage2ManifestHeader), _Alignof(Sage2ManifestHeader));
+    printf("offset.Sage2ManifestHeader.entry_count\t%zu\n", offsetof(Sage2ManifestHeader, entry_count));
+    printf("offset.Sage2ManifestHeader.content_checksum\t%zu\n", offsetof(Sage2ManifestHeader, content_checksum));
+    printf("size.Sage2ManifestEntry\t%zu\nalign.Sage2ManifestEntry\t%zu\n", sizeof(Sage2ManifestEntry), _Alignof(Sage2ManifestEntry));
+    printf("offset.Sage2ManifestEntry.byte_size\t%zu\n", offsetof(Sage2ManifestEntry, byte_size));
+    printf("offset.Sage2ManifestEntry.content_hash_lo\t%zu\n", offsetof(Sage2ManifestEntry, content_hash_lo));
+    printf("size.Sage2GameplayApi\t%zu\nalign.Sage2GameplayApi\t%zu\n", sizeof(Sage2GameplayApi), _Alignof(Sage2GameplayApi));
+    printf("offset.Sage2GameplayApi.physics_body_add\t%zu\n", offsetof(Sage2GameplayApi, physics_body_add));
+    printf("offset.Sage2GameplayApi.physics_step\t%zu\n", offsetof(Sage2GameplayApi, physics_step));
+    printf("offset.Sage2GameplayApi.manifest_load\t%zu\n", offsetof(Sage2GameplayApi, manifest_load));
+    printf("offset.Sage2GameplayApi.script_property_set_f32\t%zu\n", offsetof(Sage2GameplayApi, script_property_set_f32));
+    printf("constant.gameplay_version\t%u\n", SAGE2_GAMEPLAY_ABI_VERSION);
     return 0;
 }

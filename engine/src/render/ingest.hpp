@@ -43,10 +43,14 @@ struct LoadedHdrImage {
     std::vector<float> rgba32f; // width * height * 4 linear floats
 };
 
-// Loads a .glb or .gltf file, flattens scene-node transforms into a single
+// Loads a .glb, .gltf, or .obj file, flattens transforms into a single
 // triangle soup, optionally normalizes scale/ground-rest if normalize_to_unit
 // is true, and builds an 8-bin SAH Linear BVH.
 [[nodiscard]] std::expected<LoadedGltfMesh, std::string> load_gltf_mesh(
+    std::string_view path, bool normalize_to_unit = true);
+
+// Loads a Wavefront .obj mesh (with smooth normals auto-computed if absent).
+[[nodiscard]] std::expected<LoadedGltfMesh, std::string> load_obj_mesh(
     std::string_view path, bool normalize_to_unit = true);
 
 // Loads an equirectangular .hdr (Radiance RGBE) skybox into RGBA32F floats.

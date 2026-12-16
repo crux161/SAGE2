@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "script_host.hpp"
+#include <sage2/sage2_gameplay_abi.h>
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <limits>
 #include <stdexcept>
 #include <string>
@@ -166,6 +169,118 @@ void run_coreclr(const std::filesystem::path& root, const std::filesystem::path&
     wrong_thread.join();
     std::puts("PASS CoreCLR: six 60-tick runs, changed DLL behavior, failed-load cleanup, zeroed tables and seven collected ALCs");
 }
+
+struct M2Fixture {
+    Sage2EngineApi core{};
+    Sage2GameplayApi gp{};
+    Sage2Engine engine{};
+    std::vector<std::string> logs;
+
+    explicit M2Fixture(const std::filesystem::path& manifest_path) {
+        ok(sage2_get_engine_api(SAGE2_ABI_VERSION, sizeof(core), &core), "M2 engine API");
+        ok(sage2_get_gameplay_api(SAGE2_GAMEPLAY_ABI_VERSION, sizeof(gp), &gp), "M2 gameplay API");
+        const Sage2EngineConfig config{SAGE2_ABI_VERSION, sizeof(config), 256, 256, &logger, this};
+        ok(core.create(&config, &engine), "M2 engine create");
+        const std::string mp = manifest_path.string();
+        std::uint32_t loaded = 0;
+        ok(gp.manifest_load(engine, {mp.data(), static_cast<std::uint32_t>(mp.size()), 0}, &loaded), "M2 manifest_load");
+        check(loaded >= 1, "M2 manifest must populate AssetRegistry without SQLite");
+        std::printf("M2 manifest loaded (zero SQLite): entries=%u path=%s\n", loaded, mp.c_str());
+    }
+    ~M2Fixture() { if (engine) (void)core.destroy(engine); }
+    static void SAGE2_CDECL logger(void* user, Sage2LogLevel, Sage2StringView text) noexcept {
+        auto& f = *static_cast<M2Fixture*>(user);
+        f.logs.emplace_back(text.data, text.len);
+        std::printf("m2-managed: %.*s\n", static_cast<int>(text.len), text.data);
+    }
+    bool has_log(const char* needle) const {
+        return std::find(logs.begin(), logs.end(), needle) != logs.end();
+    }
+    void verify_generated_inspector(float expected_roll_force, float next_roll_force) {
+        std::uint32_t type_count = 0;
+        ok(gp.script_type_count(engine, &type_count), "script_type_count");
+        check(type_count == 1, "SourceGen must register MarbleController");
+        Sage2ScriptTypeDesc td{};
+        ok(gp.script_get_type(engine, 0, &td), "script_get_type");
+        check(std::string_view{td.name} == "MarbleController" && td.property_count == 4,
+              "MarbleController generated metadata mismatch");
+        Sage2PropertyDesc prop0{};
+        ok(gp.script_get_property(engine, td.type_id, 0, &prop0), "script_get_property(0)");
+        check(std::string_view{prop0.name} == "Roll Force", "property 0 must be Roll Force");
+        float cur = 0.0f;
+        ok(gp.script_property_get_f32(engine, td.type_id, 0, &cur), "script_property_get_f32");
+        check(std::abs(cur - expected_roll_force) < 1e-3f, "authored Roll Force must persist/initialize accurately");
+        ok(gp.script_property_set_f32(engine, td.type_id, 0, next_roll_force), "script_property_set_f32");
+    }
+    void drive_marble(const Sage2GameApi& game, void* user) {
+        constexpr float dt = 1.0f / 60.0f;
+        // Let marble drop onto floor and settle (30 ticks), then roll +X into goal trigger (120 ticks).
+        Sage2InputState input{};
+        for (int i = 0; i < 150; ++i) {
+            input.move_x = (i >= 20) ? 1.0f : 0.0f;
+            input.move_y = 0.0f;
+            input.buttons = (i == 35) ? SAGE2_INPUT_BTN_JUMP : 0u;
+            ok(gp.input_set(engine, &input), "input_set");
+            ok(core.advance_time(engine, dt), "advance_time");
+            ok(game.update(user, dt), "marble update");
+            ok(game.fixed_update(user, dt), "marble fixed_update");
+        }
+        // Trigger explicit reset -> pose & both linear/angular velocities reset cleanly.
+        input = {};
+        input.buttons = SAGE2_INPUT_BTN_RESET;
+        ok(gp.input_set(engine, &input), "input_set reset");
+        ok(game.fixed_update(user, dt), "marble reset tick");
+        input.buttons = 0;
+        ok(gp.input_set(engine, &input), "input_set clear");
+    }
+};
+
+void run_m2_aot(const std::filesystem::path& aot_lib, const std::filesystem::path& manifest_path) {
+    check(!coreclr_loaded(), "M2 Native AOT player must start without CoreCLR");
+    M2Fixture fix{manifest_path};
+    auto* lib = open_library(aot_lib);
+    using GetApi = Sage2Result(SAGE2_CDECL*)(std::uint32_t, std::uint32_t, Sage2GameApi*);
+    const auto get_api = reinterpret_cast<GetApi>(library_symbol(lib, "sage2_game_get_api"));
+    Sage2GameApi game{};
+    ok(get_api(SAGE2_ABI_VERSION, sizeof(game), &game), "M2 AOT game export");
+    ok(sage2_validate_game_api(&game), "M2 AOT validate");
+    ok(game.init(&fix.gp, &fix.core, fix.engine), "M2 AOT marble init");
+    fix.verify_generated_inspector(18.0f, 32.0f);
+    fix.drive_marble(game, &fix.gp);
+    game.shutdown(&fix.gp);
+    check(fix.has_log("marble:init:v1"), "M2 AOT init log");
+    check(fix.has_log("marble:goal"), "M2 AOT marble must trigger Jolt goal sensor");
+    check(fix.has_log("marble:reset"), "M2 AOT marble must execute pose+velocity reset");
+    check(fix.has_log("marble:contacts"), "M2 AOT must drain Jolt contacts on scripting thread");
+    check(!coreclr_loaded(), "M2 Native AOT player must finish without CoreCLR");
+    std::puts("PASS M2 Native AOT: cooked manifest (zero SQLite), SourceGen metadata, Jolt MarbleCourse goal/contacts/reset");
+}
+
+void run_m2_coreclr(const std::filesystem::path& root, const std::filesystem::path& bootstrap,
+                    const std::filesystem::path& v1, const std::filesystem::path& v2,
+                    const std::filesystem::path& manifest_path) {
+    M2Fixture fix{manifest_path};
+    CoreClrHost host{root, bootstrap};
+    check(coreclr_loaded(), "M2 CoreCLR host must load CoreCLR");
+    std::uint32_t cycles{};
+    for (int run = 0; run < 2; ++run) {
+        const bool is_v2 = (run == 1);
+        ok(host.load(is_v2 ? v2 : v1), "M2 CoreCLR load");
+        ok(host.initialize(fix.core, fix.engine, &fix.gp), "M2 CoreCLR marble init");
+        // Verify authored Roll Force persists across hot-reload (18.0 -> 34.0 on v1, still 34.0 on v2!).
+        fix.verify_generated_inspector(is_v2 ? 34.0f : 18.0f, 34.0f);
+        fix.drive_marble(host.game(), &fix.gp);
+        ok(host.unload(&cycles), "M2 CoreCLR quiesce + unload");
+        Sage2ScriptHostStats stats{};
+        ok(host.api().stats(&stats), "M2 host stats");
+        check(stats.active == 0 && stats.collectible_alive == 0 && cycles > 0 && cycles <= 20,
+              "M2 collectible ALC must unload cleanly after physics quiesce");
+        std::printf("M2 reload cycle %d complete: gc_cycles=%u\n", run + 1, cycles);
+    }
+    check(fix.has_log("marble:init:v1") && fix.has_log("marble:init:v2"), "M2 CoreCLR v1->v2 reload logs");
+    check(fix.has_log("marble:goal") && fix.has_log("marble:reset"), "M2 CoreCLR goal + reset logs");
+    std::puts("PASS M2 CoreCLR: SourceGen persistence across reload, Jolt MarbleCourse, clean ALC unload");
+}
 }
 int main(int argc, char** argv) {
     try {
@@ -176,7 +291,13 @@ int main(int argc, char** argv) {
         else if (argc == 7 && std::string{argv[1]} == "--coreclr")
             run_coreclr(std::filesystem::absolute(argv[2]), std::filesystem::absolute(argv[3]),
                         std::filesystem::absolute(argv[4]), std::filesystem::absolute(argv[5]), std::filesystem::absolute(argv[6]));
-        else throw std::runtime_error("usage: sage2_player --aot LIBRARY | --coreclr DOTNET_ROOT HOST_DLL GAME_V1 GAME_V2 BAD_GAME");
+        else if (argc == 4 && std::string{argv[1]} == "--m2-aot")
+            run_m2_aot(std::filesystem::absolute(argv[2]), std::filesystem::absolute(argv[3]));
+        else if (argc == 7 && std::string{argv[1]} == "--m2-coreclr")
+            run_m2_coreclr(std::filesystem::absolute(argv[2]), std::filesystem::absolute(argv[3]),
+                           std::filesystem::absolute(argv[4]), std::filesystem::absolute(argv[5]),
+                           std::filesystem::absolute(argv[6]));
+        else throw std::runtime_error("usage: sage2_player --aot LIBRARY | --coreclr DOTNET HOST V1 V2 BAD | --m2-aot LIB MANIFEST | --m2-coreclr DOTNET HOST V1 V2 MANIFEST");
         return 0;
     } catch (const std::exception& error) { std::fprintf(stderr, "player: %s\n", error.what()); return 1; }
 }

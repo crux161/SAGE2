@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "scene.hpp"
+#include "manifest.hpp"
+#include "physics.hpp"
+#include <sage2/sage2_gameplay_abi.h>
 #include <sage2/sage2_graphics_abi.h>
 #include <sage2/sage2_lookdev_abi.h>
 #ifdef SAGE2_WITH_GRAPHICS
@@ -15,6 +18,12 @@
 
 namespace sage2 {
 namespace {
+struct RegisteredScriptType {
+    Sage2ScriptTypeDesc desc{};
+    std::vector<Sage2PropertyDesc> props;
+    std::vector<float> values;
+};
+
 struct Engine {
     Engine(const Sage2EngineConfig& settings, GenerationSource& generations)
         : owner{std::this_thread::get_id()}, config{settings},
@@ -23,11 +32,20 @@ struct Engine {
     const Sage2EngineConfig config;
     Assets assets;
     Scene scene;
+    PhysicsWorld physics;
+    Sage2InputState input{};
+    std::vector<RegisteredScriptType> script_types;
+    ankerl::unordered_dense::map<std::string, float> persisted_props;
     Sage2Timing timing{};
     std::string graphics_diagnostic;
 #ifdef SAGE2_WITH_GRAPHICS
     std::unique_ptr<Renderer> renderer;
-    ~Engine() { if (renderer) { renderer->release_demo(assets, scene); renderer.reset(); } }
+    ~Engine() {
+        physics.destroy_all();
+        if (renderer) { renderer->release_demo(assets, scene); renderer.reset(); }
+    }
+#else
+    ~Engine() { physics.destroy_all(); }
 #endif
 };
 
@@ -104,7 +122,10 @@ Sage2Result SAGE2_CDECL entity_create(Sage2Engine token, Sage2Entity* output) no
     return access(token, [&](Engine& engine) { return copy_result(engine.scene.create(), output); });
 }
 Sage2Result SAGE2_CDECL entity_destroy(Sage2Engine token, Sage2Entity entity) noexcept {
-    return access(token, [&](Engine& engine) { return engine.scene.destroy(entity); });
+    return access(token, [&](Engine& engine) -> Result<void> {
+        if (engine.physics.has_body(entity)) (void)engine.physics.remove_body(entity);
+        return engine.scene.destroy(entity);
+    });
 }
 Sage2Result SAGE2_CDECL transform_get(Sage2Engine token, Sage2Entity entity, Sage2Transform* output) noexcept {
     if (!output) { return SAGE2_ERROR_ARGUMENT; }
@@ -468,10 +489,217 @@ Sage2Result SAGE2_CDECL lookdev_post_set(Sage2Engine token, const Sage2PostSetti
 #endif
     });
 }
+
+// ------------------------------------------------------------------ M2 Gameplay & Physics API
+std::string prop_persist_key(const char* type_name, const char* prop_name) {
+    return std::string{type_name} + "." + std::string{prop_name};
+}
+
+Sage2Result SAGE2_CDECL gp_physics_body_add(Sage2Engine token, Sage2Entity entity,
+                                            const Sage2PhysicsBodyDesc* desc) noexcept {
+    if (!desc) return SAGE2_ERROR_ARGUMENT;
+    return access(token, [&](Engine& engine) { return engine.physics.add_body(engine.scene, entity, *desc); });
+}
+Sage2Result SAGE2_CDECL gp_physics_body_remove(Sage2Engine token, Sage2Entity entity) noexcept {
+    return access(token, [&](Engine& engine) { return engine.physics.remove_body(entity); });
+}
+Sage2Result SAGE2_CDECL gp_physics_body_exists(Sage2Engine token, Sage2Entity entity,
+                                               std::uint32_t* out_exists) noexcept {
+    if (!out_exists) return SAGE2_ERROR_ARGUMENT;
+    return access(token, [&](Engine& engine) -> Result<void> {
+        *out_exists = engine.physics.has_body(entity) ? 1u : 0u;
+        return {};
+    });
+}
+Sage2Result SAGE2_CDECL gp_physics_reset_pose(Sage2Engine token, Sage2Entity entity,
+                                              const Sage2Transform* pose,
+                                              const Sage2Vec3* lin_vel,
+                                              const Sage2Vec3* ang_vel) noexcept {
+    if (!pose || !lin_vel || !ang_vel) return SAGE2_ERROR_ARGUMENT;
+    return access(token, [&](Engine& engine) {
+        return engine.physics.reset_pose(engine.scene, entity, *pose, *lin_vel, *ang_vel);
+    });
+}
+Sage2Result SAGE2_CDECL gp_physics_get_velocities(Sage2Engine token, Sage2Entity entity,
+                                                  Sage2Vec3* out_lin, Sage2Vec3* out_ang) noexcept {
+    if (!out_lin || !out_ang) return SAGE2_ERROR_ARGUMENT;
+    return access(token, [&](Engine& engine) { return engine.physics.get_velocities(entity, *out_lin, *out_ang); });
+}
+Sage2Result SAGE2_CDECL gp_physics_add_force(Sage2Engine token, Sage2Entity entity,
+                                             const Sage2Vec3* force) noexcept {
+    if (!force) return SAGE2_ERROR_ARGUMENT;
+    return access(token, [&](Engine& engine) { return engine.physics.add_force(entity, *force); });
+}
+Sage2Result SAGE2_CDECL gp_physics_add_impulse(Sage2Engine token, Sage2Entity entity,
+                                               const Sage2Vec3* impulse) noexcept {
+    if (!impulse) return SAGE2_ERROR_ARGUMENT;
+    return access(token, [&](Engine& engine) { return engine.physics.add_impulse(entity, *impulse); });
+}
+Sage2Result SAGE2_CDECL gp_physics_step(Sage2Engine token, float fixed_dt) noexcept {
+    return access(token, [&](Engine& engine) { return engine.physics.step(engine.scene, fixed_dt); });
+}
+Sage2Result SAGE2_CDECL gp_physics_drain_contacts(Sage2Engine token, Sage2ContactEvent* out_events,
+                                                  std::uint32_t capacity, std::uint32_t* out_count) noexcept {
+    if (!out_count || (capacity > 0 && !out_events)) return SAGE2_ERROR_ARGUMENT;
+    return access(token, [&](Engine& engine) -> Result<void> {
+        *out_count = engine.physics.drain_contacts(std::span{out_events, capacity});
+        return {};
+    });
+}
+Sage2Result SAGE2_CDECL gp_physics_quiesce(Sage2Engine token) noexcept {
+    return access(token, [&](Engine& engine) -> Result<void> {
+        engine.physics.quiesce();
+        return {};
+    });
+}
+Sage2Result SAGE2_CDECL gp_input_set(Sage2Engine token, const Sage2InputState* state) noexcept {
+    if (!state || state->reserved0 != 0 || state->reserved1 != 0 || state->reserved2 != 0 ||
+        !std::isfinite(state->move_x) || !std::isfinite(state->move_y) ||
+        !std::isfinite(state->look_x) || !std::isfinite(state->look_y)) {
+        return SAGE2_ERROR_ARGUMENT;
+    }
+    return access(token, [&](Engine& engine) -> Result<void> {
+        engine.input = *state;
+        return {};
+    });
+}
+Sage2Result SAGE2_CDECL gp_input_get(Sage2Engine token, Sage2InputState* out_state) noexcept {
+    if (!out_state) return SAGE2_ERROR_ARGUMENT;
+    return access(token, [&](Engine& engine) -> Result<void> {
+        *out_state = engine.input;
+        return {};
+    });
+}
+Sage2Result SAGE2_CDECL gp_manifest_load(Sage2Engine token, Sage2StringView manifest_path,
+                                         std::uint32_t* out_loaded_count) noexcept {
+    if (manifest_path.reserved != 0 || !manifest_path.data || manifest_path.len == 0) return SAGE2_ERROR_ARGUMENT;
+    return access(token, [&](Engine& engine) -> Result<void> {
+        const std::string_view sv{manifest_path.data, manifest_path.len};
+        auto items = load_binary_manifest(engine.assets, sv);
+        if (!items) return std::unexpected(items.error());
+        if (out_loaded_count) *out_loaded_count = static_cast<std::uint32_t>(items->size());
+        return {};
+    });
+}
+Sage2Result SAGE2_CDECL gp_script_clear_registry(Sage2Engine token) noexcept {
+    return access(token, [&](Engine& engine) -> Result<void> {
+        engine.script_types.clear();
+        return {};
+    });
+}
+Sage2Result SAGE2_CDECL gp_script_register_type(Sage2Engine token, const Sage2ScriptTypeDesc* desc,
+                                                const Sage2PropertyDesc* props,
+                                                std::uint32_t prop_count) noexcept {
+    if (!desc || (prop_count > 0 && !props) || desc->property_count != prop_count || prop_count > 128u) {
+        return SAGE2_ERROR_ARGUMENT;
+    }
+    return access(token, [&](Engine& engine) -> Result<void> {
+        RegisteredScriptType entry{};
+        entry.desc = *desc;
+        entry.desc.name[31] = '\0';
+        entry.props.resize(prop_count);
+        entry.values.resize(prop_count);
+        for (std::uint32_t i = 0; i < prop_count; ++i) {
+            entry.props[i] = props[i];
+            entry.props[i].name[31] = '\0';
+            const auto key = prop_persist_key(entry.desc.name, entry.props[i].name);
+            const auto it = engine.persisted_props.find(key);
+            entry.values[i] = (it != engine.persisted_props.end()) ? it->second : entry.props[i].default_value;
+        }
+        for (auto& existing : engine.script_types) {
+            if (existing.desc.type_id == entry.desc.type_id) {
+                existing = std::move(entry);
+                return {};
+            }
+        }
+        engine.script_types.push_back(std::move(entry));
+        return {};
+    });
+}
+Sage2Result SAGE2_CDECL gp_script_type_count(Sage2Engine token, std::uint32_t* out_count) noexcept {
+    if (!out_count) return SAGE2_ERROR_ARGUMENT;
+    return access(token, [&](Engine& engine) -> Result<void> {
+        *out_count = static_cast<std::uint32_t>(engine.script_types.size());
+        return {};
+    });
+}
+Sage2Result SAGE2_CDECL gp_script_get_type(Sage2Engine token, std::uint32_t index,
+                                           Sage2ScriptTypeDesc* out_desc) noexcept {
+    if (!out_desc) return SAGE2_ERROR_ARGUMENT;
+    return access(token, [&](Engine& engine) -> Result<void> {
+        if (index >= engine.script_types.size()) return std::unexpected(SAGE2_ERROR_NOT_FOUND);
+        *out_desc = engine.script_types[index].desc;
+        return {};
+    });
+}
+Sage2Result SAGE2_CDECL gp_script_get_property(Sage2Engine token, std::uint32_t type_id,
+                                               std::uint32_t prop_index,
+                                               Sage2PropertyDesc* out_desc) noexcept {
+    if (!out_desc) return SAGE2_ERROR_ARGUMENT;
+    return access(token, [&](Engine& engine) -> Result<void> {
+        for (const auto& t : engine.script_types) {
+            if (t.desc.type_id == type_id) {
+                if (prop_index >= t.props.size()) return std::unexpected(SAGE2_ERROR_NOT_FOUND);
+                *out_desc = t.props[prop_index];
+                return {};
+            }
+        }
+        return std::unexpected(SAGE2_ERROR_NOT_FOUND);
+    });
+}
+Sage2Result SAGE2_CDECL gp_script_property_get_f32(Sage2Engine token, std::uint32_t type_id,
+                                                   std::uint32_t prop_index,
+                                                   float* out_value) noexcept {
+    if (!out_value) return SAGE2_ERROR_ARGUMENT;
+    return access(token, [&](Engine& engine) -> Result<void> {
+        for (const auto& t : engine.script_types) {
+            if (t.desc.type_id == type_id) {
+                if (prop_index >= t.values.size()) return std::unexpected(SAGE2_ERROR_NOT_FOUND);
+                *out_value = t.values[prop_index];
+                return {};
+            }
+        }
+        return std::unexpected(SAGE2_ERROR_NOT_FOUND);
+    });
+}
+Sage2Result SAGE2_CDECL gp_script_property_set_f32(Sage2Engine token, std::uint32_t type_id,
+                                                   std::uint32_t prop_index, float value) noexcept {
+    if (!std::isfinite(value)) return SAGE2_ERROR_ARGUMENT;
+    return access(token, [&](Engine& engine) -> Result<void> {
+        for (auto& t : engine.script_types) {
+            if (t.desc.type_id == type_id) {
+                if (prop_index >= t.values.size()) return std::unexpected(SAGE2_ERROR_NOT_FOUND);
+                const auto& p = t.props[prop_index];
+                const float clamped = std::clamp(value, p.min_value, p.max_value);
+                t.values[prop_index] = clamped;
+                engine.persisted_props[prop_persist_key(t.desc.name, p.name)] = clamped;
+                return {};
+            }
+        }
+        return std::unexpected(SAGE2_ERROR_NOT_FOUND);
+    });
+}
 } // namespace
 } // namespace sage2
 
 extern "C" {
+Sage2Result SAGE2_CDECL sage2_get_gameplay_api(uint32_t version, uint32_t size, Sage2GameplayApi* output) noexcept {
+    if (!output) return SAGE2_ERROR_ARGUMENT;
+    if (version != SAGE2_GAMEPLAY_ABI_VERSION) return SAGE2_ERROR_ABI_VERSION;
+    if (size < sizeof(Sage2GameplayApi)) return SAGE2_ERROR_BUFFER_SIZE;
+    *output = Sage2GameplayApi{
+        SAGE2_GAMEPLAY_ABI_VERSION, sizeof(Sage2GameplayApi),
+        sage2::gp_physics_body_add, sage2::gp_physics_body_remove, sage2::gp_physics_body_exists,
+        sage2::gp_physics_reset_pose, sage2::gp_physics_get_velocities,
+        sage2::gp_physics_add_force, sage2::gp_physics_add_impulse,
+        sage2::gp_physics_step, sage2::gp_physics_drain_contacts, sage2::gp_physics_quiesce,
+        sage2::gp_input_set, sage2::gp_input_get, sage2::gp_manifest_load,
+        sage2::gp_script_clear_registry, sage2::gp_script_register_type,
+        sage2::gp_script_type_count, sage2::gp_script_get_type, sage2::gp_script_get_property,
+        sage2::gp_script_property_get_f32, sage2::gp_script_property_set_f32,
+    };
+    return SAGE2_OK;
+}
 Sage2Result SAGE2_CDECL sage2_get_lookdev_api(uint32_t version, uint32_t size, Sage2LookDevApi* output) noexcept {
     if (!output) return SAGE2_ERROR_ARGUMENT;
     if (version != SAGE2_LOOKDEV_ABI_VERSION) return SAGE2_ERROR_ABI_VERSION;

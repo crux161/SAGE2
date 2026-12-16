@@ -3,8 +3,25 @@ find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets)
 include("${PROJECT_SOURCE_DIR}/cmake/Sage2QtPolicy.cmake")
 sage2_require_shared_qt()
 add_executable(sagelab MACOSX_BUNDLE main.cpp theme.cpp icons.cpp widgets.cpp panels.cpp)
-target_link_libraries(sagelab PRIVATE SAGE2::Engine Qt6::Core Qt6::Gui Qt6::Widgets Vulkan::Headers)
-target_compile_definitions(sagelab PRIVATE SAGE2_VULKAN_LIBRARY="${SAGE2_VULKAN_LIBRARY}")
+target_link_libraries(sagelab PRIVATE SAGE2::Engine SAGE2::AssetDb Qt6::Core Qt6::Gui Qt6::Widgets Vulkan::Headers)
+target_compile_definitions(sagelab PRIVATE
+    SAGE2_VULKAN_LIBRARY="${SAGE2_VULKAN_LIBRARY}"
+    SAGE2_SOURCE_DIR="${PROJECT_SOURCE_DIR}"
+)
+if(SAGE2_BUILD_SCRIPTING)
+    target_sources(sagelab PRIVATE "${PROJECT_SOURCE_DIR}/runtime/player/script_host.cpp")
+    target_include_directories(sagelab PRIVATE "${SAGE2_HOSTING_NATIVE}")
+    if(NOT WIN32)
+        target_compile_definitions(sagelab PRIVATE NETHOST_USE_AS_STATIC)
+    endif()
+    target_link_libraries(sagelab PRIVATE "${SAGE2_NETHOST}" ${CMAKE_DL_LIBS} Threads::Threads)
+    target_compile_definitions(sagelab PRIVATE
+        SAGE2_WITH_SCRIPTING
+        SAGE2_DOTNET_ROOT="${SAGE2_DOTNET_ROOT}"
+        SAGE2_MANAGED_DIR="${SAGE2_MANAGED_DIR}"
+    )
+    add_dependencies(sagelab sage2_managed)
+endif()
 set_target_properties(sagelab PROPERTIES MACOSX_BUNDLE_GUI_IDENTIFIER org.sage2.lab MACOSX_BUNDLE_BUNDLE_NAME "SAGE Lab")
 if(NOT MSVC)
     target_compile_options(sagelab PRIVATE -Wall -Wextra -Wpedantic -Werror)

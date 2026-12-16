@@ -1,0 +1,403 @@
+// SPDX-License-Identifier: Apache-2.0
+// M2 Jolt Physics v5.7.0 integration (compiled privately inside sage2_engine under -fno-exceptions -fno-rtti).
+#include <Jolt/Jolt.h>
+#include <Jolt/RegisterTypes.h>
+#include <Jolt/Core/Factory.h>
+#include <Jolt/Core/JobSystemSingleThreaded.h>
+#include <Jolt/Core/TempAllocator.h>
+#include <Jolt/Physics/Body/BodyActivationListener.h>
+#include <Jolt/Physics/Body/BodyCreationSettings.h>
+#include <Jolt/Physics/Collision/ContactListener.h>
+#include <Jolt/Physics/Collision/Shape/BoxShape.h>
+#include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
+#include <Jolt/Physics/Collision/Shape/SphereShape.h>
+#include <Jolt/Physics/PhysicsSettings.h>
+#include <Jolt/Physics/PhysicsSystem.h>
+
+#include "physics.hpp"
+#include <ankerl/unordered_dense.h>
+#include <algorithm>
+#include <atomic>
+#include <cmath>
+#include <mutex>
+#include <vector>
+
+namespace sage2 {
+namespace {
+
+namespace Layers {
+static constexpr JPH::ObjectLayer NON_MOVING = 0;
+static constexpr JPH::ObjectLayer MOVING = 1;
+static constexpr JPH::ObjectLayer NUM_LAYERS = 2;
+} // namespace Layers
+
+namespace BroadPhaseLayers {
+static constexpr JPH::BroadPhaseLayer NON_MOVING(0);
+static constexpr JPH::BroadPhaseLayer MOVING(1);
+static constexpr JPH::uint NUM_LAYERS = 2;
+} // namespace BroadPhaseLayers
+
+class ObjectLayerPairFilterImpl final : public JPH::ObjectLayerPairFilter {
+public:
+    bool ShouldCollide(JPH::ObjectLayer a, JPH::ObjectLayer b) const override {
+        switch (a) {
+        case Layers::NON_MOVING: return b == Layers::MOVING;
+        case Layers::MOVING:     return true;
+        default:                 return false;
+        }
+    }
+};
+
+class BroadPhaseLayerInterfaceImpl final : public JPH::BroadPhaseLayerInterface {
+public:
+    BroadPhaseLayerInterfaceImpl() {
+        map_[Layers::NON_MOVING] = BroadPhaseLayers::NON_MOVING;
+        map_[Layers::MOVING] = BroadPhaseLayers::MOVING;
+    }
+    JPH::uint GetNumBroadPhaseLayers() const override { return BroadPhaseLayers::NUM_LAYERS; }
+    JPH::BroadPhaseLayer GetBroadPhaseLayer(JPH::ObjectLayer layer) const override {
+        return map_[layer < Layers::NUM_LAYERS ? layer : 0];
+    }
+#if defined(JPH_EXTERNAL_PROFILE) || defined(JPH_PROFILE_ENABLED)
+    const char* GetBroadPhaseLayerName(JPH::BroadPhaseLayer layer) const override {
+        switch (static_cast<JPH::BroadPhaseLayer::Type>(layer)) {
+        case 0: return "NON_MOVING";
+        case 1: return "MOVING";
+        default: return "UNKNOWN";
+        }
+    }
+#endif
+private:
+    JPH::BroadPhaseLayer map_[Layers::NUM_LAYERS];
+};
+
+class ObjectVsBroadPhaseLayerFilterImpl final : public JPH::ObjectVsBroadPhaseLayerFilter {
+public:
+    bool ShouldCollide(JPH::ObjectLayer a, JPH::BroadPhaseLayer b) const override {
+        switch (a) {
+        case Layers::NON_MOVING: return b == BroadPhaseLayers::MOVING;
+        case Layers::MOVING:     return true;
+        default:                 return false;
+        }
+    }
+};
+
+struct GlobalJoltGuard {
+    static std::mutex mutex;
+    static int ref_count;
+
+    static void acquire() {
+        const std::lock_guard lock{mutex};
+        if (ref_count++ == 0) {
+            JPH::RegisterDefaultAllocator();
+            JPH::Factory::sInstance = new JPH::Factory();
+            JPH::RegisterTypes();
+        }
+    }
+    static void release() {
+        const std::lock_guard lock{mutex};
+        if (--ref_count == 0) {
+            JPH::UnregisterTypes();
+            delete JPH::Factory::sInstance;
+            JPH::Factory::sInstance = nullptr;
+        }
+    }
+};
+
+std::mutex GlobalJoltGuard::mutex;
+int GlobalJoltGuard::ref_count = 0;
+
+bool finite_vec3(const Sage2Vec3& v) noexcept {
+    return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z);
+}
+
+JPH::Quat to_jph_quat(const Sage2Quat& q) noexcept {
+    const float len2 = q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w;
+    if (len2 <= 1e-12f) return JPH::Quat::sIdentity();
+    const float inv = 1.0f / std::sqrt(len2);
+    return JPH::Quat(q.x * inv, q.y * inv, q.z * inv, q.w * inv);
+}
+
+} // namespace
+
+struct PhysicsWorld::Impl final : public JPH::ContactListener {
+    BroadPhaseLayerInterfaceImpl bp_interface;
+    ObjectVsBroadPhaseLayerFilterImpl obj_vs_bp_filter;
+    ObjectLayerPairFilterImpl obj_pair_filter;
+    std::unique_ptr<JPH::TempAllocatorImpl> temp_alloc;
+    std::unique_ptr<JPH::JobSystemSingleThreaded> job_system;
+    JPH::PhysicsSystem system;
+
+    ankerl::unordered_dense::map<Sage2Entity, JPH::BodyID> entity_to_body;
+    ankerl::unordered_dense::map<std::uint32_t, Sage2Entity> body_to_entity;
+    ankerl::unordered_dense::map<Sage2Entity, std::uint32_t> entity_motion;
+
+    std::mutex contact_mutex;
+    std::vector<Sage2ContactEvent> pending_contacts;
+    std::atomic<bool> quiesced{false};
+
+    Impl() {
+        GlobalJoltGuard::acquire();
+        temp_alloc = std::make_unique<JPH::TempAllocatorImpl>(4 * 1024 * 1024);
+        job_system = std::make_unique<JPH::JobSystemSingleThreaded>(JPH::cMaxPhysicsJobs);
+        constexpr JPH::uint max_bodies = 4096;
+        constexpr JPH::uint num_body_mutexes = 0;
+        constexpr JPH::uint max_body_pairs = 8192;
+        constexpr JPH::uint max_contact_constraints = 4096;
+        system.Init(max_bodies, num_body_mutexes, max_body_pairs, max_contact_constraints,
+                    bp_interface, obj_vs_bp_filter, obj_pair_filter);
+        system.SetGravity(JPH::Vec3(0.0f, -9.81f, 0.0f));
+        system.SetContactListener(this);
+    }
+
+    ~Impl() override {
+        clear_all();
+        system.SetContactListener(nullptr);
+        job_system.reset();
+        temp_alloc.reset();
+        GlobalJoltGuard::release();
+    }
+
+    void clear_all() noexcept {
+        auto& bi = system.GetBodyInterface();
+        for (const auto& [ent, bid] : entity_to_body) {
+            if (!bid.IsInvalid()) {
+                bi.RemoveBody(bid);
+                bi.DestroyBody(bid);
+            }
+        }
+        entity_to_body.clear();
+        body_to_entity.clear();
+        entity_motion.clear();
+        const std::lock_guard lock{contact_mutex};
+        pending_contacts.clear();
+    }
+
+    void record_contact(const JPH::Body& b1, const JPH::Body& b2,
+                        const JPH::ContactManifold& manifold) noexcept {
+        if (quiesced.load(std::memory_order_acquire)) return;
+        const auto it1 = body_to_entity.find(b1.GetID().GetIndexAndSequenceNumber());
+        const auto it2 = body_to_entity.find(b2.GetID().GetIndexAndSequenceNumber());
+        if (it1 == body_to_entity.end() || it2 == body_to_entity.end()) return;
+
+        Sage2ContactEvent ev{};
+        ev.entity_a = it1->second;
+        ev.entity_b = it2->second;
+        if (manifold.mRelativeContactPointsOn1.size() > 0) {
+            const JPH::RVec3 p = manifold.GetWorldSpaceContactPointOn1(0);
+            ev.point = {static_cast<float>(p.GetX()), static_cast<float>(p.GetY()), static_cast<float>(p.GetZ())};
+        }
+        const JPH::Vec3 n = manifold.mWorldSpaceNormal;
+        ev.normal = {n.GetX(), n.GetY(), n.GetZ()};
+        ev.impulse = manifold.mPenetrationDepth;
+        ev.is_trigger = (b1.IsSensor() || b2.IsSensor()) ? 1u : 0u;
+
+        const std::lock_guard lock{contact_mutex};
+        if (pending_contacts.size() < 4096u) {
+            pending_contacts.push_back(ev);
+        }
+    }
+
+    void OnContactAdded(const JPH::Body& b1, const JPH::Body& b2,
+                        const JPH::ContactManifold& manifold,
+                        JPH::ContactSettings&) override {
+        record_contact(b1, b2, manifold);
+    }
+
+    void OnContactPersisted(const JPH::Body& b1, const JPH::Body& b2,
+                            const JPH::ContactManifold& manifold,
+                            JPH::ContactSettings&) override {
+        if (b1.IsSensor() || b2.IsSensor()) {
+            record_contact(b1, b2, manifold);
+        }
+    }
+};
+
+PhysicsWorld::PhysicsWorld() : impl_{std::make_unique<Impl>()} {}
+PhysicsWorld::~PhysicsWorld() = default;
+
+Result<void> PhysicsWorld::add_body(Scene& scene, Sage2Entity entity, const Sage2PhysicsBodyDesc& desc) {
+    if (desc.shape_type > SAGE2_SHAPE_CAPSULE || desc.motion_type > SAGE2_MOTION_DYNAMIC ||
+        desc.is_sensor > 1u || desc.reserved != 0u || !finite_vec3(desc.half_extents) ||
+        !std::isfinite(desc.mass) || !std::isfinite(desc.friction) || !std::isfinite(desc.restitution) ||
+        !std::isfinite(desc.linear_damping) || !std::isfinite(desc.angular_damping) ||
+        desc.friction < 0.0f || desc.restitution < 0.0f || desc.restitution > 1.0f ||
+        desc.linear_damping < 0.0f || desc.angular_damping < 0.0f) {
+        return std::unexpected(SAGE2_ERROR_ARGUMENT);
+    }
+    const auto xf = scene.transform(entity);
+    if (!xf) return std::unexpected(xf.error());
+    if (impl_->entity_to_body.contains(entity)) return std::unexpected(SAGE2_ERROR_ALREADY_EXISTS);
+
+    JPH::ShapeRefC shape;
+    if (desc.shape_type == SAGE2_SHAPE_SPHERE) {
+        const float r = desc.half_extents.x;
+        if (r <= 1e-4f) return std::unexpected(SAGE2_ERROR_ARGUMENT);
+        shape = new JPH::SphereShape(r);
+    } else if (desc.shape_type == SAGE2_SHAPE_BOX) {
+        if (desc.half_extents.x <= 1e-4f || desc.half_extents.y <= 1e-4f || desc.half_extents.z <= 1e-4f) {
+            return std::unexpected(SAGE2_ERROR_ARGUMENT);
+        }
+        shape = new JPH::BoxShape(JPH::Vec3(desc.half_extents.x, desc.half_extents.y, desc.half_extents.z));
+    } else {
+        const float r = desc.half_extents.x;
+        const float hh = desc.half_extents.y;
+        if (r <= 1e-4f || hh <= 1e-4f) return std::unexpected(SAGE2_ERROR_ARGUMENT);
+        shape = new JPH::CapsuleShape(hh, r);
+    }
+
+    const JPH::EMotionType motion =
+        desc.motion_type == SAGE2_MOTION_STATIC ? JPH::EMotionType::Static :
+        desc.motion_type == SAGE2_MOTION_KINEMATIC ? JPH::EMotionType::Kinematic :
+        JPH::EMotionType::Dynamic;
+    const JPH::ObjectLayer layer =
+        desc.motion_type == SAGE2_MOTION_STATIC ? Layers::NON_MOVING : Layers::MOVING;
+
+    JPH::BodyCreationSettings bcs(
+        shape,
+        JPH::RVec3(xf->position.x, xf->position.y, xf->position.z),
+        to_jph_quat(xf->rotation),
+        motion,
+        layer);
+    bcs.mIsSensor = (desc.is_sensor != 0u);
+    bcs.mFriction = desc.friction;
+    bcs.mRestitution = desc.restitution;
+    bcs.mLinearDamping = desc.linear_damping;
+    bcs.mAngularDamping = desc.angular_damping;
+    if (motion == JPH::EMotionType::Dynamic) {
+        bcs.mOverrideMassProperties = JPH::EOverrideMassProperties::CalculateInertia;
+        bcs.mMassPropertiesOverride.mMass = std::max(desc.mass, 0.01f);
+        bcs.mAllowSleeping = false;
+    }
+
+    auto& bi = impl_->system.GetBodyInterface();
+    JPH::Body* body = bi.CreateBody(bcs);
+    if (!body) return std::unexpected(SAGE2_ERROR_CAPACITY);
+
+    const JPH::BodyID bid = body->GetID();
+    bi.AddBody(bid, motion == JPH::EMotionType::Static ? JPH::EActivation::DontActivate : JPH::EActivation::Activate);
+    impl_->entity_to_body.emplace(entity, bid);
+    impl_->body_to_entity.emplace(bid.GetIndexAndSequenceNumber(), entity);
+    impl_->entity_motion.emplace(entity, desc.motion_type);
+    return {};
+}
+
+Result<void> PhysicsWorld::remove_body(Sage2Entity entity) {
+    const auto it = impl_->entity_to_body.find(entity);
+    if (it == impl_->entity_to_body.end()) return std::unexpected(SAGE2_ERROR_NOT_FOUND);
+    const JPH::BodyID bid = it->second;
+    auto& bi = impl_->system.GetBodyInterface();
+    bi.RemoveBody(bid);
+    bi.DestroyBody(bid);
+    impl_->body_to_entity.erase(bid.GetIndexAndSequenceNumber());
+    impl_->entity_to_body.erase(it);
+    impl_->entity_motion.erase(entity);
+    return {};
+}
+
+bool PhysicsWorld::has_body(Sage2Entity entity) const noexcept {
+    return impl_->entity_to_body.contains(entity);
+}
+
+Result<void> PhysicsWorld::reset_pose(Scene& scene, Sage2Entity entity,
+                                      const Sage2Transform& pose,
+                                      const Sage2Vec3& linear_vel,
+                                      const Sage2Vec3& angular_vel) {
+    if (!finite_transform(pose) || !finite_vec3(linear_vel) || !finite_vec3(angular_vel)) {
+        return std::unexpected(SAGE2_ERROR_ARGUMENT);
+    }
+    const auto it = impl_->entity_to_body.find(entity);
+    if (it == impl_->entity_to_body.end()) return std::unexpected(SAGE2_ERROR_NOT_FOUND);
+
+    if (auto sr = scene.set_transform(entity, pose); !sr) return sr;
+    auto& bi = impl_->system.GetBodyInterface();
+    const JPH::BodyID bid = it->second;
+    bi.SetPositionAndRotation(bid,
+                              JPH::RVec3(pose.position.x, pose.position.y, pose.position.z),
+                              to_jph_quat(pose.rotation),
+                              JPH::EActivation::Activate);
+    const auto mot_it = impl_->entity_motion.find(entity);
+    if (mot_it != impl_->entity_motion.end() && mot_it->second != SAGE2_MOTION_STATIC) {
+        bi.SetLinearAndAngularVelocity(bid,
+                                       JPH::Vec3(linear_vel.x, linear_vel.y, linear_vel.z),
+                                       JPH::Vec3(angular_vel.x, angular_vel.y, angular_vel.z));
+    }
+    return {};
+}
+
+Result<void> PhysicsWorld::get_velocities(Sage2Entity entity,
+                                          Sage2Vec3& out_linear,
+                                          Sage2Vec3& out_angular) const {
+    const auto it = impl_->entity_to_body.find(entity);
+    if (it == impl_->entity_to_body.end()) return std::unexpected(SAGE2_ERROR_NOT_FOUND);
+    const auto& bi = impl_->system.GetBodyInterface();
+    const JPH::Vec3 lv = bi.GetLinearVelocity(it->second);
+    const JPH::Vec3 av = bi.GetAngularVelocity(it->second);
+    out_linear = {lv.GetX(), lv.GetY(), lv.GetZ()};
+    out_angular = {av.GetX(), av.GetY(), av.GetZ()};
+    return {};
+}
+
+Result<void> PhysicsWorld::add_force(Sage2Entity entity, const Sage2Vec3& force) {
+    if (!finite_vec3(force)) return std::unexpected(SAGE2_ERROR_ARGUMENT);
+    const auto it = impl_->entity_to_body.find(entity);
+    if (it == impl_->entity_to_body.end()) return std::unexpected(SAGE2_ERROR_NOT_FOUND);
+    impl_->system.GetBodyInterface().AddForce(it->second, JPH::Vec3(force.x, force.y, force.z));
+    return {};
+}
+
+Result<void> PhysicsWorld::add_impulse(Sage2Entity entity, const Sage2Vec3& impulse) {
+    if (!finite_vec3(impulse)) return std::unexpected(SAGE2_ERROR_ARGUMENT);
+    const auto it = impl_->entity_to_body.find(entity);
+    if (it == impl_->entity_to_body.end()) return std::unexpected(SAGE2_ERROR_NOT_FOUND);
+    impl_->system.GetBodyInterface().AddImpulse(it->second, JPH::Vec3(impulse.x, impulse.y, impulse.z));
+    return {};
+}
+
+Result<void> PhysicsWorld::step(Scene& scene, float fixed_dt) {
+    if (!std::isfinite(fixed_dt) || fixed_dt <= 0.0f || fixed_dt > 0.25f) {
+        return std::unexpected(SAGE2_ERROR_ARGUMENT);
+    }
+    impl_->quiesced.store(false, std::memory_order_release);
+    impl_->system.Update(fixed_dt, 1, impl_->temp_alloc.get(), impl_->job_system.get());
+
+    // Authoritative physics -> EnTT transform sync for dynamic bodies.
+    const auto& bi = impl_->system.GetBodyInterface();
+    for (const auto& [ent, bid] : impl_->entity_to_body) {
+        const auto mot = impl_->entity_motion.find(ent);
+        if (mot == impl_->entity_motion.end() || mot->second != SAGE2_MOTION_DYNAMIC) continue;
+        auto cur = scene.transform(ent);
+        if (!cur) continue;
+        JPH::RVec3 pos{};
+        JPH::Quat rot{};
+        bi.GetPositionAndRotation(bid, pos, rot);
+        cur->position = {static_cast<float>(pos.GetX()), static_cast<float>(pos.GetY()), static_cast<float>(pos.GetZ())};
+        cur->rotation = {rot.GetX(), rot.GetY(), rot.GetZ(), rot.GetW()};
+        (void)scene.set_transform(ent, *cur);
+    }
+    return {};
+}
+
+std::uint32_t PhysicsWorld::drain_contacts(std::span<Sage2ContactEvent> out) {
+    const std::lock_guard lock{impl_->contact_mutex};
+    const std::size_t n = std::min(out.size(), impl_->pending_contacts.size());
+    for (std::size_t i = 0; i < n; ++i) {
+        out[i] = impl_->pending_contacts[i];
+    }
+    impl_->pending_contacts.erase(impl_->pending_contacts.begin(),
+                                  impl_->pending_contacts.begin() + static_cast<std::ptrdiff_t>(n));
+    return static_cast<std::uint32_t>(n);
+}
+
+void PhysicsWorld::quiesce() noexcept {
+    impl_->quiesced.store(true, std::memory_order_release);
+    const std::lock_guard lock{impl_->contact_mutex};
+    impl_->pending_contacts.clear();
+}
+
+void PhysicsWorld::destroy_all() noexcept {
+    impl_->quiesced.store(true, std::memory_order_release);
+    impl_->clear_all();
+}
+
+} // namespace sage2

@@ -128,10 +128,11 @@ Sage2Result CoreClrHost::load(const std::filesystem::path& assembly) {
     }
     return result;
 }
-Sage2Result CoreClrHost::initialize(const Sage2EngineApi& engine_api, Sage2Engine engine) {
+Sage2Result CoreClrHost::initialize(const Sage2EngineApi& engine_api, Sage2Engine engine, void* user_override) {
     if (std::this_thread::get_id() != owner_) return SAGE2_ERROR_THREAD;
     if (!loaded_ || initialized_) return SAGE2_HOST_ERROR_STATE;
-    const auto result = game_.init(game_.user_data, &engine_api, engine);
+    active_user_ = user_override ? user_override : game_.user_data;
+    const auto result = game_.init(active_user_, &engine_api, engine);
     // Even failed init must be quiesced/cleaned before releasing its ALC.
     initialized_ = true;
     return result;
@@ -139,7 +140,8 @@ Sage2Result CoreClrHost::initialize(const Sage2EngineApi& engine_api, Sage2Engin
 Sage2Result CoreClrHost::unload(std::uint32_t* gc_cycles) {
     if (std::this_thread::get_id() != owner_) return SAGE2_ERROR_THREAD;
     if (!gc_cycles) return SAGE2_ERROR_ARGUMENT;
-    if (initialized_) game_.shutdown(game_.user_data);
+    if (initialized_) game_.shutdown(active_user_);
+    active_user_ = nullptr;
     initialized_ = false;
     game_ = {}; // Critical handshake: no native pointer into the game survives.
     loaded_ = false;

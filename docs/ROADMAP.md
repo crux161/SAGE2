@@ -1,8 +1,8 @@
 # SAGE2 roadmap — one finished scene, then a game loop
 
 **Direction:** [SEED.md](../SEED.md). **Baseline date:** 2026-12-15.
-**Current delivery:** Milestones 0 and 1 complete on macOS arm64 (bootstrap, M0.1 C++23 core/C11 ABI, M0.2 dual-mode C# host, M0.3 Vulkan 1.3+ player & redesigned SAGE·Lab Qt6 shell, and M1 Laura-inspired Vulkan 1.3+ compute path tracer + Look-Dev showcase — 25/25 CTests passing).
-**Next task:** M2 gameplay & authoring loop (Roslyn SourceGen, editor-only SQLite asset DB/cooker, Jolt physics, playable C# fixture). See [M1 acceptance evidence](evidence/M1-2026-12-15.md).
+**Current delivery:** Milestones 0, 1, and 2 complete on macOS arm64 (bootstrap, M0.1 C++23 core/C11 ABI, M0.2 dual-mode C# host, M0.3 Vulkan 1.3+ player & redesigned SAGE·Lab Qt6 shell, M1 Laura-inspired Vulkan 1.3+ compute path tracer + Look-Dev showcase, and M2 Gameplay & Authoring Loop with Roslyn SourceGen, editor-only SQLite Asset DB/cooker, Jolt Physics v5.7.0, Beer-Lambert glass & OBJ ingest, and playable C# MarbleCourse — 30/30 CTests passing).
+**Next task:** Linux/Windows cross-platform qualification or post-M2 game-driven features. See [M2 acceptance evidence](evidence/M2-2026-12-15.md).
 
 SAGE v1 remains a frozen C99 baseline. SAGE2 starts a new C++23 engine with
 C#/.NET 10 gameplay, a pure C11 ABI, Vulkan 1.3+, and the Qt6 Widgets
@@ -19,7 +19,7 @@ Feature breadth and comparisons with RAGE or Unreal are not acceptance gates.
 | M0.2 — C# JIT/reload and Native AOT | Passed on macOS arm64, 2026-12-15 | 11/11 combined CTests; C11/CoreCLR/AOT layout parity; AOT 60 ticks; six JIT runs, seven collected ALCs; [report](evidence/M0.2-2026-12-15.md) |
 | M0.3 — Vulkan player and Qt shell | Passed on macOS arm64, 2026-12-15 | 17/17 combined CTests; SDL3 & SAGE·Lab Qt6 live presentation, 0 validation errors/warnings, shared Qt audit; [report](evidence/M0.3-2026-12-15.md) |
 | M1 — look-dev showcase | Passed on macOS arm64, 2026-12-15 | 25/25 combined CTests; textured glTF/HDR ingest, SAH BVH, 3-pass Sync2 scheduler, Vulkan compute path tracer, À-Trous denoiser, volumetric fog, bloom, auto-exposure, AgX/ACES, live shader hot-reload, fixed + moving orbit captures, p50=0.34–0.43 ms; [report](evidence/M1-2026-12-15.md) |
-| M2 — gameplay and authoring | Ready to start | Generated C# inspectors, editor-only asset database/cooker, Jolt gameplay, exported runtime build |
+| M2 — gameplay and authoring | Passed on macOS arm64, 2026-12-15 | 30/30 combined CTests; Roslyn SourceGen (`SAGE2001`–`SAGE2003`) & zero-reflection C11 Script Inspector, editor-only SQLite Asset DB & byte-deterministic manifest cooker, Jolt Physics v5.7.0, OBJ + Beer-Lambert glass/checkerboard, playable MarbleCourse in CoreCLR reload & zero-SQLite/Qt Native AOT player; [report](evidence/M2-2026-12-15.md) |
 
 Run M0.1 → M0.2 → M0.3 in order, keeping earlier CTests green before advancing.
 The bootstrap's `bootstrap.*` tests only check repository provenance and source
@@ -310,7 +310,7 @@ around it; use MarbleCourse's contracts as reference where useful.
    gameplay, stop safely, save/reopen, cook/export and launch a Native AOT
    player using the same game code and data.
 
-**Exit:** an author can change an asset and gameplay property in SAGE·Lab,
+**Exit (Passed on macOS arm64 — see [M2 evidence](evidence/M2-2026-12-15.md)):** an author can change an asset and gameplay property in SAGE·Lab,
 observe a safe hot reload, and play a packaged scene outside the editor.
 Automated checks cover generated registration, deterministic manifest output,
 reimport/dependency invalidation, stale handle rejection, physics reset/contact
@@ -331,6 +331,7 @@ the [M0.1 report](evidence/M0.1-2026-12-15.md) records native implementation com
 The [M0.2 report](evidence/M0.2-2026-12-15.md) records managed hosting and reload proof.
 The [M0.3 report](evidence/M0.3-2026-12-15.md) records live Vulkan 1.3+ and SAGE·Lab verification.
 The [M1 report](evidence/M1-2026-12-15.md) records the qualified Look-Dev showcase, moving-camera review, and timings.
+The [M2 report](evidence/M2-2026-12-15.md) records the qualified Roslyn SourceGen, editor-only SQLite cooker, Jolt Physics, Glass Dragon OBJ, and MarbleCourse authoring/export loop.
 No cross-platform engine pass is asserted by this document.
 After M2, choose the next work from measured game/authoring needs. The v1
 backlog remains available as research; it does not create new SAGE2 milestones,

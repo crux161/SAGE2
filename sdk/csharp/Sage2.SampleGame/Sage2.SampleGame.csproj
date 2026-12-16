@@ -8,5 +8,10 @@
     <DefineConstants Condition="'$(Sage2GameRevision)' == '2'">$(DefineConstants);SAGE2_GAME_V2</DefineConstants>
     <DefineConstants Condition="'$(Sage2GameRevision)' == '99'">$(DefineConstants);SAGE2_GAME_BAD_ABI</DefineConstants>
   </PropertyGroup>
-  <ItemGroup><ProjectReference Include="../Sage2.Bindings/Sage2.Bindings.csproj" /></ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Sage2.Bindings/Sage2.Bindings.csproj" />
+    <ProjectReference Include="../Sage2.SourceGen/Sage2.SourceGen.csproj"
+                      OutputItemType="Analyzer"
+                      ReferenceOutputAssembly="false" />
+  </ItemGroup>
 </Project>

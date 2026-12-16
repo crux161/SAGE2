@@ -100,9 +100,22 @@ struct alignas(16) GpuRenderParams {
     float fog_density{0.018f};
     float fog_height_falloff{0.45f};
     std::uint32_t fog_enabled{1};
-    std::uint32_t pad0{0};
+    std::uint32_t selected_entity_idx{0xFFFFFFFFu};
 };
 static_assert(sizeof(GpuRenderParams) == 64);
+
+struct alignas(16) GpuGizmoOverlay {
+    float cam_right[4]{};
+    float cam_up[4]{};
+    float cam_forward[4]{};
+    float cam_origin[4]{};
+    float pivot[4]{};
+    std::uint32_t mode{0};
+    std::uint32_t hovered_axis{0};
+    std::uint32_t active_axis{0};
+    std::uint32_t pad0{0};
+};
+static_assert(sizeof(GpuGizmoOverlay) == 96);
 
 struct alignas(16) GpuPostParams {
     std::uint32_t width{1};
@@ -306,6 +319,7 @@ struct VulkanState {
     DynamicBuffer camera_ubo{};
     DynamicBuffer render_ubo{};
     DynamicBuffer post_ubo{};
+    DynamicBuffer gizmo_ubo{};
     DynamicBuffer entities_ssbo{};
     DynamicBuffer transforms_ssbo{};
     DynamicBuffer materials_ssbo{};
@@ -323,6 +337,7 @@ struct VulkanState {
     Sage2RenderSettings render_settings{default_render_settings()};
     Sage2PostSettings post_settings{default_post_settings()};
     Sage2Camera camera{default_camera()};
+    Sage2ViewportOverlay viewport_overlay{SAGE2_INVALID_ENTITY, SAGE2_GIZMO_MODE_NONE, SAGE2_GIZMO_AXIS_NONE, SAGE2_GIZMO_AXIS_NONE, 1u, 1.0f, 0u};
     Sage2LookDevStats lookdev_stats{};
     std::uint64_t geometry_revision{1};
     std::uint64_t synced_geometry_revision{0};
@@ -358,6 +373,7 @@ struct VulkanState {
             destroy_buffer(allocator, camera_ubo);
             destroy_buffer(allocator, render_ubo);
             destroy_buffer(allocator, post_ubo);
+            destroy_buffer(allocator, gizmo_ubo);
             destroy_buffer(allocator, entities_ssbo);
             destroy_buffer(allocator, transforms_ssbo);
             destroy_buffer(allocator, materials_ssbo);
@@ -824,19 +840,21 @@ Result<void> Renderer::init_lookdev_resources() {
     post_pl.pSetLayouts = &s.post_set_layout;
     VK_TRY(s.d.vkCreatePipelineLayout(s.device, &post_pl, nullptr, &s.post_pipeline_layout));
 
-    // Present fullscreen pass descriptor set layout (bindings 0..1)
-    const std::array<VkDescriptorSetLayoutBinding, 2> pr_bindings{{
+    // Present fullscreen pass descriptor set layout (bindings 0..2: HDR image, sampler, M3 Gizmo UBO)
+    const std::array<VkDescriptorSetLayoutBinding, 3> pr_bindings{{
         {0, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
         {1, VK_DESCRIPTOR_TYPE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
+        {2, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
     }};
     VkDescriptorSetLayoutCreateInfo pr_layout_ci{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
     pr_layout_ci.bindingCount = static_cast<std::uint32_t>(pr_bindings.size());
     pr_layout_ci.pBindings = pr_bindings.data();
     VK_TRY(s.d.vkCreateDescriptorSetLayout(s.device, &pr_layout_ci, nullptr, &s.present_set_layout));
 
-    const std::array<VkDescriptorPoolSize, 2> pr_pool_sizes{{
+    const std::array<VkDescriptorPoolSize, 3> pr_pool_sizes{{
         {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1},
         {VK_DESCRIPTOR_TYPE_SAMPLER, 1},
+        {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1},
     }};
     VkDescriptorPoolCreateInfo pr_pool_ci{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
     pr_pool_ci.maxSets = 1;
@@ -862,6 +880,7 @@ Result<void> Renderer::init_lookdev_resources() {
     VK_TRY(ensure_host_buffer(s.allocator, s.camera_ubo, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, sizeof(GpuCameraParams)));
     VK_TRY(ensure_host_buffer(s.allocator, s.render_ubo, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, sizeof(GpuRenderParams)));
     VK_TRY(ensure_host_buffer(s.allocator, s.post_ubo, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, sizeof(GpuPostParams)));
+    VK_TRY(ensure_host_buffer(s.allocator, s.gizmo_ubo, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, sizeof(GpuGizmoOverlay)));
     VK_TRY(ensure_host_buffer(s.allocator, s.entities_ssbo, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, sizeof(GpuEntityEntry)));
     VK_TRY(ensure_host_buffer(s.allocator, s.transforms_ssbo, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, sizeof(GpuTransformPair)));
     VK_TRY(ensure_host_buffer(s.allocator, s.materials_ssbo, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, sizeof(GpuPbrMaterial)));
@@ -1049,14 +1068,16 @@ Result<void> Renderer::ensure_accum_image(std::uint32_t width, std::uint32_t hei
     post_writes[3].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER; post_writes[3].pBufferInfo = &post_ubo_info;
     s.d.vkUpdateDescriptorSets(s.device, static_cast<std::uint32_t>(post_writes.size()), post_writes.data(), 0, nullptr);
 
-    // Update present descriptor set (samples post_image)
+    // Update present descriptor set (samples post_image + M3 Gizmo UBO)
     const VkDescriptorImageInfo pr_img{VK_NULL_HANDLE, s.post_view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
     const VkDescriptorImageInfo pr_samp{s.accum_sampler, VK_NULL_HANDLE, VK_IMAGE_LAYOUT_UNDEFINED};
-    std::array<VkWriteDescriptorSet, 2> pr_writes{};
+    const VkDescriptorBufferInfo pr_gizmo{s.gizmo_ubo.buffer, 0, sizeof(GpuGizmoOverlay)};
+    std::array<VkWriteDescriptorSet, 3> pr_writes{};
     for (auto& w : pr_writes) { w.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET; w.dstSet = s.present_descriptor_set; w.descriptorCount = 1; }
     pr_writes[0].dstBinding = 0; pr_writes[0].descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE; pr_writes[0].pImageInfo = &pr_img;
     pr_writes[1].dstBinding = 1; pr_writes[1].descriptorType = VK_DESCRIPTOR_TYPE_SAMPLER; pr_writes[1].pImageInfo = &pr_samp;
-    s.d.vkUpdateDescriptorSets(s.device, 2, pr_writes.data(), 0, nullptr);
+    pr_writes[2].dstBinding = 2; pr_writes[2].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER; pr_writes[2].pBufferInfo = &pr_gizmo;
+    s.d.vkUpdateDescriptorSets(s.device, 3, pr_writes.data(), 0, nullptr);
     return {};
 }
 
@@ -1468,6 +1489,9 @@ Result<void> Renderer::draw_pathtrace(Assets& assets, Scene& scene, std::uint32_
     std::vector<GpuEntityEntry> gpu_entities;
     std::vector<GpuTransformPair> gpu_transforms;
     std::vector<GpuPbrMaterial> gpu_materials;
+    std::uint32_t selected_gpu_idx = 0xFFFFFFFFu;
+    bool has_gizmo_pivot = false;
+    math::Vec3 gizmo_pivot{};
 
     auto view = scene.registry().view<Transform, Renderable>();
     for (auto entity : view) {
@@ -1498,6 +1522,14 @@ Result<void> Renderer::draw_pathtrace(Assets& assets, Scene& scene, std::uint32_
         }
 
         const std::uint32_t idx_entry = static_cast<std::uint32_t>(gpu_entities.size());
+        if (entity == s.viewport_overlay.selected_entity) {
+            if (s.viewport_overlay.show_outline != 0u) selected_gpu_idx = idx_entry;
+            gizmo_pivot = {transform.position.x, transform.position.y, transform.position.z};
+            // Place gizmo at mesh visual center so ground-rested meshes (e.g. Dragon_80K) have centered handles.
+            const math::Vec3 center = (wmin + wmax) * 0.5f;
+            gizmo_pivot = center;
+            has_gizmo_pivot = true;
+        }
         GpuEntityEntry entry{};
         entry.root_tri = gm.packed_root_tri;
         entry.tri_count = gm.packed_tri_count;
@@ -1604,6 +1636,7 @@ Result<void> Renderer::draw_pathtrace(Assets& assets, Scene& scene, std::uint32_
     ren_ubo.fog_density = std::max(s.post_settings.fog_density, 0.0f);
     ren_ubo.fog_height_falloff = std::max(s.post_settings.fog_height_falloff, 0.05f);
     ren_ubo.fog_enabled = s.post_settings.fog_enabled ? 1u : 0u;
+    ren_ubo.selected_entity_idx = selected_gpu_idx;
     std::memcpy(s.render_ubo.mapped, &ren_ubo, sizeof(ren_ubo));
     VK_TRY(vmaFlushAllocation(s.allocator, s.render_ubo.allocation, 0, VK_WHOLE_SIZE));
 
@@ -1618,6 +1651,31 @@ Result<void> Renderer::draw_pathtrace(Assets& assets, Scene& scene, std::uint32_
     post_ubo.auto_exposure = s.post_settings.auto_exposure ? 1u : 0u;
     std::memcpy(s.post_ubo.mapped, &post_ubo, sizeof(post_ubo));
     VK_TRY(vmaFlushAllocation(s.allocator, s.post_ubo.allocation, 0, VK_WHOLE_SIZE));
+
+    // If selected entity has no renderable (empty entity), still allow gizmo at its Transform position.
+    if (!has_gizmo_pivot && s.viewport_overlay.selected_entity != 0 &&
+        s.viewport_overlay.selected_entity != SAGE2_INVALID_ENTITY) {
+        if (auto xf_sel = scene.transform(s.viewport_overlay.selected_entity)) {
+            gizmo_pivot = {xf_sel->position.x, xf_sel->position.y, xf_sel->position.z};
+            has_gizmo_pivot = true;
+        }
+    }
+    GpuGizmoOverlay g_ubo{};
+    if (has_gizmo_pivot && s.viewport_overlay.gizmo_mode != SAGE2_GIZMO_MODE_NONE) {
+        const math::Vec3 cam_orig{cam_ubo.origin[0], cam_ubo.origin[1], cam_ubo.origin[2]};
+        const float dist = math::length(gizmo_pivot - cam_orig);
+        const float g_len = std::max(0.15f, dist * 0.16f * std::clamp(s.viewport_overlay.gizmo_scale, 0.25f, 4.0f));
+        g_ubo.cam_right[0] = cam_ubo.right[0]; g_ubo.cam_right[1] = cam_ubo.right[1]; g_ubo.cam_right[2] = cam_ubo.right[2]; g_ubo.cam_right[3] = focal_len;
+        g_ubo.cam_up[0] = cam_ubo.up[0];       g_ubo.cam_up[1] = cam_ubo.up[1];       g_ubo.cam_up[2] = cam_ubo.up[2];       g_ubo.cam_up[3] = static_cast<float>(s.extent.width) / std::max(1.0f, static_cast<float>(s.extent.height));
+        g_ubo.cam_forward[0] = cam_ubo.forward[0]; g_ubo.cam_forward[1] = cam_ubo.forward[1]; g_ubo.cam_forward[2] = cam_ubo.forward[2]; g_ubo.cam_forward[3] = g_len;
+        g_ubo.cam_origin[0] = cam_orig.x;      g_ubo.cam_origin[1] = cam_orig.y;      g_ubo.cam_origin[2] = cam_orig.z;
+        g_ubo.pivot[0] = gizmo_pivot.x;        g_ubo.pivot[1] = gizmo_pivot.y;        g_ubo.pivot[2] = gizmo_pivot.z;
+        g_ubo.mode = s.viewport_overlay.gizmo_mode;
+        g_ubo.hovered_axis = s.viewport_overlay.hovered_axis;
+        g_ubo.active_axis = s.viewport_overlay.active_axis;
+    }
+    std::memcpy(s.gizmo_ubo.mapped, &g_ubo, sizeof(g_ubo));
+    VK_TRY(vmaFlushAllocation(s.allocator, s.gizmo_ubo.allocation, 0, VK_WHOLE_SIZE));
 
     // Update path-trace descriptor set bindings 0..10, 12, 13 (binding 11 is updated incrementally on texture upload)
     const VkDescriptorImageInfo accum_desc{VK_NULL_HANDLE, s.accum_view, VK_IMAGE_LAYOUT_GENERAL};
@@ -2245,6 +2303,255 @@ Result<void> Renderer::reload_shaders() {
 }
 
 Sage2LookDevStats Renderer::lookdev_stats() const noexcept { return state_->lookdev_stats; }
+
+// ------------------------------------------------------------------ M3 Viewport Picking & 3D Gizmo
+namespace {
+struct CameraRay {
+    math::Vec3 origin;
+    math::Vec3 dir;
+};
+
+CameraRay make_camera_ray(const Sage2Camera& cam, float nx, float ny, float aspect) noexcept {
+    const math::Mat4 cam_xf = math::camera_transform(
+        {cam.position.x, cam.position.y, cam.position.z}, cam.yaw_deg, cam.pitch_deg);
+    const float fov_y = math::resolve_fov_y_deg(cam.fov_y_deg, cam.focal_length_mm);
+    const float focal_len = 1.0f / std::tan(fov_y * 0.5f * math::kDegToRad);
+    const math::Vec3 right{cam_xf.m[0], cam_xf.m[1], cam_xf.m[2]};
+    const math::Vec3 up{cam_xf.m[4], cam_xf.m[5], cam_xf.m[6]};
+    const math::Vec3 forward{-cam_xf.m[8], -cam_xf.m[9], -cam_xf.m[10]};
+    const math::Vec3 origin{cam_xf.m[12], cam_xf.m[13], cam_xf.m[14]};
+    const float ndc_x = nx * 2.0f - 1.0f;
+    const float ndc_y = 1.0f - ny * 2.0f;
+    return {origin, math::normalize(right * (ndc_x * aspect) + up * ndc_y + forward * focal_len)};
+}
+
+math::Vec3 axis_unit(std::uint32_t axis) noexcept {
+    if (axis == SAGE2_GIZMO_AXIS_X) return {1.0f, 0.0f, 0.0f};
+    if (axis == SAGE2_GIZMO_AXIS_Y) return {0.0f, 1.0f, 0.0f};
+    return {0.0f, 0.0f, 1.0f};
+}
+
+bool compute_entity_pivot(const Assets& assets, const Scene& scene, Sage2Entity entity, math::Vec3& out_pivot) noexcept {
+    auto xf = scene.transform(entity);
+    if (!xf) return false;
+    out_pivot = {xf->position.x, xf->position.y, xf->position.z};
+    if (auto rend = scene.renderable(entity)) {
+        if (auto mesh = assets.meshes.get(rend->mesh); mesh && (*mesh)->gpu && !(*mesh)->gpu->bvh.triangles.empty()) {
+            const math::Mat4 model = math::mat4_from_trs(*xf);
+            const math::Vec3 lmin = (*mesh)->gpu->bvh.bounds_min;
+            const math::Vec3 lmax = (*mesh)->gpu->bvh.bounds_max;
+            math::Vec3 wmin{1e30f, 1e30f, 1e30f}, wmax{-1e30f, -1e30f, -1e30f};
+            for (int cx = 0; cx < 2; ++cx)
+                for (int cy = 0; cy < 2; ++cy)
+                    for (int cz = 0; cz < 2; ++cz) {
+                        const math::Vec3 wp = math::transform_point(model, {cx ? lmax.x : lmin.x, cy ? lmax.y : lmin.y, cz ? lmax.z : lmin.z});
+                        wmin = math::min3(wmin, wp);
+                        wmax = math::max3(wmax, wp);
+                    }
+            out_pivot = (wmin + wmax) * 0.5f;
+        }
+    }
+    return true;
+}
+
+float ray_axis_closest_s(const CameraRay& ray, math::Vec3 pivot, math::Vec3 axis, float& out_ray_t, float& out_dist) noexcept {
+    const math::Vec3 w0 = ray.origin - pivot;
+    const float b = math::dot(ray.dir, axis);
+    const float denom = std::max(1.0f - b * b, 1e-5f);
+    const float d_w0 = math::dot(ray.dir, w0);
+    const float a_w0 = math::dot(axis, w0);
+    const float t_ray = std::max((b * a_w0 - d_w0) / denom, 0.0f);
+    const float s_axis = (a_w0 - b * d_w0) / denom;
+    const math::Vec3 p_ray = ray.origin + ray.dir * t_ray;
+    const math::Vec3 p_axis = pivot + axis * s_axis;
+    out_ray_t = t_ray;
+    out_dist = math::length(p_ray - p_axis);
+    return s_axis;
+}
+
+Sage2Quat quat_mul(Sage2Quat a, Sage2Quat b) noexcept {
+    return {
+        a.w * b.x + a.x * b.w + a.y * b.z - a.z * b.y,
+        a.w * b.y - a.x * b.z + a.y * b.w + a.z * b.x,
+        a.w * b.z + a.x * b.y - a.y * b.x + a.z * b.w,
+        a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z
+    };
+}
+} // namespace
+
+Sage2ViewportOverlay Renderer::viewport_overlay() const noexcept {
+    return state_->viewport_overlay;
+}
+
+Result<void> Renderer::set_viewport_overlay(const Sage2ViewportOverlay& overlay) {
+    if (overlay.gizmo_mode > SAGE2_GIZMO_MODE_SCALE ||
+        overlay.hovered_axis > SAGE2_GIZMO_AXIS_Z ||
+        overlay.active_axis > SAGE2_GIZMO_AXIS_Z ||
+        overlay.show_outline > 1u || overlay.reserved != 0u ||
+        !std::isfinite(overlay.gizmo_scale) || overlay.gizmo_scale <= 0.0f || overlay.gizmo_scale > 10.0f) {
+        return std::unexpected(SAGE2_ERROR_ARGUMENT);
+    }
+    state_->viewport_overlay = overlay;
+    return {};
+}
+
+Result<Sage2PickResult> Renderer::pick_ray(const Assets& assets, Scene& scene,
+                                           float norm_x, float norm_y, float aspect) const {
+    if (!std::isfinite(norm_x) || !std::isfinite(norm_y) || !std::isfinite(aspect) || aspect <= 1e-4f) {
+        return std::unexpected(SAGE2_ERROR_ARGUMENT);
+    }
+    const auto& s = *state_;
+    const CameraRay ray = make_camera_ray(s.camera, norm_x, norm_y, aspect);
+    Sage2PickResult result{};
+    result.entity = SAGE2_INVALID_ENTITY;
+    result.distance = 1e30f;
+
+    // 1. Test active 3D Gizmo handles first so gizmo manipulation always takes priority.
+    const auto& ov = s.viewport_overlay;
+    if (ov.gizmo_mode != SAGE2_GIZMO_MODE_NONE &&
+        ov.selected_entity != 0 && ov.selected_entity != SAGE2_INVALID_ENTITY) {
+        math::Vec3 pivot{};
+        if (compute_entity_pivot(assets, scene, ov.selected_entity, pivot)) {
+            const float L = std::max(0.15f, math::length(pivot - ray.origin) * 0.16f * std::clamp(ov.gizmo_scale, 0.25f, 4.0f));
+            float best_t = 1e30f;
+            std::uint32_t hit_axis = SAGE2_GIZMO_AXIS_NONE;
+            math::Vec3 hit_p{};
+            for (std::uint32_t k = 1u; k <= 3u; ++k) {
+                const math::Vec3 ax = axis_unit(k);
+                if (ov.gizmo_mode == SAGE2_GIZMO_MODE_TRANSLATE || ov.gizmo_mode == SAGE2_GIZMO_MODE_SCALE) {
+                    float t_ray = 0.0f, dist = 0.0f;
+                    const float s_ax = ray_axis_closest_s(ray, pivot, ax, t_ray, dist);
+                    if (s_ax >= L * 0.08f && s_ax <= L * 1.30f && dist <= L * 0.13f && t_ray > 0.0f && t_ray < best_t) {
+                        best_t = t_ray;
+                        hit_axis = k;
+                        hit_p = pivot + ax * s_ax;
+                    }
+                } else if (ov.gizmo_mode == SAGE2_GIZMO_MODE_ROTATE) {
+                    const float denom = math::dot(ray.dir, ax);
+                    if (std::abs(denom) > 1e-4f) {
+                        const float t_pl = math::dot(pivot - ray.origin, ax) / denom;
+                        if (t_pl > 0.0f && t_pl < best_t) {
+                            const math::Vec3 hp = ray.origin + ray.dir * t_pl;
+                            const float r = math::length(hp - pivot);
+                            if (std::abs(r - L * 0.88f) <= L * 0.13f) {
+                                best_t = t_pl;
+                                hit_axis = k;
+                                hit_p = hp;
+                            }
+                        }
+                    }
+                }
+            }
+            if (hit_axis != SAGE2_GIZMO_AXIS_NONE) {
+                result.entity = ov.selected_entity;
+                result.world_pos = {hit_p.x, hit_p.y, hit_p.z};
+                const math::Vec3 ax = axis_unit(hit_axis);
+                result.world_normal = {ax.x, ax.y, ax.z};
+                result.distance = best_t;
+                result.gizmo_axis = hit_axis;
+                return result;
+            }
+        }
+    }
+
+    // 2. Exact SAH BVH raycast across all EnTT <Transform, Renderable> entities.
+    auto view = scene.registry().view<Transform, Renderable>();
+    for (auto entity : view) {
+        const auto& binding = view.get<Renderable>(entity);
+        const auto& xf = view.get<Transform>(entity);
+        const auto mesh = assets.meshes.get(binding.mesh);
+        if (!mesh || !(*mesh)->gpu || (*mesh)->gpu->bvh.triangles.empty()) continue;
+
+        const math::Mat4 model = math::mat4_from_trs(xf);
+        const math::Mat4 inv_model = math::mat4_inverse(model);
+        const math::Vec3 local_orig = math::transform_point(inv_model, ray.origin);
+        const math::Vec3 local_dir = math::transform_vector(inv_model, ray.dir);
+
+        const auto hit = render::trace_bvh_cpu((*mesh)->gpu->bvh, local_orig, local_dir);
+        if (!hit.hit) continue;
+
+        const math::Vec3 hit_local = local_orig + local_dir * hit.t;
+        const math::Vec3 hit_world = math::transform_point(model, hit_local);
+        const float world_t = math::length(hit_world - ray.origin);
+        if (world_t < result.distance) {
+            math::Vec3 wn = math::normalize({
+                inv_model.m[0] * hit.normal.x + inv_model.m[1] * hit.normal.y + inv_model.m[2] * hit.normal.z,
+                inv_model.m[4] * hit.normal.x + inv_model.m[5] * hit.normal.y + inv_model.m[6] * hit.normal.z,
+                inv_model.m[8] * hit.normal.x + inv_model.m[9] * hit.normal.y + inv_model.m[10] * hit.normal.z,
+            });
+            if (math::dot(wn, ray.dir) > 0.0f) wn = wn * -1.0f;
+            result.entity = entity;
+            result.world_pos = {hit_world.x, hit_world.y, hit_world.z};
+            result.world_normal = {wn.x, wn.y, wn.z};
+            result.distance = world_t;
+            result.gizmo_axis = SAGE2_GIZMO_AXIS_NONE;
+        }
+    }
+
+    if (result.entity == SAGE2_INVALID_ENTITY) result.distance = 0.0f;
+    return result;
+}
+
+Result<Sage2Transform> Renderer::gizmo_drag(const Scene& scene, Sage2Entity entity,
+                                            std::uint32_t gizmo_mode, std::uint32_t gizmo_axis,
+                                            float prev_nx, float prev_ny,
+                                            float cur_nx, float cur_ny, float aspect) const {
+    if (gizmo_mode < SAGE2_GIZMO_MODE_TRANSLATE || gizmo_mode > SAGE2_GIZMO_MODE_SCALE ||
+        gizmo_axis < SAGE2_GIZMO_AXIS_X || gizmo_axis > SAGE2_GIZMO_AXIS_Z ||
+        !std::isfinite(prev_nx) || !std::isfinite(prev_ny) ||
+        !std::isfinite(cur_nx) || !std::isfinite(cur_ny) ||
+        !std::isfinite(aspect) || aspect <= 1e-4f) {
+        return std::unexpected(SAGE2_ERROR_ARGUMENT);
+    }
+    const auto cur = scene.transform(entity);
+    if (!cur) return std::unexpected(cur.error());
+    Sage2Transform out = *cur;
+
+    const auto& s = *state_;
+    const CameraRay r0 = make_camera_ray(s.camera, prev_nx, prev_ny, aspect);
+    const CameraRay r1 = make_camera_ray(s.camera, cur_nx, cur_ny, aspect);
+    const math::Vec3 pivot{cur->position.x, cur->position.y, cur->position.z};
+    const math::Vec3 ax = axis_unit(gizmo_axis);
+    const float L = std::max(0.15f, math::length(pivot - r0.origin) * 0.16f * std::clamp(s.viewport_overlay.gizmo_scale, 0.25f, 4.0f));
+
+    if (gizmo_mode == SAGE2_GIZMO_MODE_TRANSLATE || gizmo_mode == SAGE2_GIZMO_MODE_SCALE) {
+        float t0 = 0.0f, d0 = 0.0f, t1 = 0.0f, d1 = 0.0f;
+        const float s0 = ray_axis_closest_s(r0, pivot, ax, t0, d0);
+        const float s1 = ray_axis_closest_s(r1, pivot, ax, t1, d1);
+        const float ds = std::clamp(s1 - s0, -20.0f, 20.0f);
+        if (gizmo_mode == SAGE2_GIZMO_MODE_TRANSLATE) {
+            out.position.x += ax.x * ds;
+            out.position.y += ax.y * ds;
+            out.position.z += ax.z * ds;
+        } else {
+            const float factor = std::clamp(1.0f + ds / std::max(L, 0.25f), 0.1f, 5.0f);
+            if (gizmo_axis == SAGE2_GIZMO_AXIS_X) out.scale.x = std::clamp(out.scale.x * factor, 0.05f, 50.0f);
+            else if (gizmo_axis == SAGE2_GIZMO_AXIS_Y) out.scale.y = std::clamp(out.scale.y * factor, 0.05f, 50.0f);
+            else out.scale.z = std::clamp(out.scale.z * factor, 0.05f, 50.0f);
+        }
+    } else if (gizmo_mode == SAGE2_GIZMO_MODE_ROTATE) {
+        float angle = (cur_nx - prev_nx) * 4.0f;
+        const float den0 = math::dot(r0.dir, ax);
+        const float den1 = math::dot(r1.dir, ax);
+        if (std::abs(den0) > 0.08f && std::abs(den1) > 0.08f) {
+            const float tp0 = math::dot(pivot - r0.origin, ax) / den0;
+            const float tp1 = math::dot(pivot - r1.origin, ax) / den1;
+            if (tp0 > 0.0f && tp1 > 0.0f) {
+                const math::Vec3 v0 = math::normalize((r0.origin + r0.dir * tp0) - pivot);
+                const math::Vec3 v1 = math::normalize((r1.origin + r1.dir * tp1) - pivot);
+                angle = std::atan2(math::dot(math::cross(v0, v1), ax), std::clamp(math::dot(v0, v1), -1.0f, 1.0f));
+            }
+        }
+        const float half = angle * 0.5f;
+        const float sh = std::sin(half), ch = std::cos(half);
+        const Sage2Quat dq{ax.x * sh, ax.y * sh, ax.z * sh, ch};
+        Sage2Quat q = quat_mul(dq, out.rotation);
+        const float len = std::sqrt(q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w);
+        if (len > 1e-6f) { q.x /= len; q.y /= len; q.z /= len; q.w /= len; }
+        out.rotation = q;
+    }
+    return out;
+}
 
 #undef VK_TRY
 } // namespace sage2

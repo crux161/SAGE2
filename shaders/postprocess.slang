@@ -51,8 +51,9 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
 
     // 1. Edge-preserving 5x5 À-Trous filter (weights from legacy SAGE sage_denoise.c).
     // Decays smoothly as accumulated_frames grows so converged stills stay ground-truth sharp.
+    // Note: gbuf.w < 0 encodes pixels belonging to the selected entity (M3 silhouette outline).
     float4 g0 = src_gbuf.Load(int3(p, 0));
-    float depth0 = g0.w;
+    float depth0 = abs(g0.w);
     if (post.denoise_enabled != 0u && depth0 > 0.0 && post.accumulated_frames < 24u) {
         float3 n0 = g0.xyz;
         float l0 = luma(center);
@@ -66,12 +67,13 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
             for (int dx = -2; dx <= 2; ++dx) {
                 int2 q = clamp(p + int2(dx * step, dy * step), int2(0, 0), max_p);
                 float4 gq = src_gbuf.Load(int3(q, 0));
-                if (gq.w <= 0.0) continue;
+                float depthq = abs(gq.w);
+                if (depthq <= 0.0) continue;
                 float3 cq = src_hdr.Load(int3(q, 0)).rgb;
 
                 float kw = kW[abs(dx)] * kW[abs(dy)];
                 float wn = pow(max(dot(n0, gq.xyz), 0.0), 64.0);
-                float wd = exp(-abs(depth0 - gq.w) / max(depth0 * 0.06, 0.01));
+                float wd = exp(-abs(depth0 - depthq) / max(depth0 * 0.06, 0.01));
                 float wl = exp(-abs(l0 - luma(cq)) / max(0.35 + l0 * 0.65, 0.15));
                 float w = kw * wn * wd * wl;
                 sum += cq * w;
@@ -122,6 +124,27 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
         float target_key = 0.32;
         float gain = clamp(target_key / max(avg_lum, 0.03), 0.25, 3.5);
         color *= gain;
+    }
+
+    // 4. M3 Selection Silhouette Outline (inspired by reference/anthrax-ai outline pass).
+    // Pixels outside the selected entity (g0.w >= 0) adjacent to selected pixels (gq.w < 0)
+    // receive a crisp amber-gold silhouette edge.
+    if (g0.w >= 0.0) {
+        float best_dist2 = 100.0;
+        for (int dy = -2; dy <= 2; ++dy) {
+            for (int dx = -2; dx <= 2; ++dx) {
+                if (dx == 0 && dy == 0) continue;
+                int2 q = clamp(p + int2(dx, dy), int2(0, 0), max_p);
+                if (src_gbuf.Load(int3(q, 0)).w < 0.0) {
+                    best_dist2 = min(best_dist2, float(dx * dx + dy * dy));
+                }
+            }
+        }
+        if (best_dist2 <= 5.0) {
+            float alpha = best_dist2 <= 2.0 ? 0.96 : 0.52;
+            float3 outline_hdr = float3(2.8, 1.15, 0.10);
+            color = lerp(color, outline_hdr, alpha);
+        }
     }
 
     dst_hdr[tid.xy] = float4(color, 1.0);

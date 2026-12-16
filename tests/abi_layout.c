@@ -3,6 +3,7 @@
 #include <sage2/sage2_graphics_abi.h>
 #include <sage2/sage2_lookdev_abi.h>
 #include <sage2/sage2_gameplay_abi.h>
+#include <sage2/sage2_viewport_abi.h>
 #include <stdio.h>
 #include <inttypes.h>
 int main(void) {
@@ -280,5 +281,17 @@ int main(void) {
     printf("offset.Sage2GameplayApi.manifest_load\t%zu\n", offsetof(Sage2GameplayApi, manifest_load));
     printf("offset.Sage2GameplayApi.script_property_set_f32\t%zu\n", offsetof(Sage2GameplayApi, script_property_set_f32));
     printf("constant.gameplay_version\t%u\n", SAGE2_GAMEPLAY_ABI_VERSION);
+    printf("size.Sage2ViewportOverlay\t%zu\nalign.Sage2ViewportOverlay\t%zu\n", sizeof(Sage2ViewportOverlay), _Alignof(Sage2ViewportOverlay));
+    printf("offset.Sage2ViewportOverlay.gizmo_mode\t%zu\n", offsetof(Sage2ViewportOverlay, gizmo_mode));
+    printf("offset.Sage2ViewportOverlay.gizmo_scale\t%zu\n", offsetof(Sage2ViewportOverlay, gizmo_scale));
+    printf("size.Sage2PickResult\t%zu\nalign.Sage2PickResult\t%zu\n", sizeof(Sage2PickResult), _Alignof(Sage2PickResult));
+    printf("offset.Sage2PickResult.world_pos\t%zu\n", offsetof(Sage2PickResult, world_pos));
+    printf("offset.Sage2PickResult.distance\t%zu\n", offsetof(Sage2PickResult, distance));
+    printf("offset.Sage2PickResult.gizmo_axis\t%zu\n", offsetof(Sage2PickResult, gizmo_axis));
+    printf("size.Sage2ViewportApi\t%zu\nalign.Sage2ViewportApi\t%zu\n", sizeof(Sage2ViewportApi), _Alignof(Sage2ViewportApi));
+    printf("offset.Sage2ViewportApi.overlay_get\t%zu\n", offsetof(Sage2ViewportApi, overlay_get));
+    printf("offset.Sage2ViewportApi.pick_ray\t%zu\n", offsetof(Sage2ViewportApi, pick_ray));
+    printf("offset.Sage2ViewportApi.gizmo_drag\t%zu\n", offsetof(Sage2ViewportApi, gizmo_drag));
+    printf("constant.viewport_version\t%u\n", SAGE2_VIEWPORT_ABI_VERSION);
     return 0;
 }

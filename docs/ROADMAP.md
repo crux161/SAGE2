@@ -1,8 +1,8 @@
 # SAGE2 roadmap — one finished scene, then a game loop
 
 **Direction:** [SEED.md](../SEED.md). **Baseline date:** 2026-12-15.
-**Current delivery:** Milestones 0, 1, and 2 complete on macOS arm64 (bootstrap, M0.1 C++23 core/C11 ABI, M0.2 dual-mode C# host, M0.3 Vulkan 1.3+ player & redesigned SAGE·Lab Qt6 shell, M1 Laura-inspired Vulkan 1.3+ compute path tracer + Look-Dev showcase, and M2 Gameplay & Authoring Loop with Roslyn SourceGen, editor-only SQLite Asset DB/cooker, Jolt Physics v5.7.0, Beer-Lambert glass & OBJ ingest, and playable C# MarbleCourse — 30/30 CTests passing).
-**Next task:** Linux/Windows cross-platform qualification or post-M2 game-driven features. See [M2 acceptance evidence](evidence/M2-2026-12-15.md).
+**Current delivery:** Milestones 0, 1, 2, and 3 complete on macOS arm64 (bootstrap, M0.1 C++23 core/C11 ABI, M0.2 dual-mode C# host, M0.3 Vulkan 1.3+ player & redesigned SAGE·Lab Qt6 shell, M1 Laura-inspired Vulkan 1.3+ compute path tracer + Look-Dev showcase, M2 Gameplay & Authoring Loop with Roslyn SourceGen/SQLite AssetDB/Jolt/MarbleCourse, and M3 Viewport Ray-Picking, 3D Gizmo, Selection Outlines & Playable Native AOT SDL3 Runtime — 33/33 CTests passing).
+**Next task:** Linux/Windows cross-platform qualification or post-M3 roadmap selection. See [M3 acceptance evidence](evidence/M3-2026-12-15.md).
 
 SAGE v1 remains a frozen C99 baseline. SAGE2 starts a new C++23 engine with
 C#/.NET 10 gameplay, a pure C11 ABI, Vulkan 1.3+, and the Qt6 Widgets
@@ -20,6 +20,7 @@ Feature breadth and comparisons with RAGE or Unreal are not acceptance gates.
 | M0.3 — Vulkan player and Qt shell | Passed on macOS arm64, 2026-12-15 | 17/17 combined CTests; SDL3 & SAGE·Lab Qt6 live presentation, 0 validation errors/warnings, shared Qt audit; [report](evidence/M0.3-2026-12-15.md) |
 | M1 — look-dev showcase | Passed on macOS arm64, 2026-12-15 | 25/25 combined CTests; textured glTF/HDR ingest, SAH BVH, 3-pass Sync2 scheduler, Vulkan compute path tracer, À-Trous denoiser, volumetric fog, bloom, auto-exposure, AgX/ACES, live shader hot-reload, fixed + moving orbit captures, p50=0.34–0.43 ms; [report](evidence/M1-2026-12-15.md) |
 | M2 — gameplay and authoring | Passed on macOS arm64, 2026-12-15 | 30/30 combined CTests; Roslyn SourceGen (`SAGE2001`–`SAGE2003`) & zero-reflection C11 Script Inspector, editor-only SQLite Asset DB & byte-deterministic manifest cooker, Jolt Physics v5.7.0, OBJ + Beer-Lambert glass/checkerboard, playable MarbleCourse in CoreCLR reload & zero-SQLite/Qt Native AOT player; [report](evidence/M2-2026-12-15.md) |
+| M3 — viewport picking, gizmo, outlines & playable runtime | Passed on macOS arm64, 2026-12-15 | 33/33 combined CTests; C11 `Sage2ViewportApi`, exact SAH BVH ray-picking, GPU amber silhouette outline, analytical 3D Translate/Rotate/Scale gizmo + QUndoStack drag, live Native AOT SDL3 playable MarbleCourse (zero CoreCLR/SQLite/Qt); [report](evidence/M3-2026-12-15.md) |
 
 Run M0.1 → M0.2 → M0.3 in order, keeping earlier CTests green before advancing.
 The bootstrap's `bootstrap.*` tests only check repository provenance and source
@@ -332,6 +333,7 @@ The [M0.2 report](evidence/M0.2-2026-12-15.md) records managed hosting and reloa
 The [M0.3 report](evidence/M0.3-2026-12-15.md) records live Vulkan 1.3+ and SAGE·Lab verification.
 The [M1 report](evidence/M1-2026-12-15.md) records the qualified Look-Dev showcase, moving-camera review, and timings.
 The [M2 report](evidence/M2-2026-12-15.md) records the qualified Roslyn SourceGen, editor-only SQLite cooker, Jolt Physics, Glass Dragon OBJ, and MarbleCourse authoring/export loop.
+The [M3 report](evidence/M3-2026-12-15.md) records the qualified BVH viewport picking, GPU selection silhouette outlines, 3D Translate/Rotate/Scale gizmo with undo, and playable Native AOT SDL3 runtime.
 No cross-platform engine pass is asserted by this document.
 After M2, choose the next work from measured game/authoring needs. The v1
 backlog remains available as research; it does not create new SAGE2 milestones,

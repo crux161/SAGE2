@@ -3,6 +3,7 @@
 #include "../scene.hpp"
 #include <sage2/sage2_graphics_abi.h>
 #include <sage2/sage2_lookdev_abi.h>
+#include <sage2/sage2_viewport_abi.h>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -43,6 +44,16 @@ public:
     Result<void> load_skybox_hdr(std::string_view path);
     Result<void> reload_shaders();
     Sage2LookDevStats lookdev_stats() const noexcept;
+
+    // M3 Viewport Picking, Selection Outline & 3D Transform Gizmo API
+    Sage2ViewportOverlay viewport_overlay() const noexcept;
+    Result<void> set_viewport_overlay(const Sage2ViewportOverlay& overlay);
+    Result<Sage2PickResult> pick_ray(const Assets& assets, Scene& scene,
+                                     float norm_x, float norm_y, float aspect) const;
+    Result<Sage2Transform> gizmo_drag(const Scene& scene, Sage2Entity entity,
+                                      std::uint32_t gizmo_mode, std::uint32_t gizmo_axis,
+                                      float prev_nx, float prev_ny,
+                                      float cur_nx, float cur_ny, float aspect) const;
 private:
     std::shared_ptr<VulkanState> state_;
     Result<void> device();

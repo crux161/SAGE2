@@ -1,5 +1,6 @@
 if(SAGE2_BUILD_SCRIPTING)
 add_executable(sage2_player main.cpp script_host.cpp)
+target_compile_definitions(sage2_player PRIVATE SAGE2_WITH_SCRIPTING)
 target_include_directories(sage2_player PRIVATE "${SAGE2_HOSTING_NATIVE}")
 if(NOT WIN32)
     target_compile_definitions(sage2_player PRIVATE NETHOST_USE_AS_STATIC)

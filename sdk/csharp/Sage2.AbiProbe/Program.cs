@@ -314,5 +314,20 @@ internal static unsafe class Program {
         Emit("offset.Sage2GameplayApi.manifest_load", (ulong)((byte*)&vGA.manifest_load - (byte*)&vGA));
         Emit("offset.Sage2GameplayApi.script_property_set_f32", (ulong)((byte*)&vGA.script_property_set_f32 - (byte*)&vGA));
         Emit("constant.gameplay_version", GameplayAbi.Version);
+        Emit("size.Sage2ViewportOverlay", (ulong)sizeof(Sage2ViewportOverlay)); Emit("align.Sage2ViewportOverlay", Align<Sage2ViewportOverlay>());
+        Sage2ViewportOverlay vVO = default;
+        Emit("offset.Sage2ViewportOverlay.gizmo_mode", (ulong)((byte*)&vVO.gizmo_mode - (byte*)&vVO));
+        Emit("offset.Sage2ViewportOverlay.gizmo_scale", (ulong)((byte*)&vVO.gizmo_scale - (byte*)&vVO));
+        Emit("size.Sage2PickResult", (ulong)sizeof(Sage2PickResult)); Emit("align.Sage2PickResult", Align<Sage2PickResult>());
+        Sage2PickResult vPR = default;
+        Emit("offset.Sage2PickResult.world_pos", (ulong)((byte*)&vPR.world_pos - (byte*)&vPR));
+        Emit("offset.Sage2PickResult.distance", (ulong)((byte*)&vPR.distance - (byte*)&vPR));
+        Emit("offset.Sage2PickResult.gizmo_axis", (ulong)((byte*)&vPR.gizmo_axis - (byte*)&vPR));
+        Emit("size.Sage2ViewportApi", (ulong)sizeof(Sage2ViewportApi)); Emit("align.Sage2ViewportApi", Align<Sage2ViewportApi>());
+        Sage2ViewportApi vVA = default;
+        Emit("offset.Sage2ViewportApi.overlay_get", (ulong)((byte*)&vVA.overlay_get - (byte*)&vVA));
+        Emit("offset.Sage2ViewportApi.pick_ray", (ulong)((byte*)&vVA.pick_ray - (byte*)&vVA));
+        Emit("offset.Sage2ViewportApi.gizmo_drag", (ulong)((byte*)&vVA.gizmo_drag - (byte*)&vVA));
+        Emit("constant.viewport_version", ViewportAbi.Version);
     }
 }

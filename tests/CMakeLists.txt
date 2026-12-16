@@ -134,3 +134,36 @@ if(SAGE2_BUILD_SCRIPTING AND SAGE2_BUILD_EDITOR)
             --output "${PROJECT_BINARY_DIR}/captures/m2-qt")
     set_tests_properties(m2.editor-loop PROPERTIES LABELS m2 ENVIRONMENT "${SAGE2_WINDOW_ENV}" TIMEOUT 120 RUN_SERIAL TRUE)
 endif()
+
+# M3 Viewport Picking, 3D Gizmo, Selection Outline & Playable Native AOT Runtime tests
+if(SAGE2_BUILD_GRAPHICS)
+    add_executable(viewport_test viewport_test.cpp)
+    target_link_libraries(viewport_test PRIVATE SAGE2::Engine ${CMAKE_DL_LIBS} Threads::Threads)
+    target_compile_definitions(viewport_test PRIVATE SAGE2_VULKAN_LIBRARY="${SAGE2_VULKAN_LIBRARY}")
+    if(MSVC)
+        target_compile_options(viewport_test PRIVATE /W4 /WX)
+    else()
+        target_compile_options(viewport_test PRIVATE -Wall -Wextra -Wpedantic -Werror)
+    endif()
+    add_test(NAME m3.picking-gizmo COMMAND viewport_test)
+    set_tests_properties(m3.picking-gizmo PROPERTIES LABELS m3 ENVIRONMENT "${SAGE2_WINDOW_ENV}" TIMEOUT 30)
+endif()
+
+if(SAGE2_BUILD_GRAPHICS AND SAGE2_BUILD_EDITOR)
+    add_test(NAME m3.editor-gizmo
+        COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tools/check_m3_editor.py"
+            --program "$<TARGET_FILE:sagelab>"
+            --output "${PROJECT_BINARY_DIR}/captures/m3-qt")
+    set_tests_properties(m3.editor-gizmo PROPERTIES LABELS m3 ENVIRONMENT "${SAGE2_WINDOW_ENV}" TIMEOUT 120 RUN_SERIAL TRUE)
+endif()
+
+if(SAGE2_BUILD_GRAPHICS AND SAGE2_BUILD_SCRIPTING AND SAGE2_BUILD_EDITOR)
+    add_test(NAME m3.player-playable
+        COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tools/check_m3_player.py"
+            --player "$<TARGET_FILE:sage2_player>"
+            --cooker "$<TARGET_FILE:sage2_cooker>"
+            --aot-lib "${SAGE2_MANAGED_DIR}/aot/${SAGE2_AOT_FILENAME}"
+            --source "${PROJECT_SOURCE_DIR}"
+            --output "${PROJECT_BINARY_DIR}/captures/m3-sdl")
+    set_tests_properties(m3.player-playable PROPERTIES LABELS m3 ENVIRONMENT "${SAGE2_WINDOW_ENV}" TIMEOUT 120 RUN_SERIAL TRUE)
+endif()

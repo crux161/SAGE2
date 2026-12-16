@@ -97,7 +97,7 @@ struct RenderParams {
     float fog_density;
     float fog_height_falloff;
     uint fog_enabled;
-    uint pad0;
+    uint selected_entity_idx;
 };
 
 [[vk::binding(0, 0)]] RWTexture2D<float4> accum_image;
@@ -291,6 +291,7 @@ struct HitInfo {
     float2 uv;
     uint material_idx;
     uint is_backface;
+    uint entity_idx;
 };
 
 void traverse_bvh(float3 origin, float3 dir, EntityEntry ent, inout HitInfo local_hit,
@@ -388,6 +389,7 @@ HitInfo trace_scene(float3 ray_origin, float3 ray_dir, inout uint aabb_hits, ino
     best.uv = float2(0.0, 0.0);
     best.material_idx = 0;
     best.is_backface = 0u;
+    best.entity_idx = 0xFFFFFFFFu;
 
     float3 world_inv_dir = float3(
         abs(ray_dir.x) > 1e-8 ? 1.0 / ray_dir.x : (ray_dir.x < 0.0 ? -1e8 : 1e8),
@@ -413,6 +415,7 @@ HitInfo trace_scene(float3 ray_origin, float3 ray_dir, inout uint aabb_hits, ino
         local_hit.uv = float2(0.0, 0.0);
         local_hit.material_idx = ent.material_idx;
         local_hit.is_backface = 0u;
+        local_hit.entity_idx = i;
 
         traverse_bvh(local_origin, local_dir, ent, local_hit, aabb_hits, tri_hits);
 
@@ -435,6 +438,7 @@ HitInfo trace_scene(float3 ray_origin, float3 ray_dir, inout uint aabb_hits, ino
                 best.uv = local_hit.uv;
                 best.material_idx = local_hit.material_idx;
                 best.is_backface = backface;
+                best.entity_idx = i;
             }
         }
     }
@@ -517,7 +521,10 @@ float3 trace_path(float3 origin, float3 dir, inout uint state, inout uint aabb_h
         EvaluatedSurface surf = eval_surface(hit, hit_pos, mat);
         if (bounce == 0u) {
             primary_dist = hit.t;
-            if (capture_gbuf) primary_gbuf = float4(surf.normal, hit.t);
+            if (capture_gbuf) {
+                float enc_depth = (hit.entity_idx == params.selected_entity_idx) ? -hit.t : hit.t;
+                primary_gbuf = float4(surf.normal, enc_depth);
+            }
         }
 
         radiance += throughput * surf.emission;
@@ -617,7 +624,8 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
         if (hit.t < kInfT) {
             float3 hit_pos = cam.origin.xyz + dir * hit.t;
             EvaluatedSurface surf = eval_surface(hit, hit_pos, materials[hit.material_idx]);
-            primary_gbuf = float4(surf.normal, hit.t);
+            float enc_depth = (hit.entity_idx == params.selected_entity_idx) ? -hit.t : hit.t;
+            primary_gbuf = float4(surf.normal, enc_depth);
             if (params.debug_mode == 3u) pixel_color = surf.normal * 0.5 + 0.5;
             else if (params.debug_mode == 4u) pixel_color = surf.albedo;
             else if (params.debug_mode == 5u) pixel_color = float3(saturate(length(surf.emission) * 0.25), surf.roughness, surf.metallic);

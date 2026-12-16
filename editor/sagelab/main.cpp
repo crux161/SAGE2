@@ -78,9 +78,9 @@ bool same(const Sage2Transform& a, const Sage2Transform& b) {
 
 class Lab final : public QMainWindow {
 public:
-    Lab(bool test, bool lookdevTest, bool m2Test, std::filesystem::path captures,
+    Lab(bool test, bool lookdevTest, bool m2Test, bool m3Test, std::filesystem::path captures,
         std::filesystem::path gltfPath = {}, std::filesystem::path hdrPath = {})
-        : test_{test}, lookdevTest_{lookdevTest}, m2Test_{m2Test}, captures_{std::move(captures)},
+        : test_{test}, lookdevTest_{lookdevTest}, m2Test_{m2Test}, m3Test_{m3Test}, captures_{std::move(captures)},
           gltfPath_{std::move(gltfPath)}, hdrPath_{std::move(hdrPath)},
           loader_{QStringLiteral(SAGE2_VULKAN_LIBRARY)} {
         setWindowTitle(QStringLiteral("SAGE·Lab"));
@@ -105,7 +105,7 @@ public:
         constexpr std::array candidates{"VK_KHR_surface", "VK_EXT_metal_surface", "VK_MVK_macos_surface",
             "VK_KHR_win32_surface", "VK_KHR_xcb_surface", "VK_KHR_xlib_surface", "VK_KHR_wayland_surface"};
         for (auto name : candidates) if (available.contains(name)) extensions.push_back(name);
-        session_->create(reinterpret_cast<std::uint64_t>(proc), extensions, test_ || lookdevTest_ || m2Test_);
+        session_->create(reinterpret_cast<std::uint64_t>(proc), extensions, test_ || lookdevTest_ || m2Test_ || m3Test_);
         instance_.setFlags(QVulkanInstance::NoDebugOutputRedirect);
         instance_.setVkInstance(reinterpret_cast<VkInstance>(session_->info().instance));
         if (!instance_.create()) throw std::runtime_error("Qt cannot adopt engine VkInstance");
@@ -197,6 +197,62 @@ public:
     }
 
     void setRightMouseHeld(bool held) noexcept { rightMouseHeld_ = held; }
+
+    void viewportLeftPress(float nx, float ny, float aspect) {
+        if (!attached_ || playing_) return;
+        Sage2PickResult hit{};
+        if (session_->viewport.pick_ray(session_->engine, nx, ny, aspect, &hit) != SAGE2_OK) return;
+        if (hit.gizmo_axis != SAGE2_GIZMO_AXIS_NONE && selected_) {
+            activeAxis_ = hit.gizmo_axis;
+            hoveredAxis_ = hit.gizmo_axis;
+            gizmoPrevNx_ = nx;
+            gizmoPrevNy_ = ny;
+            syncViewportOverlay();
+            return;
+        }
+        if (hit.entity != SAGE2_INVALID_ENTITY) {
+            select(hit.entity);
+            if (tool_ == Tool::Select) setTool(Tool::Move);
+            else syncViewportOverlay();
+        } else {
+            select(0);
+        }
+    }
+
+    void viewportMouseMoveNorm(float nx, float ny, float aspect) {
+        if (!attached_ || playing_) return;
+        if (activeAxis_ != SAGE2_GIZMO_AXIS_NONE && selected_) {
+            const std::uint32_t gmode = currentGizmoMode();
+            if (gmode != SAGE2_GIZMO_MODE_NONE) {
+                Sage2Transform next{};
+                if (session_->viewport.gizmo_drag(session_->engine, selected_, gmode, activeAxis_,
+                                                  gizmoPrevNx_, gizmoPrevNy_, nx, ny, aspect, &next) == SAGE2_OK) {
+                    gizmoPrevNx_ = nx;
+                    gizmoPrevNy_ = ny;
+                    editTransform(selected_, next);
+                }
+            }
+            return;
+        }
+        if (selected_ && currentGizmoMode() != SAGE2_GIZMO_MODE_NONE) {
+            Sage2PickResult hit{};
+            if (session_->viewport.pick_ray(session_->engine, nx, ny, aspect, &hit) == SAGE2_OK &&
+                hit.gizmo_axis != hoveredAxis_) {
+                hoveredAxis_ = hit.gizmo_axis;
+                syncViewportOverlay();
+            }
+        }
+    }
+
+    void viewportLeftRelease() {
+        if (activeAxis_ != SAGE2_GIZMO_AXIS_NONE) {
+            activeAxis_ = SAGE2_GIZMO_AXIS_NONE;
+            commitEdit();
+            syncViewportOverlay();
+        }
+    }
+
+    bool gizmoDragging() const noexcept { return activeAxis_ != SAGE2_GIZMO_AXIS_NONE; }
 
 private:
     // --------------------------------------------------------- undo commands
@@ -603,16 +659,36 @@ private:
         for (auto it = states_.begin(); it != states_.end(); ++it) settings.setValue(QString("workspace%1").arg(it.key()), it.value());
     }
 
+    std::uint32_t currentGizmoMode() const noexcept {
+        if (tool_ == Tool::Move) return SAGE2_GIZMO_MODE_TRANSLATE;
+        if (tool_ == Tool::Rotate) return SAGE2_GIZMO_MODE_ROTATE;
+        if (tool_ == Tool::Scale) return SAGE2_GIZMO_MODE_SCALE;
+        return SAGE2_GIZMO_MODE_NONE;
+    }
+
+    void syncViewportOverlay() {
+        if (!session_ || !attached_) return;
+        Sage2ViewportOverlay ov{};
+        ov.selected_entity = (selected_ && !playing_) ? selected_ : SAGE2_INVALID_ENTITY;
+        ov.gizmo_mode = (selected_ && !playing_) ? currentGizmoMode() : SAGE2_GIZMO_MODE_NONE;
+        ov.hovered_axis = hoveredAxis_;
+        ov.active_axis = activeAxis_;
+        ov.show_outline = (selected_ && !playing_) ? 1u : 0u;
+        ov.gizmo_scale = 1.0f;
+        (void)session_->viewport.overlay_set(session_->engine, &ov);
+    }
+
     // ---------------------------------------------------------------- tools
     void setTool(Tool tool) {
         if (tool == Tool::Brush && workspace_ != Sculpt) tool = Tool::Select;
         tool_ = tool;
         for (std::size_t i = 0; i < railButtons_.size(); ++i)
             if (railButtons_[i]) railButtons_[i]->setChecked(i == static_cast<std::size_t>(tool));
+        syncViewportOverlay();
         if (!status_) return;
         switch (tool) {
-        case Tool::Select: status_->setText("Select · click entities in the Outliner · Esc clears selection"); break;
-        case Tool::Move: status_->setText("Move · click the viewport, then arrow keys nudge X/Y (Shift ×5)"); break;
+        case Tool::Select: status_->setText("Select · click entities in viewport or Outliner · Esc clears selection"); break;
+        case Tool::Move: status_->setText("Move · drag RGB 3D gizmo arrows in viewport or arrow keys nudge"); break;
         case Tool::Rotate: status_->setText("Rotate · arrow keys spin about Z in 5° steps (Shift 15°)"); break;
         case Tool::Scale: status_->setText("Scale · Up/Down scale uniformly (Shift ×5)"); break;
         case Tool::Brush: status_->setText(QString("Sculpt · %1 brush").arg(shelf_->state().brush)); break;
@@ -661,9 +737,12 @@ private:
         commitEdit();
         selected_ = entity;
         selectedAsset_ = 0;
+        hoveredAxis_ = SAGE2_GIZMO_AXIS_NONE;
+        activeAxis_ = SAGE2_GIZMO_AXIS_NONE;
         outliner_->select(entity);
         if (auto view = cached(entity)) showEntityInInspector(*view);
         else inspector_->clear();
+        syncViewportOverlay();
     }
 
     void selectAsset(Sage2AssetGuid guid) {
@@ -948,6 +1027,7 @@ private:
                     auto xf = e.transform;
                     xf.rotation = {0.0f, 0.5373f, 0.0f, 0.8434f};
                     (void)session_->core.transform_set(session_->engine, e.id, &xf);
+                    e.transform = xf;
                     names_[e.id] = "Glass Dragon (80K OBJ)";
                     e.name = "Glass Dragon (80K OBJ)";
                     break;
@@ -1359,8 +1439,64 @@ private:
                 snapshots();
                 if (!test_ && !showcaseBooted_) {
                     showcaseBooted_ = true;
-                    if (m2Test_) loadGlassDragonShowcase();
+                    if (m2Test_ || m3Test_) loadGlassDragonShowcase();
                     else loadShowcaseScene();
+                }
+            }
+            if (m3Test_ && attached_) {
+                const auto vpSz = viewport_->size();
+                const float aspect = static_cast<float>(std::max(1, vpSz.width())) / static_cast<float>(std::max(1, vpSz.height()));
+                if (ticks_ == 18) {
+                    // Exact SAH BVH ray-pick at center pixel -> hits Dragon_80K.obj!
+                    Sage2PickResult pick{};
+                    session_->check(session_->viewport.pick_ray(session_->engine, 0.50f, 0.52f, aspect, &pick), "M3 pick dragon");
+                    if (pick.entity == SAGE2_INVALID_ENTITY) throw std::runtime_error("M3 ray-pick missed Glass Dragon");
+                    select(pick.entity);
+                    setTool(Tool::Move);
+                    hoveredAxis_ = SAGE2_GIZMO_AXIS_X;
+                    syncViewportOverlay();
+                    ++m3Picks_;
+                }
+                if (ticks_ == 30) captureRequested_ = true; // gizmo_translate.ppm
+                if (ticks_ == 33) {
+                    // Verify 3D Gizmo X-axis drag math + QUndoStack undo round-trip!
+                    Sage2Transform before{}, dragged{}, afterUndo{};
+                    session_->check(session_->core.transform_get(session_->engine, selected_, &before), "M3 before drag");
+                    session_->check(session_->viewport.gizmo_drag(session_->engine, selected_,
+                        SAGE2_GIZMO_MODE_TRANSLATE, SAGE2_GIZMO_AXIS_X, 0.50f, 0.50f, 0.62f, 0.50f, aspect, &dragged), "M3 gizmo drag");
+                    if (dragged.position.x <= before.position.x + 0.15f)
+                        throw std::runtime_error("M3 gizmo X-axis drag did not translate entity +X");
+                    editTransform(selected_, dragged);
+                    commitEdit();
+                    undo_.undo();
+                    session_->check(session_->core.transform_get(session_->engine, selected_, &afterUndo), "M3 after undo");
+                    if (std::abs(afterUndo.position.x - before.position.x) > 1e-4f)
+                        throw std::runtime_error("M3 undo did not restore pre-gizmo-drag transform");
+                    hoveredAxis_ = SAGE2_GIZMO_AXIS_Y;
+                    setTool(Tool::Rotate);
+                }
+                if (ticks_ == 44) captureRequested_ = true; // gizmo_rotate.ppm
+                if (ticks_ == 46) {
+                    hoveredAxis_ = SAGE2_GIZMO_AXIS_Z;
+                    setTool(Tool::Scale);
+                }
+                if (ticks_ == 56) captureRequested_ = true; // gizmo_scale.ppm
+                if (ticks_ >= 59) {
+                    const auto ginfo = session_->info();
+                    if (ginfo.validation_errors || ginfo.validation_warnings)
+                        throw std::runtime_error("M3 Qt Vulkan validation errors/warnings");
+                    std::filesystem::create_directories(captures_);
+                    if (auto* f = std::fopen((captures_ / "m3_result.json").string().c_str(), "w")) {
+                        std::fprintf(f, "{\"device\":\"%s\",\"frames\":%llu,\"picks\":%u,\"validation_errors\":%llu,\"validation_warnings\":%llu}\n",
+                            ginfo.device_name, static_cast<unsigned long long>(ginfo.frames), m3Picks_,
+                            static_cast<unsigned long long>(ginfo.validation_errors),
+                            static_cast<unsigned long long>(ginfo.validation_warnings));
+                        std::fclose(f);
+                    }
+                    std::puts("PASS Qt M3 Viewport Picking, Selection Outline & 3D Gizmo (Translate/Rotate/Scale + Undo)");
+                    timer_.stop();
+                    close();
+                    return;
                 }
             }
 #ifdef SAGE2_WITH_SCRIPTING
@@ -1493,6 +1629,10 @@ private:
                     else if (ticks_ == 54) fname = "reloaded_lit.ppm";
                 } else if (m2Test_) {
                     fname = (ticks_ < 50) ? "marble_play.ppm" : "dragon_glass.ppm";
+                } else if (m3Test_) {
+                    if (ticks_ <= 35) fname = "gizmo_translate.ppm";
+                    else if (ticks_ <= 48) fname = "gizmo_rotate.ppm";
+                    else fname = "gizmo_scale.ppm";
                 }
                 const auto path = captures_ / fname;
                 session_->capture(path, frame);
@@ -1570,10 +1710,12 @@ private:
     }
 
     // State.
-    bool test_{}, lookdevTest_{}, m2Test_{}, attached_{}, captureRequested_{}, layoutReady_{}, showcaseBooted_{}, rightMouseHeld_{};
+    bool test_{}, lookdevTest_{}, m2Test_{}, m3Test_{}, attached_{}, captureRequested_{}, layoutReady_{}, showcaseBooted_{}, rightMouseHeld_{};
     bool playing_{};
     int playRevision_{1};
-    unsigned scriptReloadCount_{};
+    unsigned scriptReloadCount_{}, m3Picks_{};
+    std::uint32_t hoveredAxis_{SAGE2_GIZMO_AXIS_NONE}, activeAxis_{SAGE2_GIZMO_AXIS_NONE};
+    float gizmoPrevNx_{}, gizmoPrevNy_{};
     std::filesystem::path captures_, gltfPath_, hdrPath_;
     sage2::assetdb::AssetDatabase assetDb_;
 #ifdef SAGE2_WITH_SCRIPTING
@@ -1640,14 +1782,25 @@ void Viewport::mousePressEvent(QMouseEvent* e) {
         dragButton_ = e->button();
         lastPos_ = e->position();
         if (e->button() == Qt::RightButton) lab_.setRightMouseHeld(true);
+    } else if (e->button() == Qt::LeftButton) {
+        const float w = static_cast<float>(std::max(1, width()));
+        const float h = static_cast<float>(std::max(1, height()));
+        lab_.viewportLeftPress(static_cast<float>(e->position().x()) / w,
+                               static_cast<float>(e->position().y()) / h, w / h);
     }
 }
 
 void Viewport::mouseMoveEvent(QMouseEvent* e) {
-    if (!dragging_) return;
-    const QPointF delta = e->position() - lastPos_;
-    lastPos_ = e->position();
-    lab_.viewportMouseDrag(dragButton_, static_cast<float>(delta.x()), static_cast<float>(delta.y()));
+    if (dragging_) {
+        const QPointF delta = e->position() - lastPos_;
+        lastPos_ = e->position();
+        lab_.viewportMouseDrag(dragButton_, static_cast<float>(delta.x()), static_cast<float>(delta.y()));
+        return;
+    }
+    const float w = static_cast<float>(std::max(1, width()));
+    const float h = static_cast<float>(std::max(1, height()));
+    lab_.viewportMouseMoveNorm(static_cast<float>(e->position().x()) / w,
+                               static_cast<float>(e->position().y()) / h, w / h);
 }
 
 void Viewport::mouseReleaseEvent(QMouseEvent* e) {
@@ -1655,6 +1808,8 @@ void Viewport::mouseReleaseEvent(QMouseEvent* e) {
         dragging_ = false;
         dragButton_ = Qt::NoButton;
         if (e->button() == Qt::RightButton) lab_.setRightMouseHeld(false);
+    } else if (e->button() == Qt::LeftButton) {
+        lab_.viewportLeftRelease();
     }
 }
 
@@ -1668,7 +1823,7 @@ int main(int argc, char** argv) {
     theme::apply(app);
     app.setApplicationName("SAGE·Lab");
     app.setOrganizationName("SAGE2");
-    bool test = false, lookdevTest = false, m2Test = false;
+    bool test = false, lookdevTest = false, m2Test = false, m3Test = false;
     std::filesystem::path captures = "captures/qt";
     std::filesystem::path gltfPath, hdrPath;
     for (int i = 1; i < argc; ++i) {
@@ -1676,12 +1831,13 @@ int main(int argc, char** argv) {
         if (arg == "--self-test") test = true;
         else if (arg == "--lookdev-self-test") lookdevTest = true;
         else if (arg == "--m2-self-test") m2Test = true;
+        else if (arg == "--m3-self-test") m3Test = true;
         else if (arg == "--capture-dir" && i + 1 < argc) captures = argv[++i];
         else if (arg == "--gltf" && i + 1 < argc) gltfPath = argv[++i];
         else if (arg == "--hdr" && i + 1 < argc) hdrPath = argv[++i];
     }
     try {
-        Lab lab(test, lookdevTest, m2Test, captures, gltfPath, hdrPath);
+        Lab lab(test, lookdevTest, m2Test, m3Test, captures, gltfPath, hdrPath);
         lab.show();
         return app.exec();
     } catch (const std::exception& e) {

@@ -5,6 +5,7 @@
 #include <sage2/sage2_gameplay_abi.h>
 #include <sage2/sage2_graphics_abi.h>
 #include <sage2/sage2_lookdev_abi.h>
+#include <sage2/sage2_viewport_abi.h>
 #ifdef SAGE2_WITH_GRAPHICS
 #include "render/renderer.hpp"
 #endif
@@ -679,10 +680,73 @@ Sage2Result SAGE2_CDECL gp_script_property_set_f32(Sage2Engine token, std::uint3
         return std::unexpected(SAGE2_ERROR_NOT_FOUND);
     });
 }
+
+// ------------------------------------------------------------------ M3 Viewport Picking & Gizmo API
+Sage2Result SAGE2_CDECL vp_overlay_get(Sage2Engine token, Sage2ViewportOverlay* out) noexcept {
+    if (!out) return SAGE2_ERROR_ARGUMENT;
+    return access(token, [&](Engine& engine) -> Result<void> {
+#ifdef SAGE2_WITH_GRAPHICS
+        if (!engine.renderer) return std::unexpected(SAGE2_GRAPHICS_STATE);
+        *out = engine.renderer->viewport_overlay();
+        return {};
+#else
+        (void)engine; return std::unexpected(SAGE2_GRAPHICS_UNSUPPORTED);
+#endif
+    });
+}
+Sage2Result SAGE2_CDECL vp_overlay_set(Sage2Engine token, const Sage2ViewportOverlay* value) noexcept {
+    if (!value) return SAGE2_ERROR_ARGUMENT;
+    return access(token, [&](Engine& engine) -> Result<void> {
+#ifdef SAGE2_WITH_GRAPHICS
+        if (!engine.renderer) return std::unexpected(SAGE2_GRAPHICS_STATE);
+        return engine.renderer->set_viewport_overlay(*value);
+#else
+        (void)engine; return std::unexpected(SAGE2_GRAPHICS_UNSUPPORTED);
+#endif
+    });
+}
+Sage2Result SAGE2_CDECL vp_pick_ray(Sage2Engine token, float norm_x, float norm_y, float aspect,
+                                    Sage2PickResult* out) noexcept {
+    if (!out) return SAGE2_ERROR_ARGUMENT;
+    return access(token, [&](Engine& engine) -> Result<void> {
+#ifdef SAGE2_WITH_GRAPHICS
+        if (!engine.renderer) return std::unexpected(SAGE2_GRAPHICS_STATE);
+        return copy_result(engine.renderer->pick_ray(engine.assets, engine.scene, norm_x, norm_y, aspect), out);
+#else
+        (void)engine; (void)norm_x; (void)norm_y; (void)aspect; return std::unexpected(SAGE2_GRAPHICS_UNSUPPORTED);
+#endif
+    });
+}
+Sage2Result SAGE2_CDECL vp_gizmo_drag(Sage2Engine token, Sage2Entity entity,
+                                      std::uint32_t mode, std::uint32_t axis,
+                                      float prev_nx, float prev_ny, float cur_nx, float cur_ny,
+                                      float aspect, Sage2Transform* out) noexcept {
+    if (!out) return SAGE2_ERROR_ARGUMENT;
+    return access(token, [&](Engine& engine) -> Result<void> {
+#ifdef SAGE2_WITH_GRAPHICS
+        if (!engine.renderer) return std::unexpected(SAGE2_GRAPHICS_STATE);
+        return copy_result(engine.renderer->gizmo_drag(engine.scene, entity, mode, axis,
+                                                       prev_nx, prev_ny, cur_nx, cur_ny, aspect), out);
+#else
+        (void)engine; (void)entity; (void)mode; (void)axis; (void)prev_nx; (void)prev_ny;
+        (void)cur_nx; (void)cur_ny; (void)aspect; return std::unexpected(SAGE2_GRAPHICS_UNSUPPORTED);
+#endif
+    });
+}
 } // namespace
 } // namespace sage2
 
 extern "C" {
+Sage2Result SAGE2_CDECL sage2_get_viewport_api(uint32_t version, uint32_t size, Sage2ViewportApi* output) noexcept {
+    if (!output) return SAGE2_ERROR_ARGUMENT;
+    if (version != SAGE2_VIEWPORT_ABI_VERSION) return SAGE2_ERROR_ABI_VERSION;
+    if (size < sizeof(Sage2ViewportApi)) return SAGE2_ERROR_BUFFER_SIZE;
+    *output = Sage2ViewportApi{
+        SAGE2_VIEWPORT_ABI_VERSION, sizeof(Sage2ViewportApi),
+        sage2::vp_overlay_get, sage2::vp_overlay_set, sage2::vp_pick_ray, sage2::vp_gizmo_drag,
+    };
+    return SAGE2_OK;
+}
 Sage2Result SAGE2_CDECL sage2_get_gameplay_api(uint32_t version, uint32_t size, Sage2GameplayApi* output) noexcept {
     if (!output) return SAGE2_ERROR_ARGUMENT;
     if (version != SAGE2_GAMEPLAY_ABI_VERSION) return SAGE2_ERROR_ABI_VERSION;

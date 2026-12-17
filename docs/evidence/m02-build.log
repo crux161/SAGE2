@@ -1,0 +1,81 @@
+[0/2] Re-checking globbed directories...
+[1/2] Building pinned .NET 10 SDK projects and Native AOT (locked restore)
+  Determining projects to restore...
+  Restored /Volumes/V93/SAGE2/sdk/csharp/Sage2.Host/Sage2.Host.csproj (in 30 ms).
+  Restored /Volumes/V93/SAGE2/sdk/csharp/Sage2.Bindings/Sage2.Bindings.csproj (in 52 ms).
+  Sage2.Bindings -> /Volumes/V93/SAGE2/build/m02/managed/host/Sage2.Bindings.dll
+  Sage2.Host -> /Volumes/V93/SAGE2/build/m02/managed/host/Sage2.Host.dll
+
+Build succeeded.
+    0 Warning(s)
+    0 Error(s)
+
+Time Elapsed 00:00:00.87
+  Determining projects to restore...
+  Restored /Volumes/V93/SAGE2/sdk/csharp/Sage2.AbiProbe/Sage2.AbiProbe.csproj (in 72 ms).
+  1 of 2 projects are up-to-date for restore.
+  Sage2.Bindings -> /Volumes/V93/SAGE2/build/m02/managed/abi-probe/Sage2.Bindings.dll
+  Sage2.AbiProbe -> /Volumes/V93/SAGE2/build/m02/managed/abi-probe/Sage2.AbiProbe.dll
+
+Build succeeded.
+    0 Warning(s)
+    0 Error(s)
+
+Time Elapsed 00:00:00.38
+  Determining projects to restore...
+  Restored /Volumes/V93/SAGE2/sdk/csharp/Sage2.SourceGen/Sage2.SourceGen.csproj (in 22 ms).
+  Sage2.SourceGen -> /Volumes/V93/SAGE2/build/m02/managed/sourcegen/Sage2.SourceGen.dll
+
+Build succeeded.
+    0 Warning(s)
+    0 Error(s)
+
+Time Elapsed 00:00:00.23
+  Determining projects to restore...
+  Restored /Volumes/V93/SAGE2/sdk/csharp/Sage2.SampleGame/Sage2.SampleGame.csproj (in 64 ms).
+  1 of 2 projects are up-to-date for restore.
+  Sage2.Bindings -> /Volumes/V93/SAGE2/build/m02/managed/game-v1/Sage2.Bindings.dll
+  Sage2.SampleGame -> /Volumes/V93/SAGE2/build/m02/managed/game-v1/Sage2.SampleGame.dll
+
+Build succeeded.
+    0 Warning(s)
+    0 Error(s)
+
+Time Elapsed 00:00:00.33
+  Determining projects to restore...
+  Restored /Volumes/V93/SAGE2/sdk/csharp/Sage2.Bindings/Sage2.Bindings.csproj (in 67 ms).
+  Restored /Volumes/V93/SAGE2/sdk/csharp/Sage2.SampleGame/Sage2.SampleGame.csproj (in 67 ms).
+  Sage2.Bindings -> /Volumes/V93/SAGE2/build/m02/managed/game-v2/Sage2.Bindings.dll
+  Sage2.SampleGame -> /Volumes/V93/SAGE2/build/m02/managed/game-v2/Sage2.SampleGame.dll
+
+Build succeeded.
+    0 Warning(s)
+    0 Error(s)
+
+Time Elapsed 00:00:00.32
+  Determining projects to restore...
+  Restored /Volumes/V93/SAGE2/sdk/csharp/Sage2.Bindings/Sage2.Bindings.csproj (in 67 ms).
+  Restored /Volumes/V93/SAGE2/sdk/csharp/Sage2.SampleGame/Sage2.SampleGame.csproj (in 67 ms).
+  Sage2.Bindings -> /Volumes/V93/SAGE2/build/m02/managed/game-bad-abi/Sage2.Bindings.dll
+  Sage2.SampleGame -> /Volumes/V93/SAGE2/build/m02/managed/game-bad-abi/Sage2.SampleGame.dll
+
+Build succeeded.
+    0 Warning(s)
+    0 Error(s)
+
+Time Elapsed 00:00:00.32
+  Determining projects to restore...
+  Restored /Volumes/V93/SAGE2/sdk/csharp/Sage2.SampleGame/Sage2.SampleGame.csproj (in 92 ms).
+  Restored /Volumes/V93/SAGE2/sdk/csharp/Sage2.Bindings/Sage2.Bindings.csproj (in 92 ms).
+  Sage2.Bindings -> /Volumes/V93/SAGE2/build/m02/managed/bin/Sage2.Bindings/aot/1/Release/net10.0/Sage2.Bindings.dll
+  Sage2.SampleGame -> /Volumes/V93/SAGE2/build/m02/managed/bin/Sage2.SampleGame/aot/1/Release/net10.0/osx-arm64/Sage2.SampleGame.dll
+  Generating native code
+  Sage2.SampleGame -> /Volumes/V93/SAGE2/build/m02/managed/aot/
+  Determining projects to restore...
+  Restored /Volumes/V93/SAGE2/sdk/csharp/Sage2.AbiProbe/Sage2.AbiProbe.csproj (in 83 ms).
+  1 of 2 projects are up-to-date for restore.
+  Sage2.Bindings -> /Volumes/V93/SAGE2/build/m02/managed/bin/Sage2.Bindings/aot/1/Release/net10.0/Sage2.Bindings.dll
+  Sage2.AbiProbe -> /Volumes/V93/SAGE2/build/m02/managed/bin/Sage2.AbiProbe/aot/1/Release/net10.0/osx-arm64/Sage2.AbiProbe.dll
+  Generating native code
+  Sage2.AbiProbe -> /Volumes/V93/SAGE2/build/m02/managed/abi-probe-aot/
+Managed builds and Native AOT publish complete: /Volumes/V93/SAGE2/build/m02/managed

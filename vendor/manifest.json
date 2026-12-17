@@ -1,0 +1,342 @@
+{
+  "schema_version": 1,
+  "recorded_date": "2026-12-15",
+  "source_policy": "Unmodified selected upstream source paths; exact commits, archive hashes and portable file-tree hashes. No configure-time downloads.",
+  "dependencies": [
+    {
+      "name": "entt",
+      "path": "vendor/entt",
+      "repository": "skypjack/entt",
+      "revision": "v3.16.0",
+      "commit": "b4e58bdd364ad72246c123a0c28538eab3252672",
+      "archive_sha256": "3e996cf255b09527faf995c7c36e3daf92cefa0fb37540a4b9c359af557e19cd",
+      "tree_sha256": "f5c5a8852c45533d72a1dacd4e7f815a922b9f4115c47836cbc21ff39fa6d5c6",
+      "file_count": 95,
+      "include_paths": [
+        "CMakeLists.txt",
+        "README.md",
+        "src",
+        "cmake",
+        "LICENSE",
+        "AUTHORS"
+      ],
+      "license": "MIT",
+      "license_files": [
+        "LICENSE"
+      ],
+      "purpose": "M0.1: 64-bit EnTT registry; intentionally retain the v3 API required by SEED",
+      "patches": []
+    },
+    {
+      "name": "sdl",
+      "path": "vendor/SDL",
+      "repository": "libsdl-org/SDL",
+      "revision": "release-3.4.22",
+      "commit": "4efb4a0d95e8187a77f2574d197e6843e483c5bf",
+      "archive_sha256": "712c9ca459f1becf42fd141c5544f0ddb88050187430716049ea0c5d2cfb375e",
+      "tree_sha256": "66a22d4cc9a7d2c482e163c4fcd7a90f50b32b89fb73df62c3e5018457251c3e",
+      "file_count": 1565,
+      "include_paths": [
+        "CMakeLists.txt",
+        "README.md",
+        "include",
+        "src",
+        "cmake",
+        "build-scripts",
+        "wayland-protocols",
+        "LICENSE.txt",
+        "CREDITS.md",
+        "INSTALL.md",
+        "WhatsNew.txt"
+      ],
+      "license": "Zlib",
+      "license_files": [
+        "LICENSE.txt"
+      ],
+      "purpose": "M0.3: standalone player window/input and Vulkan surface",
+      "patches": []
+    },
+    {
+      "name": "jolt",
+      "path": "vendor/Jolt",
+      "repository": "jrouwe/JoltPhysics",
+      "revision": "v5.7.0",
+      "commit": "cf16769bb0ede9c45d57d06068ff0689e9702f5c",
+      "archive_sha256": "4a6b3fed152fd0fa3d9a855f0e8ed06e74ecd5fa1021ae2e1fc3249c30d769bd",
+      "tree_sha256": "5e7479dcf9b4f65f2610c1f54495ae4af7497d29e46328da16d1c1ac4052fb85",
+      "file_count": 623,
+      "include_paths": [
+        "Build",
+        "Jolt",
+        "LICENSE",
+        "README.md"
+      ],
+      "license": "MIT",
+      "license_files": [
+        "LICENSE"
+      ],
+      "purpose": "M2: physics; new snapshot is independent of legacy SAGE Jolt pin",
+      "patches": []
+    },
+    {
+      "name": "unordered_dense",
+      "path": "vendor/unordered_dense",
+      "repository": "martinus/unordered_dense",
+      "revision": "v5.4.0",
+      "commit": "6d8ee70d02c1aed774c0070129ced6e71dfaccbd",
+      "archive_sha256": "b053655fbed871bb466b08dbfea1a73fd660406b7dbccceab4a9de361a1ff659",
+      "tree_sha256": "48e39979bf5c92b594e96d7531ae3b8ef3584eb6c227765e5f6ae4a64147697c",
+      "file_count": 9,
+      "include_paths": [
+        "CMakeLists.txt",
+        "README.md",
+        "include",
+        "cmake",
+        "LICENSE"
+      ],
+      "license": "MIT",
+      "license_files": [
+        "LICENSE"
+      ],
+      "purpose": "M0.1: cold GUID-to-handle flat hash registry",
+      "patches": []
+    },
+    {
+      "name": "volk",
+      "path": "vendor/volk",
+      "repository": "zeux/volk",
+      "revision": "vulkan-sdk-1.4.363.0",
+      "commit": "54fc0d7a72887cbfc5b030d26897b2b40ac53fb8",
+      "archive_sha256": "4944450dc3943871a28ce993eaf995309eb29e7000e091309968dba4cd321648",
+      "tree_sha256": "ce34d55edbae1632581832434120ea6f6f3c7e09c606d412e913ecd4f0f35092",
+      "file_count": 6,
+      "include_paths": [
+        "CMakeLists.txt",
+        "README.md",
+        "volk.c",
+        "volk.h",
+        "cmake",
+        "LICENSE.md"
+      ],
+      "license": "MIT",
+      "license_files": [
+        "LICENSE.md"
+      ],
+      "purpose": "M0.3: Vulkan function loader",
+      "patches": []
+    },
+    {
+      "name": "vma",
+      "path": "vendor/VulkanMemoryAllocator",
+      "repository": "GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator",
+      "revision": "v3.5.0",
+      "commit": "0f1a757da579831283413295cc7f3b47eb521c77",
+      "archive_sha256": "5e72cb8b7f788cb5c9ae8195936fcbb3f4e9a0b14cdf9abb05e472891e9098cf",
+      "tree_sha256": "47fd7594a59e490e97f5658abe587c1c1c0892b39eda192de2f8a28c9c0ca6e4",
+      "file_count": 4,
+      "include_paths": [
+        "CMakeLists.txt",
+        "README.md",
+        "include",
+        "LICENSE.txt"
+      ],
+      "license": "MIT",
+      "license_files": [
+        "LICENSE.txt"
+      ],
+      "purpose": "M0.3: GPU allocation",
+      "patches": []
+    },
+    {
+      "name": "vulkan_headers",
+      "path": "vendor/Vulkan-Headers",
+      "repository": "KhronosGroup/Vulkan-Headers",
+      "revision": "vulkan-sdk-1.4.363.0",
+      "commit": "6802bb4733b63ed5efd3adb308a6c885ef180ea1",
+      "archive_sha256": "9044fbb356160e43201dc2094acb44c8a906722a63a35f48fc0f051579db9bb6",
+      "tree_sha256": "f0f67a6d3c4242b1086dff56ef82408273117dd1ca52ef32c3bd2bbdbadf1830",
+      "file_count": 70,
+      "include_paths": [
+        "CMakeLists.txt",
+        "README.md",
+        "include",
+        "registry",
+        "LICENSE.md",
+        "LICENSES"
+      ],
+      "license": "Apache-2.0 AND MIT",
+      "license_files": [
+        "LICENSE.md",
+        "LICENSES/Apache-2.0.txt",
+        "LICENSES/MIT.txt"
+      ],
+      "purpose": "M0.3: headers matched to volk SDK tag; runtime minimum remains Vulkan 1.3",
+      "patches": []
+    },
+    {
+      "name": "fmt",
+      "path": "vendor/fmt",
+      "repository": "fmtlib/fmt",
+      "revision": "12.2.1",
+      "commit": "208219daff58f2a7438f6931cc2ddc358acf33ef",
+      "archive_sha256": "c1106d5352f722a9ed1a822ec64d8ac6513db865bd218cb5e89a6a560c35a3b6",
+      "tree_sha256": "e5040651942ff9dd10e237965a79d6773516caae320f0f96ab996d28fa3f64ac",
+      "file_count": 46,
+      "include_paths": [
+        "CMakeLists.txt",
+        "README.md",
+        "include",
+        "src",
+        "support",
+        "LICENSE"
+      ],
+      "license": "MIT",
+      "license_files": [
+        "LICENSE"
+      ],
+      "purpose": "M0.1+: sanctioned std::print/std::format fallback",
+      "patches": []
+    },
+    {
+      "name": "fastgltf",
+      "path": "vendor/fastgltf",
+      "repository": "spnda/fastgltf",
+      "revision": "v1.0.2",
+      "commit": "b19b9b410bfe17be11cb64819b59ad1f6a9a18e2",
+      "archive_sha256": "fa55b4b4a22959899b4185a13d7607d811e09f80c8c355105d8fd10c69565e50",
+      "tree_sha256": "a915f1eb53a46a7083f221a57034e74c10a9112f541d06eaf15072d751a114f8",
+      "file_count": 37,
+      "include_paths": [
+        "CMakeLists.txt",
+        "README.md",
+        "include",
+        "src",
+        "cmake",
+        "LICENSE.md"
+      ],
+      "license": "MIT",
+      "license_files": [
+        "LICENSE.md"
+      ],
+      "purpose": "M1: minimal glTF ingestion; built-in network fetches must be disabled",
+      "patches": []
+    },
+    {
+      "name": "stb",
+      "path": "vendor/stb",
+      "repository": "nothings/stb",
+      "revision": "master",
+      "commit": "21866938dc8288aec83f31bb02e655a0d3847cd7",
+      "archive_sha256": "53acae7521c3456309e5ca44a738819040e2c458b1a8e808d2950abbea5e146c",
+      "tree_sha256": "cdbd7e8ee687334d946517ccca5041ce02b8f62bf529b9717e98367b5178658d",
+      "file_count": 3,
+      "include_paths": [
+        "stb_image.h",
+        "LICENSE",
+        "README.md"
+      ],
+      "license": "MIT OR Unlicense",
+      "license_files": [
+        "LICENSE"
+      ],
+      "purpose": "M1: image decoding only; KTX2 deferred until required by chosen content",
+      "patches": []
+    },
+    {
+      "name": "simdjson",
+      "path": "vendor/simdjson",
+      "repository": "simdjson/simdjson",
+      "revision": "v5.3.0",
+      "commit": "34f8a72e512a4b3e1c88797d4152b474b6a26dc2",
+      "archive_sha256": "bdf285924b9607a1543db90d9e9b9c56ae8fe02d6a8b68ad99e8bf550fdaaf2d",
+      "tree_sha256": "ef9f6c0ec7292e9a0dc25c94d119fc5758739ed01c0d1b015f2b45e2bf76705f",
+      "file_count": 306,
+      "include_paths": [
+        "CMakeLists.txt",
+        "README.md",
+        "include",
+        "src",
+        "cmake",
+        "singleheader/simdjson.h",
+        "singleheader/simdjson.cpp",
+        "simdjson.pc.in",
+        "LICENSE",
+        "LICENSE-MIT",
+        "AUTHORS",
+        "CONTRIBUTORS"
+      ],
+      "license": "Apache-2.0 OR MIT",
+      "license_files": [
+        "LICENSE",
+        "LICENSE-MIT"
+      ],
+      "purpose": "M1: fastgltf production transitive dependency, matching upstream 5.3.0",
+      "patches": []
+    },
+    {
+      "name": "simdutf",
+      "path": "vendor/simdutf",
+      "repository": "simdutf/simdutf",
+      "revision": "v9.3.3",
+      "commit": "59589cd3df6823cbfdbd253cde3377e7c3e1fe9b",
+      "archive_sha256": "be501aaa999f2f8bac6ba7f51ef6b2ffd207475f46a302143998b14075de7a3a",
+      "tree_sha256": "f20d0a6ed96f9518b12415de5e4e35e727b6d7d340c103e2dc6ae928414813fa",
+      "file_count": 332,
+      "include_paths": [
+        "CMakeLists.txt",
+        "README.md",
+        "include",
+        "src",
+        "cmake",
+        "singleheader",
+        "simdutf.pc.in",
+        "LICENSE-APACHE",
+        "LICENSE-MIT",
+        "AUTHORS",
+        "CONTRIBUTORS"
+      ],
+      "license": "Apache-2.0 OR MIT",
+      "license_files": [
+        "LICENSE-APACHE",
+        "LICENSE-MIT"
+      ],
+      "purpose": "M1: fastgltf production transitive dependency, matching upstream 9.3.3",
+      "patches": []
+    }
+  ],
+  "external_dependencies": [
+    {
+      "name": "Qt6",
+      "modules": [
+        "Core",
+        "Gui",
+        "Widgets"
+      ],
+      "linkage": "shared only",
+      "stage": "M0.3",
+      "source_policy": "External installation; not vendored. Record exact distribution and notices at implementation."
+    },
+    {
+      "name": ".NET SDK",
+      "version_requirement": "10.x",
+      "stage": "M0.2",
+      "source_policy": "External SDK plus hostfxr/nethost headers and libraries from its hosting packs; pin SDK and NuGet restore inputs in M0.2."
+    },
+    {
+      "name": "Vulkan loader / ICD / validation",
+      "version_requirement": "1.3+ and required features",
+      "stage": "M0.3",
+      "source_policy": "External platform SDK/driver. SDK headers do not prove device support."
+    },
+    {
+      "name": "Slang or glslc",
+      "stage": "M0.3",
+      "source_policy": "External compiler. Prefer Slang; choose exactly one compiler path per build and record its version."
+    },
+    {
+      "name": "SQLite3",
+      "stage": "M2 editor/cooker only",
+      "source_policy": "External package; no runtime dependency. Pin exact package and notices during M2."
+    }
+  ]
+}

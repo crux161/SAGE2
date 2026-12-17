@@ -1,0 +1,18 @@
+/build/
+/build-*/
+/cmake-build-*/
+/CMakeFiles/
+/CMakeCache.txt
+/compile_commands.json
+.DS_Store
+**/.DS_Store
+SEED.pdf
+/resources/REF/
+/resources/benchmark/
+*.sagebistro
+docs/
+resources/SAGE Graphics & SAGE·Lab Authoring Proposal.pdf
+
+# Python qualification tooling
+__pycache__/
+/resources/benchmark/Bistro_v5_2/

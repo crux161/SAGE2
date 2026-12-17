@@ -1,0 +1,142 @@
+# Generates a hash-stamped sage-sdk.json manifest inside the installed SDK prefix.
+# Invoked automatically during `cmake --install` so every installed directory and
+# zipped SDK pack is self-describing and SHA-256 verifiable by external tools
+# (such as SAGE-Lab's runtime SDK zip inspector).
+
+set(_prefix "${CMAKE_INSTALL_PREFIX}")
+if(DEFINED ENV{DESTDIR} AND NOT "$ENV{DESTDIR}" STREQUAL "")
+    set(_prefix "$ENV{DESTDIR}${CMAKE_INSTALL_PREFIX}")
+endif()
+
+file(GLOB_RECURSE _all_files RELATIVE "${_prefix}" "${_prefix}/*")
+list(SORT _all_files)
+
+set(_file_entries "")
+foreach(_rel IN LISTS _all_files)
+    if(_rel STREQUAL "sage-sdk.json")
+        continue()
+    endif()
+    set(_abs "${_prefix}/${_rel}")
+    if(IS_DIRECTORY "${_abs}" OR IS_SYMLINK "${_abs}")
+        continue()
+    endif()
+    file(SHA256 "${_abs}" _sha)
+    file(SIZE "${_abs}" _sz)
+    string(REPLACE "\\" "/" _rel_norm "${_rel}")
+    list(APPEND _file_entries
+        "    {\"path\": \"${_rel_norm}\", \"bytes\": ${_sz}, \"sha256\": \"${_sha}\"}")
+endforeach()
+string(JOIN ",\n" _files_json ${_file_entries})
+
+set(_manifest_path "${_prefix}/sage-sdk.json")
+set(_engine_dylib "@SAGE_SDK_ENGINE_DYLIB_REL@")
+set(_pack_dylib "@SAGE_SDK_PACK_DYLIB_REL@")
+set(_pack_cli "@SAGE_SDK_PACK_CLI_REL@")
+set(_author_dylib "@SAGE_SDK_AUTHOR_DYLIB_REL@")
+set(_waka_dylib "@SAGE_SDK_WAKA_DYLIB_REL@")
+set(_fude_cli "@SAGE_SDK_FUDE_CLI_REL@")
+set(_waka_lsp_cli "@SAGE_SDK_WAKA_LSP_CLI_REL@")
+set(_has_metal_rt "@SAGE_SDK_HAS_METAL_RT@")
+set(_has_vibrant "@SAGE_SDK_HAS_VIBRANT_BOOL@")
+set(_has_waka "@SAGE_SDK_HAS_WAKA_BOOL@")
+set(_built_with_nimbus "@SAGE_SDK_BUILT_WITH_NIMBUS_BOOL@")
+
+string(CONCAT _json
+"{\n"
+"  \"schema_version\": 1,\n"
+"  \"engine\": \"sage\",\n"
+"  \"version\": \"@PROJECT_VERSION@\",\n"
+"  \"version_major\": @PROJECT_VERSION_MAJOR@,\n"
+"  \"version_minor\": @PROJECT_VERSION_MINOR@,\n"
+"  \"version_patch\": @PROJECT_VERSION_PATCH@,\n"
+"  \"abi_version\": @SAGE_SDK_ABI_VERSION@,\n"
+"  \"git_sha\": \"@SAGE_GIT_SHA@\",\n"
+"  \"license\": \"Apache-2.0\",\n"
+"  \"target_triple\": \"@SAGE_TARGET_TRIPLE@\",\n"
+"  \"physics_backend\": \"@SAGE_PHYSICS_BACKEND_LOWER@\",\n"
+"  \"runtime\": {\n"
+"    \"engine_dylib\": \"${_engine_dylib}\",\n"
+"    \"pack_dylib\": \"${_pack_dylib}\",\n"
+"    \"pack_cli\": \"${_pack_cli}\",\n"
+"    \"content_build_cli\": \"@SAGE_SDK_CONTENT_BUILD_CLI_REL@\",\n"
+"    \"author_dylib\": \"${_author_dylib}\",\n"
+"    \"waka_dylib\": \"${_waka_dylib}\",\n"
+"    \"fude_cli\": \"${_fude_cli}\",\n"
+"    \"waka_lsp_cli\": \"${_waka_lsp_cli}\",\n"
+"    \"waka_sage_digest\": \"share/sage/digests/sage.digest.waka\",\n"
+"    \"waka_sage_symbols\": \"share/sage/digests/sage.symbols.json\",\n"
+"    \"scripting_contract\": \"share/sage/scripting/SAGE_SCRIPTING_CONTRACT.md\",\n"
+"    \"binding_catalog\": \"share/sage/scripting/reference/SAGE_BINDINGS.json\",\n"
+"    \"odin_bindings\": \"share/sage/scripting/odin/sage.odin\",\n"
+"    \"graph_cli\": \"bin/sage_graph.py\",\n"
+"    \"cmake_config\": \"lib/cmake/SAGE/SAGEConfig.cmake\"\n"
+"  },\n"
+"  \"toolchain\": {\n"
+"    \"target_triple\": \"@SAGE_TARGET_TRIPLE@\",\n"
+"    \"c_standard\": \"c99\",\n"
+"    \"cxx_standard\": \"c++17\",\n"
+"    \"built_with_nimbus_sdk\": ${_built_with_nimbus},\n"
+"    \"nimbus_sdk_version\": \"@SAGE_NIMBUS_SDK_VERSION@\",\n"
+"    \"nimbus_sdk_build_id\": \"@SAGE_NIMBUS_SDK_BUILD_ID@\",\n"
+"    \"nimbus_sdk_target\": \"@SAGE_NIMBUS_SDK_TARGET@\"\n"
+"  },\n"
+"  \"capabilities\": {\n"
+"    \"vulkan\": true,\n"
+"    \"opengl\": true,\n"
+"    \"ink\": true,\n"
+"    \"metal_hw_rt\": ${_has_metal_rt},\n"
+"    \"vk_interop\": true,\n"
+"    \"multi_viewport\": true,\n"
+"    \"authoring_budget\": true,\n"
+"    \"incremental_pack\": true,\n"
+"    \"content_build\": {\"available\":@SAGE_SDK_HAS_CONTENT_BUILD_BOOL@,\"manifest_version\":1,\"cache\":\"sha256-filesystem\",\"distributed\":\"deterministic-shards\",\"production_qualified\":false},\n"
+"    \"managed_scenes\": {\"abi_version\":1,\"cooked_format\":\"SAGEWRL1\",\"persistent_world_format\":\"SAGEWSS1\",\"save_format\":\"SAGESAV2\",\"production_qualified\":false},\n"
+"    \"has_vdb1\": true,\n"
+"    \"has_probe_gi\": true,\n"
+"    \"has_vibrant\": ${_has_vibrant},\n"
+"    \"has_author\": true,\n"
+"    \"author_abi_version\": 1,\n"
+"    \"has_waka\": ${_has_waka},\n"
+"    \"waka_abi_version\": 1,\n"
+"    \"waka_language_version\": \"1.0.0\",\n"
+"    \"luau_bytecode_min\": 3,\n"
+"    \"luau_bytecode_max\": 14,\n"
+"    \"script_container\": \"SAGEWAK1\",\n"
+"    \"script_asset_type\": 15,\n"
+"    \"waka_query_abi\": 1,\n"
+"    \"waka_assets_abi\": 1,\n"
+"    \"waka_bind_abi\": 1,\n"
+"    \"scripting_contract\": {\"version\":1,\"graph_version\":1,\"graph_domain\":\"gameplay\",\"record_bridge_abi\":1,\"odin_profile\":\"native-host-adapters\",\"typescript\":false,\"production_qualified\":false},\n"
+"    \"flow_pressure\": {\"abi_version\":1,\"grid\":\"staggered_mac\",\"cpu_methods\":[\"jacobi\",\"rbgs\",\"sor\",\"fft_periodic\",\"cg\",\"pcg_mic0\",\"pcg_multigrid\"],\"gpu_methods\":[\"vulkan_pcg_multigrid\"],\"boundaries\":[\"walls\",\"periodic\"],\"cell_types\":[\"fluid\",\"solid\",\"air\"],\"variable_face_coefficients\":true},\n"
+"    \"shallow_water\": {\"abi_version\":1,\"cpu_methods\":[\"hydrostatic_hll_minmod\"],\"grid\":\"cell_centered_xz\",\"boundaries\":[\"wall\",\"outflow\",\"stage\"],\"wet_dry\":true,\"tiled_flux\":true,\"checkpoint\":\"SAGESWE1\",\"gpu_methods\":[]},\n"
+"    \"fields\": {\"abi_version\":1,\"cpu_interpolation\":[\"trilinear\",\"limited_tricubic\"],\"noise_recipes\":[\"value_worley_v1\",\"gradient_perlin_v2\"],\"curl\":\"edge_potential_mac\",\"distance_cpu\":[\"jfa_refine\"],\"distance_gpu\":[\"vulkan_jfa_refine\"],\"distance_sign\":\"independent\",\"immutable_versions\":true,\"settings\":\"SAGEFLD1\"},\n"
+"    \"scheduling\": {\"jobs_abi_version\":2,\"ecs_abi_version\":2,\"stream_abi_version\":2,\"task_priorities\":[\"high\",\"normal\",\"low\",\"background\"],\"dependencies\":true,\"cancellation\":\"cooperative\",\"main_thread_budget\":true,\"bounded_tables\":true,\"ecs_declared_access\":true,\"ecs_command_buffers\":true,\"ecs_extension_components\":true,\"ecs_snapshot_version\":2,\"stream_async_prepare\":true,\"stream_resident_cells_limit\":4096},\n"
+"    \"diagnostics\": {\"trace_abi_version\":1,\"bounded_capture\":true,\"native_gpu_timestamps_only\":true,\"ledger\":\"share/sage/qualification/capabilities.json\",\"production_qualified\":false},\n"
+"    \"render_graph\": {\"abi_version\":1,\"whole_resource_hazards\":true,\"compatible_object_reuse\":true,\"vulkan_buffer_suballocation\":true,\"submission_fences\":true,\"multi_queue\":false,\"bindless_required\":false}\n"
+"  },\n"
+"  \"formats\": {\n"
+"    \"SAGEPAK2\": 2,\n"
+"    \"SAGETEX1\": 1,\n"
+"    \"SAGEAUD1\": 1,\n"
+"    \"SAGEBIN1\": 1,\n"
+"    \"SAGEMSH2\": 2,\n"
+"    \"SAGEMTL1\": 1,\n"
+"    \"SAGEIBL1\": 1,\n"
+"    \"SAGESDF1\": 1,\n"
+"    \"SAGEVDB1\": 1,\n"
+"    \"SAGEPRB1\": 1,\n"
+"    \"VBR1\": 1,\n"
+"    \"SAGEANM1\": 1,\n"
+"    \"SAGESCN1\": 1,\n"
+"    \"SAGEPHY1\": 1,\n"
+"    \"SAGESWE1\": 1,\n"
+"    \"SAGEFLD1\": 1,\n"
+"    \"SAGEWAK1\": 1\n"
+"  },\n"
+"  \"files\": [\n"
+"${_files_json}\n"
+"  ]\n"
+"}\n")
+
+file(WRITE "${_manifest_path}" "${_json}")
+message(STATUS "SAGE SDK: generated ${_manifest_path}")

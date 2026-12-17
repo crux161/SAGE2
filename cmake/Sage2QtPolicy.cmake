@@ -1,0 +1,6 @@
+function(sage2_require_shared_qt)
+    get_target_property(widgets_type Qt6::Widgets TYPE)
+    if(NOT widgets_type STREQUAL "SHARED_LIBRARY")
+        message(FATAL_ERROR "SAGE Lab requires shared Qt6::Widgets (SHARED_LIBRARY); found ${widgets_type}")
+    endif()
+endfunction()

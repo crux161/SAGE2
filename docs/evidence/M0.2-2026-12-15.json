@@ -1,0 +1,309 @@
+{
+  "schema_version": 1,
+  "gate": "M0.2",
+  "date": "2026-12-15",
+  "result": "passed on macOS arm64 only",
+  "source_base_commit": "ac49c311361039fdf8d6ea3be71a571bb9d29bb5",
+  "source_state": "Tested implementation before local commit; exact source hashes identify it independently of documentation/commit metadata.",
+  "source_files_sha256": {
+    "CMakeLists.txt": "79cd83a9ba8bc779cd52ce0d7c5297ba3121d5e14672e4a0fda339b5586a306c",
+    "CMakePresets.json": "970d39cc6b960199dc18161f524fe29bf72b84d9c4ef3f8a084a253bd623b21e",
+    "NuGet.Config": "35b4f5acc5e1831a6011d4ad8476a15bf1ced862a63fbaf31af318a4ed3977ce",
+    "cmake/Sage2Dotnet.cmake": "5cf5a5fd9a09ada529bf86c2800eb628373773394dd0ed823dcd3bb5026674c5",
+    "cmake/Sage2Sanitizers.cmake": "297c562db1a1bebcf280a16f7ede2f44ad0186bc2598f0c9326f6be460f40c23",
+    "engine/CMakeLists.txt": "a19dbf0c365e62b988548cee02fd4b4e841286cc2cb190854ad84dbe53136ff2",
+    "engine/src/assets.hpp": "f951d72682d6dbe831e6eb1978ebd9d318d849567329c3212033f9d48bc99b3c",
+    "engine/src/engine.cpp": "0826f3bf805497a38b11c4456da5264c8912dbe88925dcca6221bae66efd3bda",
+    "engine/src/scene.hpp": "11b7076df317e7444875e3b10155d2a96fde3496cc078d2fe7933123744e59d5",
+    "global.json": "75ac2a5aef483d8bea93d9e39c4aa7645a609626987b8197a6864f676e8431c8",
+    "include/sage2/sage2_abi.h": "136fe8b8b5cf71488de4b1fa5699061a68218e6c1ad2423524339f5f7d6abf51",
+    "include/sage2/sage2_host_abi.h": "6c9caef9e49997bfdca1eba86a325f4f24a2a06b2699ab3e2a305e0bbce4c8f5",
+    "runtime/player/CMakeLists.txt": "d83e045d4e0d1e6c86b1887f13c04a191c0ff7dfdb8be9043a850f6987705f46",
+    "runtime/player/main.cpp": "e48e40ecc0480d5f8ea35d5af6bd060d5e1d276d56d25dc5b289c3ec9d383d16",
+    "runtime/player/script_host.cpp": "91ede8eb586784be80cbc01e72eafcf29b56ea0d432e9930cd1ea83ce9879ff6",
+    "runtime/player/script_host.hpp": "89ad41ee62f2fdca4c456f09bfe945c8b361c396088ed384169e498d67e824c0",
+    "sdk/csharp/Directory.Build.props": "23c2a48aab04dd75740873acde2c3999ba3ff971eb68b21a5afaedaab98ad912",
+    "sdk/csharp/Sage2.AbiProbe/Program.cs": "698f4ed201069cd6bba97bba6551ef79174c25abab5c4cd60755c45eb379e587",
+    "sdk/csharp/Sage2.AbiProbe/Sage2.AbiProbe.csproj": "1bf1a5f0bbca10120eb43ea154792690e3a5ada12865107ed8510dc12b7b530b",
+    "sdk/csharp/Sage2.AbiProbe/packages.lock.json": "a4c82aeb4feb0b18fa9297d5cb984762d5dcf02bda6bac77494e3ff67fcb90db",
+    "sdk/csharp/Sage2.AbiProbe/packages.osx-arm64.lock.json": "fa0dbcab74775a07e35257566c26ce80520c5b4491bc787f55f7ddc405d72415",
+    "sdk/csharp/Sage2.Bindings/Abi.cs": "97faa32783aa90317625219aa9916e24e1e4f18debc86ec61e9b5a3cd48c1fa9",
+    "sdk/csharp/Sage2.Bindings/HostAbi.cs": "b0b977bc5b754a1ce76d5f408ec287a97d99eb7b5523a5834dd7da87db36ece0",
+    "sdk/csharp/Sage2.Bindings/Sage2.Bindings.csproj": "8ddd5423ec8da106dc91ddf85049880d65f70ebe7283fbeafdb40b7cf9e04d2e",
+    "sdk/csharp/Sage2.Bindings/packages.lock.json": "d665488b2de39207494ab4fb0a5e98d9f6c2f06a9cd17f3ccb353a52a6551e46",
+    "sdk/csharp/Sage2.Bindings/packages.osx-arm64.lock.json": "a919d57631b89bb5d2aec86c75399b388d15a38b27663ade44db95dfb3631cff",
+    "sdk/csharp/Sage2.Host/Bootstrap.cs": "0b7cae9946aa6998d35166a37c9cbfd970ad7f89ad85e23cbb78319bca17b679",
+    "sdk/csharp/Sage2.Host/Sage2.Host.csproj": "6910da7b14588064c0c450f5f04269c8b646de382f9bf8c18fe656a16ca45317",
+    "sdk/csharp/Sage2.Host/packages.lock.json": "b128434d9b95edd5ea9432128474e7a27668004d506d93bf15d5ef3d6a3b49d1",
+    "sdk/csharp/Sage2.SampleGame/EntryPoint.cs": "54b1ff3c060c588c8ae0bbbdd50922c3c8c784711a9536660f8ae66fe0dbddd0",
+    "sdk/csharp/Sage2.SampleGame/Sage2.SampleGame.csproj": "13dce865482cd34d699de575a14edfb8d1ef817ffbb0ba794f5a5d7c9503c3f5",
+    "sdk/csharp/Sage2.SampleGame/packages.lock.json": "a4c82aeb4feb0b18fa9297d5cb984762d5dcf02bda6bac77494e3ff67fcb90db",
+    "sdk/csharp/Sage2.SampleGame/packages.osx-arm64.lock.json": "fa0dbcab74775a07e35257566c26ce80520c5b4491bc787f55f7ddc405d72415",
+    "sdk/csharp/Sage2.SourceGen/RegistrationPlan.cs": "0a35feb8acc163aa9dfe43e0184659b40a79a94595af92840a91d3c8af2625b2",
+    "sdk/csharp/Sage2.SourceGen/Sage2.SourceGen.csproj": "8d654c44b7bebb6b31a9f2f606927f45b5072193adc4eef8cce3f3cf3b278df3",
+    "sdk/csharp/Sage2.SourceGen/packages.lock.json": "a29c6aa8cfb81874ff8bb78dc369d7416f28c9b8cc47e99592bfc019b20c41eb",
+    "sdk/dotnet-sdk.json": "1b58521eeb55e2bdae6442e737bf25b9f669bc0445f7d97eb8d6f3aa9cf90e0a",
+    "tests/CMakeLists.txt": "1800549181aa9569f6fa5dff3cfb0630bdf2477370a19d563864d17b2139e2e4",
+    "tests/abi_c_test.c": "ad4954a26b57fd0fba792f21aad96d4fd77ddeb5975df5f674f25ebfe6a3184a",
+    "tests/abi_cpp_test.cpp": "2aa9d37b333925c8947bcf97dbe890988b0f80a49119a0c7cdacc0133878e778",
+    "tests/abi_layout.c": "77cbe977c2e1ad5635b686f8c1f9d33d84d1635eaa08c039a661ab3a3d9a4271",
+    "tests/assets_test.cpp": "65ea2d3d3b4bc4847328180ce79a58281884b25caa66afd2bd34ee0b8259bd10",
+    "tests/check.h": "6505df560d7b2709d209b272075201cee34df2a77e892d088bfef9457bc67e66",
+    "tests/result_check.hpp": "d26a9badae1c5e7bded56450ba8db0440a396ea91faccfd76dc9ff3f8c9db336",
+    "tests/scene_test.cpp": "dc4d035bd31b9957f0a6a57cdc5ff9d9f3ad3f2747799b3fe7abe3f52c70ffec",
+    "tools/build_managed.py": "7e9daedb588392f18fc05bd67056ee8ac9a50b6b3e1de6be4bbf9803c0f9a98e",
+    "tools/check_abi_parity.py": "a2a8b131a0fbc89b418d0e237bf5e6e2d49dd10d157b32aa0c9f044d73df1155",
+    "tools/check_aot_artifact.py": "ea3863b6bd47969b2940cd0dd66e6ea54d0ec2b9497ac1e88b1c5a9f5aac72df",
+    "tools/check_bootstrap.py": "63801b1831816efa17437d0dd4abc4f9ade1ebc5a54bfc37f8762c47ed0209ff",
+    "tools/check_m01_build.py": "1f4f67f319a51990b80657ade7dd2017c70e30059edde340cf9ff9a6f7a7484a",
+    "tools/install_dotnet.py": "bdddd6d6106606377a12ca763cf12d7a66b26bea1204419ef0b0bc5034f1df6c",
+    "tools/vendor.py": "5795efcf81e9380788783cee8095b3d860bd9fc221ff84b7fee3133cf4084716",
+    "vendor/manifest.json": "1c3982c66f3dfa32e1835edd0f4034681fcebb6705dffbc823800d0470584629"
+  },
+  "host": {
+    "os": "macOS 27.0",
+    "build": "26A428",
+    "architecture": "arm64"
+  },
+  "native_compiler": "Apple clang version 21.0.0 (clang-2100.3.34.2)",
+  "dotnet": {
+    "sdk": "10.0.405",
+    "runtime": "10.0.16",
+    "runtime_commit": "70751fcf86",
+    "msbuild": "18.9.25+13555f31c6",
+    "local_root": ".cache/dotnet",
+    "rid": "osx-arm64",
+    "sdk_archive_manifest": "sdk/dotnet-sdk.json",
+    "native_hosting_pack": "Microsoft.NETCore.App.Host.osx-arm64/10.0.16",
+    "native_pack_inputs_sha256": {
+      "nethost.h": "63c414aece765d66170e72917d3be9f0feba3ecfb3d7b4b2f75d1201f3fd932e",
+      "hostfxr.h": "b7570e0fa12df040cd5a100490495598bc4762dcc0307bd441f735529abb8c1c",
+      "coreclr_delegates.h": "d6513941f34f2f8721f260f6a06a346f43bbaee65da3f1eafe7f3c2d7f66c2f9",
+      "libnethost.a": "1b17347e6796a09afc5e09fc7c2bea3f197de3f71b502f2a4fa28b84af1822eb"
+    }
+  },
+  "commands": [
+    [
+      "python3",
+      "tools/install_dotnet.py"
+    ],
+    [
+      "python3",
+      "tools/build_managed.py",
+      "--dotnet",
+      ".cache/dotnet/dotnet",
+      "--build",
+      "build/m02",
+      "--rid",
+      "osx-arm64",
+      "--update-locks"
+    ],
+    [
+      "cmake",
+      "--preset",
+      "m02"
+    ],
+    [
+      "cmake",
+      "--build",
+      "--preset",
+      "m02",
+      "-j",
+      "4"
+    ],
+    [
+      "ctest",
+      "--preset",
+      "m02"
+    ]
+  ],
+  "test_results": {
+    "passed": 11,
+    "total": 11,
+    "names": [
+      "bootstrap.vendor-integrity",
+      "bootstrap.legacy-provenance",
+      "m02.abi-parity",
+      "m02.native-aot",
+      "m02.coreclr-reload",
+      "m02.aot-artifact",
+      "m01.assets_test",
+      "m01.scene_test",
+      "m01.abi_c_test",
+      "m01.abi_cpp_test",
+      "m01.build-policy"
+    ],
+    "abi_records": 13,
+    "abi_values": 121,
+    "abi_execution_modes": [
+      "C11 native",
+      "CoreCLR C#",
+      "Native AOT C#"
+    ],
+    "aot_ticks": 60,
+    "coreclr_runs": 6,
+    "ticks_per_coreclr_run": 60,
+    "collectible_contexts_collected": 7,
+    "successful_game_gc_cycles": [
+      1,
+      1,
+      1,
+      1,
+      1,
+      1
+    ],
+    "game_revisions": [
+      1,
+      2,
+      1,
+      2,
+      1,
+      2
+    ],
+    "shipping_dotnet_roots": "deliberately nonexistent",
+    "shipping_coreclr_loaded": false
+  },
+  "raw_logs_sha256": {
+    "m02-build.log": "8dd34aee1e85fe64e69fccb644a05ab294f4ff998131fec387ee0aa18af78878",
+    "m02-tests.log": "02e4ba3c26a2415d38e16eaeb7c2a393a90304efedd92a23e0f45c411714430f"
+  },
+  "artifacts": {
+    "build/m02/runtime/player/sage2_player": {
+      "sha256": "e694c99e4210206b172a27be947155e36f0408964ab94ed851261f36f1360f0c",
+      "bytes": 272080
+    },
+    "build/m02/runtime/player/abi_layout": {
+      "sha256": "fc2e9533e730271029a45770ca69aeddb249d4ef66bfab9bbcadbfec218c7eec",
+      "bytes": 33704
+    },
+    "build/m02/engine/libsage2_engine.dylib": {
+      "sha256": "88e3e16e41c938fd38cd53c802fe12630d8a83e452d9ea232a5aa8f4480da1d0",
+      "bytes": 802280
+    },
+    "build/m02/managed/host/Sage2.Host.dll": {
+      "sha256": "98f50ca70b4a161e15eff59f198b931aa2ff82852bc02c01437042367ed0a3b7",
+      "bytes": 8192
+    },
+    "build/m02/managed/host/Sage2.Bindings.dll": {
+      "sha256": "b336bd61d36c19494206e361c85cef63f432f8d71f5669c18a05a09fa3e40b14",
+      "bytes": 6656
+    },
+    "build/m02/managed/host/Sage2.Host.runtimeconfig.json": {
+      "sha256": "3ccf3db99f596f5e1e73ac615bc8f8d4014fbe8fa873fc7c27b69529d709e103",
+      "bytes": 361
+    },
+    "build/m02/managed/game-v1/Sage2.SampleGame.dll": {
+      "sha256": "23d6a0455a15802fdbffa81bdb9da66938e639541ddd65a88f4530dca63e0092",
+      "bytes": 8192
+    },
+    "build/m02/managed/game-v2/Sage2.SampleGame.dll": {
+      "sha256": "a04520761e61e1895fca4c2515261a2be4421942ba28ce2709c893d5a687ea72",
+      "bytes": 8192
+    },
+    "build/m02/managed/game-bad-abi/Sage2.SampleGame.dll": {
+      "sha256": "71afe279008ab212db53fb1f03cae02d2375c4d9f78e4c9acd354d022f9f0572",
+      "bytes": 8192
+    },
+    "build/m02/managed/aot/Sage2.SampleGame.dylib": {
+      "sha256": "0e6e7065b5d906a7b2be4f2f1f136102d15188010b6706d3c4b8049fcc1de871",
+      "bytes": 1052616
+    },
+    "build/m02/managed/abi-probe/Sage2.AbiProbe.dll": {
+      "sha256": "eac23b230accfb3c123bfe1424de74d8b9a45468b8ad4a445b5a177301f24451",
+      "bytes": 16896
+    },
+    "build/m02/managed/abi-probe-aot/Sage2.AbiProbe": {
+      "sha256": "25b615867d450384656418b211c60ba311671077c85f4fe0a73164b79dd1d217",
+      "bytes": 1252608
+    },
+    "build/m02/managed/notices/LICENSE.txt": {
+      "sha256": "cfc21f5e8bd655ae997eec916138b707b1d290b83272c02a95c9f821b8c87310",
+      "bytes": 1116
+    },
+    "build/m02/managed/notices/ThirdPartyNotices.txt": {
+      "sha256": "a23b002c46aefb09cc66525318ccb6db0023f1cee96c35918a13bdb0242b6896",
+      "bytes": 92819
+    }
+  },
+  "compiler_commands": [
+    {
+      "directory": "/Volumes/V93/SAGE2/build/m02",
+      "command": "/usr/bin/c++ -DENTT_USE_ATOMIC -DSAGE2_ENGINE_BUILD -Dsage2_engine_EXPORTS -I/Volumes/V93/SAGE2/include -I/Volumes/V93/SAGE2/vendor/entt/src -I/Volumes/V93/SAGE2/vendor/unordered_dense/include -g -std=c++23 -arch arm64 -fPIC -fvisibility=hidden -fvisibility-inlines-hidden -fno-exceptions -fno-rtti -Wall -Wextra -Wpedantic -Winvalid-pch -Xclang -emit-pch -Xclang -include -Xclang /Volumes/V93/SAGE2/build/m02/engine/CMakeFiles/sage2_engine.dir/cmake_pch.hxx -x c++-header -o engine/CMakeFiles/sage2_engine.dir/cmake_pch.hxx.pch -c /Volumes/V93/SAGE2/build/m02/engine/CMakeFiles/sage2_engine.dir/cmake_pch.hxx.cxx",
+      "file": "/Volumes/V93/SAGE2/build/m02/engine/CMakeFiles/sage2_engine.dir/cmake_pch.hxx.cxx",
+      "output": "/Volumes/V93/SAGE2/build/m02/engine/CMakeFiles/sage2_engine.dir/cmake_pch.hxx.pch"
+    },
+    {
+      "directory": "/Volumes/V93/SAGE2/build/m02",
+      "command": "/usr/bin/c++ -DENTT_USE_ATOMIC -DSAGE2_ENGINE_BUILD -Dsage2_engine_EXPORTS -I/Volumes/V93/SAGE2/include -I/Volumes/V93/SAGE2/vendor/entt/src -I/Volumes/V93/SAGE2/vendor/unordered_dense/include -g -std=c++23 -arch arm64 -fPIC -fvisibility=hidden -fvisibility-inlines-hidden -fno-exceptions -fno-rtti -Wall -Wextra -Wpedantic -Winvalid-pch -Xclang -include-pch -Xclang /Volumes/V93/SAGE2/build/m02/engine/CMakeFiles/sage2_engine.dir/cmake_pch.hxx.pch -Xclang -include -Xclang /Volumes/V93/SAGE2/build/m02/engine/CMakeFiles/sage2_engine.dir/cmake_pch.hxx -o engine/CMakeFiles/sage2_engine.dir/src/engine.cpp.o -c /Volumes/V93/SAGE2/engine/src/engine.cpp",
+      "file": "/Volumes/V93/SAGE2/engine/src/engine.cpp",
+      "output": "/Volumes/V93/SAGE2/build/m02/engine/CMakeFiles/sage2_engine.dir/src/engine.cpp.o"
+    },
+    {
+      "directory": "/Volumes/V93/SAGE2/build/m02",
+      "command": "/usr/bin/c++ -DNETHOST_USE_AS_STATIC -I/Volumes/V93/SAGE2/.cache/dotnet/packs/Microsoft.NETCore.App.Host.osx-arm64/10.0.16/runtimes/osx-arm64/native -I/Volumes/V93/SAGE2/include -g -std=c++23 -arch arm64 -Wall -Wextra -Wpedantic -Werror -o runtime/player/CMakeFiles/sage2_player.dir/main.cpp.o -c /Volumes/V93/SAGE2/runtime/player/main.cpp",
+      "file": "/Volumes/V93/SAGE2/runtime/player/main.cpp",
+      "output": "/Volumes/V93/SAGE2/build/m02/runtime/player/CMakeFiles/sage2_player.dir/main.cpp.o"
+    },
+    {
+      "directory": "/Volumes/V93/SAGE2/build/m02",
+      "command": "/usr/bin/c++ -DNETHOST_USE_AS_STATIC -I/Volumes/V93/SAGE2/.cache/dotnet/packs/Microsoft.NETCore.App.Host.osx-arm64/10.0.16/runtimes/osx-arm64/native -I/Volumes/V93/SAGE2/include -g -std=c++23 -arch arm64 -Wall -Wextra -Wpedantic -Werror -o runtime/player/CMakeFiles/sage2_player.dir/script_host.cpp.o -c /Volumes/V93/SAGE2/runtime/player/script_host.cpp",
+      "file": "/Volumes/V93/SAGE2/runtime/player/script_host.cpp",
+      "output": "/Volumes/V93/SAGE2/build/m02/runtime/player/CMakeFiles/sage2_player.dir/script_host.cpp.o"
+    },
+    {
+      "directory": "/Volumes/V93/SAGE2/build/m02",
+      "command": "/usr/bin/cc -I/Volumes/V93/SAGE2/include -g -std=c11 -arch arm64 -Wall -Wextra -Wpedantic -Werror -pedantic-errors -o runtime/player/CMakeFiles/abi_layout.dir/__/__/tests/abi_layout.c.o -c /Volumes/V93/SAGE2/tests/abi_layout.c",
+      "file": "/Volumes/V93/SAGE2/tests/abi_layout.c",
+      "output": "/Volumes/V93/SAGE2/build/m02/runtime/player/CMakeFiles/abi_layout.dir/__/__/tests/abi_layout.c.o"
+    },
+    {
+      "directory": "/Volumes/V93/SAGE2/build/m02",
+      "command": "/usr/bin/c++ -DENTT_USE_ATOMIC -I/Volumes/V93/SAGE2/engine/src -I/Volumes/V93/SAGE2/include -I/Volumes/V93/SAGE2/vendor/entt/src -I/Volumes/V93/SAGE2/vendor/unordered_dense/include -g -std=c++23 -arch arm64 -Wall -Wextra -Wpedantic -Werror -o tests/CMakeFiles/assets_test.dir/assets_test.cpp.o -c /Volumes/V93/SAGE2/tests/assets_test.cpp",
+      "file": "/Volumes/V93/SAGE2/tests/assets_test.cpp",
+      "output": "/Volumes/V93/SAGE2/build/m02/tests/CMakeFiles/assets_test.dir/assets_test.cpp.o"
+    },
+    {
+      "directory": "/Volumes/V93/SAGE2/build/m02",
+      "command": "/usr/bin/c++ -DENTT_USE_ATOMIC -I/Volumes/V93/SAGE2/engine/src -I/Volumes/V93/SAGE2/include -I/Volumes/V93/SAGE2/vendor/entt/src -I/Volumes/V93/SAGE2/vendor/unordered_dense/include -g -std=c++23 -arch arm64 -Wall -Wextra -Wpedantic -Werror -o tests/CMakeFiles/scene_test.dir/scene_test.cpp.o -c /Volumes/V93/SAGE2/tests/scene_test.cpp",
+      "file": "/Volumes/V93/SAGE2/tests/scene_test.cpp",
+      "output": "/Volumes/V93/SAGE2/build/m02/tests/CMakeFiles/scene_test.dir/scene_test.cpp.o"
+    },
+    {
+      "directory": "/Volumes/V93/SAGE2/build/m02",
+      "command": "/usr/bin/cc -I/Volumes/V93/SAGE2/include -g -std=c11 -arch arm64 -Wall -Wextra -Wpedantic -Werror -pedantic-errors -o tests/CMakeFiles/abi_c_test.dir/abi_c_test.c.o -c /Volumes/V93/SAGE2/tests/abi_c_test.c",
+      "file": "/Volumes/V93/SAGE2/tests/abi_c_test.c",
+      "output": "/Volumes/V93/SAGE2/build/m02/tests/CMakeFiles/abi_c_test.dir/abi_c_test.c.o"
+    },
+    {
+      "directory": "/Volumes/V93/SAGE2/build/m02",
+      "command": "/usr/bin/c++ -I/Volumes/V93/SAGE2/include -g -std=c++23 -arch arm64 -Wall -Wextra -Wpedantic -Werror -o tests/CMakeFiles/abi_cpp_test.dir/abi_cpp_test.cpp.o -c /Volumes/V93/SAGE2/tests/abi_cpp_test.cpp",
+      "file": "/Volumes/V93/SAGE2/tests/abi_cpp_test.cpp",
+      "output": "/Volumes/V93/SAGE2/build/m02/tests/CMakeFiles/abi_cpp_test.dir/abi_cpp_test.cpp.o"
+    }
+  ],
+  "known_limits": [
+    "Only macOS arm64/osx-arm64 execution and RID locks qualified",
+    "Other platform SDK archive pins and native-host recipes provided; execution unverified",
+    "One active collectible game context per process, owner-thread calls only",
+    "Unload is cooperative; sample has no background game workers or retained managed/native roots",
+    "Native AOT library retained until process exit; no dlclose/FreeLibrary or static-library claim",
+    "SourceGen is only a compiling stub; actual Roslyn registration deferred to M2",
+    "No Vulkan, SDL or Qt implementation in this gate",
+    "No M0.2 sanitizer/fuzz/performance qualification"
+  ],
+  "references": [
+    "https://builds.dotnet.microsoft.com/dotnet/release-metadata/10.0/releases.json",
+    "https://learn.microsoft.com/en-us/dotnet/core/tutorials/netcore-hosting",
+    "https://learn.microsoft.com/en-us/dotnet/standard/assembly/unloadability",
+    "https://learn.microsoft.com/en-us/dotnet/core/deploying/native-aot/libraries"
+  ],
+  "clean_rebuild": {
+    "removed_generated_directories": [
+      "build/m02/managed/obj",
+      "build/m02/managed/bin"
+    ],
+    "removed_stamp": "build/m02/managed/complete.stamp",
+    "aot_native_compilations": 2,
+    "normal_build_uses_locked_restores": true
+  }
+}

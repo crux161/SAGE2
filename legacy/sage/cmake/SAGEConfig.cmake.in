@@ -1,0 +1,23 @@
+@PACKAGE_INIT@
+
+include(CMakeFindDependencyMacro)
+
+if(@SAGE_ENABLE_PTHREADS@ AND NOT WIN32)
+    set(THREADS_PREFER_PTHREAD_FLAG ON)
+    find_dependency(Threads)
+endif()
+
+# M20.5 Vibrant (.vbr) tier-3 backend links the Vulkan loader (MoltenVK on macOS).
+if(@SAGE_ENABLE_VIBRANT@)
+    find_dependency(Vulkan)
+endif()
+
+include("${CMAKE_CURRENT_LIST_DIR}/SAGETargets.cmake")
+
+set(SAGE_VERSION "@PROJECT_VERSION@")
+set(SAGE_SDK_ABI_VERSION "@SAGE_SDK_ABI_VERSION@")
+set(SAGE_TARGET_TRIPLE "@SAGE_TARGET_TRIPLE@")
+set(SAGE_PHYSICS_BACKEND "@SAGE_PHYSICS_BACKEND_LOWER@")
+set(SAGE_SDK_MANIFEST "${PACKAGE_PREFIX_DIR}/sage-sdk.json")
+
+check_required_components(SAGE)

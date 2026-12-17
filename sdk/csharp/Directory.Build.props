@@ -1,0 +1,22 @@
+<Project>
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RuntimeFrameworkVersion>10.0.16</RuntimeFrameworkVersion>
+    <RollForward>Disable</RollForward>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>14.0</LangVersion>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <ILLinkTreatWarningsAsErrors>true</ILLinkTreatWarningsAsErrors>
+    <Deterministic>true</Deterministic>
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+    <NuGetLockFilePath Condition="'$(RuntimeIdentifier)' == ''">$(MSBuildProjectDirectory)/packages.lock.json</NuGetLockFilePath>
+    <NuGetLockFilePath Condition="'$(RuntimeIdentifier)' != ''">$(MSBuildProjectDirectory)/packages.$(RuntimeIdentifier).lock.json</NuGetLockFilePath>
+    <Sage2GameRevision Condition="'$(Sage2GameRevision)' == ''">1</Sage2GameRevision>
+    <Sage2Flavor Condition="'$(Sage2Flavor)' == ''">jit</Sage2Flavor>
+    <Sage2Artifacts Condition="'$(Sage2Artifacts)' == ''">$(MSBuildThisFileDirectory)../../build/managed</Sage2Artifacts>
+    <BaseIntermediateOutputPath>$(Sage2Artifacts)/obj/$(MSBuildProjectName)/$(Sage2Flavor)/$(Sage2GameRevision)/</BaseIntermediateOutputPath>
+    <BaseOutputPath>$(Sage2Artifacts)/bin/$(MSBuildProjectName)/$(Sage2Flavor)/$(Sage2GameRevision)/</BaseOutputPath>
+  </PropertyGroup>
+</Project>

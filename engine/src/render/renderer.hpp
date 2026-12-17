@@ -1,0 +1,77 @@
+// SPDX-License-Identifier: Apache-2.0
+#pragma once
+#include "../scene.hpp"
+#include <sage2/sage2_graphics_abi.h>
+#include <sage2/sage2_lookdev_abi.h>
+#include <sage2/sage2_viewport_abi.h>
+#include <memory>
+#include <string>
+#include <string_view>
+
+namespace sage2 {
+struct VulkanState;
+struct GpuMesh;
+struct GpuTexture;
+struct GpuMaterial;
+struct GpuShader;
+class Renderer {
+public:
+    Renderer();
+    ~Renderer();
+    Result<void> initialize(const Sage2GraphicsConfig& config);
+    Result<void> attach(std::uint64_t surface, Assets& assets, Scene& scene);
+    Result<void> detach();
+    Result<void> idle();
+    Result<Sage2GraphicsFrame> draw(Assets&, Scene&, std::uint32_t width, std::uint32_t height, bool capture);
+    Sage2GraphicsInfo info() const;
+    const std::vector<std::uint8_t>& pixels() const;
+    void release_demo(Assets&, Scene&);
+
+    // M1 Look-Dev API (Laura-inspired compute path tracer + live shader hot-reload)
+    Sage2RenderSettings settings() const noexcept;
+    Result<void> set_settings(const Sage2RenderSettings& s);
+    Sage2PostSettings post_settings() const noexcept;
+    Result<void> set_post_settings(const Sage2PostSettings& s);
+    Sage2Camera camera() const noexcept;
+    Result<void> set_camera(const Sage2Camera& cam);
+    Result<Sage2MaterialParams> material_params(const Assets& assets, Sage2AssetHandle material) const;
+    Result<void> set_material_params(Assets& assets, Sage2AssetHandle material, const Sage2MaterialParams& params);
+    void reset_accumulation() noexcept;
+    Result<void> load_showcase(Assets& assets, Scene& scene, std::string_view gltf_path, std::string_view hdr_path);
+    Result<std::pair<Sage2AssetHandle, Sage2AssetHandle>> load_gltf_mesh(
+        Assets& assets, Sage2AssetGuid guid, std::string_view path);
+    Result<Sage2AssetHandle> create_primitive_mesh(Assets& assets, Sage2AssetGuid guid, std::uint32_t kind);
+    Result<void> load_skybox_hdr(std::string_view path);
+    Result<void> reload_shaders();
+    Sage2LookDevStats lookdev_stats() const noexcept;
+
+    // M3 Viewport Picking, Selection Outline & 3D Transform Gizmo API
+    Sage2ViewportOverlay viewport_overlay() const noexcept;
+    Result<void> set_viewport_overlay(const Sage2ViewportOverlay& overlay);
+    Result<Sage2PickResult> pick_ray(const Assets& assets, Scene& scene,
+                                     float norm_x, float norm_y, float aspect) const;
+    Result<Sage2Transform> gizmo_drag(const Scene& scene, Sage2Entity entity,
+                                      std::uint32_t gizmo_mode, std::uint32_t gizmo_axis,
+                                      float prev_nx, float prev_ny,
+                                      float cur_nx, float cur_ny, float aspect) const;
+private:
+    std::shared_ptr<VulkanState> state_;
+    Result<void> device();
+    Result<void> demo(Assets&, Scene&);
+    Result<void> swapchain(std::uint32_t width, std::uint32_t height, Assets&);
+    Result<void> pipeline(Assets&);
+    Result<void> init_lookdev_resources();
+    Result<void> build_lookdev_pipelines(std::span<const std::uint32_t> pt_spv,
+                                         std::span<const std::uint32_t> post_spv,
+                                         std::span<const std::uint32_t> pv_spv,
+                                         std::span<const std::uint32_t> pf_spv);
+    Result<void> ensure_accum_image(std::uint32_t width, std::uint32_t height);
+    Result<void> upload_skybox(std::uint32_t width, std::uint32_t height, std::span<const float> rgba32f);
+    Result<std::uint32_t> upload_material_texture(std::uint32_t width, std::uint32_t height,
+                                                  bool srgb, std::span<const std::uint8_t> rgba8);
+    Result<void> sync_geometry_buffers(Assets& assets);
+    Result<void> draw_pathtrace(Assets& assets, Scene& scene, std::uint32_t image_index, bool capture,
+                                Sage2GraphicsFrame& frame);
+    void clear_swapchain();
+};
+} // namespace sage2

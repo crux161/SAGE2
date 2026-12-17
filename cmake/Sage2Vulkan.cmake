@@ -1,0 +1,110 @@
+# Local pinned headers, dispatch and allocator. Hosts provide the loader.
+set(VULKAN_HEADERS_ENABLE_TESTS OFF CACHE BOOL "" FORCE)
+set(VULKAN_HEADERS_ENABLE_INSTALL OFF CACHE BOOL "" FORCE)
+set(VULKAN_HEADERS_ENABLE_MODULE OFF CACHE BOOL "" FORCE)
+set(VOLK_PULL_IN_VULKAN OFF CACHE BOOL "" FORCE)
+set(VOLK_INSTALL OFF CACHE BOOL "" FORCE)
+set(VMA_ENABLE_INSTALL OFF CACHE BOOL "" FORCE)
+add_subdirectory(vendor/Vulkan-Headers EXCLUDE_FROM_ALL)
+add_subdirectory(vendor/volk EXCLUDE_FROM_ALL)
+add_subdirectory(vendor/VulkanMemoryAllocator EXCLUDE_FROM_ALL)
+target_link_libraries(volk PUBLIC Vulkan::Headers)
+set_target_properties(volk PROPERTIES POSITION_INDEPENDENT_CODE ON C_VISIBILITY_PRESET hidden)
+if(WIN32)
+    set(SAGE2_VULKAN_LIBRARY "vulkan-1.dll" CACHE STRING "Vulkan loader DLL")
+else()
+    find_library(SAGE2_VULKAN_LIBRARY NAMES vulkan.1 vulkan libvulkan.so.1 REQUIRED PATHS /usr/local/lib)
+endif()
+if(APPLE)
+    set(SAGE2_VULKAN_ICD "${PROJECT_SOURCE_DIR}/.cache/vulkan/MoltenVK/MoltenVK/dynamic/dylib/macOS/MoltenVK_icd.json" CACHE FILEPATH "Explicit portability ICD")
+    if(NOT EXISTS "${SAGE2_VULKAN_ICD}")
+        message(FATAL_ERROR "Install the pinned local MoltenVK ICD: python3 tools/install_moltenvk.py")
+    endif()
+endif()
+set(SAGE2_WINDOW_ENV "QT_VULKAN_LIB=${SAGE2_VULKAN_LIBRARY}" "MVK_CONFIG_LOG_LEVEL=1")
+if(SAGE2_VULKAN_ICD)
+    list(APPEND SAGE2_WINDOW_ENV "VK_DRIVER_FILES=${SAGE2_VULKAN_ICD}" "VK_ICD_FILENAMES=${SAGE2_VULKAN_ICD}")
+endif()
+find_program(SAGE2_SLANGC slangc)
+find_program(SAGE2_SPIRV_VAL spirv-val REQUIRED)
+set(SAGE2_SHADER_DIR "${PROJECT_BINARY_DIR}/shaders")
+file(MAKE_DIRECTORY "${SAGE2_SHADER_DIR}")
+if(SAGE2_SLANGC)
+    set(SAGE2_SHADER_COMPILER "${SAGE2_SLANGC}")
+    set(vertex_entry vertex_main)
+    set(fragment_entry fragment_main)
+    foreach(stage vertex fragment)
+        add_custom_command(OUTPUT "${SAGE2_SHADER_DIR}/triangle.${stage}.spv"
+            COMMAND "${SAGE2_SLANGC}" "${PROJECT_SOURCE_DIR}/shaders/triangle.slang" -target spirv -profile spirv_1_5
+                -entry ${stage}_main -stage ${stage} -fvk-use-entrypoint-name -o "${SAGE2_SHADER_DIR}/triangle.${stage}.spv"
+            COMMAND "${SAGE2_SPIRV_VAL}" --target-env vulkan1.3 "${SAGE2_SHADER_DIR}/triangle.${stage}.spv"
+            DEPENDS "${PROJECT_SOURCE_DIR}/shaders/triangle.slang" VERBATIM)
+    endforeach()
+    # M1 Look-Dev compute path tracer, post-process denoiser/bloom & HDR filmic present pass
+    add_custom_command(OUTPUT "${SAGE2_SHADER_DIR}/pathtrace.compute.spv"
+        COMMAND "${SAGE2_SLANGC}" "${PROJECT_SOURCE_DIR}/shaders/pathtrace.slang" -target spirv -profile spirv_1_5
+            -entry compute_main -stage compute -fvk-use-entrypoint-name -o "${SAGE2_SHADER_DIR}/pathtrace.compute.spv"
+        COMMAND "${SAGE2_SPIRV_VAL}" --target-env vulkan1.3 "${SAGE2_SHADER_DIR}/pathtrace.compute.spv"
+        DEPENDS "${PROJECT_SOURCE_DIR}/shaders/pathtrace.slang" VERBATIM)
+    add_custom_command(OUTPUT "${SAGE2_SHADER_DIR}/postprocess.compute.spv"
+        COMMAND "${SAGE2_SLANGC}" "${PROJECT_SOURCE_DIR}/shaders/postprocess.slang" -target spirv -profile spirv_1_5
+            -entry compute_main -stage compute -fvk-use-entrypoint-name -o "${SAGE2_SHADER_DIR}/postprocess.compute.spv"
+        COMMAND "${SAGE2_SPIRV_VAL}" --target-env vulkan1.3 "${SAGE2_SHADER_DIR}/postprocess.compute.spv"
+        DEPENDS "${PROJECT_SOURCE_DIR}/shaders/postprocess.slang" VERBATIM)
+    foreach(stage vertex fragment)
+        add_custom_command(OUTPUT "${SAGE2_SHADER_DIR}/present.${stage}.spv"
+            COMMAND "${SAGE2_SLANGC}" "${PROJECT_SOURCE_DIR}/shaders/present.slang" -target spirv -profile spirv_1_5
+                -entry ${stage}_main -stage ${stage} -fvk-use-entrypoint-name -o "${SAGE2_SHADER_DIR}/present.${stage}.spv"
+            COMMAND "${SAGE2_SPIRV_VAL}" --target-env vulkan1.3 "${SAGE2_SHADER_DIR}/present.${stage}.spv"
+            DEPENDS "${PROJECT_SOURCE_DIR}/shaders/present.slang" VERBATIM)
+    endforeach()
+else()
+    find_program(SAGE2_GLSLC glslc REQUIRED)
+    set(SAGE2_SHADER_COMPILER "${SAGE2_GLSLC}")
+    set(vertex_entry main)
+    set(fragment_entry main)
+    foreach(stage vertex fragment)
+        if(stage STREQUAL "vertex")
+            set(suffix vert)
+        else()
+            set(suffix frag)
+        endif()
+        add_custom_command(OUTPUT "${SAGE2_SHADER_DIR}/triangle.${stage}.spv"
+            COMMAND "${SAGE2_GLSLC}" --target-env=vulkan1.3 "${PROJECT_SOURCE_DIR}/shaders/triangle.${suffix}" -o "${SAGE2_SHADER_DIR}/triangle.${stage}.spv"
+            COMMAND "${SAGE2_SPIRV_VAL}" --target-env vulkan1.3 "${SAGE2_SHADER_DIR}/triangle.${stage}.spv"
+            DEPENDS "${PROJECT_SOURCE_DIR}/shaders/triangle.${suffix}" VERBATIM)
+    endforeach()
+endif()
+message(STATUS "SAGE2 shader compiler: ${SAGE2_SHADER_COMPILER}")
+add_custom_command(OUTPUT "${SAGE2_SHADER_DIR}/sage2_triangle_spv.hpp"
+    COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tools/embed_spirv.py"
+        --vertex "${SAGE2_SHADER_DIR}/triangle.vertex.spv" --fragment "${SAGE2_SHADER_DIR}/triangle.fragment.spv"
+        --vertex-entry "${vertex_entry}" --fragment-entry "${fragment_entry}"
+        --output "${SAGE2_SHADER_DIR}/sage2_triangle_spv.hpp"
+    DEPENDS "${SAGE2_SHADER_DIR}/triangle.vertex.spv" "${SAGE2_SHADER_DIR}/triangle.fragment.spv" "${PROJECT_SOURCE_DIR}/tools/embed_spirv.py" VERBATIM)
+if(SAGE2_SLANGC)
+    add_custom_command(OUTPUT "${SAGE2_SHADER_DIR}/sage2_lookdev_spv.hpp"
+        COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tools/embed_spirv.py"
+            --extra "pathtrace_compute=${SAGE2_SHADER_DIR}/pathtrace.compute.spv"
+            --extra "postprocess_compute=${SAGE2_SHADER_DIR}/postprocess.compute.spv"
+            --extra "present_vertex=${SAGE2_SHADER_DIR}/present.vertex.spv"
+            --extra "present_fragment=${SAGE2_SHADER_DIR}/present.fragment.spv"
+            --output "${SAGE2_SHADER_DIR}/sage2_lookdev_spv.hpp"
+        DEPENDS "${SAGE2_SHADER_DIR}/pathtrace.compute.spv"
+                "${SAGE2_SHADER_DIR}/postprocess.compute.spv"
+                "${SAGE2_SHADER_DIR}/present.vertex.spv"
+                "${SAGE2_SHADER_DIR}/present.fragment.spv"
+                "${PROJECT_SOURCE_DIR}/tools/embed_spirv.py" VERBATIM)
+    add_custom_target(sage2_shaders DEPENDS
+        "${SAGE2_SHADER_DIR}/sage2_triangle_spv.hpp"
+        "${SAGE2_SHADER_DIR}/sage2_lookdev_spv.hpp")
+else()
+    add_custom_target(sage2_shaders DEPENDS "${SAGE2_SHADER_DIR}/sage2_triangle_spv.hpp")
+endif()
+set(SDL_SHARED OFF CACHE BOOL "" FORCE)
+set(SDL_STATIC ON CACHE BOOL "" FORCE)
+set(SDL_TEST_LIBRARY OFF CACHE BOOL "" FORCE)
+set(SDL_TESTS OFF CACHE BOOL "" FORCE)
+set(SDL_EXAMPLES OFF CACHE BOOL "" FORCE)
+set(SDL_INSTALL OFF CACHE BOOL "" FORCE)
+add_subdirectory(vendor/SDL EXCLUDE_FROM_ALL)

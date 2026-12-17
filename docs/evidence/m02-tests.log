@@ -1,0 +1,252 @@
+Start testing: Dec 15 12:00 PST
+----------------------------------------------------------
+1/11 Testing: bootstrap.vendor-integrity
+1/11 Test: bootstrap.vendor-integrity
+Command: "/opt/homebrew/Frameworks/Python.framework/Versions/3.15/bin/python3.15" "/Volumes/V93/SAGE2/tools/vendor.py" "verify"
+Directory: /Volumes/V93/SAGE2/build/m02
+"bootstrap.vendor-integrity" start time: Dec 15 12:00 PST
+Output:
+----------------------------------------------------------
+OK entt v3.16.0 b4e58bdd364a (95 files)
+OK sdl release-3.4.22 4efb4a0d95e8 (1565 files)
+OK jolt v5.7.0 cf16769bb0ed (623 files)
+OK unordered_dense v5.4.0 6d8ee70d02c1 (9 files)
+OK volk vulkan-sdk-1.4.363.0 54fc0d7a7288 (6 files)
+OK vma v3.5.0 0f1a757da579 (4 files)
+OK vulkan_headers vulkan-sdk-1.4.363.0 6802bb4733b6 (70 files)
+OK fmt 12.2.1 208219daff58 (46 files)
+OK fastgltf v1.0.2 b19b9b410bfe (37 files)
+OK stb master 21866938dc82 (3 files)
+OK simdjson v5.3.0 34f8a72e512a (306 files)
+OK simdutf v9.3.3 59589cd3df68 (332 files)
+<end of output>
+Test time =   0.68 sec
+----------------------------------------------------------
+Test Passed.
+"bootstrap.vendor-integrity" end time: Dec 15 12:00 PST
+"bootstrap.vendor-integrity" time elapsed: 00:00:00
+----------------------------------------------------------
+
+2/11 Testing: bootstrap.legacy-provenance
+2/11 Test: bootstrap.legacy-provenance
+Command: "/opt/homebrew/Frameworks/Python.framework/Versions/3.15/bin/python3.15" "/Volumes/V93/SAGE2/tools/check_bootstrap.py"
+Directory: /Volumes/V93/SAGE2/build/m02
+"bootstrap.legacy-provenance" start time: Dec 15 12:00 PST
+Output:
+----------------------------------------------------------
+OK legacy SAGE 4bd0caded62919652bfb0170b7072fcf8f91c7a4 with both pinned submodules
+Bootstrap provenance verified; no SAGE2 M0 implementation tests were run.
+<end of output>
+Test time =   0.14 sec
+----------------------------------------------------------
+Test Passed.
+"bootstrap.legacy-provenance" end time: Dec 15 12:00 PST
+"bootstrap.legacy-provenance" time elapsed: 00:00:00
+----------------------------------------------------------
+
+3/11 Testing: m02.abi-parity
+3/11 Test: m02.abi-parity
+Command: "/opt/homebrew/Frameworks/Python.framework/Versions/3.15/bin/python3.15" "/Volumes/V93/SAGE2/tools/check_abi_parity.py" "--native" "/Volumes/V93/SAGE2/build/m02/runtime/player/abi_layout" "--dotnet" "/Volumes/V93/SAGE2/.cache/dotnet/dotnet" "--managed" "/Volumes/V93/SAGE2/build/m02/managed/abi-probe/Sage2.AbiProbe.dll" "--aot" "/Volumes/V93/SAGE2/build/m02/managed/abi-probe-aot/Sage2.AbiProbe"
+Directory: /Volumes/V93/SAGE2/build/m02/runtime/player
+"m02.abi-parity" start time: Dec 15 12:00 PST
+Output:
+----------------------------------------------------------
+PASS C11/CoreCLR/Native AOT ABI parity: 121 measured sizes/alignments/field offsets/constants; 13 POD records including both API tables and host extension
+<end of output>
+Test time =   0.29 sec
+----------------------------------------------------------
+Test Passed.
+"m02.abi-parity" end time: Dec 15 12:00 PST
+"m02.abi-parity" time elapsed: 00:00:00
+----------------------------------------------------------
+
+4/11 Testing: m02.native-aot
+4/11 Test: m02.native-aot
+Command: "/opt/homebrew/bin/cmake" "-E" "env" "DOTNET_ROOT=/Volumes/V93/SAGE2/build/m02/no-dotnet-installed" "DOTNET_ROOT_ARM64=/Volumes/V93/SAGE2/build/m02/no-dotnet-installed" "DOTNET_ROOT_X64=/Volumes/V93/SAGE2/build/m02/no-dotnet-installed" "/Volumes/V93/SAGE2/build/m02/runtime/player/sage2_player" "--aot" "/Volumes/V93/SAGE2/build/m02/managed/aot/Sage2.SampleGame.dylib"
+Directory: /Volumes/V93/SAGE2/build/m02/runtime/player
+"m02.native-aot" start time: Dec 15 12:00 PST
+Output:
+----------------------------------------------------------
+managed: game:init:v1
+60-tick verification: revision=1 entity=8589934592 x=1.000000 y=1.999999 tick=60
+managed: game:60-ticks
+managed: game:shutdown:v1
+PASS Native AOT: 60 ticks, lifecycle cleanup, no CoreCLR loaded; library retained until process exit
+<end of output>
+Test time =   0.17 sec
+----------------------------------------------------------
+Test Passed.
+"m02.native-aot" end time: Dec 15 12:00 PST
+"m02.native-aot" time elapsed: 00:00:00
+----------------------------------------------------------
+
+5/11 Testing: m02.coreclr-reload
+5/11 Test: m02.coreclr-reload
+Command: "/Volumes/V93/SAGE2/build/m02/runtime/player/sage2_player" "--coreclr" "/Volumes/V93/SAGE2/.cache/dotnet" "/Volumes/V93/SAGE2/build/m02/managed/host/Sage2.Host.dll" "/Volumes/V93/SAGE2/build/m02/managed/game-v1/Sage2.SampleGame.dll" "/Volumes/V93/SAGE2/build/m02/managed/game-v2/Sage2.SampleGame.dll" "/Volumes/V93/SAGE2/build/m02/managed/game-bad-abi/Sage2.SampleGame.dll"
+Directory: /Volumes/V93/SAGE2/build/m02/runtime/player
+"m02.coreclr-reload" start time: Dec 15 12:00 PST
+Output:
+----------------------------------------------------------
+CoreCLR initialized via nethost/hostfxr; bootstrap and bindings verified in Default ALC
+managed: game:init:v1
+60-tick verification: revision=1 entity=8589934592 x=1.000000 y=1.999999 tick=60
+managed: game:60-ticks
+managed: game:shutdown:v1
+ALC collected: reload=1 gc_cycles=1 loads=1 unloads=2
+managed: game:init:v2
+60-tick verification: revision=2 entity=12884901888 x=1.999999 y=1.999999 tick=120
+managed: game:60-ticks
+managed: game:shutdown:v2
+ALC collected: reload=2 gc_cycles=1 loads=2 unloads=3
+managed: game:init:v1
+60-tick verification: revision=1 entity=17179869184 x=1.000000 y=1.999999 tick=180
+managed: game:60-ticks
+managed: game:shutdown:v1
+ALC collected: reload=3 gc_cycles=1 loads=3 unloads=4
+managed: game:init:v2
+60-tick verification: revision=2 entity=21474836480 x=1.999999 y=1.999999 tick=240
+managed: game:60-ticks
+managed: game:shutdown:v2
+ALC collected: reload=4 gc_cycles=1 loads=4 unloads=5
+managed: game:init:v1
+60-tick verification: revision=1 entity=25769803776 x=1.000000 y=1.999999 tick=300
+managed: game:60-ticks
+managed: game:shutdown:v1
+ALC collected: reload=5 gc_cycles=1 loads=5 unloads=6
+managed: game:init:v2
+60-tick verification: revision=2 entity=30064771072 x=1.999999 y=1.999999 tick=360
+managed: game:60-ticks
+managed: game:shutdown:v2
+ALC collected: reload=6 gc_cycles=1 loads=6 unloads=7
+PASS CoreCLR: six 60-tick runs, changed DLL behavior, failed-load cleanup, zeroed tables and seven collected ALCs
+<end of output>
+Test time =   0.05 sec
+----------------------------------------------------------
+Test Passed.
+"m02.coreclr-reload" end time: Dec 15 12:00 PST
+"m02.coreclr-reload" time elapsed: 00:00:00
+----------------------------------------------------------
+
+6/11 Testing: m02.aot-artifact
+6/11 Test: m02.aot-artifact
+Command: "/opt/homebrew/Frameworks/Python.framework/Versions/3.15/bin/python3.15" "/Volumes/V93/SAGE2/tools/check_aot_artifact.py" "/Volumes/V93/SAGE2/build/m02/managed/aot/Sage2.SampleGame.dylib"
+Directory: /Volumes/V93/SAGE2/build/m02/runtime/player
+"m02.aot-artifact" start time: Dec 15 12:00 PST
+Output:
+----------------------------------------------------------
+PASS Native AOT C export; no CoreCLR/hostfxr/Qt/SQLite link dependency
+/Volumes/V93/SAGE2/build/m02/managed/aot/Sage2.SampleGame.dylib:
+	@rpath/Sage2.SampleGame.dylib (compatibility version 0.0.0, current version 0.0.0)
+	/usr/lib/libSystem.B.dylib (compatibility version 1.0.0, current version 1359.0.0)
+	/usr/lib/libobjc.A.dylib (compatibility version 1.0.0, current version 228.0.0)
+	/usr/lib/swift/libswiftCore.dylib (compatibility version 0.0.0, current version 0.0.0)
+	/usr/lib/swift/libswiftFoundation.dylib (compatibility version 1.0.0, current version 120.100.0)
+	/usr/lib/libicucore.A.dylib (compatibility version 1.0.0, current version 78.1.0)
+	/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation (compatibility version 150.0.0, current version 5027.0.69)
+	/System/Library/Frameworks/CryptoKit.framework/Versions/A/CryptoKit (compatibility version 1.0.0, current version 1.0.0)
+	/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation (compatibility version 300.0.0, current version 5027.0.69)
+	/System/Library/Frameworks/Network.framework/Versions/A/Network (compatibility version 1.0.0, current version 6681.1.1)
+	/System/Library/Frameworks/Security.framework/Versions/A/Security (compatibility version 1.0.0, current version 62460.1.2)
+	/System/Library/Frameworks/GSS.framework/Versions/A/GSS (compatibility version 1.0.0, current version 1.0.0)
+
+<end of output>
+Test time =   0.04 sec
+----------------------------------------------------------
+Test Passed.
+"m02.aot-artifact" end time: Dec 15 12:00 PST
+"m02.aot-artifact" time elapsed: 00:00:00
+----------------------------------------------------------
+
+7/11 Testing: m01.assets_test
+7/11 Test: m01.assets_test
+Command: "/Volumes/V93/SAGE2/build/m02/tests/assets_test"
+Directory: /Volumes/V93/SAGE2/build/m02/tests
+"m01.assets_test" start time: Dec 15 12:00 PST
+Output:
+----------------------------------------------------------
+AssetPool/AssetRegistry: lookup, reuse, typing, ownership, exhaustion and rehash passed
+<end of output>
+Test time =   0.01 sec
+----------------------------------------------------------
+Test Passed.
+"m01.assets_test" end time: Dec 15 12:00 PST
+"m01.assets_test" time elapsed: 00:00:00
+----------------------------------------------------------
+
+8/11 Testing: m01.scene_test
+8/11 Test: m01.scene_test
+Command: "/Volumes/V93/SAGE2/build/m02/tests/scene_test"
+Directory: /Volumes/V93/SAGE2/build/m02/tests
+"m01.scene_test" start time: Dec 15 12:00 PST
+Output:
+----------------------------------------------------------
+EnTT: 64-bit transform/renderable round-trip, extraction, stale/cross-world IDs passed
+<end of output>
+Test time =   0.00 sec
+----------------------------------------------------------
+Test Passed.
+"m01.scene_test" end time: Dec 15 12:00 PST
+"m01.scene_test" time elapsed: 00:00:00
+----------------------------------------------------------
+
+9/11 Testing: m01.abi_c_test
+9/11 Test: m01.abi_c_test
+Command: "/Volumes/V93/SAGE2/build/m02/tests/abi_c_test"
+Directory: /Volumes/V93/SAGE2/build/m02/tests
+"m01.abi_c_test" start time: Dec 15 12:00 PST
+Output:
+----------------------------------------------------------
+Strict C11 ABI: layout, negotiation, copied buffers, handles, logging and timing passed
+<end of output>
+Test time =   0.00 sec
+----------------------------------------------------------
+Test Passed.
+"m01.abi_c_test" end time: Dec 15 12:00 PST
+"m01.abi_c_test" time elapsed: 00:00:00
+----------------------------------------------------------
+
+10/11 Testing: m01.abi_cpp_test
+10/11 Test: m01.abi_cpp_test
+Command: "/Volumes/V93/SAGE2/build/m02/tests/abi_cpp_test"
+Directory: /Volumes/V93/SAGE2/build/m02/tests
+"m01.abi_cpp_test" start time: Dec 15 12:00 PST
+Output:
+----------------------------------------------------------
+C++ ABI consumer: cross-engine lifetimes, owner threads and reentrant logging passed
+<end of output>
+Test time =   0.01 sec
+----------------------------------------------------------
+Test Passed.
+"m01.abi_cpp_test" end time: Dec 15 12:00 PST
+"m01.abi_cpp_test" time elapsed: 00:00:00
+----------------------------------------------------------
+
+11/11 Testing: m01.build-policy
+11/11 Test: m01.build-policy
+Command: "/opt/homebrew/Frameworks/Python.framework/Versions/3.15/bin/python3.15" "/Volumes/V93/SAGE2/tools/check_m01_build.py" "--build" "/Volumes/V93/SAGE2/build/m02" "--library" "/Volumes/V93/SAGE2/build/m02/engine/libsage2_engine.dylib"
+Directory: /Volumes/V93/SAGE2/build/m02/tests
+"m01.build-policy" start time: Dec 15 12:00 PST
+Output:
+----------------------------------------------------------
+OK: 2 engine commands have private restrictions; 7 consumer commands retain independent flags
+OK: strict C11 consumer, unmangled C exports, no Qt/SQLite linkage or exception/RTTI imports
+/Volumes/V93/SAGE2/build/m02/engine/libsage2_engine.dylib:
+	@rpath/libsage2_engine.dylib (compatibility version 0.0.0, current version 0.0.0)
+	/usr/lib/libc++.1.dylib (compatibility version 1.0.0, current version 2200.27.0)
+	/usr/lib/libSystem.B.dylib (compatibility version 1.0.0, current version 1359.0.0)
+<end of output>
+Test time =   0.05 sec
+----------------------------------------------------------
+Test Passed.
+"m01.build-policy" end time: Dec 15 12:00 PST
+"m01.build-policy" time elapsed: 00:00:00
+----------------------------------------------------------
+
+End testing: Dec 15 12:00 PST
+
+bootstrap =   0.82 sec*proc
+
+m01 =   0.07 sec*proc
+
+m02 =   0.55 sec*proc
+

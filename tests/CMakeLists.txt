@@ -1,0 +1,169 @@
+function(sage2_test target source)
+    add_executable(${target} "${source}")
+    if(MSVC)
+        target_compile_options(${target} PRIVATE /W4 /WX)
+    else()
+        target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic -Werror)
+    endif()
+    sage2_sanitize(${target})
+    add_test(NAME m01.${target} COMMAND ${target})
+    set_tests_properties(m01.${target} PROPERTIES LABELS "m01" TIMEOUT 30)
+endfunction()
+
+sage2_test(assets_test assets_test.cpp)
+sage2_test(scene_test scene_test.cpp)
+foreach(target assets_test scene_test)
+    target_compile_definitions(${target} PRIVATE ENTT_USE_ATOMIC)
+    target_include_directories(${target} PRIVATE "${PROJECT_SOURCE_DIR}/engine/src" "${PROJECT_SOURCE_DIR}/include")
+    target_link_libraries(${target} PRIVATE EnTT::EnTT unordered_dense::unordered_dense Threads::Threads)
+endforeach()
+
+sage2_test(abi_c_test abi_c_test.c)
+sage2_test(abi_cpp_test abi_cpp_test.cpp)
+foreach(target abi_c_test abi_cpp_test)
+    target_link_libraries(${target} PRIVATE SAGE2::Engine Threads::Threads)
+endforeach()
+if(NOT MSVC)
+    target_compile_options(abi_c_test PRIVATE -pedantic-errors)
+endif()
+# Keep the DLL beside its consumers on Windows; no PATH changes are needed.
+if(WIN32)
+    foreach(target abi_c_test abi_cpp_test)
+        add_custom_command(TARGET ${target} POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "$<TARGET_FILE:sage2_engine>" "$<TARGET_FILE_DIR:${target}>" VERBATIM)
+    endforeach()
+endif()
+add_test(NAME m01.build-policy
+    COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tools/check_m01_build.py"
+        --build "${PROJECT_BINARY_DIR}" --library "$<TARGET_FILE:sage2_engine>")
+set_tests_properties(m01.build-policy PROPERTIES LABELS "m01" TIMEOUT 30)
+
+if(SAGE2_BUILD_GRAPHICS)
+    add_executable(graphics_abi_test graphics_abi_test.c)
+    target_link_libraries(graphics_abi_test PRIVATE SAGE2::Engine ${CMAKE_DL_LIBS})
+    target_compile_definitions(graphics_abi_test PRIVATE SAGE2_VULKAN_LIBRARY="${SAGE2_VULKAN_LIBRARY}")
+    if(NOT MSVC)
+        target_compile_options(graphics_abi_test PRIVATE -Wall -Wextra -Wpedantic -Werror -pedantic-errors)
+    endif()
+    add_test(NAME m03.capabilities-c11 COMMAND graphics_abi_test)
+    foreach(stage vertex fragment)
+        add_test(NAME m03.shader-${stage} COMMAND "${SAGE2_SPIRV_VAL}" --target-env vulkan1.3 "${SAGE2_SHADER_DIR}/triangle.${stage}.spv")
+        set_tests_properties(m03.shader-${stage} PROPERTIES LABELS m03)
+    endforeach()
+    add_test(NAME m03.sdl-window COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tools/check_window.py"
+        --program "$<TARGET_FILE:sage2_player>" --kind sdl --output "${PROJECT_BINARY_DIR}/captures/sdl")
+    set_tests_properties(m03.capabilities-c11 m03.sdl-window PROPERTIES LABELS m03 ENVIRONMENT "${SAGE2_WINDOW_ENV}" TIMEOUT 60)
+    set_tests_properties(m03.sdl-window PROPERTIES RUN_SERIAL TRUE)
+
+    # M1 Look-Dev unit, shader, and live path-tracing showcase tests
+    add_executable(bvh_test bvh_test.cpp "${PROJECT_SOURCE_DIR}/engine/src/render/bvh.cpp")
+    target_include_directories(bvh_test PRIVATE "${PROJECT_SOURCE_DIR}/engine/src" "${PROJECT_SOURCE_DIR}/include")
+    if(NOT MSVC)
+        target_compile_options(bvh_test PRIVATE -Wall -Wextra -Wpedantic -Werror)
+    endif()
+    add_test(NAME m1.bvh-math COMMAND bvh_test)
+    set_tests_properties(m1.bvh-math PROPERTIES LABELS m1 TIMEOUT 30)
+
+    add_executable(pass_scheduler_test pass_scheduler_test.cpp)
+    target_include_directories(pass_scheduler_test PRIVATE "${PROJECT_SOURCE_DIR}/engine/src" "${PROJECT_SOURCE_DIR}/include")
+    target_link_libraries(pass_scheduler_test PRIVATE Vulkan::Headers)
+    if(NOT MSVC)
+        target_compile_options(pass_scheduler_test PRIVATE -Wall -Wextra -Wpedantic -Werror)
+    endif()
+    add_test(NAME m1.pass-scheduler COMMAND pass_scheduler_test)
+    set_tests_properties(m1.pass-scheduler PROPERTIES LABELS m1 TIMEOUT 30)
+
+    if(SAGE2_SLANGC)
+        add_test(NAME m1.shader-pathtrace COMMAND "${SAGE2_SPIRV_VAL}" --target-env vulkan1.3 "${SAGE2_SHADER_DIR}/pathtrace.compute.spv")
+        add_test(NAME m1.shader-postprocess COMMAND "${SAGE2_SPIRV_VAL}" --target-env vulkan1.3 "${SAGE2_SHADER_DIR}/postprocess.compute.spv")
+        add_test(NAME m1.shader-present-vertex COMMAND "${SAGE2_SPIRV_VAL}" --target-env vulkan1.3 "${SAGE2_SHADER_DIR}/present.vertex.spv")
+        add_test(NAME m1.shader-present-fragment COMMAND "${SAGE2_SPIRV_VAL}" --target-env vulkan1.3 "${SAGE2_SHADER_DIR}/present.fragment.spv")
+        set_tests_properties(m1.shader-pathtrace m1.shader-postprocess m1.shader-present-vertex m1.shader-present-fragment PROPERTIES LABELS m1)
+    endif()
+    add_test(NAME m1.lookdev-sdl COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tools/check_lookdev.py"
+        --program "$<TARGET_FILE:sage2_player>" --kind sdl --source "${PROJECT_SOURCE_DIR}" --output "${PROJECT_BINARY_DIR}/captures/m1-sdl")
+    set_tests_properties(m1.lookdev-sdl PROPERTIES LABELS m1 ENVIRONMENT "${SAGE2_WINDOW_ENV}" TIMEOUT 90 RUN_SERIAL TRUE)
+endif()
+
+# M2 Gameplay, Physics, AssetDB/Cooker, Roslyn SourceGen, and Authoring Loop tests
+add_executable(physics_test physics_test.cpp)
+target_link_libraries(physics_test PRIVATE SAGE2::Engine Threads::Threads)
+if(MSVC)
+    target_compile_options(physics_test PRIVATE /W4 /WX)
+else()
+    target_compile_options(physics_test PRIVATE -Wall -Wextra -Wpedantic -Werror)
+endif()
+add_test(NAME m2.physics-jolt COMMAND physics_test)
+set_tests_properties(m2.physics-jolt PROPERTIES LABELS m2 TIMEOUT 30)
+
+if(SAGE2_BUILD_EDITOR)
+    add_executable(assetdb_test assetdb_test.cpp)
+    target_link_libraries(assetdb_test PRIVATE SAGE2::AssetDb SAGE2::Engine Threads::Threads)
+    if(MSVC)
+        target_compile_options(assetdb_test PRIVATE /W4 /WX)
+    else()
+        target_compile_options(assetdb_test PRIVATE -Wall -Wextra -Wpedantic -Werror)
+    endif()
+    add_test(NAME m2.assetdb-cooker COMMAND assetdb_test)
+    set_tests_properties(m2.assetdb-cooker PROPERTIES LABELS m2 TIMEOUT 30)
+endif()
+
+if(SAGE2_BUILD_SCRIPTING)
+    add_test(NAME m2.sourcegen-diagnostics
+        COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tools/check_sourcegen.py"
+            --dotnet "${SAGE2_DOTNET}" --source "${PROJECT_SOURCE_DIR}")
+    set_tests_properties(m2.sourcegen-diagnostics PROPERTIES LABELS m2 TIMEOUT 60)
+endif()
+
+if(SAGE2_BUILD_SCRIPTING AND SAGE2_BUILD_EDITOR)
+    add_test(NAME m2.player-policy
+        COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tools/check_m2_player.py"
+            --player "$<TARGET_FILE:sage2_player>"
+            --cooker "$<TARGET_FILE:sage2_cooker>"
+            --source "${PROJECT_SOURCE_DIR}"
+            --dotnet-root "${SAGE2_DOTNET_ROOT}"
+            --host-dll "${SAGE2_MANAGED_DIR}/host/Sage2.Host.dll"
+            --game-v1 "${SAGE2_MANAGED_DIR}/game-v1/Sage2.SampleGame.dll"
+            --game-v2 "${SAGE2_MANAGED_DIR}/game-v2/Sage2.SampleGame.dll"
+            --aot-lib "${SAGE2_MANAGED_DIR}/aot/${SAGE2_AOT_FILENAME}")
+    set_tests_properties(m2.player-policy PROPERTIES LABELS m2 TIMEOUT 60)
+
+    add_test(NAME m2.editor-loop
+        COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tools/check_m2_editor.py"
+            --program "$<TARGET_FILE:sagelab>"
+            --output "${PROJECT_BINARY_DIR}/captures/m2-qt")
+    set_tests_properties(m2.editor-loop PROPERTIES LABELS m2 ENVIRONMENT "${SAGE2_WINDOW_ENV}" TIMEOUT 120 RUN_SERIAL TRUE)
+endif()
+
+# M3 Viewport Picking, 3D Gizmo, Selection Outline & Playable Native AOT Runtime tests
+if(SAGE2_BUILD_GRAPHICS)
+    add_executable(viewport_test viewport_test.cpp)
+    target_link_libraries(viewport_test PRIVATE SAGE2::Engine ${CMAKE_DL_LIBS} Threads::Threads)
+    target_compile_definitions(viewport_test PRIVATE SAGE2_VULKAN_LIBRARY="${SAGE2_VULKAN_LIBRARY}")
+    if(MSVC)
+        target_compile_options(viewport_test PRIVATE /W4 /WX)
+    else()
+        target_compile_options(viewport_test PRIVATE -Wall -Wextra -Wpedantic -Werror)
+    endif()
+    add_test(NAME m3.picking-gizmo COMMAND viewport_test)
+    set_tests_properties(m3.picking-gizmo PROPERTIES LABELS m3 ENVIRONMENT "${SAGE2_WINDOW_ENV}" TIMEOUT 30)
+endif()
+
+if(SAGE2_BUILD_GRAPHICS AND SAGE2_BUILD_EDITOR)
+    add_test(NAME m3.editor-gizmo
+        COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tools/check_m3_editor.py"
+            --program "$<TARGET_FILE:sagelab>"
+            --output "${PROJECT_BINARY_DIR}/captures/m3-qt")
+    set_tests_properties(m3.editor-gizmo PROPERTIES LABELS m3 ENVIRONMENT "${SAGE2_WINDOW_ENV}" TIMEOUT 120 RUN_SERIAL TRUE)
+endif()
+
+if(SAGE2_BUILD_GRAPHICS AND SAGE2_BUILD_SCRIPTING AND SAGE2_BUILD_EDITOR)
+    add_test(NAME m3.player-playable
+        COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tools/check_m3_player.py"
+            --player "$<TARGET_FILE:sage2_player>"
+            --cooker "$<TARGET_FILE:sage2_cooker>"
+            --aot-lib "${SAGE2_MANAGED_DIR}/aot/${SAGE2_AOT_FILENAME}"
+            --source "${PROJECT_SOURCE_DIR}"
+            --output "${PROJECT_BINARY_DIR}/captures/m3-sdl")
+    set_tests_properties(m3.player-playable PROPERTIES LABELS m3 ENVIRONMENT "${SAGE2_WINDOW_ENV}" TIMEOUT 120 RUN_SERIAL TRUE)
+endif()

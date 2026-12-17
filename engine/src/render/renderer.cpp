@@ -1,0 +1,2557 @@
+// SPDX-License-Identifier: Apache-2.0
+#include "renderer.hpp"
+#include <volk.h>
+#define VMA_IMPLEMENTATION
+#include <vk_mem_alloc.h>
+#include "bvh.hpp"
+#include "ingest.hpp"
+#include "math.hpp"
+#include "pass_scheduler.hpp"
+#include "sage2_triangle_spv.hpp"
+#include "sage2_lookdev_spv.hpp"
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <mutex>
+
+namespace sage2 {
+namespace {
+std::mutex loader_mutex;
+constexpr std::uint32_t texture_capacity = 16;
+constexpr std::uint32_t material_texture_capacity = 32;
+constexpr std::uint32_t kNoTex = 0xFFFFFFFFu;
+
+// M0.3 Raster Preview vertex & push constants (preserved for M0.3 compatibility).
+struct Vertex { float position[2], color[3], uv[2]; };
+struct Push { float offset[2], depth; std::uint32_t texture; float tint[4], scale[2], padding[2]; };
+static_assert(sizeof(Vertex) == 28 && sizeof(Push) == 48);
+const std::array<Vertex, 3> triangle{{{{0, -.72f}, {1, .18f, .2f}, {.5f, 0}},
+                                    {{.72f, .65f}, {.15f, 1, .35f}, {1, 1}},
+                                    {{-.72f, .65f}, {.15f, .35f, 1}, {0, 1}}}};
+
+// M1 Look-Dev GPU std430 / std140 payloads (exact match with shaders/pathtrace.slang & present.slang).
+struct alignas(16) GpuEntityEntry {
+    std::uint32_t root_tri{};
+    std::uint32_t tri_count{};
+    std::uint32_t root_node{};
+    std::uint32_t node_count{};
+    std::uint32_t transform_idx{};
+    std::uint32_t material_idx{};
+    std::uint32_t pad0{};
+    std::uint32_t pad1{};
+    float world_min[4]{};
+    float world_max[4]{};
+};
+static_assert(sizeof(GpuEntityEntry) == 64);
+
+struct alignas(16) GpuTransformPair {
+    float model[16]{};
+    float inv_model[16]{};
+};
+static_assert(sizeof(GpuTransformPair) == 128);
+
+struct alignas(16) GpuPbrMaterial {
+    float base_color[4]{0.82f, 0.82f, 0.82f, 1.0f};
+    float emission[4]{0.0f, 0.0f, 0.0f, 0.0f};
+    float absorption[4]{0.0f, 0.0f, 0.0f, 0.0f};
+    float metallic{0.0f};
+    float roughness{0.45f};
+    float ior{1.5f};
+    float pad0{0.0f};
+    std::uint32_t base_color_tex{kNoTex};
+    std::uint32_t mr_tex{kNoTex};
+    std::uint32_t normal_tex{kNoTex};
+    std::uint32_t flags{0};
+};
+static_assert(sizeof(GpuPbrMaterial) == 80);
+
+struct alignas(16) GpuCameraParams {
+    float right[4]{};
+    float up[4]{};
+    float forward[4]{};
+    float origin[4]{};
+    float focal_length{1.0f};
+    float aperture_radius{0.0f};
+    float focus_distance{3.5f};
+    float aspect{1.333f};
+};
+static_assert(sizeof(GpuCameraParams) == 80);
+
+struct alignas(16) GpuRenderParams {
+    std::uint32_t rays_per_pixel{2};
+    std::uint32_t bounces_per_ray{5};
+    std::uint32_t accumulated_frames{0};
+    std::uint32_t entity_count{0};
+    std::uint32_t debug_mode{0};
+    std::uint32_t aabb_cutoff{160};
+    std::uint32_t tri_cutoff{48};
+    std::uint32_t accumulate{1};
+    float sky_intensity{1.0f};
+    std::uint32_t width{1};
+    std::uint32_t height{1};
+    std::uint32_t frame_seed{0};
+    float fog_density{0.018f};
+    float fog_height_falloff{0.45f};
+    std::uint32_t fog_enabled{1};
+    std::uint32_t selected_entity_idx{0xFFFFFFFFu};
+};
+static_assert(sizeof(GpuRenderParams) == 64);
+
+struct alignas(16) GpuGizmoOverlay {
+    float cam_right[4]{};
+    float cam_up[4]{};
+    float cam_forward[4]{};
+    float cam_origin[4]{};
+    float pivot[4]{};
+    std::uint32_t mode{0};
+    std::uint32_t hovered_axis{0};
+    std::uint32_t active_axis{0};
+    std::uint32_t pad0{0};
+};
+static_assert(sizeof(GpuGizmoOverlay) == 96);
+
+struct alignas(16) GpuPostParams {
+    std::uint32_t width{1};
+    std::uint32_t height{1};
+    std::uint32_t debug_mode{0};
+    std::uint32_t accumulated_frames{0};
+    float bloom_intensity{0.22f};
+    float bloom_threshold{1.6f};
+    std::uint32_t denoise_enabled{1};
+    std::uint32_t auto_exposure{0};
+};
+static_assert(sizeof(GpuPostParams) == 32);
+
+Sage2PostSettings default_post_settings() noexcept {
+    Sage2PostSettings p{};
+    p.bloom_intensity = 0.22f;
+    p.bloom_threshold = 1.6f;
+    p.fog_density = 0.018f;
+    p.fog_height_falloff = 0.45f;
+    p.denoise_enabled = 1;
+    p.auto_exposure = 0;
+    p.fog_enabled = 1;
+    p.reserved = 0;
+    return p;
+}
+
+struct PresentPush {
+    float exposure_ev{0.0f};
+    std::uint32_t tonemap_mode{0};
+    std::uint32_t debug_mode{0};
+    std::uint32_t apply_srgb{0};
+};
+static_assert(sizeof(PresentPush) == 16);
+
+struct DynamicBuffer {
+    VkBuffer buffer{};
+    VmaAllocation allocation{};
+    void* mapped{};
+    VkDeviceSize capacity{};
+};
+
+void destroy_buffer(VmaAllocator allocator, DynamicBuffer& b) noexcept {
+    if (b.buffer && allocator) vmaDestroyBuffer(allocator, b.buffer, b.allocation);
+    b = {};
+}
+
+VkResult ensure_host_buffer(VmaAllocator allocator, DynamicBuffer& b, VkBufferUsageFlags usage,
+                            VkDeviceSize required_bytes) {
+    const VkDeviceSize size = std::max<VkDeviceSize>(required_bytes, 256);
+    if (b.buffer && b.capacity >= size) return VK_SUCCESS;
+    destroy_buffer(allocator, b);
+    VkBufferCreateInfo info{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+    info.size = size;
+    info.usage = usage;
+    VmaAllocationCreateInfo alloc{};
+    alloc.usage = VMA_MEMORY_USAGE_AUTO;
+    alloc.flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT;
+    VmaAllocationInfo out{};
+    const VkResult res = vmaCreateBuffer(allocator, &info, &alloc, &b.buffer, &b.allocation, &out);
+    if (res == VK_SUCCESS) {
+        b.mapped = out.pMappedData;
+        b.capacity = size;
+    }
+    return res;
+}
+
+std::uint64_t fnv1a_bytes(const void* data, std::size_t bytes, std::uint64_t seed = 14695981039346656037ULL) noexcept {
+    const auto* p = static_cast<const std::uint8_t*>(data);
+    std::uint64_t h = seed;
+    for (std::size_t i = 0; i < bytes; ++i) {
+        h ^= p[i];
+        h *= 1099511628211ULL;
+    }
+    return h;
+}
+
+Sage2RenderSettings default_render_settings() noexcept {
+    Sage2RenderSettings s{};
+    s.render_mode = SAGE2_RENDER_MODE_RASTER_PREVIEW;
+    s.debug_mode = SAGE2_DEBUG_LIT;
+    s.rays_per_pixel = 2;
+    s.bounces_per_ray = 5;
+    s.accumulate = 1;
+    s.aabb_heatmap_cutoff = 160;
+    s.tri_heatmap_cutoff = 48;
+    s.tonemap_mode = SAGE2_TONEMAP_AGX;
+    s.exposure_ev = 0.0f;
+    s.sky_intensity = 1.0f;
+    s.render_scale = 1.0f;
+    s.reserved = 0;
+    return s;
+}
+
+Sage2Camera default_camera() noexcept {
+    Sage2Camera c{};
+    c.position = {0.0f, 1.35f, 3.85f};
+    c.fov_y_deg = 42.0f;
+    c.yaw_deg = 0.0f;
+    c.pitch_deg = -11.0f;
+    c.near_plane = 0.05f;
+    c.far_plane = 200.0f;
+    c.focal_length_mm = 0.0f;
+    c.aperture_fstop = 0.0f;
+    c.focus_distance_m = 3.8f;
+    c.reserved = 0;
+    return c;
+}
+
+} // namespace
+
+struct VulkanState {
+    PFN_vkGetInstanceProcAddr get_proc{};
+    VkInstance instance{};
+    VolkInstanceTable i{};
+    VolkDeviceTable d{};
+    VkDebugUtilsMessengerEXT messenger{};
+    VkPhysicalDevice physical{};
+    VkDevice device{};
+    VkQueue queue{};
+    std::uint32_t family{};
+    VmaAllocator allocator{};
+    VkSurfaceKHR surface{}; // Borrowed from the host.
+    VkSwapchainKHR chain{};
+    VkFormat format{};
+    VkExtent2D extent{};
+    std::vector<VkImage> images;
+    std::vector<VkImageView> views;
+    std::vector<VkSemaphore> ready;
+    std::vector<bool> initialized;
+    VkImage depth{};
+    VmaAllocation depth_memory{};
+    VkImageView depth_view{};
+    bool depth_initialized{};
+    VkBuffer readback{};
+    VmaAllocation readback_memory{};
+    void* mapped_readback{};
+    VkCommandPool command_pool{};
+    VkCommandBuffer command{};
+    VkFence fence{};
+    VkSemaphore acquired{};
+
+    // M0.3 raster preview resources
+    VkDescriptorSetLayout set_layout{};
+    VkDescriptorPool descriptor_pool{};
+    VkDescriptorSet descriptor_set{};
+    VkPipelineLayout pipeline_layout{};
+    VkSampler sampler{};
+    VkFormat pipeline_format{};
+
+    // M1 Look-Dev compute path tracer, post-process & present resources
+    VkDescriptorSetLayout pt_set_layout{};
+    VkDescriptorPool pt_descriptor_pool{};
+    VkDescriptorSet pt_descriptor_set{};
+    VkPipelineLayout pt_pipeline_layout{};
+    VkPipeline pt_pipeline{};
+
+    VkDescriptorSetLayout post_set_layout{};
+    VkDescriptorPool post_descriptor_pool{};
+    VkDescriptorSet post_descriptor_set{};
+    VkPipelineLayout post_pipeline_layout{};
+    VkPipeline post_pipeline{};
+
+    VkDescriptorSetLayout present_set_layout{};
+    VkDescriptorPool present_descriptor_pool{};
+    VkDescriptorSet present_descriptor_set{};
+    VkPipelineLayout present_pipeline_layout{};
+    VkPipeline present_pipeline{};
+    VkFormat present_pipeline_format{};
+    VkSampler skybox_sampler{};
+    VkSampler accum_sampler{};
+    VkSampler material_sampler{};
+    bool rgba32f_linear_filter{};
+
+    VkImage accum_image{};
+    VmaAllocation accum_memory{};
+    VkImageView accum_view{};
+    VkImage gbuf_image{};
+    VmaAllocation gbuf_memory{};
+    VkImageView gbuf_view{};
+    VkImage post_image{};
+    VmaAllocation post_memory{};
+    VkImageView post_view{};
+    VkExtent2D accum_extent{};
+    bool accum_initialized{};
+    bool gbuf_initialized{};
+    bool post_initialized{};
+
+    struct MaterialTexSlot {
+        VkImage image{};
+        VmaAllocation memory{};
+        VkImageView view{};
+    };
+    std::vector<MaterialTexSlot> material_textures;
+
+    VkImage skybox_image{};
+    VmaAllocation skybox_memory{};
+    VkImageView skybox_view{};
+    std::uint32_t skybox_width{};
+    std::uint32_t skybox_height{};
+
+    DynamicBuffer camera_ubo{};
+    DynamicBuffer render_ubo{};
+    DynamicBuffer post_ubo{};
+    DynamicBuffer gizmo_ubo{};
+    DynamicBuffer entities_ssbo{};
+    DynamicBuffer transforms_ssbo{};
+    DynamicBuffer materials_ssbo{};
+    DynamicBuffer triangles_ssbo{};
+    DynamicBuffer nodes_ssbo{};
+    DynamicBuffer indices_ssbo{};
+
+    // Cached SPIR-V for rebuilding present pipeline on swapchain format change
+    std::vector<std::uint32_t> pt_spv;
+    std::vector<std::uint32_t> post_spv;
+    std::vector<std::uint32_t> pv_spv;
+    std::vector<std::uint32_t> pf_spv;
+
+    // Look-Dev runtime state
+    Sage2RenderSettings render_settings{default_render_settings()};
+    Sage2PostSettings post_settings{default_post_settings()};
+    Sage2Camera camera{default_camera()};
+    Sage2ViewportOverlay viewport_overlay{SAGE2_INVALID_ENTITY, SAGE2_GIZMO_MODE_NONE, SAGE2_GIZMO_AXIS_NONE, SAGE2_GIZMO_AXIS_NONE, 1u, 1.0f, 0u};
+    Sage2LookDevStats lookdev_stats{};
+    std::uint64_t geometry_revision{1};
+    std::uint64_t synced_geometry_revision{0};
+    std::uint64_t last_scene_hash{0};
+    std::uint32_t frame_seed{1};
+    bool lookdev_ready{};
+
+    bool dirty{}, lost{};
+    std::vector<std::uint8_t> pixels;
+    std::vector<Sage2AssetHandle> owned_assets;
+    std::vector<Sage2Entity> owned_entities;
+    Sage2AssetHandle mesh_handle{}, texture_handle{}, shader_handle{};
+    Sage2GraphicsInfo stats{SAGE2_GRAPHICS_ABI_VERSION, sizeof(Sage2GraphicsInfo)};
+    std::atomic<std::uint64_t> errors{}, warnings{};
+    mutable std::mutex diagnostic_mutex;
+    std::string diagnostic;
+
+    std::unexpected<Sage2Result> fail(const char* operation, VkResult result = VK_ERROR_INITIALIZATION_FAILED,
+                                      Sage2Result status = SAGE2_GRAPHICS_ERROR) {
+        char text[512];
+        std::snprintf(text, sizeof(text), "%s (VkResult %d)", operation, int(result));
+        { const std::lock_guard lock{diagnostic_mutex}; diagnostic = text; }
+        return std::unexpected(status);
+    }
+    void set_diagnostic(std::string msg) {
+        const std::lock_guard lock{diagnostic_mutex};
+        diagnostic = std::move(msg);
+    }
+
+    ~VulkanState() {
+        if (device) {
+            (void)d.vkDeviceWaitIdle(device);
+            destroy_buffer(allocator, camera_ubo);
+            destroy_buffer(allocator, render_ubo);
+            destroy_buffer(allocator, post_ubo);
+            destroy_buffer(allocator, gizmo_ubo);
+            destroy_buffer(allocator, entities_ssbo);
+            destroy_buffer(allocator, transforms_ssbo);
+            destroy_buffer(allocator, materials_ssbo);
+            destroy_buffer(allocator, triangles_ssbo);
+            destroy_buffer(allocator, nodes_ssbo);
+            destroy_buffer(allocator, indices_ssbo);
+            for (auto& slot : material_textures) {
+                if (slot.view) d.vkDestroyImageView(device, slot.view, nullptr);
+                if (slot.image) vmaDestroyImage(allocator, slot.image, slot.memory);
+            }
+            if (accum_view) d.vkDestroyImageView(device, accum_view, nullptr);
+            if (accum_image) vmaDestroyImage(allocator, accum_image, accum_memory);
+            if (gbuf_view) d.vkDestroyImageView(device, gbuf_view, nullptr);
+            if (gbuf_image) vmaDestroyImage(allocator, gbuf_image, gbuf_memory);
+            if (post_view) d.vkDestroyImageView(device, post_view, nullptr);
+            if (post_image) vmaDestroyImage(allocator, post_image, post_memory);
+            if (skybox_view) d.vkDestroyImageView(device, skybox_view, nullptr);
+            if (skybox_image) vmaDestroyImage(allocator, skybox_image, skybox_memory);
+            if (pt_pipeline) d.vkDestroyPipeline(device, pt_pipeline, nullptr);
+            if (pt_pipeline_layout) d.vkDestroyPipelineLayout(device, pt_pipeline_layout, nullptr);
+            if (pt_descriptor_pool) d.vkDestroyDescriptorPool(device, pt_descriptor_pool, nullptr);
+            if (pt_set_layout) d.vkDestroyDescriptorSetLayout(device, pt_set_layout, nullptr);
+            if (post_pipeline) d.vkDestroyPipeline(device, post_pipeline, nullptr);
+            if (post_pipeline_layout) d.vkDestroyPipelineLayout(device, post_pipeline_layout, nullptr);
+            if (post_descriptor_pool) d.vkDestroyDescriptorPool(device, post_descriptor_pool, nullptr);
+            if (post_set_layout) d.vkDestroyDescriptorSetLayout(device, post_set_layout, nullptr);
+            if (present_pipeline) d.vkDestroyPipeline(device, present_pipeline, nullptr);
+            if (present_pipeline_layout) d.vkDestroyPipelineLayout(device, present_pipeline_layout, nullptr);
+            if (present_descriptor_pool) d.vkDestroyDescriptorPool(device, present_descriptor_pool, nullptr);
+            if (present_set_layout) d.vkDestroyDescriptorSetLayout(device, present_set_layout, nullptr);
+            if (skybox_sampler) d.vkDestroySampler(device, skybox_sampler, nullptr);
+            if (accum_sampler) d.vkDestroySampler(device, accum_sampler, nullptr);
+            if (material_sampler) d.vkDestroySampler(device, material_sampler, nullptr);
+
+            if (sampler) d.vkDestroySampler(device, sampler, nullptr);
+            if (pipeline_layout) d.vkDestroyPipelineLayout(device, pipeline_layout, nullptr);
+            if (descriptor_pool) d.vkDestroyDescriptorPool(device, descriptor_pool, nullptr);
+            if (set_layout) d.vkDestroyDescriptorSetLayout(device, set_layout, nullptr);
+            if (acquired) d.vkDestroySemaphore(device, acquired, nullptr);
+            if (fence) d.vkDestroyFence(device, fence, nullptr);
+            if (command_pool) d.vkDestroyCommandPool(device, command_pool, nullptr);
+            if (allocator) vmaDestroyAllocator(allocator);
+            d.vkDestroyDevice(device, nullptr);
+        }
+        if (messenger) i.vkDestroyDebugUtilsMessengerEXT(instance, messenger, nullptr);
+        if (instance) i.vkDestroyInstance(instance, nullptr);
+    }
+};
+
+struct GpuMesh {
+    std::shared_ptr<VulkanState> state;
+    VkBuffer buffer{};
+    VmaAllocation memory{};
+    render::BvhMesh bvh;
+    std::uint32_t packed_root_tri{};
+    std::uint32_t packed_tri_count{};
+    std::uint32_t packed_root_node{};
+    std::uint32_t packed_node_count{};
+    ~GpuMesh() { if (buffer && state && state->allocator) vmaDestroyBuffer(state->allocator, buffer, memory); }
+};
+
+struct GpuTexture {
+    std::shared_ptr<VulkanState> state;
+    VkImage image{};
+    VmaAllocation memory{};
+    VkImageView view{};
+    std::uint32_t descriptor_index{};
+    ~GpuTexture() {
+        if (view && state && state->device) state->d.vkDestroyImageView(state->device, view, nullptr);
+        if (image && state && state->allocator) vmaDestroyImage(state->allocator, image, memory);
+    }
+};
+
+struct GpuMaterial {
+    Sage2AssetHandle texture{};
+    Sage2AssetHandle shader{};
+    std::array<float, 4> tint{1, 1, 1, 1};
+    Sage2MaterialParams pbr{
+        {0.82f, 0.82f, 0.82f, 1.0f},
+        {0.0f, 0.0f, 0.0f, 0.0f},
+        {0.0f, 0.0f, 0.0f, 0.0f},
+        0.0f,
+        0.45f,
+        1.5f,
+        SAGE2_MAT_FLAG_DEFAULT
+    };
+    std::uint32_t base_color_tex{kNoTex};
+    std::uint32_t mr_tex{kNoTex};
+    std::uint32_t normal_tex{kNoTex};
+};
+
+struct GpuShader {
+    std::shared_ptr<VulkanState> state;
+    VkPipeline pipeline{};
+    ~GpuShader() { if (pipeline && state && state->device) state->d.vkDestroyPipeline(state->device, pipeline, nullptr); }
+};
+
+namespace {
+VKAPI_ATTR VkBool32 VKAPI_CALL validation(VkDebugUtilsMessageSeverityFlagBitsEXT severity,
+    VkDebugUtilsMessageTypeFlagsEXT, const VkDebugUtilsMessengerCallbackDataEXT* message, void* user) {
+    auto& s = *static_cast<VulkanState*>(user);
+    if (severity & VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT) ++s.errors;
+    else if (severity & VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT) ++s.warnings;
+    if (severity & (VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT | VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT)) {
+        std::fprintf(stderr, "[Vulkan validation] %s\n", message->pMessage);
+        const std::lock_guard lock{s.diagnostic_mutex};
+        s.diagnostic = message->pMessage;
+    }
+    return VK_FALSE;
+}
+bool has(const std::vector<VkExtensionProperties>& values, const char* name) {
+    return std::any_of(values.begin(), values.end(), [&](const auto& value) { return std::strcmp(value.extensionName, name) == 0; });
+}
+VkImageMemoryBarrier2 image_barrier(VkImage image, VkImageAspectFlags aspect, VkImageLayout old_layout,
+    VkImageLayout new_layout, VkPipelineStageFlags2 src, VkAccessFlags2 src_access,
+    VkPipelineStageFlags2 dst, VkAccessFlags2 dst_access) {
+    VkImageMemoryBarrier2 b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2};
+    b.srcStageMask = src; b.srcAccessMask = src_access; b.dstStageMask = dst; b.dstAccessMask = dst_access;
+    b.oldLayout = old_layout; b.newLayout = new_layout; b.srcQueueFamilyIndex = b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    b.image = image; b.subresourceRange = {aspect, 0, 1, 0, 1}; return b;
+}
+void barriers(VulkanState& s, std::span<const VkImageMemoryBarrier2> images) {
+    if (images.empty()) return;
+    VkDependencyInfo dependency{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+    dependency.imageMemoryBarrierCount = static_cast<std::uint32_t>(images.size());
+    dependency.pImageMemoryBarriers = images.data();
+    s.d.vkCmdPipelineBarrier2(s.command, &dependency);
+}
+
+std::expected<std::vector<std::uint32_t>, std::string> compile_slang_stage(
+    const std::filesystem::path& source, const char* entry, const char* stage) {
+#if !defined(SAGE2_SHADER_COMPILER) || !defined(SAGE2_SPIRV_VAL)
+    (void)source; (void)entry; (void)stage;
+    return std::unexpected("Shader compiler paths not configured");
+#else
+    const auto tmp_dir = std::filesystem::temp_directory_path();
+    const auto stamp = static_cast<std::uint64_t>(
+        std::chrono::steady_clock::now().time_since_epoch().count());
+    const auto spv_path = tmp_dir / ("sage2_reload_" + std::string{stage} + "_" + std::to_string(stamp) + ".spv");
+    const auto log_path = tmp_dir / ("sage2_reload_" + std::string{stage} + "_" + std::to_string(stamp) + ".log");
+
+    auto quote = [](const std::string& v) { return "\"" + v + "\""; };
+    const std::string compile_cmd =
+        quote(SAGE2_SHADER_COMPILER) + " " + quote(source.string()) +
+        " -target spirv -profile spirv_1_5 -entry " + entry +
+        " -stage " + stage + " -fvk-use-entrypoint-name -o " + quote(spv_path.string()) +
+        " > " + quote(log_path.string()) + " 2>&1";
+    const int rc = std::system(compile_cmd.c_str());
+    if (rc != 0) {
+        std::ifstream logf{log_path};
+        std::string err((std::istreambuf_iterator<char>(logf)), std::istreambuf_iterator<char>());
+        std::error_code ec;
+        std::filesystem::remove(spv_path, ec);
+        std::filesystem::remove(log_path, ec);
+        return std::unexpected("Shader compile failed (" + std::string{stage} + "): " +
+                               (err.empty() ? "exit " + std::to_string(rc) : err.substr(0, 320)));
+    }
+
+    const std::string val_cmd =
+        quote(SAGE2_SPIRV_VAL) + " --target-env vulkan1.3 " + quote(spv_path.string()) +
+        " > " + quote(log_path.string()) + " 2>&1";
+    const int vrc = std::system(val_cmd.c_str());
+    if (vrc != 0) {
+        std::ifstream logf{log_path};
+        std::string err((std::istreambuf_iterator<char>(logf)), std::istreambuf_iterator<char>());
+        std::error_code ec;
+        std::filesystem::remove(spv_path, ec);
+        std::filesystem::remove(log_path, ec);
+        return std::unexpected("SPIR-V validation failed (" + std::string{stage} + "): " +
+                               (err.empty() ? "exit " + std::to_string(vrc) : err.substr(0, 320)));
+    }
+
+    std::ifstream spvf{spv_path, std::ios::binary | std::ios::ate};
+    const auto sz = spvf.tellg();
+    std::vector<std::uint32_t> words;
+    if (sz > 0 && (sz % 4) == 0) {
+        words.resize(static_cast<std::size_t>(sz) / 4u);
+        spvf.seekg(0);
+        spvf.read(reinterpret_cast<char*>(words.data()), sz);
+    }
+    std::error_code ec;
+    std::filesystem::remove(spv_path, ec);
+    std::filesystem::remove(log_path, ec);
+    if (words.empty() || words[0] != 0x07230203u) {
+        return std::unexpected("Invalid SPIR-V output for " + std::string{stage});
+    }
+    return words;
+#endif
+}
+
+} // namespace
+
+#define VK_TRY(call) do { const auto result_ = (call); if (result_ != VK_SUCCESS) return s.fail(#call, result_); } while (0)
+
+Renderer::Renderer() : state_{std::make_shared<VulkanState>()} {
+    state_->pt_spv.assign(std::begin(pathtrace_compute), std::end(pathtrace_compute));
+    state_->post_spv.assign(std::begin(postprocess_compute), std::end(postprocess_compute));
+    state_->pv_spv.assign(std::begin(present_vertex), std::end(present_vertex));
+    state_->pf_spv.assign(std::begin(present_fragment), std::end(present_fragment));
+}
+Renderer::~Renderer() { (void)idle(); clear_swapchain(); }
+
+Result<void> Renderer::initialize(const Sage2GraphicsConfig& config) {
+    auto& s = *state_;
+    s.get_proc = reinterpret_cast<PFN_vkGetInstanceProcAddr>(static_cast<std::uintptr_t>(config.get_instance_proc_addr));
+    const std::lock_guard loading{loader_mutex};
+    volkInitializeCustom(s.get_proc);
+    std::uint32_t version = VK_API_VERSION_1_0;
+    if (vkEnumerateInstanceVersion) VK_TRY(vkEnumerateInstanceVersion(&version));
+    if (version < VK_API_VERSION_1_3) return s.fail("Vulkan loader 1.3+ required", VK_ERROR_INCOMPATIBLE_DRIVER, SAGE2_GRAPHICS_UNSUPPORTED);
+    std::uint32_t count{};
+    VK_TRY(vkEnumerateInstanceExtensionProperties(nullptr, &count, nullptr));
+    std::vector<VkExtensionProperties> extensions(count);
+    VK_TRY(vkEnumerateInstanceExtensionProperties(nullptr, &count, extensions.data()));
+    std::vector<std::string> names;
+    for (std::uint32_t n = 0; n < config.extension_count; ++n) {
+        const auto& value = config.extensions[n];
+        if (!value.data || !value.len || value.len > 255 || value.reserved) return s.fail("Invalid extension slice", VK_ERROR_EXTENSION_NOT_PRESENT, SAGE2_ERROR_ARGUMENT);
+        std::string name{value.data, value.len};
+        if (name.find('\0') != std::string::npos || !has(extensions, name.c_str()))
+            return s.fail("Host-required Vulkan extension unavailable", VK_ERROR_EXTENSION_NOT_PRESENT, SAGE2_GRAPHICS_UNSUPPORTED);
+        if (std::find(names.begin(), names.end(), name) == names.end()) names.push_back(std::move(name));
+    }
+    const auto add = [&](const char* name) { if (std::find(names.begin(), names.end(), name) == names.end()) names.emplace_back(name); };
+    if (has(extensions, VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME)) {
+        add(VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME); s.stats.portability_enumeration = 1;
+    }
+    const char* layer = "VK_LAYER_KHRONOS_validation";
+    VkValidationFeatureEnableEXT sync = VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT;
+    VkValidationFeaturesEXT features{VK_STRUCTURE_TYPE_VALIDATION_FEATURES_EXT};
+    features.enabledValidationFeatureCount = 1; features.pEnabledValidationFeatures = &sync;
+    VkDebugUtilsMessengerCreateInfoEXT debug{VK_STRUCTURE_TYPE_DEBUG_UTILS_MESSENGER_CREATE_INFO_EXT};
+    debug.messageSeverity = VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT | VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT;
+    debug.messageType = VK_DEBUG_UTILS_MESSAGE_TYPE_GENERAL_BIT_EXT | VK_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT | VK_DEBUG_UTILS_MESSAGE_TYPE_PERFORMANCE_BIT_EXT;
+    debug.pfnUserCallback = validation; debug.pUserData = &s;
+    if (config.enable_validation) {
+        VK_TRY(vkEnumerateInstanceLayerProperties(&count, nullptr));
+        std::vector<VkLayerProperties> layers(count); VK_TRY(vkEnumerateInstanceLayerProperties(&count, layers.data()));
+        if (std::none_of(layers.begin(), layers.end(), [&](const auto& l) { return std::strcmp(l.layerName, layer) == 0; }) ||
+            !has(extensions, VK_EXT_DEBUG_UTILS_EXTENSION_NAME)) return s.fail("Validation layer/debug utils required", VK_ERROR_LAYER_NOT_PRESENT, SAGE2_GRAPHICS_UNSUPPORTED);
+        VK_TRY(vkEnumerateInstanceExtensionProperties(layer, &count, nullptr));
+        std::vector<VkExtensionProperties> layer_extensions(count);
+        VK_TRY(vkEnumerateInstanceExtensionProperties(layer, &count, layer_extensions.data()));
+        if (!has(layer_extensions, VK_EXT_VALIDATION_FEATURES_EXTENSION_NAME)) return s.fail("Synchronization validation extension required", VK_ERROR_EXTENSION_NOT_PRESENT, SAGE2_GRAPHICS_UNSUPPORTED);
+        add(VK_EXT_DEBUG_UTILS_EXTENSION_NAME); add(VK_EXT_VALIDATION_FEATURES_EXTENSION_NAME);
+        debug.pNext = &features; s.stats.validation_enabled = s.stats.sync_validation = 1;
+    }
+    std::vector<const char*> name_ptrs; for (const auto& n : names) name_ptrs.push_back(n.c_str());
+    VkApplicationInfo app{VK_STRUCTURE_TYPE_APPLICATION_INFO};
+    app.pApplicationName = "SAGE2"; app.applicationVersion = 1; app.pEngineName = "SAGE2"; app.engineVersion = 1; app.apiVersion = VK_API_VERSION_1_3;
+    VkInstanceCreateInfo create{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
+    create.pApplicationInfo = &app; create.enabledExtensionCount = static_cast<std::uint32_t>(name_ptrs.size()); create.ppEnabledExtensionNames = name_ptrs.data();
+    create.flags = s.stats.portability_enumeration ? VK_INSTANCE_CREATE_ENUMERATE_PORTABILITY_BIT_KHR : 0;
+    if (config.enable_validation) { create.enabledLayerCount = 1; create.ppEnabledLayerNames = &layer; create.pNext = &debug; }
+    VK_TRY(vkCreateInstance(&create, nullptr, &s.instance));
+    volkLoadInstance(s.instance); volkLoadInstanceTable(&s.i, s.instance);
+    if (config.enable_validation) { debug.pNext = nullptr; VK_TRY(s.i.vkCreateDebugUtilsMessengerEXT(s.instance, &debug, nullptr, &s.messenger)); }
+    VK_TRY(s.i.vkEnumeratePhysicalDevices(s.instance, &count, nullptr));
+    std::vector<VkPhysicalDevice> devices(count); VK_TRY(s.i.vkEnumeratePhysicalDevices(s.instance, &count, devices.data()));
+    for (auto physical : devices) {
+        VkPhysicalDeviceVulkan13Features f13{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES};
+        VkPhysicalDeviceVulkan12Features f12{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES}; f12.pNext = &f13;
+        VkPhysicalDeviceVulkan11Features f11{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES}; f11.pNext = &f12;
+        VkPhysicalDeviceFeatures2 f{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2}; f.pNext = &f11;
+        s.i.vkGetPhysicalDeviceFeatures2(physical, &f);
+        VkPhysicalDeviceProperties properties{}; s.i.vkGetPhysicalDeviceProperties(physical, &properties);
+        if (properties.apiVersion < VK_API_VERSION_1_3 || !f13.dynamicRendering || !f13.synchronization2 || !f11.shaderDrawParameters ||
+            !f12.runtimeDescriptorArray || !f12.descriptorBindingPartiallyBound || !f12.shaderSampledImageArrayNonUniformIndexing ||
+            !f.features.shaderSampledImageArrayDynamicIndexing || properties.limits.maxPerStageDescriptorSampledImages < texture_capacity) continue;
+        VK_TRY(s.i.vkEnumerateDeviceExtensionProperties(physical, nullptr, &count, nullptr));
+        std::vector<VkExtensionProperties> device_extensions(count);
+        VK_TRY(s.i.vkEnumerateDeviceExtensionProperties(physical, nullptr, &count, device_extensions.data()));
+        if (!has(device_extensions, VK_KHR_SWAPCHAIN_EXTENSION_NAME)) continue;
+        s.physical = physical;
+        s.stats.api_version = properties.apiVersion; s.stats.driver_version = properties.driverVersion;
+        s.stats.vendor_id = properties.vendorID; s.stats.device_id = properties.deviceID;
+        s.stats.max_sampled_images = properties.limits.maxPerStageDescriptorSampledImages;
+        s.stats.dynamic_rendering = s.stats.synchronization2 = s.stats.runtime_descriptor_array = 1;
+        s.stats.partially_bound = s.stats.nonuniform_sampled_images = 1;
+        s.stats.portability_subset = has(device_extensions, "VK_KHR_portability_subset");
+        std::snprintf(s.stats.device_name, sizeof(s.stats.device_name), "%s", properties.deviceName);
+        return {};
+    }
+    return s.fail("Device requires Vulkan 1.3, dynamic rendering, Sync2, partially bound runtime sampled-image arrays and nonuniform indexing", VK_ERROR_FEATURE_NOT_PRESENT, SAGE2_GRAPHICS_UNSUPPORTED);
+}
+
+Result<void> Renderer::device() {
+    auto& s = *state_;
+    std::uint32_t count{}; s.i.vkGetPhysicalDeviceQueueFamilyProperties(s.physical, &count, nullptr);
+    std::vector<VkQueueFamilyProperties> families(count); s.i.vkGetPhysicalDeviceQueueFamilyProperties(s.physical, &count, families.data());
+    bool found = false;
+    for (std::uint32_t n = 0; n < count; ++n) {
+        VkBool32 present{}; VK_TRY(s.i.vkGetPhysicalDeviceSurfaceSupportKHR(s.physical, n, s.surface, &present));
+        if (present && (families[n].queueFlags & VK_QUEUE_GRAPHICS_BIT) && (families[n].queueFlags & VK_QUEUE_COMPUTE_BIT)) {
+            s.family = n; found = true; break;
+        }
+    }
+    if (!found) return s.fail("A combined graphics/compute/present queue is required", VK_ERROR_FEATURE_NOT_PRESENT, SAGE2_GRAPHICS_UNSUPPORTED);
+    VkFormatProperties depth_properties{}; s.i.vkGetPhysicalDeviceFormatProperties(s.physical, VK_FORMAT_D32_SFLOAT, &depth_properties);
+    if (!(depth_properties.optimalTilingFeatures & VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT))
+        return s.fail("D32 depth attachment required", VK_ERROR_FORMAT_NOT_SUPPORTED, SAGE2_GRAPHICS_UNSUPPORTED);
+
+    VkFormatProperties hdr_props{}; s.i.vkGetPhysicalDeviceFormatProperties(s.physical, VK_FORMAT_R32G32B32A32_SFLOAT, &hdr_props);
+    s.rgba32f_linear_filter = (hdr_props.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT) != 0;
+
+    const float priority = 1;
+    VkDeviceQueueCreateInfo queue{VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO}; queue.queueFamilyIndex = s.family; queue.queueCount = 1; queue.pQueuePriorities = &priority;
+    VkPhysicalDeviceVulkan13Features f13{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES}; f13.dynamicRendering = f13.synchronization2 = VK_TRUE;
+    VkPhysicalDeviceVulkan12Features f12{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES}; f12.pNext = &f13;
+    f12.runtimeDescriptorArray = f12.descriptorBindingPartiallyBound = f12.shaderSampledImageArrayNonUniformIndexing = VK_TRUE;
+    VkPhysicalDeviceVulkan11Features f11{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES}; f11.pNext = &f12;
+    f11.shaderDrawParameters = VK_TRUE;
+    VkPhysicalDeviceFeatures core{}; core.shaderSampledImageArrayDynamicIndexing = VK_TRUE;
+    std::vector<const char*> extensions{VK_KHR_SWAPCHAIN_EXTENSION_NAME};
+    if (s.stats.portability_subset) extensions.push_back("VK_KHR_portability_subset");
+    VkDeviceCreateInfo create{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO}; create.pNext = &f11; create.pEnabledFeatures = &core;
+    create.queueCreateInfoCount = 1; create.pQueueCreateInfos = &queue;
+    create.enabledExtensionCount = static_cast<std::uint32_t>(extensions.size()); create.ppEnabledExtensionNames = extensions.data();
+    VK_TRY(s.i.vkCreateDevice(s.physical, &create, nullptr, &s.device));
+    { const std::lock_guard loading{loader_mutex}; volkInitializeCustom(s.get_proc); volkLoadInstance(s.instance); volkLoadDeviceTable(&s.d, s.device); }
+    s.d.vkGetDeviceQueue(s.device, s.family, 0, &s.queue);
+    VmaVulkanFunctions functions{}; functions.vkGetInstanceProcAddr = s.get_proc; functions.vkGetDeviceProcAddr = s.i.vkGetDeviceProcAddr;
+    VmaAllocatorCreateInfo allocation{}; allocation.instance = s.instance; allocation.physicalDevice = s.physical;
+    allocation.device = s.device; allocation.vulkanApiVersion = VK_API_VERSION_1_3; allocation.pVulkanFunctions = &functions;
+    VK_TRY(vmaCreateAllocator(&allocation, &s.allocator));
+    VkCommandPoolCreateInfo pool{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO}; pool.queueFamilyIndex = s.family; pool.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
+    VK_TRY(s.d.vkCreateCommandPool(s.device, &pool, nullptr, &s.command_pool));
+    VkCommandBufferAllocateInfo commands{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO}; commands.commandPool = s.command_pool; commands.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY; commands.commandBufferCount = 1;
+    VK_TRY(s.d.vkAllocateCommandBuffers(s.device, &commands, &s.command));
+    VkFenceCreateInfo fence{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO}; fence.flags = VK_FENCE_CREATE_SIGNALED_BIT;
+    VK_TRY(s.d.vkCreateFence(s.device, &fence, nullptr, &s.fence));
+    VkSemaphoreCreateInfo semaphore{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO}; VK_TRY(s.d.vkCreateSemaphore(s.device, &semaphore, nullptr, &s.acquired));
+
+    // M0.3 raster preview descriptor layout & pipeline layout
+    const std::array<VkDescriptorSetLayoutBinding, 2> bindings{{{0, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, texture_capacity, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
+                                                               {1, VK_DESCRIPTOR_TYPE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr}}};
+    const std::array<VkDescriptorBindingFlags, 2> flags{VK_DESCRIPTOR_BINDING_PARTIALLY_BOUND_BIT, 0};
+    VkDescriptorSetLayoutBindingFlagsCreateInfo binding_flags{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_BINDING_FLAGS_CREATE_INFO}; binding_flags.bindingCount = 2; binding_flags.pBindingFlags = flags.data();
+    VkDescriptorSetLayoutCreateInfo layout{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO}; layout.pNext = &binding_flags; layout.bindingCount = 2; layout.pBindings = bindings.data();
+    VK_TRY(s.d.vkCreateDescriptorSetLayout(s.device, &layout, nullptr, &s.set_layout));
+    const std::array<VkDescriptorPoolSize, 2> sizes{{{VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, texture_capacity}, {VK_DESCRIPTOR_TYPE_SAMPLER, 1}}};
+    VkDescriptorPoolCreateInfo descriptors{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO}; descriptors.maxSets = 1; descriptors.poolSizeCount = 2; descriptors.pPoolSizes = sizes.data();
+    VK_TRY(s.d.vkCreateDescriptorPool(s.device, &descriptors, nullptr, &s.descriptor_pool));
+    VkDescriptorSetAllocateInfo set{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO}; set.descriptorPool = s.descriptor_pool; set.descriptorSetCount = 1; set.pSetLayouts = &s.set_layout;
+    VK_TRY(s.d.vkAllocateDescriptorSets(s.device, &set, &s.descriptor_set));
+    const VkPushConstantRange push{VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(Push)};
+    VkPipelineLayoutCreateInfo pipeline{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO}; pipeline.setLayoutCount = 1; pipeline.pSetLayouts = &s.set_layout; pipeline.pushConstantRangeCount = 1; pipeline.pPushConstantRanges = &push;
+    VK_TRY(s.d.vkCreatePipelineLayout(s.device, &pipeline, nullptr, &s.pipeline_layout));
+    VkSamplerCreateInfo sampler{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO}; sampler.magFilter = sampler.minFilter = VK_FILTER_NEAREST;
+    sampler.mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST; sampler.addressModeU = sampler.addressModeV = sampler.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+    VK_TRY(s.d.vkCreateSampler(s.device, &sampler, nullptr, &s.sampler));
+
+    return init_lookdev_resources();
+}
+
+Result<void> Renderer::init_lookdev_resources() {
+    auto& s = *state_;
+    const VkFilter hdr_filter = s.rgba32f_linear_filter ? VK_FILTER_LINEAR : VK_FILTER_NEAREST;
+
+    VkSamplerCreateInfo sky_samp{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
+    sky_samp.magFilter = sky_samp.minFilter = hdr_filter;
+    sky_samp.mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST;
+    sky_samp.addressModeU = VK_SAMPLER_ADDRESS_MODE_REPEAT;
+    sky_samp.addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+    sky_samp.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+    VK_TRY(s.d.vkCreateSampler(s.device, &sky_samp, nullptr, &s.skybox_sampler));
+
+    VkSamplerCreateInfo acc_samp{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
+    acc_samp.magFilter = acc_samp.minFilter = hdr_filter;
+    acc_samp.mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST;
+    acc_samp.addressModeU = acc_samp.addressModeV = acc_samp.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+    VK_TRY(s.d.vkCreateSampler(s.device, &acc_samp, nullptr, &s.accum_sampler));
+
+    VkSamplerCreateInfo mat_samp{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
+    mat_samp.magFilter = mat_samp.minFilter = VK_FILTER_LINEAR;
+    mat_samp.mipmapMode = VK_SAMPLER_MIPMAP_MODE_LINEAR;
+    mat_samp.addressModeU = mat_samp.addressModeV = mat_samp.addressModeW = VK_SAMPLER_ADDRESS_MODE_REPEAT;
+    VK_TRY(s.d.vkCreateSampler(s.device, &mat_samp, nullptr, &s.material_sampler));
+
+    // Path-trace compute descriptor set layout (bindings 0..13 matching shaders/pathtrace.slang)
+    const std::array<VkDescriptorSetLayoutBinding, 14> pt_bindings{{
+        {0, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr},
+        {1, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr},
+        {2, VK_DESCRIPTOR_TYPE_SAMPLER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr},
+        {3, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr},
+        {4, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr},
+        {5, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr},
+        {6, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr},
+        {7, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr},
+        {8, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr},
+        {9, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr},
+        {10, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr},
+        {11, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, material_texture_capacity, VK_SHADER_STAGE_COMPUTE_BIT, nullptr},
+        {12, VK_DESCRIPTOR_TYPE_SAMPLER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr},
+        {13, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr},
+    }};
+    std::array<VkDescriptorBindingFlags, 14> pt_bflags{};
+    pt_bflags[11] = VK_DESCRIPTOR_BINDING_PARTIALLY_BOUND_BIT;
+    VkDescriptorSetLayoutBindingFlagsCreateInfo pt_bfci{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_BINDING_FLAGS_CREATE_INFO};
+    pt_bfci.bindingCount = static_cast<std::uint32_t>(pt_bflags.size());
+    pt_bfci.pBindingFlags = pt_bflags.data();
+
+    VkDescriptorSetLayoutCreateInfo pt_layout_ci{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
+    pt_layout_ci.pNext = &pt_bfci;
+    pt_layout_ci.bindingCount = static_cast<std::uint32_t>(pt_bindings.size());
+    pt_layout_ci.pBindings = pt_bindings.data();
+    VK_TRY(s.d.vkCreateDescriptorSetLayout(s.device, &pt_layout_ci, nullptr, &s.pt_set_layout));
+
+    const std::array<VkDescriptorPoolSize, 5> pt_pool_sizes{{
+        {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 2},
+        {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1 + material_texture_capacity},
+        {VK_DESCRIPTOR_TYPE_SAMPLER, 2},
+        {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 2},
+        {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 6},
+    }};
+    VkDescriptorPoolCreateInfo pt_pool_ci{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
+    pt_pool_ci.maxSets = 1;
+    pt_pool_ci.poolSizeCount = static_cast<std::uint32_t>(pt_pool_sizes.size());
+    pt_pool_ci.pPoolSizes = pt_pool_sizes.data();
+    VK_TRY(s.d.vkCreateDescriptorPool(s.device, &pt_pool_ci, nullptr, &s.pt_descriptor_pool));
+
+    VkDescriptorSetAllocateInfo pt_alloc{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+    pt_alloc.descriptorPool = s.pt_descriptor_pool;
+    pt_alloc.descriptorSetCount = 1;
+    pt_alloc.pSetLayouts = &s.pt_set_layout;
+    VK_TRY(s.d.vkAllocateDescriptorSets(s.device, &pt_alloc, &s.pt_descriptor_set));
+
+    VkPipelineLayoutCreateInfo pt_pl{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+    pt_pl.setLayoutCount = 1;
+    pt_pl.pSetLayouts = &s.pt_set_layout;
+    VK_TRY(s.d.vkCreatePipelineLayout(s.device, &pt_pl, nullptr, &s.pt_pipeline_layout));
+
+    // Post-process compute descriptor set layout (bindings 0..3 matching shaders/postprocess.slang)
+    const std::array<VkDescriptorSetLayoutBinding, 4> post_bindings{{
+        {0, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr},
+        {1, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr},
+        {2, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr},
+        {3, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr},
+    }};
+    VkDescriptorSetLayoutCreateInfo post_layout_ci{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
+    post_layout_ci.bindingCount = static_cast<std::uint32_t>(post_bindings.size());
+    post_layout_ci.pBindings = post_bindings.data();
+    VK_TRY(s.d.vkCreateDescriptorSetLayout(s.device, &post_layout_ci, nullptr, &s.post_set_layout));
+
+    const std::array<VkDescriptorPoolSize, 3> post_pool_sizes{{
+        {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 2},
+        {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1},
+        {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1},
+    }};
+    VkDescriptorPoolCreateInfo post_pool_ci{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
+    post_pool_ci.maxSets = 1;
+    post_pool_ci.poolSizeCount = static_cast<std::uint32_t>(post_pool_sizes.size());
+    post_pool_ci.pPoolSizes = post_pool_sizes.data();
+    VK_TRY(s.d.vkCreateDescriptorPool(s.device, &post_pool_ci, nullptr, &s.post_descriptor_pool));
+
+    VkDescriptorSetAllocateInfo post_alloc{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+    post_alloc.descriptorPool = s.post_descriptor_pool;
+    post_alloc.descriptorSetCount = 1;
+    post_alloc.pSetLayouts = &s.post_set_layout;
+    VK_TRY(s.d.vkAllocateDescriptorSets(s.device, &post_alloc, &s.post_descriptor_set));
+
+    VkPipelineLayoutCreateInfo post_pl{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+    post_pl.setLayoutCount = 1;
+    post_pl.pSetLayouts = &s.post_set_layout;
+    VK_TRY(s.d.vkCreatePipelineLayout(s.device, &post_pl, nullptr, &s.post_pipeline_layout));
+
+    // Present fullscreen pass descriptor set layout (bindings 0..2: HDR image, sampler, M3 Gizmo UBO)
+    const std::array<VkDescriptorSetLayoutBinding, 3> pr_bindings{{
+        {0, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
+        {1, VK_DESCRIPTOR_TYPE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
+        {2, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
+    }};
+    VkDescriptorSetLayoutCreateInfo pr_layout_ci{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
+    pr_layout_ci.bindingCount = static_cast<std::uint32_t>(pr_bindings.size());
+    pr_layout_ci.pBindings = pr_bindings.data();
+    VK_TRY(s.d.vkCreateDescriptorSetLayout(s.device, &pr_layout_ci, nullptr, &s.present_set_layout));
+
+    const std::array<VkDescriptorPoolSize, 3> pr_pool_sizes{{
+        {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1},
+        {VK_DESCRIPTOR_TYPE_SAMPLER, 1},
+        {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1},
+    }};
+    VkDescriptorPoolCreateInfo pr_pool_ci{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
+    pr_pool_ci.maxSets = 1;
+    pr_pool_ci.poolSizeCount = static_cast<std::uint32_t>(pr_pool_sizes.size());
+    pr_pool_ci.pPoolSizes = pr_pool_sizes.data();
+    VK_TRY(s.d.vkCreateDescriptorPool(s.device, &pr_pool_ci, nullptr, &s.present_descriptor_pool));
+
+    VkDescriptorSetAllocateInfo pr_alloc{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+    pr_alloc.descriptorPool = s.present_descriptor_pool;
+    pr_alloc.descriptorSetCount = 1;
+    pr_alloc.pSetLayouts = &s.present_set_layout;
+    VK_TRY(s.d.vkAllocateDescriptorSets(s.device, &pr_alloc, &s.present_descriptor_set));
+
+    const VkPushConstantRange pr_push{VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(PresentPush)};
+    VkPipelineLayoutCreateInfo pr_pl{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+    pr_pl.setLayoutCount = 1;
+    pr_pl.pSetLayouts = &s.present_set_layout;
+    pr_pl.pushConstantRangeCount = 1;
+    pr_pl.pPushConstantRanges = &pr_push;
+    VK_TRY(s.d.vkCreatePipelineLayout(s.device, &pr_pl, nullptr, &s.present_pipeline_layout));
+
+    // Pre-allocate minimum host-visible UBO/SSBO buffers so descriptors are always valid.
+    VK_TRY(ensure_host_buffer(s.allocator, s.camera_ubo, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, sizeof(GpuCameraParams)));
+    VK_TRY(ensure_host_buffer(s.allocator, s.render_ubo, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, sizeof(GpuRenderParams)));
+    VK_TRY(ensure_host_buffer(s.allocator, s.post_ubo, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, sizeof(GpuPostParams)));
+    VK_TRY(ensure_host_buffer(s.allocator, s.gizmo_ubo, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, sizeof(GpuGizmoOverlay)));
+    VK_TRY(ensure_host_buffer(s.allocator, s.entities_ssbo, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, sizeof(GpuEntityEntry)));
+    VK_TRY(ensure_host_buffer(s.allocator, s.transforms_ssbo, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, sizeof(GpuTransformPair)));
+    VK_TRY(ensure_host_buffer(s.allocator, s.materials_ssbo, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, sizeof(GpuPbrMaterial)));
+    VK_TRY(ensure_host_buffer(s.allocator, s.triangles_ssbo, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, sizeof(render::GpuTriangle)));
+    VK_TRY(ensure_host_buffer(s.allocator, s.nodes_ssbo, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, sizeof(render::BvhNode)));
+    VK_TRY(ensure_host_buffer(s.allocator, s.indices_ssbo, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, sizeof(std::uint32_t)));
+
+    // Bind default 1x1 white texture into slot 0 of the bindless material array.
+    const std::array<std::uint8_t, 4> white_px{255, 255, 255, 255};
+    if (auto wt = upload_material_texture(1, 1, false, white_px); !wt) return std::unexpected(wt.error());
+
+    // Upload default procedural HDR skybox so Path Trace mode works immediately with zero external files.
+    const auto sky = render::generate_procedural_skybox(256, 128);
+    if (auto up = upload_skybox(sky.width, sky.height, sky.rgba32f); !up) return up;
+
+    s.lookdev_ready = true;
+    return {};
+}
+
+Result<void> Renderer::build_lookdev_pipelines(std::span<const std::uint32_t> pt_spv,
+                                               std::span<const std::uint32_t> post_spv,
+                                               std::span<const std::uint32_t> pv_spv,
+                                               std::span<const std::uint32_t> pf_spv) {
+    auto& s = *state_;
+    if (!s.device || !s.lookdev_ready) return std::unexpected(SAGE2_GRAPHICS_STATE);
+
+    VkShaderModule pt_mod{}, post_mod{}, pv_mod{}, pf_mod{};
+    auto destroy_mods = [&]() {
+        if (pt_mod) s.d.vkDestroyShaderModule(s.device, pt_mod, nullptr);
+        if (post_mod) s.d.vkDestroyShaderModule(s.device, post_mod, nullptr);
+        if (pv_mod) s.d.vkDestroyShaderModule(s.device, pv_mod, nullptr);
+        if (pf_mod) s.d.vkDestroyShaderModule(s.device, pf_mod, nullptr);
+    };
+
+    VkShaderModuleCreateInfo mci{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
+    mci.codeSize = pt_spv.size_bytes(); mci.pCode = pt_spv.data();
+    if (auto r = s.d.vkCreateShaderModule(s.device, &mci, nullptr, &pt_mod); r != VK_SUCCESS) {
+        destroy_mods(); return s.fail("pathtrace compute module", r);
+    }
+    mci.codeSize = post_spv.size_bytes(); mci.pCode = post_spv.data();
+    if (auto r = s.d.vkCreateShaderModule(s.device, &mci, nullptr, &post_mod); r != VK_SUCCESS) {
+        destroy_mods(); return s.fail("postprocess compute module", r);
+    }
+    mci.codeSize = pv_spv.size_bytes(); mci.pCode = pv_spv.data();
+    if (auto r = s.d.vkCreateShaderModule(s.device, &mci, nullptr, &pv_mod); r != VK_SUCCESS) {
+        destroy_mods(); return s.fail("present vertex module", r);
+    }
+    mci.codeSize = pf_spv.size_bytes(); mci.pCode = pf_spv.data();
+    if (auto r = s.d.vkCreateShaderModule(s.device, &mci, nullptr, &pf_mod); r != VK_SUCCESS) {
+        destroy_mods(); return s.fail("present fragment module", r);
+    }
+
+    VkPipeline new_pt{}, new_post{};
+    VkComputePipelineCreateInfo cpci{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
+    cpci.stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+    cpci.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
+    cpci.stage.module = pt_mod;
+    cpci.stage.pName = "compute_main";
+    cpci.layout = s.pt_pipeline_layout;
+    if (auto r = s.d.vkCreateComputePipelines(s.device, VK_NULL_HANDLE, 1, &cpci, nullptr, &new_pt); r != VK_SUCCESS) {
+        destroy_mods(); return s.fail("pathtrace compute pipeline", r);
+    }
+    cpci.stage.module = post_mod;
+    cpci.layout = s.post_pipeline_layout;
+    if (auto r = s.d.vkCreateComputePipelines(s.device, VK_NULL_HANDLE, 1, &cpci, nullptr, &new_post); r != VK_SUCCESS) {
+        s.d.vkDestroyPipeline(s.device, new_pt, nullptr);
+        destroy_mods(); return s.fail("postprocess compute pipeline", r);
+    }
+
+    VkPipeline new_present{};
+    if (s.format != VK_FORMAT_UNDEFINED) {
+        std::array<VkPipelineShaderStageCreateInfo, 2> stages{};
+        stages[0].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+        stages[0].stage = VK_SHADER_STAGE_VERTEX_BIT; stages[0].module = pv_mod; stages[0].pName = "vertex_main";
+        stages[1].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+        stages[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT; stages[1].module = pf_mod; stages[1].pName = "fragment_main";
+
+        VkPipelineVertexInputStateCreateInfo vi{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
+        VkPipelineInputAssemblyStateCreateInfo ia{VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO};
+        ia.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+        VkPipelineViewportStateCreateInfo vp{VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO};
+        vp.viewportCount = vp.scissorCount = 1;
+        VkPipelineRasterizationStateCreateInfo rs{VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO};
+        rs.polygonMode = VK_POLYGON_MODE_FILL; rs.cullMode = VK_CULL_MODE_NONE; rs.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE; rs.lineWidth = 1.0f;
+        VkPipelineMultisampleStateCreateInfo ms{VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};
+        ms.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
+        VkPipelineDepthStencilStateCreateInfo ds{VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
+        VkPipelineColorBlendAttachmentState cb_att{}; cb_att.colorWriteMask = 0xF;
+        VkPipelineColorBlendStateCreateInfo cb{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
+        cb.attachmentCount = 1; cb.pAttachments = &cb_att;
+        const std::array<VkDynamicState, 2> dyn_states{VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
+        VkPipelineDynamicStateCreateInfo dyn{VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO};
+        dyn.dynamicStateCount = 2; dyn.pDynamicStates = dyn_states.data();
+        VkPipelineRenderingCreateInfo rend{VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO};
+        rend.colorAttachmentCount = 1; rend.pColorAttachmentFormats = &s.format;
+
+        VkGraphicsPipelineCreateInfo gpci{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
+        gpci.pNext = &rend; gpci.stageCount = 2; gpci.pStages = stages.data();
+        gpci.pVertexInputState = &vi; gpci.pInputAssemblyState = &ia; gpci.pViewportState = &vp;
+        gpci.pRasterizationState = &rs; gpci.pMultisampleState = &ms; gpci.pDepthStencilState = &ds;
+        gpci.pColorBlendState = &cb; gpci.pDynamicState = &dyn; gpci.layout = s.present_pipeline_layout;
+
+        if (auto r = s.d.vkCreateGraphicsPipelines(s.device, VK_NULL_HANDLE, 1, &gpci, nullptr, &new_present); r != VK_SUCCESS) {
+            s.d.vkDestroyPipeline(s.device, new_pt, nullptr);
+            s.d.vkDestroyPipeline(s.device, new_post, nullptr);
+            destroy_mods();
+            return s.fail("present graphics pipeline", r);
+        }
+    }
+
+    destroy_mods();
+    if (auto w = idle(); !w) {
+        s.d.vkDestroyPipeline(s.device, new_pt, nullptr);
+        s.d.vkDestroyPipeline(s.device, new_post, nullptr);
+        if (new_present) s.d.vkDestroyPipeline(s.device, new_present, nullptr);
+        return w;
+    }
+    if (s.pt_pipeline) s.d.vkDestroyPipeline(s.device, s.pt_pipeline, nullptr);
+    s.pt_pipeline = new_pt;
+    if (s.post_pipeline) s.d.vkDestroyPipeline(s.device, s.post_pipeline, nullptr);
+    s.post_pipeline = new_post;
+    if (new_present) {
+        if (s.present_pipeline) s.d.vkDestroyPipeline(s.device, s.present_pipeline, nullptr);
+        s.present_pipeline = new_present;
+        s.present_pipeline_format = s.format;
+    }
+    return {};
+}
+
+Result<void> Renderer::ensure_accum_image(std::uint32_t width, std::uint32_t height) {
+    auto& s = *state_;
+    width = std::max(width, 1u);
+    height = std::max(height, 1u);
+    if (s.accum_image && s.gbuf_image && s.post_image &&
+        s.accum_extent.width == width && s.accum_extent.height == height) return {};
+
+    if (auto w = idle(); !w) return w;
+    auto release_target = [&](VkImage& img, VmaAllocation& mem, VkImageView& view) {
+        if (view) { s.d.vkDestroyImageView(s.device, view, nullptr); view = {}; }
+        if (img) { vmaDestroyImage(s.allocator, img, mem); img = {}; mem = {}; }
+    };
+    release_target(s.accum_image, s.accum_memory, s.accum_view);
+    release_target(s.gbuf_image, s.gbuf_memory, s.gbuf_view);
+    release_target(s.post_image, s.post_memory, s.post_view);
+
+    auto create_target = [&](VkFormat fmt, VkImage& img, VmaAllocation& mem, VkImageView& view) -> Result<void> {
+        VkImageCreateInfo ci{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+        ci.imageType = VK_IMAGE_TYPE_2D; ci.format = fmt; ci.extent = {width, height, 1};
+        ci.mipLevels = ci.arrayLayers = 1; ci.samples = VK_SAMPLE_COUNT_1_BIT; ci.tiling = VK_IMAGE_TILING_OPTIMAL;
+        ci.usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+        VmaAllocationCreateInfo alloc{}; alloc.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
+        VK_TRY(vmaCreateImage(s.allocator, &ci, &alloc, &img, &mem, nullptr));
+        VkImageViewCreateInfo vci{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+        vci.image = img; vci.viewType = VK_IMAGE_VIEW_TYPE_2D; vci.format = fmt;
+        vci.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+        VK_TRY(s.d.vkCreateImageView(s.device, &vci, nullptr, &view));
+        return {};
+    };
+
+    if (auto r = create_target(VK_FORMAT_R32G32B32A32_SFLOAT, s.accum_image, s.accum_memory, s.accum_view); !r) return r;
+    if (auto r = create_target(VK_FORMAT_R16G16B16A16_SFLOAT, s.gbuf_image, s.gbuf_memory, s.gbuf_view); !r) return r;
+    if (auto r = create_target(VK_FORMAT_R32G32B32A32_SFLOAT, s.post_image, s.post_memory, s.post_view); !r) return r;
+
+    s.accum_extent = {width, height};
+    s.accum_initialized = s.gbuf_initialized = s.post_initialized = false;
+    s.lookdev_stats.accumulated_frames = 0;
+    s.lookdev_stats.render_width = width;
+    s.lookdev_stats.render_height = height;
+
+    // Update post-process descriptor set (reads accum + gbuf, writes post_image)
+    const VkDescriptorImageInfo src_hdr_info{VK_NULL_HANDLE, s.accum_view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+    const VkDescriptorImageInfo src_gbuf_info{VK_NULL_HANDLE, s.gbuf_view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+    const VkDescriptorImageInfo dst_hdr_info{VK_NULL_HANDLE, s.post_view, VK_IMAGE_LAYOUT_GENERAL};
+    const VkDescriptorBufferInfo post_ubo_info{s.post_ubo.buffer, 0, sizeof(GpuPostParams)};
+    std::array<VkWriteDescriptorSet, 4> post_writes{};
+    for (std::uint32_t bi = 0; bi < post_writes.size(); ++bi) {
+        post_writes[bi].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+        post_writes[bi].dstSet = s.post_descriptor_set;
+        post_writes[bi].dstBinding = bi;
+        post_writes[bi].descriptorCount = 1;
+    }
+    post_writes[0].descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE; post_writes[0].pImageInfo = &src_hdr_info;
+    post_writes[1].descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE; post_writes[1].pImageInfo = &src_gbuf_info;
+    post_writes[2].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE; post_writes[2].pImageInfo = &dst_hdr_info;
+    post_writes[3].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER; post_writes[3].pBufferInfo = &post_ubo_info;
+    s.d.vkUpdateDescriptorSets(s.device, static_cast<std::uint32_t>(post_writes.size()), post_writes.data(), 0, nullptr);
+
+    // Update present descriptor set (samples post_image + M3 Gizmo UBO)
+    const VkDescriptorImageInfo pr_img{VK_NULL_HANDLE, s.post_view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+    const VkDescriptorImageInfo pr_samp{s.accum_sampler, VK_NULL_HANDLE, VK_IMAGE_LAYOUT_UNDEFINED};
+    const VkDescriptorBufferInfo pr_gizmo{s.gizmo_ubo.buffer, 0, sizeof(GpuGizmoOverlay)};
+    std::array<VkWriteDescriptorSet, 3> pr_writes{};
+    for (auto& w : pr_writes) { w.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET; w.dstSet = s.present_descriptor_set; w.descriptorCount = 1; }
+    pr_writes[0].dstBinding = 0; pr_writes[0].descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE; pr_writes[0].pImageInfo = &pr_img;
+    pr_writes[1].dstBinding = 1; pr_writes[1].descriptorType = VK_DESCRIPTOR_TYPE_SAMPLER; pr_writes[1].pImageInfo = &pr_samp;
+    pr_writes[2].dstBinding = 2; pr_writes[2].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER; pr_writes[2].pBufferInfo = &pr_gizmo;
+    s.d.vkUpdateDescriptorSets(s.device, 3, pr_writes.data(), 0, nullptr);
+    return {};
+}
+
+Result<std::uint32_t> Renderer::upload_material_texture(std::uint32_t width, std::uint32_t height,
+                                                        bool srgb, std::span<const std::uint8_t> rgba8) {
+    auto& s = *state_;
+    if (!s.device || !width || !height || rgba8.size() < std::size_t{width} * height * 4u)
+        return std::unexpected(SAGE2_ERROR_ARGUMENT);
+    if (s.material_textures.size() >= material_texture_capacity)
+        return std::unexpected(SAGE2_ERROR_CAPACITY);
+    if (auto w = idle(); !w) return std::unexpected(w.error());
+
+    const VkDeviceSize bytes = static_cast<VkDeviceSize>(width) * height * 4u;
+    DynamicBuffer staging{};
+    VK_TRY(ensure_host_buffer(s.allocator, staging, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, bytes));
+    std::memcpy(staging.mapped, rgba8.data(), bytes);
+    VK_TRY(vmaFlushAllocation(s.allocator, staging.allocation, 0, VK_WHOLE_SIZE));
+
+    VulkanState::MaterialTexSlot slot{};
+    VkImageCreateInfo ci{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+    ci.imageType = VK_IMAGE_TYPE_2D;
+    ci.format = srgb ? VK_FORMAT_R8G8B8A8_SRGB : VK_FORMAT_R8G8B8A8_UNORM;
+    ci.extent = {width, height, 1};
+    ci.mipLevels = ci.arrayLayers = 1;
+    ci.samples = VK_SAMPLE_COUNT_1_BIT;
+    ci.tiling = VK_IMAGE_TILING_OPTIMAL;
+    ci.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+    VmaAllocationCreateInfo alloc{}; alloc.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
+    if (auto r = vmaCreateImage(s.allocator, &ci, &alloc, &slot.image, &slot.memory, nullptr); r != VK_SUCCESS) {
+        destroy_buffer(s.allocator, staging);
+        return s.fail("material texture image", r);
+    }
+    VkImageViewCreateInfo vci{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+    vci.image = slot.image; vci.viewType = VK_IMAGE_VIEW_TYPE_2D; vci.format = ci.format;
+    vci.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+    if (auto r = s.d.vkCreateImageView(s.device, &vci, nullptr, &slot.view); r != VK_SUCCESS) {
+        vmaDestroyImage(s.allocator, slot.image, slot.memory);
+        destroy_buffer(s.allocator, staging);
+        return s.fail("material texture view", r);
+    }
+
+    VK_TRY(s.d.vkResetCommandBuffer(s.command, 0));
+    VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+    begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+    VK_TRY(s.d.vkBeginCommandBuffer(s.command, &begin));
+    auto b1 = image_barrier(slot.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED,
+                            VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_PIPELINE_STAGE_2_NONE, 0,
+                            VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
+    barriers(s, {&b1, 1});
+    VkBufferImageCopy copy{}; copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}; copy.imageExtent = {width, height, 1};
+    s.d.vkCmdCopyBufferToImage(s.command, staging.buffer, slot.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copy);
+    auto b2 = image_barrier(slot.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                            VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_2_COPY_BIT,
+                            VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                            VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+    barriers(s, {&b2, 1});
+    VK_TRY(s.d.vkEndCommandBuffer(s.command));
+    VkCommandBufferSubmitInfo cmd{VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO}; cmd.commandBuffer = s.command;
+    VkSubmitInfo2 submit{VK_STRUCTURE_TYPE_SUBMIT_INFO_2}; submit.commandBufferInfoCount = 1; submit.pCommandBufferInfos = &cmd;
+    VK_TRY(s.d.vkQueueSubmit2(s.queue, 1, &submit, VK_NULL_HANDLE));
+    VK_TRY(s.d.vkQueueWaitIdle(s.queue));
+    destroy_buffer(s.allocator, staging);
+
+    const std::uint32_t index = static_cast<std::uint32_t>(s.material_textures.size());
+    s.material_textures.push_back(slot);
+
+    const VkDescriptorImageInfo desc{VK_NULL_HANDLE, slot.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+    VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+    write.dstSet = s.pt_descriptor_set;
+    write.dstBinding = 11;
+    write.dstArrayElement = index;
+    write.descriptorCount = 1;
+    write.descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
+    write.pImageInfo = &desc;
+    s.d.vkUpdateDescriptorSets(s.device, 1, &write, 0, nullptr);
+    return index;
+}
+
+Result<void> Renderer::upload_skybox(std::uint32_t width, std::uint32_t height, std::span<const float> rgba32f) {
+    auto& s = *state_;
+    if (!s.device || !width || !height || rgba32f.size() < std::size_t{width} * height * 4u)
+        return std::unexpected(SAGE2_ERROR_ARGUMENT);
+    if (auto w = idle(); !w) return w;
+
+    if (s.skybox_view) { s.d.vkDestroyImageView(s.device, s.skybox_view, nullptr); s.skybox_view = {}; }
+    if (s.skybox_image) { vmaDestroyImage(s.allocator, s.skybox_image, s.skybox_memory); s.skybox_image = {}; s.skybox_memory = {}; }
+
+    const VkDeviceSize bytes = static_cast<VkDeviceSize>(width) * height * 4u * sizeof(float);
+    DynamicBuffer staging{};
+    VK_TRY(ensure_host_buffer(s.allocator, staging, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, bytes));
+    std::memcpy(staging.mapped, rgba32f.data(), bytes);
+    VK_TRY(vmaFlushAllocation(s.allocator, staging.allocation, 0, VK_WHOLE_SIZE));
+
+    VkImageCreateInfo img{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+    img.imageType = VK_IMAGE_TYPE_2D;
+    img.format = VK_FORMAT_R32G32B32A32_SFLOAT;
+    img.extent = {width, height, 1};
+    img.mipLevels = img.arrayLayers = 1;
+    img.samples = VK_SAMPLE_COUNT_1_BIT;
+    img.tiling = VK_IMAGE_TILING_OPTIMAL;
+    img.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+    VmaAllocationCreateInfo alloc{};
+    alloc.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
+    if (auto r = vmaCreateImage(s.allocator, &img, &alloc, &s.skybox_image, &s.skybox_memory, nullptr); r != VK_SUCCESS) {
+        destroy_buffer(s.allocator, staging);
+        return s.fail("skybox image", r);
+    }
+
+    VkImageViewCreateInfo view{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+    view.image = s.skybox_image; view.viewType = VK_IMAGE_VIEW_TYPE_2D; view.format = img.format;
+    view.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+    if (auto r = s.d.vkCreateImageView(s.device, &view, nullptr, &s.skybox_view); r != VK_SUCCESS) {
+        destroy_buffer(s.allocator, staging);
+        return s.fail("skybox image view", r);
+    }
+
+    VK_TRY(s.d.vkResetCommandBuffer(s.command, 0));
+    VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+    begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+    VK_TRY(s.d.vkBeginCommandBuffer(s.command, &begin));
+
+    auto b1 = image_barrier(s.skybox_image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED,
+                            VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_PIPELINE_STAGE_2_NONE, 0,
+                            VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
+    barriers(s, {&b1, 1});
+
+    VkBufferImageCopy copy{};
+    copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+    copy.imageExtent = {width, height, 1};
+    s.d.vkCmdCopyBufferToImage(s.command, staging.buffer, s.skybox_image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copy);
+
+    auto b2 = image_barrier(s.skybox_image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                            VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_2_COPY_BIT,
+                            VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                            VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+    barriers(s, {&b2, 1});
+    VK_TRY(s.d.vkEndCommandBuffer(s.command));
+
+    VkCommandBufferSubmitInfo cmd{VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO}; cmd.commandBuffer = s.command;
+    VkSubmitInfo2 submit{VK_STRUCTURE_TYPE_SUBMIT_INFO_2}; submit.commandBufferInfoCount = 1; submit.pCommandBufferInfos = &cmd;
+    VK_TRY(s.d.vkQueueSubmit2(s.queue, 1, &submit, VK_NULL_HANDLE));
+    VK_TRY(s.d.vkQueueWaitIdle(s.queue));
+    destroy_buffer(s.allocator, staging);
+
+    s.skybox_width = width;
+    s.skybox_height = height;
+    s.lookdev_stats.skybox_width = width;
+    s.lookdev_stats.skybox_height = height;
+    s.lookdev_stats.accumulated_frames = 0;
+    return {};
+}
+
+Result<void> Renderer::sync_geometry_buffers(Assets& assets) {
+    auto& s = *state_;
+    if (s.synced_geometry_revision == s.geometry_revision) return {};
+
+    std::vector<render::GpuTriangle> all_tris;
+    std::vector<render::BvhNode> all_nodes;
+    std::vector<std::uint32_t> all_indices;
+
+    assets.meshes.for_each([&](Sage2AssetHandle, const MeshAsset& asset) {
+        if (!asset.gpu || asset.gpu->bvh.triangles.empty()) return;
+        auto& gm = *asset.gpu;
+        gm.packed_root_tri = static_cast<std::uint32_t>(all_tris.size());
+        gm.packed_tri_count = static_cast<std::uint32_t>(gm.bvh.triangles.size());
+        gm.packed_root_node = static_cast<std::uint32_t>(all_nodes.size());
+        gm.packed_node_count = static_cast<std::uint32_t>(gm.bvh.nodes.size());
+        all_tris.insert(all_tris.end(), gm.bvh.triangles.begin(), gm.bvh.triangles.end());
+        all_nodes.insert(all_nodes.end(), gm.bvh.nodes.begin(), gm.bvh.nodes.end());
+        all_indices.insert(all_indices.end(), gm.bvh.indices.begin(), gm.bvh.indices.end());
+    });
+
+    s.lookdev_stats.total_triangles = static_cast<std::uint32_t>(all_tris.size());
+    s.lookdev_stats.total_bvh_nodes = static_cast<std::uint32_t>(all_nodes.size());
+
+    if (all_tris.empty()) all_tris.emplace_back();
+    if (all_nodes.empty()) all_nodes.emplace_back();
+    if (all_indices.empty()) all_indices.push_back(0);
+
+    VK_TRY(ensure_host_buffer(s.allocator, s.triangles_ssbo, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+                              all_tris.size() * sizeof(render::GpuTriangle)));
+    std::memcpy(s.triangles_ssbo.mapped, all_tris.data(), all_tris.size() * sizeof(render::GpuTriangle));
+    VK_TRY(vmaFlushAllocation(s.allocator, s.triangles_ssbo.allocation, 0, VK_WHOLE_SIZE));
+
+    VK_TRY(ensure_host_buffer(s.allocator, s.nodes_ssbo, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+                              all_nodes.size() * sizeof(render::BvhNode)));
+    std::memcpy(s.nodes_ssbo.mapped, all_nodes.data(), all_nodes.size() * sizeof(render::BvhNode));
+    VK_TRY(vmaFlushAllocation(s.allocator, s.nodes_ssbo.allocation, 0, VK_WHOLE_SIZE));
+
+    VK_TRY(ensure_host_buffer(s.allocator, s.indices_ssbo, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+                              all_indices.size() * sizeof(std::uint32_t)));
+    std::memcpy(s.indices_ssbo.mapped, all_indices.data(), all_indices.size() * sizeof(std::uint32_t));
+    VK_TRY(vmaFlushAllocation(s.allocator, s.indices_ssbo.allocation, 0, VK_WHOLE_SIZE));
+
+    s.synced_geometry_revision = s.geometry_revision;
+    s.lookdev_stats.accumulated_frames = 0;
+    return {};
+}
+
+Result<void> Renderer::attach(std::uint64_t surface, Assets& assets, Scene& scene) {
+    auto& s = *state_;
+    if (s.surface || !surface || s.lost) return std::unexpected(SAGE2_GRAPHICS_STATE);
+    s.surface = reinterpret_cast<VkSurfaceKHR>(static_cast<std::uintptr_t>(surface));
+    if (!s.device) { const auto result = device(); if (!result) { s.surface = {}; return result; } }
+    VkBool32 supported{}; VK_TRY(s.i.vkGetPhysicalDeviceSurfaceSupportKHR(s.physical, s.family, s.surface, &supported));
+    if (!supported) { s.surface = {}; return s.fail("Replacement surface cannot use this present queue", VK_ERROR_FEATURE_NOT_PRESENT, SAGE2_GRAPHICS_UNSUPPORTED); }
+    if (s.owned_assets.empty()) { const auto result = demo(assets, scene); if (!result) return result; }
+    ++s.stats.surface_attaches; s.dirty = true; return {};
+}
+
+Result<void> Renderer::idle() {
+    auto& s = *state_;
+    if (s.device) { const auto result = s.d.vkDeviceWaitIdle(s.device); if (result != VK_SUCCESS) return s.fail("vkDeviceWaitIdle", result); }
+    return {};
+}
+
+void Renderer::clear_swapchain() {
+    auto& s = *state_; if (!s.device) return;
+    for (auto view : s.views) s.d.vkDestroyImageView(s.device, view, nullptr);
+    for (auto semaphore : s.ready) s.d.vkDestroySemaphore(s.device, semaphore, nullptr);
+    s.views.clear(); s.ready.clear(); s.images.clear(); s.initialized.clear();
+    if (s.depth_view) s.d.vkDestroyImageView(s.device, s.depth_view, nullptr);
+    if (s.depth) vmaDestroyImage(s.allocator, s.depth, s.depth_memory);
+    if (s.readback) vmaDestroyBuffer(s.allocator, s.readback, s.readback_memory);
+    if (s.chain) s.d.vkDestroySwapchainKHR(s.device, s.chain, nullptr);
+    s.depth_view = {}; s.depth = {}; s.depth_memory = {}; s.readback = {}; s.readback_memory = {}; s.mapped_readback = nullptr;
+    s.chain = {}; s.extent = {}; s.depth_initialized = false; s.pixels.clear();
+}
+
+Result<void> Renderer::detach() {
+    const auto result = idle(); clear_swapchain(); state_->surface = {}; return result;
+}
+
+Result<void> Renderer::demo(Assets& assets, Scene& scene) {
+    auto& s = *state_;
+    const auto make = [&](std::uint64_t guid, Sage2AssetType type, std::uint64_t bytes) -> Result<Sage2AssetHandle> {
+        auto value = assets.create(guid, type, {bytes, 0}); if (value) s.owned_assets.push_back(*value); return value;
+    };
+    auto mh = make(0x5341474532000001, SAGE2_ASSET_MESH, sizeof(triangle)); if (!mh) return std::unexpected(mh.error());
+    auto th = make(0x5341474532000002, SAGE2_ASSET_TEXTURE, 4); if (!th) return std::unexpected(th.error());
+    auto sh = make(0x5341474532000003, SAGE2_ASSET_SHADER, sizeof(triangle_vertex) + sizeof(triangle_fragment)); if (!sh) return std::unexpected(sh.error());
+    s.mesh_handle = *mh; s.texture_handle = *th; s.shader_handle = *sh;
+    auto mesh = std::make_shared<GpuMesh>(); mesh->state = state_;
+    mesh->bvh = render::build_bvh(render::make_demo_triangle_3d());
+    VkBufferCreateInfo buffer{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO}; buffer.size = sizeof(triangle); buffer.usage = VK_BUFFER_USAGE_VERTEX_BUFFER_BIT;
+    VmaAllocationCreateInfo memory{}; memory.usage = VMA_MEMORY_USAGE_AUTO; memory.flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT;
+    VmaAllocationInfo mapped{}; VK_TRY(vmaCreateBuffer(s.allocator, &buffer, &memory, &mesh->buffer, &mesh->memory, &mapped));
+    std::memcpy(mapped.pMappedData, triangle.data(), sizeof(triangle)); VK_TRY(vmaFlushAllocation(s.allocator, mesh->memory, 0, VK_WHOLE_SIZE));
+    (*assets.meshes.edit(*mh))->gpu = mesh;
+    ++s.geometry_revision;
+
+    auto texture = std::make_shared<GpuTexture>(); texture->state = state_;
+    VkImageCreateInfo image{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO}; image.imageType = VK_IMAGE_TYPE_2D; image.format = VK_FORMAT_R8G8B8A8_UNORM;
+    image.extent = {1, 1, 1}; image.mipLevels = image.arrayLayers = 1; image.samples = VK_SAMPLE_COUNT_1_BIT; image.tiling = VK_IMAGE_TILING_OPTIMAL;
+    image.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+    memory = {}; memory.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
+    VK_TRY(vmaCreateImage(s.allocator, &image, &memory, &texture->image, &texture->memory, nullptr));
+    VkImageViewCreateInfo view{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO}; view.image = texture->image; view.viewType = VK_IMAGE_VIEW_TYPE_2D; view.format = image.format;
+    view.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}; VK_TRY(s.d.vkCreateImageView(s.device, &view, nullptr, &texture->view));
+    (*assets.textures.edit(*th))->gpu = texture;
+    auto shader = std::make_shared<GpuShader>(); shader->state = state_; (*assets.shaders.edit(*sh))->gpu = shader;
+    VK_TRY(s.d.vkResetCommandBuffer(s.command, 0));
+    VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO}; begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+    VK_TRY(s.d.vkBeginCommandBuffer(s.command, &begin));
+    auto barrier = image_barrier(texture->image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+        VK_PIPELINE_STAGE_2_NONE, 0, VK_PIPELINE_STAGE_2_CLEAR_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
+    barriers(s, {&barrier, 1});
+    const VkClearColorValue white{{1,1,1,1}}; const VkImageSubresourceRange range{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+    s.d.vkCmdClearColorImage(s.command, texture->image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &white, 1, &range);
+    barrier = image_barrier(texture->image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+        VK_PIPELINE_STAGE_2_CLEAR_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+    barriers(s, {&barrier, 1}); VK_TRY(s.d.vkEndCommandBuffer(s.command));
+    VkCommandBufferSubmitInfo cmd{VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO}; cmd.commandBuffer = s.command;
+    VkSubmitInfo2 submit{VK_STRUCTURE_TYPE_SUBMIT_INFO_2}; submit.commandBufferInfoCount = 1; submit.pCommandBufferInfos = &cmd;
+    VK_TRY(s.d.vkQueueSubmit2(s.queue, 1, &submit, VK_NULL_HANDLE)); VK_TRY(s.d.vkQueueWaitIdle(s.queue));
+    const VkDescriptorImageInfo sampled{VK_NULL_HANDLE, texture->view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+    const VkDescriptorImageInfo sampler{s.sampler, VK_NULL_HANDLE, VK_IMAGE_LAYOUT_UNDEFINED};
+    std::array<VkWriteDescriptorSet,2> writes{};
+    for (auto& write : writes) { write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET; write.dstSet = s.descriptor_set; write.descriptorCount = 1; }
+    writes[0].dstBinding = 0; writes[0].descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE; writes[0].pImageInfo = &sampled;
+    writes[1].dstBinding = 1; writes[1].descriptorType = VK_DESCRIPTOR_TYPE_SAMPLER; writes[1].pImageInfo = &sampler;
+    s.d.vkUpdateDescriptorSets(s.device, 2, writes.data(), 0, nullptr);
+    for (int n = 0; n < 2; ++n) {
+        auto material = make(0x5341474532000004 + n, SAGE2_ASSET_MATERIAL, sizeof(GpuMaterial));
+        if (!material) return std::unexpected(material.error());
+        auto payload = std::make_shared<GpuMaterial>(); payload->texture = *th; payload->shader = *sh;
+        payload->tint = n == 0 ? std::array<float,4>{1,1,1,1} : std::array<float,4>{.03f,.03f,.03f,1};
+        payload->pbr.base_color[0] = n == 0 ? 0.85f : 0.18f;
+        payload->pbr.base_color[1] = n == 0 ? 0.32f : 0.42f;
+        payload->pbr.base_color[2] = n == 0 ? 0.25f : 0.78f;
+        payload->pbr.base_color[3] = 1.0f;
+        payload->pbr.roughness = n == 0 ? 0.35f : 0.65f;
+        (*assets.materials.edit(*material))->gpu = std::move(payload);
+        auto entity = scene.create(); if (!entity) return std::unexpected(entity.error()); s.owned_entities.push_back(*entity);
+        auto transform = identity_transform; transform.position.z = n == 0 ? .75f : .25f;
+        (void)scene.set_transform(*entity, transform); (void)scene.set_renderable(*entity, {*mh, *material});
+    }
+    return {};
+}
+
+Result<void> Renderer::pipeline(Assets& assets) {
+    auto& s = *state_;
+    const auto record = assets.shaders.get(s.shader_handle);
+    if (record && (*record)->gpu) {
+        auto& shader = *(*record)->gpu;
+        if (!shader.pipeline || s.pipeline_format != s.format) {
+            if (shader.pipeline) { s.d.vkDestroyPipeline(s.device, shader.pipeline, nullptr); shader.pipeline = {}; }
+            std::array<VkShaderModule, 2> modules{};
+            VkShaderModuleCreateInfo module{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
+            module.codeSize = sizeof(triangle_vertex); module.pCode = triangle_vertex;
+            VK_TRY(s.d.vkCreateShaderModule(s.device, &module, nullptr, &modules[0]));
+            module.codeSize = sizeof(triangle_fragment); module.pCode = triangle_fragment;
+            const auto created = s.d.vkCreateShaderModule(s.device, &module, nullptr, &modules[1]);
+            if (created != VK_SUCCESS) { s.d.vkDestroyShaderModule(s.device, modules[0], nullptr); return s.fail("fragment shader module", created); }
+            std::array<VkPipelineShaderStageCreateInfo, 2> stages{};
+            for (int n=0;n<2;++n) { stages[n].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO; stages[n].module = modules[n]; }
+            stages[0].stage = VK_SHADER_STAGE_VERTEX_BIT; stages[0].pName = triangle_vertex_entry;
+            stages[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT; stages[1].pName = triangle_fragment_entry;
+            VkVertexInputBindingDescription binding{0, sizeof(Vertex), VK_VERTEX_INPUT_RATE_VERTEX};
+            const std::array<VkVertexInputAttributeDescription, 3> attributes{{{0,0,VK_FORMAT_R32G32_SFLOAT,offsetof(Vertex,position)},
+                {1,0,VK_FORMAT_R32G32B32_SFLOAT,offsetof(Vertex,color)}, {2,0,VK_FORMAT_R32G32_SFLOAT,offsetof(Vertex,uv)}}};
+            VkPipelineVertexInputStateCreateInfo vertex{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
+            vertex.vertexBindingDescriptionCount = 1; vertex.pVertexBindingDescriptions = &binding; vertex.vertexAttributeDescriptionCount = 3; vertex.pVertexAttributeDescriptions = attributes.data();
+            VkPipelineInputAssemblyStateCreateInfo assembly{VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO}; assembly.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+            VkPipelineViewportStateCreateInfo viewport{VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO}; viewport.viewportCount = viewport.scissorCount = 1;
+            VkPipelineRasterizationStateCreateInfo raster{VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO}; raster.polygonMode = VK_POLYGON_MODE_FILL; raster.cullMode = VK_CULL_MODE_NONE; raster.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE; raster.lineWidth = 1;
+            VkPipelineMultisampleStateCreateInfo samples{VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO}; samples.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
+            VkPipelineDepthStencilStateCreateInfo depth{VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO}; depth.depthTestEnable = depth.depthWriteEnable = VK_TRUE; depth.depthCompareOp = VK_COMPARE_OP_GREATER_OR_EQUAL;
+            VkPipelineColorBlendAttachmentState color{}; color.colorWriteMask = 15;
+            VkPipelineColorBlendStateCreateInfo blend{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO}; blend.attachmentCount = 1; blend.pAttachments = &color;
+            const std::array<VkDynamicState, 2> dynamics{VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
+            VkPipelineDynamicStateCreateInfo dynamic{VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO}; dynamic.dynamicStateCount = 2; dynamic.pDynamicStates = dynamics.data();
+            VkPipelineRenderingCreateInfo rendering{VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO}; rendering.colorAttachmentCount = 1; rendering.pColorAttachmentFormats = &s.format; rendering.depthAttachmentFormat = VK_FORMAT_D32_SFLOAT;
+            VkGraphicsPipelineCreateInfo pipeline{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO}; pipeline.pNext = &rendering;
+            pipeline.stageCount = 2; pipeline.pStages = stages.data(); pipeline.pVertexInputState = &vertex; pipeline.pInputAssemblyState = &assembly;
+            pipeline.pViewportState = &viewport; pipeline.pRasterizationState = &raster; pipeline.pMultisampleState = &samples;
+            pipeline.pDepthStencilState = &depth; pipeline.pColorBlendState = &blend; pipeline.pDynamicState = &dynamic; pipeline.layout = s.pipeline_layout;
+            const auto result = s.d.vkCreateGraphicsPipelines(s.device, VK_NULL_HANDLE, 1, &pipeline, nullptr, &shader.pipeline);
+            for (auto value : modules) s.d.vkDestroyShaderModule(s.device, value, nullptr);
+            if (result != VK_SUCCESS) return s.fail("dynamic rendering pipeline", result);
+            s.pipeline_format = s.format;
+        }
+    }
+    if (s.lookdev_ready && (!s.pt_pipeline || !s.post_pipeline || !s.present_pipeline || s.present_pipeline_format != s.format)) {
+        return build_lookdev_pipelines(s.pt_spv, s.post_spv, s.pv_spv, s.pf_spv);
+    }
+    return {};
+}
+
+Result<void> Renderer::swapchain(std::uint32_t width, std::uint32_t height, Assets& assets) {
+    auto& s = *state_;
+    const auto waited = idle(); if (!waited) return waited;
+    clear_swapchain();
+    VkSurfaceCapabilitiesKHR caps{};
+    auto result = s.i.vkGetPhysicalDeviceSurfaceCapabilitiesKHR(s.physical, s.surface, &caps);
+    if (result == VK_ERROR_SURFACE_LOST_KHR) return s.fail("surface capabilities lost", result, SAGE2_GRAPHICS_SURFACE_LOST);
+    if (result != VK_SUCCESS) return s.fail("surface capabilities", result);
+    if (!(caps.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_SRC_BIT)) return s.fail("Swapchain readback capability required", VK_ERROR_FEATURE_NOT_PRESENT, SAGE2_GRAPHICS_UNSUPPORTED);
+    s.extent = caps.currentExtent.width != UINT32_MAX ? caps.currentExtent : VkExtent2D{
+        std::clamp(width, caps.minImageExtent.width, caps.maxImageExtent.width), std::clamp(height, caps.minImageExtent.height, caps.maxImageExtent.height)};
+    if (!s.extent.width || !s.extent.height) return {};
+    if (std::uint64_t{s.extent.width} * s.extent.height * 4 > UINT32_MAX) return s.fail("Readback extent exceeds ABI capacity", VK_ERROR_OUT_OF_DEVICE_MEMORY, SAGE2_ERROR_CAPACITY);
+    std::uint32_t count{}; VK_TRY(s.i.vkGetPhysicalDeviceSurfaceFormatsKHR(s.physical, s.surface, &count, nullptr));
+    std::vector<VkSurfaceFormatKHR> formats(count); VK_TRY(s.i.vkGetPhysicalDeviceSurfaceFormatsKHR(s.physical, s.surface, &count, formats.data()));
+    auto selected = std::find_if(formats.begin(), formats.end(), [](const auto& value) { return value.format == VK_FORMAT_B8G8R8A8_SRGB && value.colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR; });
+    if (selected == formats.end()) selected = std::find_if(formats.begin(), formats.end(), [](const auto& value) { return value.format == VK_FORMAT_R8G8B8A8_SRGB || value.format == VK_FORMAT_R8G8B8A8_UNORM || value.format == VK_FORMAT_B8G8R8A8_UNORM; });
+    if (selected == formats.end()) return s.fail("RGBA8/BGRA8 surface format required", VK_ERROR_FORMAT_NOT_SUPPORTED, SAGE2_GRAPHICS_UNSUPPORTED);
+    s.format = selected->format;
+    VkSwapchainCreateInfoKHR create{VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR}; create.surface = s.surface;
+    create.minImageCount = caps.minImageCount + 1; if (caps.maxImageCount) create.minImageCount = std::min(create.minImageCount, caps.maxImageCount);
+    create.imageFormat = s.format; create.imageColorSpace = selected->colorSpace; create.imageExtent = s.extent; create.imageArrayLayers = 1;
+    create.imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT; create.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
+    create.preTransform = caps.currentTransform; create.compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
+    if (!(caps.supportedCompositeAlpha & create.compositeAlpha)) create.compositeAlpha = static_cast<VkCompositeAlphaFlagBitsKHR>(caps.supportedCompositeAlpha & (~caps.supportedCompositeAlpha + 1));
+    create.presentMode = VK_PRESENT_MODE_FIFO_KHR; create.clipped = VK_TRUE;
+    VK_TRY(s.d.vkCreateSwapchainKHR(s.device, &create, nullptr, &s.chain));
+    VK_TRY(s.d.vkGetSwapchainImagesKHR(s.device, s.chain, &count, nullptr)); s.images.resize(count);
+    VK_TRY(s.d.vkGetSwapchainImagesKHR(s.device, s.chain, &count, s.images.data()));
+    s.initialized.assign(count, false);
+    for (auto image : s.images) {
+        VkImageViewCreateInfo view{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO}; view.image = image; view.viewType = VK_IMAGE_VIEW_TYPE_2D; view.format = s.format; view.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+        VkImageView value{}; VK_TRY(s.d.vkCreateImageView(s.device, &view, nullptr, &value)); s.views.push_back(value);
+        VkSemaphoreCreateInfo semaphore{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO}; VkSemaphore ready{};
+        VK_TRY(s.d.vkCreateSemaphore(s.device, &semaphore, nullptr, &ready)); s.ready.push_back(ready);
+    }
+    VkImageCreateInfo image{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO}; image.imageType = VK_IMAGE_TYPE_2D; image.format = VK_FORMAT_D32_SFLOAT;
+    image.extent = {s.extent.width, s.extent.height, 1}; image.mipLevels = image.arrayLayers = 1; image.samples = VK_SAMPLE_COUNT_1_BIT; image.tiling = VK_IMAGE_TILING_OPTIMAL; image.usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
+    VmaAllocationCreateInfo memory{}; memory.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
+    VK_TRY(vmaCreateImage(s.allocator, &image, &memory, &s.depth, &s.depth_memory, nullptr));
+    VkImageViewCreateInfo view{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO}; view.image = s.depth; view.viewType = VK_IMAGE_VIEW_TYPE_2D; view.format = image.format; view.subresourceRange = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, 0, 1};
+    VK_TRY(s.d.vkCreateImageView(s.device, &view, nullptr, &s.depth_view));
+    VkBufferCreateInfo buffer{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO}; buffer.size = std::uint64_t{s.extent.width} * s.extent.height * 4; buffer.usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+    memory.usage = VMA_MEMORY_USAGE_AUTO; memory.flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT;
+    VmaAllocationInfo mapped{}; VK_TRY(vmaCreateBuffer(s.allocator, &buffer, &memory, &s.readback, &s.readback_memory, &mapped)); s.mapped_readback = mapped.pMappedData;
+    const auto built = pipeline(assets); if (!built) return built;
+    ++s.stats.swapchain_rebuilds; s.dirty = false; return {};
+}
+
+Result<void> Renderer::draw_pathtrace(Assets& assets, Scene& scene, std::uint32_t index, bool capture,
+                                      Sage2GraphicsFrame& frame) {
+    auto& s = *state_;
+    const float scale = std::clamp(s.render_settings.render_scale, 0.25f, 1.0f);
+    const std::uint32_t rw = std::max(1u, static_cast<std::uint32_t>(std::round(static_cast<float>(s.extent.width) * scale)));
+    const std::uint32_t rh = std::max(1u, static_cast<std::uint32_t>(std::round(static_cast<float>(s.extent.height) * scale)));
+    if (auto r = ensure_accum_image(rw, rh); !r) return r;
+    if (auto r = sync_geometry_buffers(assets); !r) return r;
+
+    // Extract active EnTT view<Transform, Renderable> directly through typed AssetPools.
+    std::vector<GpuEntityEntry> gpu_entities;
+    std::vector<GpuTransformPair> gpu_transforms;
+    std::vector<GpuPbrMaterial> gpu_materials;
+    std::uint32_t selected_gpu_idx = 0xFFFFFFFFu;
+    bool has_gizmo_pivot = false;
+    math::Vec3 gizmo_pivot{};
+
+    auto view = scene.registry().view<Transform, Renderable>();
+    for (auto entity : view) {
+        const auto& binding = view.get<Renderable>(entity);
+        const auto& transform = view.get<Transform>(entity);
+        const auto mesh = assets.meshes.get(binding.mesh);
+        const auto material = assets.materials.get(binding.material);
+        if (!mesh || !material || !(*mesh)->gpu || (*mesh)->gpu->packed_tri_count == 0) continue;
+
+        const auto& gm = *(*mesh)->gpu;
+        const math::Mat4 model = math::mat4_from_trs(transform);
+        const math::Mat4 inv_model = math::mat4_inverse(model);
+
+        // Compute tight world-space AABB from local BVH bounds corners for TLAS culling.
+        const math::Vec3 lmin = gm.bvh.bounds_min;
+        const math::Vec3 lmax = gm.bvh.bounds_max;
+        math::Vec3 wmin{1e30f, 1e30f, 1e30f};
+        math::Vec3 wmax{-1e30f, -1e30f, -1e30f};
+        for (int cx = 0; cx < 2; ++cx) {
+            for (int cy = 0; cy < 2; ++cy) {
+                for (int cz = 0; cz < 2; ++cz) {
+                    const math::Vec3 corner{cx ? lmax.x : lmin.x, cy ? lmax.y : lmin.y, cz ? lmax.z : lmin.z};
+                    const math::Vec3 wp = math::transform_point(model, corner);
+                    wmin = math::min3(wmin, wp);
+                    wmax = math::max3(wmax, wp);
+                }
+            }
+        }
+
+        const std::uint32_t idx_entry = static_cast<std::uint32_t>(gpu_entities.size());
+        if (entity == s.viewport_overlay.selected_entity) {
+            if (s.viewport_overlay.show_outline != 0u) selected_gpu_idx = idx_entry;
+            gizmo_pivot = {transform.position.x, transform.position.y, transform.position.z};
+            // Place gizmo at mesh visual center so ground-rested meshes (e.g. Dragon_80K) have centered handles.
+            const math::Vec3 center = (wmin + wmax) * 0.5f;
+            gizmo_pivot = center;
+            has_gizmo_pivot = true;
+        }
+        GpuEntityEntry entry{};
+        entry.root_tri = gm.packed_root_tri;
+        entry.tri_count = gm.packed_tri_count;
+        entry.root_node = gm.packed_root_node;
+        entry.node_count = gm.packed_node_count;
+        entry.transform_idx = idx_entry;
+        entry.material_idx = idx_entry;
+        entry.world_min[0] = wmin.x; entry.world_min[1] = wmin.y; entry.world_min[2] = wmin.z; entry.world_min[3] = 0.0f;
+        entry.world_max[0] = wmax.x; entry.world_max[1] = wmax.y; entry.world_max[2] = wmax.z; entry.world_max[3] = 0.0f;
+        gpu_entities.push_back(entry);
+
+        GpuTransformPair xf{};
+        std::memcpy(xf.model, model.m, sizeof(xf.model));
+        std::memcpy(xf.inv_model, inv_model.m, sizeof(xf.inv_model));
+        gpu_transforms.push_back(xf);
+
+        GpuPbrMaterial mat{};
+        if ((*material)->gpu) {
+            const auto& gm_mat = *(*material)->gpu;
+            const auto& p = gm_mat.pbr;
+            std::memcpy(mat.base_color, p.base_color, sizeof(mat.base_color));
+            std::memcpy(mat.emission, p.emission, sizeof(mat.emission));
+            std::memcpy(mat.absorption, p.absorption, sizeof(mat.absorption));
+            mat.metallic = p.metallic;
+            mat.roughness = p.roughness;
+            mat.ior = p.ior;
+            mat.base_color_tex = gm_mat.base_color_tex;
+            mat.mr_tex = gm_mat.mr_tex;
+            mat.normal_tex = gm_mat.normal_tex;
+            mat.flags = p.flags;
+        }
+        gpu_materials.push_back(mat);
+    }
+
+    const std::uint32_t entity_count = static_cast<std::uint32_t>(gpu_entities.size());
+    s.lookdev_stats.active_instances = entity_count;
+
+    // Detect any scene/camera/material/settings/fog change to reset progressive accumulation cleanly.
+    std::uint64_t scene_hash = fnv1a_bytes(&s.camera, sizeof(s.camera));
+    scene_hash = fnv1a_bytes(&s.render_settings, sizeof(s.render_settings), scene_hash);
+    scene_hash = fnv1a_bytes(&s.post_settings.fog_density, sizeof(float) * 2, scene_hash);
+    scene_hash = fnv1a_bytes(&s.post_settings.fog_enabled, sizeof(std::uint32_t), scene_hash);
+    if (!gpu_entities.empty()) scene_hash = fnv1a_bytes(gpu_entities.data(), gpu_entities.size() * sizeof(GpuEntityEntry), scene_hash);
+    if (!gpu_transforms.empty()) scene_hash = fnv1a_bytes(gpu_transforms.data(), gpu_transforms.size() * sizeof(GpuTransformPair), scene_hash);
+    if (!gpu_materials.empty()) scene_hash = fnv1a_bytes(gpu_materials.data(), gpu_materials.size() * sizeof(GpuPbrMaterial), scene_hash);
+    if (scene_hash != s.last_scene_hash) {
+        s.lookdev_stats.accumulated_frames = 0;
+        s.last_scene_hash = scene_hash;
+    }
+
+    if (gpu_entities.empty()) gpu_entities.emplace_back();
+    if (gpu_transforms.empty()) gpu_transforms.emplace_back();
+    if (gpu_materials.empty()) gpu_materials.emplace_back();
+
+    VK_TRY(ensure_host_buffer(s.allocator, s.entities_ssbo, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, gpu_entities.size() * sizeof(GpuEntityEntry)));
+    std::memcpy(s.entities_ssbo.mapped, gpu_entities.data(), gpu_entities.size() * sizeof(GpuEntityEntry));
+    VK_TRY(vmaFlushAllocation(s.allocator, s.entities_ssbo.allocation, 0, VK_WHOLE_SIZE));
+
+    VK_TRY(ensure_host_buffer(s.allocator, s.transforms_ssbo, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, gpu_transforms.size() * sizeof(GpuTransformPair)));
+    std::memcpy(s.transforms_ssbo.mapped, gpu_transforms.data(), gpu_transforms.size() * sizeof(GpuTransformPair));
+    VK_TRY(vmaFlushAllocation(s.allocator, s.transforms_ssbo.allocation, 0, VK_WHOLE_SIZE));
+
+    VK_TRY(ensure_host_buffer(s.allocator, s.materials_ssbo, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, gpu_materials.size() * sizeof(GpuPbrMaterial)));
+    std::memcpy(s.materials_ssbo.mapped, gpu_materials.data(), gpu_materials.size() * sizeof(GpuPbrMaterial));
+    VK_TRY(vmaFlushAllocation(s.allocator, s.materials_ssbo.allocation, 0, VK_WHOLE_SIZE));
+
+    // Camera UBO (physical lens FOV + thin-lens aperture from legacy SAGE)
+    const math::Mat4 cam_xf = math::camera_transform(
+        {s.camera.position.x, s.camera.position.y, s.camera.position.z},
+        s.camera.yaw_deg, s.camera.pitch_deg);
+    const float fov_y = math::resolve_fov_y_deg(s.camera.fov_y_deg, s.camera.focal_length_mm);
+    const float focal_len = 1.0f / std::tan(fov_y * 0.5f * math::kDegToRad);
+    float aperture_radius = 0.0f;
+    if (s.camera.aperture_fstop > 0.5f) {
+        const float f_mm = s.camera.focal_length_mm > 1e-3f ? s.camera.focal_length_mm : (12.0f / std::tan(fov_y * 0.5f * math::kDegToRad));
+        aperture_radius = 0.5f * (f_mm * 0.001f) / s.camera.aperture_fstop;
+    }
+
+    GpuCameraParams cam_ubo{};
+    cam_ubo.right[0] = cam_xf.m[0];   cam_ubo.right[1] = cam_xf.m[1];   cam_ubo.right[2] = cam_xf.m[2];
+    cam_ubo.up[0] = cam_xf.m[4];      cam_ubo.up[1] = cam_xf.m[5];      cam_ubo.up[2] = cam_xf.m[6];
+    cam_ubo.forward[0] = -cam_xf.m[8];cam_ubo.forward[1] = -cam_xf.m[9];cam_ubo.forward[2] = -cam_xf.m[10];
+    cam_ubo.origin[0] = cam_xf.m[12]; cam_ubo.origin[1] = cam_xf.m[13]; cam_ubo.origin[2] = cam_xf.m[14];
+    cam_ubo.focal_length = focal_len;
+    cam_ubo.aperture_radius = aperture_radius;
+    cam_ubo.focus_distance = std::max(s.camera.focus_distance_m, 0.1f);
+    cam_ubo.aspect = static_cast<float>(rw) / static_cast<float>(rh);
+    std::memcpy(s.camera_ubo.mapped, &cam_ubo, sizeof(cam_ubo));
+    VK_TRY(vmaFlushAllocation(s.allocator, s.camera_ubo.allocation, 0, VK_WHOLE_SIZE));
+
+    GpuRenderParams ren_ubo{};
+    ren_ubo.rays_per_pixel = std::clamp(s.render_settings.rays_per_pixel, 1u, 32u);
+    ren_ubo.bounces_per_ray = std::clamp(s.render_settings.bounces_per_ray, 1u, 16u);
+    ren_ubo.accumulated_frames = static_cast<std::uint32_t>(std::min<std::uint64_t>(s.lookdev_stats.accumulated_frames, UINT32_MAX));
+    ren_ubo.entity_count = entity_count;
+    ren_ubo.debug_mode = s.render_settings.debug_mode;
+    ren_ubo.aabb_cutoff = std::max(s.render_settings.aabb_heatmap_cutoff, 1u);
+    ren_ubo.tri_cutoff = std::max(s.render_settings.tri_heatmap_cutoff, 1u);
+    ren_ubo.accumulate = s.render_settings.accumulate ? 1u : 0u;
+    ren_ubo.sky_intensity = std::max(s.render_settings.sky_intensity, 0.0f);
+    ren_ubo.width = rw;
+    ren_ubo.height = rh;
+    ren_ubo.frame_seed = s.frame_seed++;
+    ren_ubo.fog_density = std::max(s.post_settings.fog_density, 0.0f);
+    ren_ubo.fog_height_falloff = std::max(s.post_settings.fog_height_falloff, 0.05f);
+    ren_ubo.fog_enabled = s.post_settings.fog_enabled ? 1u : 0u;
+    ren_ubo.selected_entity_idx = selected_gpu_idx;
+    std::memcpy(s.render_ubo.mapped, &ren_ubo, sizeof(ren_ubo));
+    VK_TRY(vmaFlushAllocation(s.allocator, s.render_ubo.allocation, 0, VK_WHOLE_SIZE));
+
+    GpuPostParams post_ubo{};
+    post_ubo.width = rw;
+    post_ubo.height = rh;
+    post_ubo.debug_mode = s.render_settings.debug_mode;
+    post_ubo.accumulated_frames = ren_ubo.accumulated_frames;
+    post_ubo.bloom_intensity = std::max(s.post_settings.bloom_intensity, 0.0f);
+    post_ubo.bloom_threshold = std::max(s.post_settings.bloom_threshold, 0.1f);
+    post_ubo.denoise_enabled = s.post_settings.denoise_enabled ? 1u : 0u;
+    post_ubo.auto_exposure = s.post_settings.auto_exposure ? 1u : 0u;
+    std::memcpy(s.post_ubo.mapped, &post_ubo, sizeof(post_ubo));
+    VK_TRY(vmaFlushAllocation(s.allocator, s.post_ubo.allocation, 0, VK_WHOLE_SIZE));
+
+    // If selected entity has no renderable (empty entity), still allow gizmo at its Transform position.
+    if (!has_gizmo_pivot && s.viewport_overlay.selected_entity != 0 &&
+        s.viewport_overlay.selected_entity != SAGE2_INVALID_ENTITY) {
+        if (auto xf_sel = scene.transform(s.viewport_overlay.selected_entity)) {
+            gizmo_pivot = {xf_sel->position.x, xf_sel->position.y, xf_sel->position.z};
+            has_gizmo_pivot = true;
+        }
+    }
+    GpuGizmoOverlay g_ubo{};
+    if (has_gizmo_pivot && s.viewport_overlay.gizmo_mode != SAGE2_GIZMO_MODE_NONE) {
+        const math::Vec3 cam_orig{cam_ubo.origin[0], cam_ubo.origin[1], cam_ubo.origin[2]};
+        const float dist = math::length(gizmo_pivot - cam_orig);
+        const float g_len = std::max(0.15f, dist * 0.16f * std::clamp(s.viewport_overlay.gizmo_scale, 0.25f, 4.0f));
+        g_ubo.cam_right[0] = cam_ubo.right[0]; g_ubo.cam_right[1] = cam_ubo.right[1]; g_ubo.cam_right[2] = cam_ubo.right[2]; g_ubo.cam_right[3] = focal_len;
+        g_ubo.cam_up[0] = cam_ubo.up[0];       g_ubo.cam_up[1] = cam_ubo.up[1];       g_ubo.cam_up[2] = cam_ubo.up[2];       g_ubo.cam_up[3] = static_cast<float>(s.extent.width) / std::max(1.0f, static_cast<float>(s.extent.height));
+        g_ubo.cam_forward[0] = cam_ubo.forward[0]; g_ubo.cam_forward[1] = cam_ubo.forward[1]; g_ubo.cam_forward[2] = cam_ubo.forward[2]; g_ubo.cam_forward[3] = g_len;
+        g_ubo.cam_origin[0] = cam_orig.x;      g_ubo.cam_origin[1] = cam_orig.y;      g_ubo.cam_origin[2] = cam_orig.z;
+        g_ubo.pivot[0] = gizmo_pivot.x;        g_ubo.pivot[1] = gizmo_pivot.y;        g_ubo.pivot[2] = gizmo_pivot.z;
+        g_ubo.mode = s.viewport_overlay.gizmo_mode;
+        g_ubo.hovered_axis = s.viewport_overlay.hovered_axis;
+        g_ubo.active_axis = s.viewport_overlay.active_axis;
+    }
+    std::memcpy(s.gizmo_ubo.mapped, &g_ubo, sizeof(g_ubo));
+    VK_TRY(vmaFlushAllocation(s.allocator, s.gizmo_ubo.allocation, 0, VK_WHOLE_SIZE));
+
+    // Update path-trace descriptor set bindings 0..10, 12, 13 (binding 11 is updated incrementally on texture upload)
+    const VkDescriptorImageInfo accum_desc{VK_NULL_HANDLE, s.accum_view, VK_IMAGE_LAYOUT_GENERAL};
+    const VkDescriptorImageInfo sky_desc{VK_NULL_HANDLE, s.skybox_view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+    const VkDescriptorImageInfo sky_samp_desc{s.skybox_sampler, VK_NULL_HANDLE, VK_IMAGE_LAYOUT_UNDEFINED};
+    const VkDescriptorBufferInfo cam_desc{s.camera_ubo.buffer, 0, sizeof(GpuCameraParams)};
+    const VkDescriptorBufferInfo ren_desc{s.render_ubo.buffer, 0, sizeof(GpuRenderParams)};
+    const VkDescriptorBufferInfo ent_desc{s.entities_ssbo.buffer, 0, VK_WHOLE_SIZE};
+    const VkDescriptorBufferInfo xf_desc{s.transforms_ssbo.buffer, 0, VK_WHOLE_SIZE};
+    const VkDescriptorBufferInfo mat_desc{s.materials_ssbo.buffer, 0, VK_WHOLE_SIZE};
+    const VkDescriptorBufferInfo tri_desc{s.triangles_ssbo.buffer, 0, VK_WHOLE_SIZE};
+    const VkDescriptorBufferInfo nod_desc{s.nodes_ssbo.buffer, 0, VK_WHOLE_SIZE};
+    const VkDescriptorBufferInfo idx_desc{s.indices_ssbo.buffer, 0, VK_WHOLE_SIZE};
+    const VkDescriptorImageInfo mat_samp_desc{s.material_sampler, VK_NULL_HANDLE, VK_IMAGE_LAYOUT_UNDEFINED};
+    const VkDescriptorImageInfo gbuf_desc{VK_NULL_HANDLE, s.gbuf_view, VK_IMAGE_LAYOUT_GENERAL};
+
+    std::array<VkWriteDescriptorSet, 13> writes{};
+    for (auto& w : writes) {
+        w.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+        w.dstSet = s.pt_descriptor_set;
+        w.descriptorCount = 1;
+    }
+    writes[0].dstBinding = 0;  writes[0].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;  writes[0].pImageInfo = &accum_desc;
+    writes[1].dstBinding = 1;  writes[1].descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;  writes[1].pImageInfo = &sky_desc;
+    writes[2].dstBinding = 2;  writes[2].descriptorType = VK_DESCRIPTOR_TYPE_SAMPLER;        writes[2].pImageInfo = &sky_samp_desc;
+    writes[3].dstBinding = 3;  writes[3].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER; writes[3].pBufferInfo = &cam_desc;
+    writes[4].dstBinding = 4;  writes[4].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER; writes[4].pBufferInfo = &ren_desc;
+    writes[5].dstBinding = 5;  writes[5].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER; writes[5].pBufferInfo = &ent_desc;
+    writes[6].dstBinding = 6;  writes[6].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER; writes[6].pBufferInfo = &xf_desc;
+    writes[7].dstBinding = 7;  writes[7].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER; writes[7].pBufferInfo = &mat_desc;
+    writes[8].dstBinding = 8;  writes[8].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER; writes[8].pBufferInfo = &tri_desc;
+    writes[9].dstBinding = 9;  writes[9].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER; writes[9].pBufferInfo = &nod_desc;
+    writes[10].dstBinding = 10; writes[10].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER; writes[10].pBufferInfo = &idx_desc;
+    writes[11].dstBinding = 12; writes[11].descriptorType = VK_DESCRIPTOR_TYPE_SAMPLER;        writes[11].pImageInfo = &mat_samp_desc;
+    writes[12].dstBinding = 13; writes[12].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;  writes[12].pImageInfo = &gbuf_desc;
+    s.d.vkUpdateDescriptorSets(s.device, static_cast<std::uint32_t>(writes.size()), writes.data(), 0, nullptr);
+
+    // Schedule 3-pass M1 frame via Sync2Scheduler: PathTrace -> PostProcess (À-Trous/Bloom/AutoExp) -> Present
+    render::Sync2Scheduler scheduler;
+    const std::uint32_t accum_id = scheduler.register_image(
+        s.accum_image, VK_IMAGE_ASPECT_COLOR_BIT,
+        s.accum_initialized ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_UNDEFINED,
+        s.accum_initialized ? VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT : VK_PIPELINE_STAGE_2_NONE,
+        s.accum_initialized ? VK_ACCESS_2_SHADER_SAMPLED_READ_BIT : 0);
+    const std::uint32_t gbuf_id = scheduler.register_image(
+        s.gbuf_image, VK_IMAGE_ASPECT_COLOR_BIT,
+        s.gbuf_initialized ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_UNDEFINED,
+        s.gbuf_initialized ? VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT : VK_PIPELINE_STAGE_2_NONE,
+        s.gbuf_initialized ? VK_ACCESS_2_SHADER_SAMPLED_READ_BIT : 0);
+    const std::uint32_t post_id = scheduler.register_image(
+        s.post_image, VK_IMAGE_ASPECT_COLOR_BIT,
+        s.post_initialized ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_UNDEFINED,
+        s.post_initialized ? VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT : VK_PIPELINE_STAGE_2_NONE,
+        s.post_initialized ? VK_ACCESS_2_SHADER_SAMPLED_READ_BIT : 0);
+    const std::uint32_t swap_id = scheduler.register_image(
+        s.images[index], VK_IMAGE_ASPECT_COLOR_BIT,
+        s.initialized[index] ? VK_IMAGE_LAYOUT_PRESENT_SRC_KHR : VK_IMAGE_LAYOUT_UNDEFINED,
+        VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, 0);
+
+    std::vector<VkImageMemoryBarrier2> pass_barriers;
+
+    // Pass 1: Compute Path Tracing -> HDR RGBA32F accumulation image + RGBA16F G-buffer
+    const std::array<render::PassImageUse, 2> pt_uses{{
+        {accum_id, render::ImageUsage::ComputeStorageReadWrite},
+        {gbuf_id, render::ImageUsage::ComputeStorageWrite},
+    }};
+    (void)scheduler.plan_pass(pt_uses, pass_barriers);
+    barriers(s, pass_barriers);
+
+    s.d.vkCmdBindPipeline(s.command, VK_PIPELINE_BIND_POINT_COMPUTE, s.pt_pipeline);
+    s.d.vkCmdBindDescriptorSets(s.command, VK_PIPELINE_BIND_POINT_COMPUTE, s.pt_pipeline_layout, 0, 1, &s.pt_descriptor_set, 0, nullptr);
+    s.d.vkCmdDispatch(s.command, (rw + 7u) / 8u, (rh + 3u) / 4u, 1u);
+
+    // Pass 2: Compute Post-Processing (À-Trous edge-preserving denoiser + HDR bloom + auto-exposure)
+    const std::array<render::PassImageUse, 3> post_uses{{
+        {accum_id, render::ImageUsage::ComputeSampledRead},
+        {gbuf_id, render::ImageUsage::ComputeSampledRead},
+        {post_id, render::ImageUsage::ComputeStorageWrite},
+    }};
+    (void)scheduler.plan_pass(post_uses, pass_barriers);
+    barriers(s, pass_barriers);
+
+    s.d.vkCmdBindPipeline(s.command, VK_PIPELINE_BIND_POINT_COMPUTE, s.post_pipeline);
+    s.d.vkCmdBindDescriptorSets(s.command, VK_PIPELINE_BIND_POINT_COMPUTE, s.post_pipeline_layout, 0, 1, &s.post_descriptor_set, 0, nullptr);
+    s.d.vkCmdDispatch(s.command, (rw + 7u) / 8u, (rh + 7u) / 8u, 1u);
+
+    // Pass 3: HDR Filmic Tonemap (AgX / ACES / Reinhard / Linear) -> Swapchain via Dynamic Rendering
+    const std::array<render::PassImageUse, 2> present_uses{{
+        {post_id, render::ImageUsage::FragmentSampledRead},
+        {swap_id, render::ImageUsage::ColorAttachmentWrite},
+    }};
+    (void)scheduler.plan_pass(present_uses, pass_barriers);
+    barriers(s, pass_barriers);
+
+    VkRenderingAttachmentInfo color{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
+    color.imageView = s.views[index];
+    color.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    color.loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+    color.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+
+    VkRenderingInfo rendering{VK_STRUCTURE_TYPE_RENDERING_INFO};
+    rendering.renderArea.extent = s.extent;
+    rendering.layerCount = 1;
+    rendering.colorAttachmentCount = 1;
+    rendering.pColorAttachments = &color;
+    s.d.vkCmdBeginRendering(s.command, &rendering);
+
+    const VkViewport viewport{0, 0, float(s.extent.width), float(s.extent.height), 0, 1};
+    const VkRect2D scissor{{0, 0}, s.extent};
+    s.d.vkCmdSetViewport(s.command, 0, 1, &viewport);
+    s.d.vkCmdSetScissor(s.command, 0, 1, &scissor);
+
+    PresentPush pp{};
+    pp.exposure_ev = s.render_settings.exposure_ev;
+    pp.tonemap_mode = s.render_settings.tonemap_mode;
+    pp.debug_mode = s.render_settings.debug_mode;
+    pp.apply_srgb = (s.format == VK_FORMAT_B8G8R8A8_SRGB || s.format == VK_FORMAT_R8G8B8A8_SRGB) ? 0u : 1u;
+
+    s.d.vkCmdBindPipeline(s.command, VK_PIPELINE_BIND_POINT_GRAPHICS, s.present_pipeline);
+    s.d.vkCmdBindDescriptorSets(s.command, VK_PIPELINE_BIND_POINT_GRAPHICS, s.present_pipeline_layout, 0, 1, &s.present_descriptor_set, 0, nullptr);
+    s.d.vkCmdPushConstants(s.command, s.present_pipeline_layout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(pp), &pp);
+    s.d.vkCmdDraw(s.command, 3, 1, 0, 0);
+    s.d.vkCmdEndRendering(s.command);
+    frame.draw_count = entity_count > 0 ? entity_count : 1;
+
+    // Pass 3: Optional GPU Readback + Present transition via Sync2Scheduler
+    if (capture) {
+        const std::array<render::PassImageUse, 1> cap_uses{{{swap_id, render::ImageUsage::TransferSrc}}};
+        (void)scheduler.plan_pass(cap_uses, pass_barriers);
+        barriers(s, pass_barriers);
+
+        VkBufferImageCopy copy{};
+        copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+        copy.imageExtent = {s.extent.width, s.extent.height, 1};
+        s.d.vkCmdCopyImageToBuffer(s.command, s.images[index], VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, s.readback, 1, &copy);
+
+        VkBufferMemoryBarrier2 bmb{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2};
+        bmb.srcStageMask = VK_PIPELINE_STAGE_2_COPY_BIT; bmb.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
+        bmb.dstStageMask = VK_PIPELINE_STAGE_2_HOST_BIT; bmb.dstAccessMask = VK_ACCESS_2_HOST_READ_BIT;
+        bmb.srcQueueFamilyIndex = bmb.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        bmb.buffer = s.readback; bmb.size = VK_WHOLE_SIZE;
+        VkDependencyInfo dep{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+        dep.bufferMemoryBarrierCount = 1; dep.pBufferMemoryBarriers = &bmb;
+        s.d.vkCmdPipelineBarrier2(s.command, &dep);
+    }
+
+    const std::array<render::PassImageUse, 1> fin_uses{{{swap_id, render::ImageUsage::Present}}};
+    (void)scheduler.plan_pass(fin_uses, pass_barriers);
+    barriers(s, pass_barriers);
+
+    s.accum_initialized = s.gbuf_initialized = s.post_initialized = true;
+    if (s.render_settings.accumulate && s.render_settings.debug_mode == SAGE2_DEBUG_LIT) {
+        ++s.lookdev_stats.accumulated_frames;
+    } else {
+        s.lookdev_stats.accumulated_frames = 1;
+    }
+    return {};
+}
+
+Result<Sage2GraphicsFrame> Renderer::draw(Assets& assets, Scene& scene, std::uint32_t width, std::uint32_t height, bool capture) {
+    auto& s = *state_;
+    const auto t0 = std::chrono::steady_clock::now();
+    if (!s.surface || !s.device || s.lost) return std::unexpected(SAGE2_GRAPHICS_STATE);
+    Sage2GraphicsFrame frame{}; frame.frame_index = s.stats.frames;
+    if (!width || !height) { frame.skipped = 1; return frame; }
+    if (!s.chain || s.dirty || s.extent.width != width || s.extent.height != height) {
+        const auto rebuilt = swapchain(width, height, assets); if (!rebuilt) return std::unexpected(rebuilt.error());
+    }
+    if (!s.chain || !s.extent.width || !s.extent.height) { frame.skipped = 1; return frame; }
+    VK_TRY(s.d.vkWaitForFences(s.device, 1, &s.fence, VK_TRUE, UINT64_MAX));
+    std::uint32_t index{};
+    auto result = s.d.vkAcquireNextImageKHR(s.device, s.chain, UINT64_MAX, s.acquired, VK_NULL_HANDLE, &index);
+    if (result == VK_ERROR_OUT_OF_DATE_KHR) { s.dirty = true; frame.skipped = 1; return frame; }
+    if (result == VK_ERROR_SURFACE_LOST_KHR) return s.fail("acquire surface lost", result, SAGE2_GRAPHICS_SURFACE_LOST);
+    if (result != VK_SUCCESS && result != VK_SUBOPTIMAL_KHR) return s.fail("acquire image", result);
+    if (result == VK_SUBOPTIMAL_KHR) s.dirty = true;
+    VK_TRY(s.d.vkResetCommandBuffer(s.command, 0));
+    VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO}; begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+    VK_TRY(s.d.vkBeginCommandBuffer(s.command, &begin));
+
+    if (s.render_settings.render_mode == SAGE2_RENDER_MODE_PATH_TRACE && s.pt_pipeline && s.post_pipeline && s.present_pipeline) {
+        if (auto r = draw_pathtrace(assets, scene, index, capture, frame); !r) return std::unexpected(r.error());
+    } else {
+        // M0.3 Reverse-Z Raster Preview pass (preserved verbatim for M0.3 regression tests)
+        const std::array<VkImageMemoryBarrier2, 2> initial{{image_barrier(s.images[index], VK_IMAGE_ASPECT_COLOR_BIT,
+            s.initialized[index] ? VK_IMAGE_LAYOUT_PRESENT_SRC_KHR : VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+            VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, 0, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT),
+            image_barrier(s.depth, VK_IMAGE_ASPECT_DEPTH_BIT, s.depth_initialized ? VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL : VK_IMAGE_LAYOUT_UNDEFINED,
+            VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL, s.depth_initialized ? VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT : VK_PIPELINE_STAGE_2_NONE,
+            s.depth_initialized ? VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT : 0,
+            VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT, VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT)}};
+        barriers(s, initial);
+        VkRenderingAttachmentInfo color{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO}; color.imageView = s.views[index]; color.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+        color.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR; color.storeOp = VK_ATTACHMENT_STORE_OP_STORE; color.clearValue.color = {{.018f, .032f, .065f, 1}};
+        VkRenderingAttachmentInfo depth{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO}; depth.imageView = s.depth_view; depth.imageLayout = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL;
+        depth.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR; depth.storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE; depth.clearValue.depthStencil = {0,0};
+        VkRenderingInfo rendering{VK_STRUCTURE_TYPE_RENDERING_INFO}; rendering.renderArea.extent = s.extent; rendering.layerCount = 1; rendering.colorAttachmentCount = 1; rendering.pColorAttachments = &color; rendering.pDepthAttachment = &depth;
+        s.d.vkCmdBeginRendering(s.command, &rendering);
+        const VkViewport viewport{0, 0, float(s.extent.width), float(s.extent.height), 0, 1}; const VkRect2D scissor{{0,0}, s.extent};
+        s.d.vkCmdSetViewport(s.command, 0, 1, &viewport); s.d.vkCmdSetScissor(s.command, 0, 1, &scissor);
+        auto view = scene.registry().view<Transform, Renderable>();
+        std::vector<Sage2Entity> draw_list; for (auto entity : view) draw_list.push_back(entity);
+        std::sort(draw_list.begin(), draw_list.end(), [&](auto a, auto b) { return view.get<Transform>(a).position.z > view.get<Transform>(b).position.z; });
+        for (auto entity : draw_list) {
+            const auto& binding = view.get<Renderable>(entity); const auto& transform = view.get<Transform>(entity);
+            const auto mesh = assets.meshes.get(binding.mesh); const auto material = assets.materials.get(binding.material);
+            if (!mesh || !material || !(*mesh)->gpu || !(*mesh)->gpu->buffer || !(*material)->gpu) continue;
+            const auto texture = assets.textures.get((*material)->gpu->texture); const auto shader = assets.shaders.get((*material)->gpu->shader);
+            if (!texture || !shader || !(*texture)->gpu || !(*shader)->gpu || !(*shader)->gpu->pipeline) continue;
+            Push push{}; push.offset[0] = transform.position.x; push.offset[1] = transform.position.y; push.depth = transform.position.z;
+            push.texture = (*texture)->gpu->descriptor_index; push.scale[0] = transform.scale.x; push.scale[1] = transform.scale.y;
+            std::copy((*material)->gpu->tint.begin(), (*material)->gpu->tint.end(), push.tint);
+            s.d.vkCmdBindPipeline(s.command, VK_PIPELINE_BIND_POINT_GRAPHICS, (*shader)->gpu->pipeline);
+            s.d.vkCmdBindDescriptorSets(s.command, VK_PIPELINE_BIND_POINT_GRAPHICS, s.pipeline_layout, 0, 1, &s.descriptor_set, 0, nullptr);
+            s.d.vkCmdPushConstants(s.command, s.pipeline_layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(push), &push);
+            const VkDeviceSize offset{}; s.d.vkCmdBindVertexBuffers(s.command, 0, 1, &(*mesh)->gpu->buffer, &offset);
+            s.d.vkCmdDraw(s.command, 3, 1, 0, 0); ++frame.draw_count;
+        }
+        s.d.vkCmdEndRendering(s.command);
+        auto barrier = image_barrier(s.images[index], VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+            capture ? VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL : VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
+            VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
+            capture ? VK_PIPELINE_STAGE_2_COPY_BIT : VK_PIPELINE_STAGE_2_NONE, capture ? VK_ACCESS_2_TRANSFER_READ_BIT : 0);
+        barriers(s, {&barrier, 1});
+        if (capture) {
+            VkBufferImageCopy copy{}; copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT,0,0,1}; copy.imageExtent = {s.extent.width,s.extent.height,1};
+            s.d.vkCmdCopyImageToBuffer(s.command, s.images[index], VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, s.readback, 1, &copy);
+            VkBufferMemoryBarrier2 buffer{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2}; buffer.srcStageMask = VK_PIPELINE_STAGE_2_COPY_BIT; buffer.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
+            buffer.dstStageMask = VK_PIPELINE_STAGE_2_HOST_BIT; buffer.dstAccessMask = VK_ACCESS_2_HOST_READ_BIT; buffer.srcQueueFamilyIndex = buffer.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+            buffer.buffer = s.readback; buffer.size = VK_WHOLE_SIZE;
+            VkDependencyInfo dependency{VK_STRUCTURE_TYPE_DEPENDENCY_INFO}; dependency.bufferMemoryBarrierCount = 1; dependency.pBufferMemoryBarriers = &buffer; s.d.vkCmdPipelineBarrier2(s.command, &dependency);
+            barrier = image_barrier(s.images[index], VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
+                VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_READ_BIT, VK_PIPELINE_STAGE_2_NONE, 0); barriers(s, {&barrier, 1});
+        }
+        s.depth_initialized = true;
+    }
+
+    VK_TRY(s.d.vkEndCommandBuffer(s.command));
+    VkSemaphoreSubmitInfo wait{VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO}; wait.semaphore = s.acquired; wait.stageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
+    VkSemaphoreSubmitInfo signal{VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO}; signal.semaphore = s.ready[index]; signal.stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+    VkCommandBufferSubmitInfo command{VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO}; command.commandBuffer = s.command;
+    VkSubmitInfo2 submit{VK_STRUCTURE_TYPE_SUBMIT_INFO_2}; submit.waitSemaphoreInfoCount = 1; submit.pWaitSemaphoreInfos = &wait;
+    submit.signalSemaphoreInfoCount = 1; submit.pSignalSemaphoreInfos = &signal; submit.commandBufferInfoCount = 1; submit.pCommandBufferInfos = &command;
+    VK_TRY(s.d.vkResetFences(s.device, 1, &s.fence));
+    result = s.d.vkQueueSubmit2(s.queue, 1, &submit, s.fence);
+    if (result != VK_SUCCESS) { s.lost = true; return s.fail("vkQueueSubmit2", result); }
+    s.initialized[index] = true;
+    VkPresentInfoKHR present{VK_STRUCTURE_TYPE_PRESENT_INFO_KHR}; present.waitSemaphoreCount = 1; present.pWaitSemaphores = &s.ready[index];
+    present.swapchainCount = 1; present.pSwapchains = &s.chain; present.pImageIndices = &index;
+    result = s.d.vkQueuePresentKHR(s.queue, &present);
+    if (result == VK_ERROR_OUT_OF_DATE_KHR || result == VK_SUBOPTIMAL_KHR) s.dirty = true;
+    else if (result == VK_ERROR_SURFACE_LOST_KHR) return s.fail("present surface lost", result, SAGE2_GRAPHICS_SURFACE_LOST);
+    else if (result != VK_SUCCESS) return s.fail("present", result);
+    ++s.stats.frames; s.stats.draw_calls += frame.draw_count;
+    frame.frame_index = s.stats.frames; frame.width = s.extent.width; frame.height = s.extent.height;
+    if (capture) {
+        VK_TRY(s.d.vkWaitForFences(s.device, 1, &s.fence, VK_TRUE, UINT64_MAX)); VK_TRY(vmaInvalidateAllocation(s.allocator, s.readback_memory, 0, VK_WHOLE_SIZE));
+        frame.captured_bytes = frame.width * frame.height * 4; s.pixels.resize(frame.captured_bytes);
+        std::memcpy(s.pixels.data(), s.mapped_readback, s.pixels.size());
+        if (s.format == VK_FORMAT_B8G8R8A8_SRGB || s.format == VK_FORMAT_B8G8R8A8_UNORM)
+            for (std::size_t n = 0; n < s.pixels.size(); n += 4) std::swap(s.pixels[n], s.pixels[n+2]);
+    }
+    const auto t1 = std::chrono::steady_clock::now();
+    const float ms = std::chrono::duration<float, std::milli>(t1 - t0).count();
+    s.lookdev_stats.last_frame_ms = ms;
+    s.lookdev_stats.avg_frame_ms = s.lookdev_stats.avg_frame_ms <= 0.0f ? ms : (s.lookdev_stats.avg_frame_ms * 0.9f + ms * 0.1f);
+    return frame;
+}
+
+void Renderer::release_demo(Assets& assets, Scene& scene) {
+    (void)idle();
+    for (auto entity : state_->owned_entities) (void)scene.destroy(entity);
+    for (auto handle : state_->owned_assets) (void)assets.erase(handle);
+    state_->owned_entities.clear(); state_->owned_assets.clear();
+}
+
+Sage2GraphicsInfo Renderer::info() const {
+    auto& s = *state_; auto result = s.stats;
+    result.instance = reinterpret_cast<std::uintptr_t>(s.instance);
+    result.validation_errors = s.errors.load(); result.validation_warnings = s.warnings.load();
+    if (s.allocator) { VmaTotalStatistics statistics{}; vmaCalculateStatistics(s.allocator, &statistics); result.vma_bytes = statistics.total.statistics.allocationBytes; }
+    { const std::lock_guard lock{s.diagnostic_mutex}; std::snprintf(result.diagnostic, sizeof(result.diagnostic), "%s", s.diagnostic.c_str()); }
+    return result;
+}
+
+const std::vector<std::uint8_t>& Renderer::pixels() const { return state_->pixels; }
+
+// ------------------------------------------------------------------ M1 Look-Dev API
+Sage2RenderSettings Renderer::settings() const noexcept { return state_->render_settings; }
+
+Result<void> Renderer::set_settings(const Sage2RenderSettings& s) {
+    if (s.render_mode > SAGE2_RENDER_MODE_PATH_TRACE || s.debug_mode > SAGE2_DEBUG_DEPTH ||
+        s.rays_per_pixel == 0 || s.rays_per_pixel > 32 || s.bounces_per_ray == 0 || s.bounces_per_ray > 16 ||
+        s.accumulate > 1 || s.tonemap_mode > SAGE2_TONEMAP_LINEAR || s.reserved != 0 ||
+        !std::isfinite(s.exposure_ev) || !std::isfinite(s.sky_intensity) ||
+        !std::isfinite(s.render_scale) || s.render_scale < 0.25f || s.render_scale > 1.0f) {
+        return std::unexpected(SAGE2_ERROR_ARGUMENT);
+    }
+    state_->render_settings = s;
+    state_->lookdev_stats.accumulated_frames = 0;
+    return {};
+}
+
+Sage2PostSettings Renderer::post_settings() const noexcept { return state_->post_settings; }
+
+Result<void> Renderer::set_post_settings(const Sage2PostSettings& p) {
+    if (p.reserved != 0 || p.denoise_enabled > 1 || p.auto_exposure > 1 || p.fog_enabled > 1 ||
+        !std::isfinite(p.bloom_intensity) || p.bloom_intensity < 0.0f || p.bloom_intensity > 4.0f ||
+        !std::isfinite(p.bloom_threshold) || p.bloom_threshold < 0.1f || p.bloom_threshold > 20.0f ||
+        !std::isfinite(p.fog_density) || p.fog_density < 0.0f || p.fog_density > 2.0f ||
+        !std::isfinite(p.fog_height_falloff) || p.fog_height_falloff < 0.05f || p.fog_height_falloff > 10.0f) {
+        return std::unexpected(SAGE2_ERROR_ARGUMENT);
+    }
+    state_->post_settings = p;
+    return {};
+}
+
+Sage2Camera Renderer::camera() const noexcept { return state_->camera; }
+
+Result<void> Renderer::set_camera(const Sage2Camera& cam) {
+    if (!std::isfinite(cam.position.x) || !std::isfinite(cam.position.y) || !std::isfinite(cam.position.z) ||
+        !std::isfinite(cam.fov_y_deg) || cam.fov_y_deg < 5.0f || cam.fov_y_deg > 150.0f ||
+        !std::isfinite(cam.yaw_deg) || !std::isfinite(cam.pitch_deg) ||
+        !std::isfinite(cam.near_plane) || !std::isfinite(cam.far_plane) ||
+        !std::isfinite(cam.focal_length_mm) || !std::isfinite(cam.aperture_fstop) ||
+        !std::isfinite(cam.focus_distance_m) || cam.reserved != 0) {
+        return std::unexpected(SAGE2_ERROR_ARGUMENT);
+    }
+    state_->camera = cam;
+    state_->lookdev_stats.accumulated_frames = 0;
+    return {};
+}
+
+Result<Sage2MaterialParams> Renderer::material_params(const Assets& assets, Sage2AssetHandle material) const {
+    const auto rec = assets.materials.get(material);
+    if (!rec) return std::unexpected(rec.error());
+    if (!(*rec)->gpu) {
+        return Sage2MaterialParams{{0.82f, 0.82f, 0.82f, 1.0f}, {0, 0, 0, 0}, {0, 0, 0, 0}, 0.0f, 0.45f, 1.5f, SAGE2_MAT_FLAG_DEFAULT};
+    }
+    return (*rec)->gpu->pbr;
+}
+
+Result<void> Renderer::set_material_params(Assets& assets, Sage2AssetHandle material, const Sage2MaterialParams& params) {
+    if (params.flags > SAGE2_MAT_FLAG_GLASS || !std::isfinite(params.metallic) || !std::isfinite(params.roughness) ||
+        !std::isfinite(params.ior) || params.ior < 1.0f || params.ior > 4.0f) {
+        return std::unexpected(SAGE2_ERROR_ARGUMENT);
+    }
+    for (int i = 0; i < 4; ++i) {
+        if (!std::isfinite(params.base_color[i]) || !std::isfinite(params.emission[i]) || !std::isfinite(params.absorption[i]))
+            return std::unexpected(SAGE2_ERROR_ARGUMENT);
+    }
+    auto rec = assets.materials.edit(material);
+    if (!rec) return std::unexpected(rec.error());
+    if (!(*rec)->gpu) {
+        auto gm = std::make_shared<GpuMaterial>();
+        gm->texture = state_->texture_handle;
+        gm->shader = state_->shader_handle;
+        (*rec)->gpu = std::move(gm);
+    }
+    (*rec)->gpu->pbr = params;
+    (*rec)->gpu->tint = {params.base_color[0], params.base_color[1], params.base_color[2], params.base_color[3]};
+    state_->lookdev_stats.accumulated_frames = 0;
+    return {};
+}
+
+void Renderer::reset_accumulation() noexcept {
+    state_->lookdev_stats.accumulated_frames = 0;
+}
+
+Result<Sage2AssetHandle> Renderer::create_primitive_mesh(Assets& assets, Sage2AssetGuid guid, std::uint32_t kind) {
+    if (kind > SAGE2_PRIMITIVE_QUAD) return std::unexpected(SAGE2_ERROR_ARGUMENT);
+    std::vector<render::GpuTriangle> tris;
+    if (kind == SAGE2_PRIMITIVE_SPHERE) tris = render::make_uv_sphere(0.55f, 24, 36);
+    else if (kind == SAGE2_PRIMITIVE_BOX) tris = render::make_box(0.5f, 0.5f, 0.5f);
+    else tris = render::make_quad_xz(7.5f, 7.5f);
+
+    auto bvh = render::build_bvh(std::move(tris));
+    const std::uint64_t bytes = bvh.triangles.size() * sizeof(render::GpuTriangle) +
+                                bvh.nodes.size() * sizeof(render::BvhNode) +
+                                bvh.indices.size() * sizeof(std::uint32_t);
+    auto mh = assets.create(guid, SAGE2_ASSET_MESH, {bytes, kind});
+    if (!mh) return std::unexpected(mh.error());
+    auto gm = std::make_shared<GpuMesh>();
+    gm->state = state_;
+    gm->bvh = std::move(bvh);
+    (*assets.meshes.edit(*mh))->gpu = std::move(gm);
+    ++state_->geometry_revision;
+    return *mh;
+}
+
+Result<std::pair<Sage2AssetHandle, Sage2AssetHandle>> Renderer::load_gltf_mesh(
+    Assets& assets, Sage2AssetGuid guid, std::string_view path) {
+    auto loaded = render::load_gltf_mesh(path, true);
+    if (!loaded) {
+        state_->set_diagnostic(loaded.error());
+        return std::unexpected(SAGE2_GRAPHICS_ERROR);
+    }
+    const std::uint64_t bytes = loaded->bvh.triangles.size() * sizeof(render::GpuTriangle) +
+                                loaded->bvh.nodes.size() * sizeof(render::BvhNode) +
+                                loaded->bvh.indices.size() * sizeof(std::uint32_t);
+    auto mh = assets.create(guid, SAGE2_ASSET_MESH, {bytes, 0x474C5446ULL});
+    if (!mh) return std::unexpected(mh.error());
+    auto gm = std::make_shared<GpuMesh>();
+    gm->state = state_;
+    gm->bvh = std::move(loaded->bvh);
+    (*assets.meshes.edit(*mh))->gpu = std::move(gm);
+
+    const Sage2AssetGuid mat_guid = guid ^ 0xA5A5000000000001ULL;
+    auto mat_h = assets.create(mat_guid, SAGE2_ASSET_MATERIAL, {sizeof(GpuMaterial), 0x474C5446ULL});
+    if (!mat_h) {
+        (void)assets.erase(*mh);
+        return std::unexpected(mat_h.error());
+    }
+    auto gmat = std::make_shared<GpuMaterial>();
+    gmat->texture = state_->texture_handle;
+    gmat->shader = state_->shader_handle;
+    std::memcpy(gmat->pbr.base_color, loaded->material.base_color, sizeof(gmat->pbr.base_color));
+    std::memcpy(gmat->pbr.emission, loaded->material.emission, sizeof(gmat->pbr.emission));
+    gmat->pbr.metallic = loaded->material.metallic;
+    gmat->pbr.roughness = loaded->material.roughness;
+    gmat->pbr.ior = loaded->material.ior;
+    if (state_->device) {
+        if (!loaded->material.base_color_tex.rgba8.empty()) {
+            if (auto idx = upload_material_texture(loaded->material.base_color_tex.width,
+                                                   loaded->material.base_color_tex.height,
+                                                   true, loaded->material.base_color_tex.rgba8)) {
+                gmat->base_color_tex = *idx;
+            }
+        }
+        if (!loaded->material.metallic_roughness_tex.rgba8.empty()) {
+            if (auto idx = upload_material_texture(loaded->material.metallic_roughness_tex.width,
+                                                   loaded->material.metallic_roughness_tex.height,
+                                                   false, loaded->material.metallic_roughness_tex.rgba8)) {
+                gmat->mr_tex = *idx;
+            }
+        }
+        if (!loaded->material.normal_tex.rgba8.empty()) {
+            if (auto idx = upload_material_texture(loaded->material.normal_tex.width,
+                                                   loaded->material.normal_tex.height,
+                                                   false, loaded->material.normal_tex.rgba8)) {
+                gmat->normal_tex = *idx;
+            }
+        }
+    }
+    (*assets.materials.edit(*mat_h))->gpu = std::move(gmat);
+
+    ++state_->geometry_revision;
+    state_->set_diagnostic("Loaded glTF mesh: " + loaded->name);
+    return std::pair{*mh, *mat_h};
+}
+
+Result<void> Renderer::load_skybox_hdr(std::string_view path) {
+    if (!state_->device) return std::unexpected(SAGE2_GRAPHICS_STATE);
+    auto loaded = render::load_hdr_skybox(path);
+    if (!loaded) {
+        state_->set_diagnostic(loaded.error());
+        return std::unexpected(SAGE2_GRAPHICS_ERROR);
+    }
+    auto up = upload_skybox(loaded->width, loaded->height, loaded->rgba32f);
+    if (up) state_->set_diagnostic("Loaded HDR skybox: " + std::string{path});
+    return up;
+}
+
+Result<void> Renderer::load_showcase(Assets& assets, Scene& scene, std::string_view gltf_path, std::string_view hdr_path) {
+    auto& s = *state_;
+    if (auto w = idle(); !w) return w;
+
+    // Remove previous demo/showcase entities (keep base shader/texture handles alive).
+    for (auto e : s.owned_entities) (void)scene.destroy(e);
+    s.owned_entities.clear();
+
+    // Release prior showcase glTF textures (keep slot 0 white fallback).
+    if (s.device && s.material_textures.size() > 1) {
+        for (std::size_t i = 1; i < s.material_textures.size(); ++i) {
+            if (s.material_textures[i].view) s.d.vkDestroyImageView(s.device, s.material_textures[i].view, nullptr);
+            if (s.material_textures[i].image) vmaDestroyImage(s.allocator, s.material_textures[i].image, s.material_textures[i].memory);
+        }
+        s.material_textures.resize(1);
+    }
+
+    // Erase any prior showcase assets (GUID range 0x534147454D310000..0x534147454D3100FF)
+    constexpr std::uint64_t kBaseGuid = 0x534147454D310000ULL;
+    for (std::uint64_t off = 0; off < 32; ++off) {
+        for (Sage2AssetType ty : {SAGE2_ASSET_MESH, SAGE2_ASSET_MATERIAL}) {
+            if (auto found = assets.find(kBaseGuid + off, ty)) {
+                (void)assets.erase(*found);
+                s.owned_assets.erase(std::remove(s.owned_assets.begin(), s.owned_assets.end(), *found), s.owned_assets.end());
+            }
+        }
+    }
+
+    auto make_mat = [&](std::uint64_t offset, Sage2MaterialParams pbr) -> Result<Sage2AssetHandle> {
+        auto h = assets.create(kBaseGuid + offset, SAGE2_ASSET_MATERIAL, {sizeof(GpuMaterial), 0});
+        if (!h) return std::unexpected(h.error());
+        s.owned_assets.push_back(*h);
+        auto gm = std::make_shared<GpuMaterial>();
+        gm->texture = s.texture_handle;
+        gm->shader = s.shader_handle;
+        gm->pbr = pbr;
+        gm->tint = {pbr.base_color[0], pbr.base_color[1], pbr.base_color[2], pbr.base_color[3]};
+        (*assets.materials.edit(*h))->gpu = std::move(gm);
+        return *h;
+    };
+
+    auto floor_m = create_primitive_mesh(assets, kBaseGuid + 1, SAGE2_PRIMITIVE_QUAD);
+    if (!floor_m) return std::unexpected(floor_m.error());
+    s.owned_assets.push_back(*floor_m);
+
+    auto sphere_m = create_primitive_mesh(assets, kBaseGuid + 2, SAGE2_PRIMITIVE_SPHERE);
+    if (!sphere_m) return std::unexpected(sphere_m.error());
+    s.owned_assets.push_back(*sphere_m);
+
+    auto box_m = create_primitive_mesh(assets, kBaseGuid + 3, SAGE2_PRIMITIVE_BOX);
+    if (!box_m) return std::unexpected(box_m.error());
+    s.owned_assets.push_back(*box_m);
+
+    // Optional glTF hero asset (e.g. Stanford Bunny / Dragon PBR), else procedural hero sphere.
+    Sage2AssetHandle hero_mesh = *sphere_m;
+    Sage2AssetHandle hero_mat{};
+    bool loaded_gltf = false;
+    if (!gltf_path.empty()) {
+        if (auto g = load_gltf_mesh(assets, kBaseGuid + 4, gltf_path)) {
+            hero_mesh = g->first;
+            hero_mat = g->second;
+            s.owned_assets.push_back(g->first);
+            s.owned_assets.push_back(g->second);
+            // Only tune untextured neutral glTF defaults; textured PBR models use their own maps.
+            const auto mat_rec = assets.materials.get(hero_mat);
+            const bool has_tex = mat_rec && (*mat_rec)->gpu && (*mat_rec)->gpu->base_color_tex != kNoTex;
+            if (!has_tex) {
+                if (auto p = material_params(assets, hero_mat)) {
+                    auto tuned = *p;
+                    if (tuned.base_color[0] > 0.85f && tuned.base_color[1] > 0.85f && tuned.base_color[2] > 0.85f) {
+                        tuned.base_color[0] = 0.78f; tuned.base_color[1] = 0.58f; tuned.base_color[2] = 0.34f;
+                        tuned.metallic = 0.72f;
+                        tuned.roughness = 0.24f;
+                    } else {
+                        tuned.roughness = std::clamp(tuned.roughness, 0.16f, 0.50f);
+                    }
+                    (void)set_material_params(assets, hero_mat, tuned);
+                }
+            }
+            loaded_gltf = true;
+        }
+    }
+    if (!loaded_gltf) {
+        auto m = make_mat(10, {{0.88f, 0.72f, 0.42f, 1.0f}, {0, 0, 0, 0}, {0, 0, 0, 0}, 0.85f, 0.18f, 1.5f, SAGE2_MAT_FLAG_DEFAULT});
+        if (!m) return std::unexpected(m.error());
+        hero_mat = *m;
+    }
+
+    auto floor_mat = make_mat(11, {{0.14f, 0.15f, 0.18f, 1.0f}, {0, 0, 0, 0}, {0.07f, 0.08f, 0.10f, 1.25f}, 0.05f, 0.62f, 1.5f, SAGE2_MAT_FLAG_CHECKERED});
+    auto chrome_mat = make_mat(12, {{0.90f, 0.92f, 0.96f, 1.0f}, {0, 0, 0, 0}, {0, 0, 0, 0}, 0.98f, 0.07f, 1.5f, SAGE2_MAT_FLAG_DEFAULT});
+    auto clay_mat = make_mat(13, {{0.68f, 0.22f, 0.16f, 1.0f}, {0, 0, 0, 0}, {0, 0, 0, 0}, 0.0f, 0.78f, 1.5f, SAGE2_MAT_FLAG_DEFAULT});
+    auto glass_mat = make_mat(16, {{0.95f, 0.99f, 0.98f, 1.0f}, {0, 0, 0, 0}, {0.82f, 0.14f, 0.24f, 2.2f}, 0.0f, 0.03f, 1.52f, SAGE2_MAT_FLAG_GLASS});
+    auto key_light_mat = make_mat(14, {{1.0f, 0.94f, 0.86f, 1.0f}, {1.0f, 0.90f, 0.74f, 6.5f}, {0, 0, 0, 0}, 0.0f, 0.5f, 1.5f, SAGE2_MAT_FLAG_DEFAULT});
+    auto rim_light_mat = make_mat(15, {{0.55f, 0.78f, 1.0f, 1.0f}, {0.38f, 0.68f, 1.0f, 4.5f}, {0, 0, 0, 0}, 0.0f, 0.5f, 1.5f, SAGE2_MAT_FLAG_DEFAULT});
+    if (!floor_mat || !chrome_mat || !clay_mat || !glass_mat || !key_light_mat || !rim_light_mat)
+        return std::unexpected(SAGE2_ERROR_ENGINE);
+
+    auto spawn = [&](Sage2AssetHandle mesh, Sage2AssetHandle mat, Sage2Vec3 pos, Sage2Vec3 scale) -> Result<void> {
+        auto e = scene.create();
+        if (!e) return std::unexpected(e.error());
+        s.owned_entities.push_back(*e);
+        auto xf = identity_transform;
+        xf.position = pos;
+        xf.scale = scale;
+        (void)scene.set_transform(*e, xf);
+        (void)scene.set_renderable(*e, {mesh, mat});
+        return {};
+    };
+
+    if (auto r = spawn(*floor_m, *floor_mat, {0.0f, 0.0f, 0.0f}, {1.0f, 1.0f, 1.0f}); !r) return r;
+    if (auto r = spawn(hero_mesh, hero_mat, {0.0f, loaded_gltf ? 0.0f : 0.78f, 0.0f},
+                       loaded_gltf ? Sage2Vec3{1.0f, 1.0f, 1.0f} : Sage2Vec3{1.42f, 1.42f, 1.42f}); !r) return r;
+    if (auto r = spawn(*sphere_m, *chrome_mat, {-1.65f, 0.55f, -0.35f}, {1.0f, 1.0f, 1.0f}); !r) return r;
+    if (auto r = spawn(*sphere_m, *clay_mat, {1.65f, 0.55f, -0.25f}, {1.0f, 1.0f, 1.0f}); !r) return r;
+    if (auto r = spawn(*sphere_m, *glass_mat, {-0.88f, 0.40f, 1.15f}, {0.72f, 0.72f, 0.72f}); !r) return r;
+    if (auto r = spawn(*box_m, *key_light_mat, {-2.6f, 3.15f, 1.95f}, {1.5f, 0.12f, 1.5f}); !r) return r;
+    if (auto r = spawn(*box_m, *rim_light_mat, {3.1f, 2.95f, -1.95f}, {1.2f, 0.8f, 0.12f}); !r) return r;
+
+    if (!hdr_path.empty() && s.device) {
+        (void)load_skybox_hdr(hdr_path);
+    }
+
+    s.camera = default_camera();
+    s.render_settings.render_mode = SAGE2_RENDER_MODE_PATH_TRACE;
+    s.render_settings.rays_per_pixel = 4;
+    s.render_settings.bounces_per_ray = 6;
+    s.render_settings.exposure_ev = -0.75f;
+    s.render_settings.sky_intensity = 0.65f;
+    s.lookdev_stats.accumulated_frames = 0;
+    ++s.geometry_revision;
+    return {};
+}
+
+Result<void> Renderer::reload_shaders() {
+    auto& s = *state_;
+    if (!s.device || !s.lookdev_ready) return std::unexpected(SAGE2_GRAPHICS_STATE);
+#if !defined(SAGE2_SHADER_SOURCE_DIR)
+    return std::unexpected(SAGE2_GRAPHICS_UNSUPPORTED);
+#else
+    const std::filesystem::path dir{SAGE2_SHADER_SOURCE_DIR};
+    auto pt = compile_slang_stage(dir / "pathtrace.slang", "compute_main", "compute");
+    if (!pt) { s.set_diagnostic(pt.error()); return std::unexpected(SAGE2_GRAPHICS_ERROR); }
+    auto post = compile_slang_stage(dir / "postprocess.slang", "compute_main", "compute");
+    if (!post) { s.set_diagnostic(post.error()); return std::unexpected(SAGE2_GRAPHICS_ERROR); }
+    auto pv = compile_slang_stage(dir / "present.slang", "vertex_main", "vertex");
+    if (!pv) { s.set_diagnostic(pv.error()); return std::unexpected(SAGE2_GRAPHICS_ERROR); }
+    auto pf = compile_slang_stage(dir / "present.slang", "fragment_main", "fragment");
+    if (!pf) { s.set_diagnostic(pf.error()); return std::unexpected(SAGE2_GRAPHICS_ERROR); }
+
+    auto rebuilt = build_lookdev_pipelines(*pt, *post, *pv, *pf);
+    if (!rebuilt) return rebuilt;
+
+    s.pt_spv = std::move(*pt);
+    s.post_spv = std::move(*post);
+    s.pv_spv = std::move(*pv);
+    s.pf_spv = std::move(*pf);
+    ++s.lookdev_stats.shader_reloads;
+    s.lookdev_stats.accumulated_frames = 0;
+    s.set_diagnostic("Hot-reloaded M1 Look-Dev shaders cleanly (pathtrace + postprocess + present)");
+    return {};
+#endif
+}
+
+Sage2LookDevStats Renderer::lookdev_stats() const noexcept { return state_->lookdev_stats; }
+
+// ------------------------------------------------------------------ M3 Viewport Picking & 3D Gizmo
+namespace {
+struct CameraRay {
+    math::Vec3 origin;
+    math::Vec3 dir;
+};
+
+CameraRay make_camera_ray(const Sage2Camera& cam, float nx, float ny, float aspect) noexcept {
+    const math::Mat4 cam_xf = math::camera_transform(
+        {cam.position.x, cam.position.y, cam.position.z}, cam.yaw_deg, cam.pitch_deg);
+    const float fov_y = math::resolve_fov_y_deg(cam.fov_y_deg, cam.focal_length_mm);
+    const float focal_len = 1.0f / std::tan(fov_y * 0.5f * math::kDegToRad);
+    const math::Vec3 right{cam_xf.m[0], cam_xf.m[1], cam_xf.m[2]};
+    const math::Vec3 up{cam_xf.m[4], cam_xf.m[5], cam_xf.m[6]};
+    const math::Vec3 forward{-cam_xf.m[8], -cam_xf.m[9], -cam_xf.m[10]};
+    const math::Vec3 origin{cam_xf.m[12], cam_xf.m[13], cam_xf.m[14]};
+    const float ndc_x = nx * 2.0f - 1.0f;
+    const float ndc_y = 1.0f - ny * 2.0f;
+    return {origin, math::normalize(right * (ndc_x * aspect) + up * ndc_y + forward * focal_len)};
+}
+
+math::Vec3 axis_unit(std::uint32_t axis) noexcept {
+    if (axis == SAGE2_GIZMO_AXIS_X) return {1.0f, 0.0f, 0.0f};
+    if (axis == SAGE2_GIZMO_AXIS_Y) return {0.0f, 1.0f, 0.0f};
+    return {0.0f, 0.0f, 1.0f};
+}
+
+bool compute_entity_pivot(const Assets& assets, const Scene& scene, Sage2Entity entity, math::Vec3& out_pivot) noexcept {
+    auto xf = scene.transform(entity);
+    if (!xf) return false;
+    out_pivot = {xf->position.x, xf->position.y, xf->position.z};
+    if (auto rend = scene.renderable(entity)) {
+        if (auto mesh = assets.meshes.get(rend->mesh); mesh && (*mesh)->gpu && !(*mesh)->gpu->bvh.triangles.empty()) {
+            const math::Mat4 model = math::mat4_from_trs(*xf);
+            const math::Vec3 lmin = (*mesh)->gpu->bvh.bounds_min;
+            const math::Vec3 lmax = (*mesh)->gpu->bvh.bounds_max;
+            math::Vec3 wmin{1e30f, 1e30f, 1e30f}, wmax{-1e30f, -1e30f, -1e30f};
+            for (int cx = 0; cx < 2; ++cx)
+                for (int cy = 0; cy < 2; ++cy)
+                    for (int cz = 0; cz < 2; ++cz) {
+                        const math::Vec3 wp = math::transform_point(model, {cx ? lmax.x : lmin.x, cy ? lmax.y : lmin.y, cz ? lmax.z : lmin.z});
+                        wmin = math::min3(wmin, wp);
+                        wmax = math::max3(wmax, wp);
+                    }
+            out_pivot = (wmin + wmax) * 0.5f;
+        }
+    }
+    return true;
+}
+
+float ray_axis_closest_s(const CameraRay& ray, math::Vec3 pivot, math::Vec3 axis, float& out_ray_t, float& out_dist) noexcept {
+    const math::Vec3 w0 = ray.origin - pivot;
+    const float b = math::dot(ray.dir, axis);
+    const float denom = std::max(1.0f - b * b, 1e-5f);
+    const float d_w0 = math::dot(ray.dir, w0);
+    const float a_w0 = math::dot(axis, w0);
+    const float t_ray = std::max((b * a_w0 - d_w0) / denom, 0.0f);
+    const float s_axis = (a_w0 - b * d_w0) / denom;
+    const math::Vec3 p_ray = ray.origin + ray.dir * t_ray;
+    const math::Vec3 p_axis = pivot + axis * s_axis;
+    out_ray_t = t_ray;
+    out_dist = math::length(p_ray - p_axis);
+    return s_axis;
+}
+
+Sage2Quat quat_mul(Sage2Quat a, Sage2Quat b) noexcept {
+    return {
+        a.w * b.x + a.x * b.w + a.y * b.z - a.z * b.y,
+        a.w * b.y - a.x * b.z + a.y * b.w + a.z * b.x,
+        a.w * b.z + a.x * b.y - a.y * b.x + a.z * b.w,
+        a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z
+    };
+}
+} // namespace
+
+Sage2ViewportOverlay Renderer::viewport_overlay() const noexcept {
+    return state_->viewport_overlay;
+}
+
+Result<void> Renderer::set_viewport_overlay(const Sage2ViewportOverlay& overlay) {
+    if (overlay.gizmo_mode > SAGE2_GIZMO_MODE_SCALE ||
+        overlay.hovered_axis > SAGE2_GIZMO_AXIS_Z ||
+        overlay.active_axis > SAGE2_GIZMO_AXIS_Z ||
+        overlay.show_outline > 1u || overlay.reserved != 0u ||
+        !std::isfinite(overlay.gizmo_scale) || overlay.gizmo_scale <= 0.0f || overlay.gizmo_scale > 10.0f) {
+        return std::unexpected(SAGE2_ERROR_ARGUMENT);
+    }
+    state_->viewport_overlay = overlay;
+    return {};
+}
+
+Result<Sage2PickResult> Renderer::pick_ray(const Assets& assets, Scene& scene,
+                                           float norm_x, float norm_y, float aspect) const {
+    if (!std::isfinite(norm_x) || !std::isfinite(norm_y) || !std::isfinite(aspect) || aspect <= 1e-4f) {
+        return std::unexpected(SAGE2_ERROR_ARGUMENT);
+    }
+    const auto& s = *state_;
+    const CameraRay ray = make_camera_ray(s.camera, norm_x, norm_y, aspect);
+    Sage2PickResult result{};
+    result.entity = SAGE2_INVALID_ENTITY;
+    result.distance = 1e30f;
+
+    // 1. Test active 3D Gizmo handles first so gizmo manipulation always takes priority.
+    const auto& ov = s.viewport_overlay;
+    if (ov.gizmo_mode != SAGE2_GIZMO_MODE_NONE &&
+        ov.selected_entity != 0 && ov.selected_entity != SAGE2_INVALID_ENTITY) {
+        math::Vec3 pivot{};
+        if (compute_entity_pivot(assets, scene, ov.selected_entity, pivot)) {
+            const float L = std::max(0.15f, math::length(pivot - ray.origin) * 0.16f * std::clamp(ov.gizmo_scale, 0.25f, 4.0f));
+            float best_t = 1e30f;
+            std::uint32_t hit_axis = SAGE2_GIZMO_AXIS_NONE;
+            math::Vec3 hit_p{};
+            for (std::uint32_t k = 1u; k <= 3u; ++k) {
+                const math::Vec3 ax = axis_unit(k);
+                if (ov.gizmo_mode == SAGE2_GIZMO_MODE_TRANSLATE || ov.gizmo_mode == SAGE2_GIZMO_MODE_SCALE) {
+                    float t_ray = 0.0f, dist = 0.0f;
+                    const float s_ax = ray_axis_closest_s(ray, pivot, ax, t_ray, dist);
+                    if (s_ax >= L * 0.08f && s_ax <= L * 1.30f && dist <= L * 0.13f && t_ray > 0.0f && t_ray < best_t) {
+                        best_t = t_ray;
+                        hit_axis = k;
+                        hit_p = pivot + ax * s_ax;
+                    }
+                } else if (ov.gizmo_mode == SAGE2_GIZMO_MODE_ROTATE) {
+                    const float denom = math::dot(ray.dir, ax);
+                    if (std::abs(denom) > 1e-4f) {
+                        const float t_pl = math::dot(pivot - ray.origin, ax) / denom;
+                        if (t_pl > 0.0f && t_pl < best_t) {
+                            const math::Vec3 hp = ray.origin + ray.dir * t_pl;
+                            const float r = math::length(hp - pivot);
+                            if (std::abs(r - L * 0.88f) <= L * 0.13f) {
+                                best_t = t_pl;
+                                hit_axis = k;
+                                hit_p = hp;
+                            }
+                        }
+                    }
+                }
+            }
+            if (hit_axis != SAGE2_GIZMO_AXIS_NONE) {
+                result.entity = ov.selected_entity;
+                result.world_pos = {hit_p.x, hit_p.y, hit_p.z};
+                const math::Vec3 ax = axis_unit(hit_axis);
+                result.world_normal = {ax.x, ax.y, ax.z};
+                result.distance = best_t;
+                result.gizmo_axis = hit_axis;
+                return result;
+            }
+        }
+    }
+
+    // 2. Exact SAH BVH raycast across all EnTT <Transform, Renderable> entities.
+    auto view = scene.registry().view<Transform, Renderable>();
+    for (auto entity : view) {
+        const auto& binding = view.get<Renderable>(entity);
+        const auto& xf = view.get<Transform>(entity);
+        const auto mesh = assets.meshes.get(binding.mesh);
+        if (!mesh || !(*mesh)->gpu || (*mesh)->gpu->bvh.triangles.empty()) continue;
+
+        const math::Mat4 model = math::mat4_from_trs(xf);
+        const math::Mat4 inv_model = math::mat4_inverse(model);
+        const math::Vec3 local_orig = math::transform_point(inv_model, ray.origin);
+        const math::Vec3 local_dir = math::transform_vector(inv_model, ray.dir);
+
+        const auto hit = render::trace_bvh_cpu((*mesh)->gpu->bvh, local_orig, local_dir);
+        if (!hit.hit) continue;
+
+        const math::Vec3 hit_local = local_orig + local_dir * hit.t;
+        const math::Vec3 hit_world = math::transform_point(model, hit_local);
+        const float world_t = math::length(hit_world - ray.origin);
+        if (world_t < result.distance) {
+            math::Vec3 wn = math::normalize({
+                inv_model.m[0] * hit.normal.x + inv_model.m[1] * hit.normal.y + inv_model.m[2] * hit.normal.z,
+                inv_model.m[4] * hit.normal.x + inv_model.m[5] * hit.normal.y + inv_model.m[6] * hit.normal.z,
+                inv_model.m[8] * hit.normal.x + inv_model.m[9] * hit.normal.y + inv_model.m[10] * hit.normal.z,
+            });
+            if (math::dot(wn, ray.dir) > 0.0f) wn = wn * -1.0f;
+            result.entity = entity;
+            result.world_pos = {hit_world.x, hit_world.y, hit_world.z};
+            result.world_normal = {wn.x, wn.y, wn.z};
+            result.distance = world_t;
+            result.gizmo_axis = SAGE2_GIZMO_AXIS_NONE;
+        }
+    }
+
+    if (result.entity == SAGE2_INVALID_ENTITY) result.distance = 0.0f;
+    return result;
+}
+
+Result<Sage2Transform> Renderer::gizmo_drag(const Scene& scene, Sage2Entity entity,
+                                            std::uint32_t gizmo_mode, std::uint32_t gizmo_axis,
+                                            float prev_nx, float prev_ny,
+                                            float cur_nx, float cur_ny, float aspect) const {
+    if (gizmo_mode < SAGE2_GIZMO_MODE_TRANSLATE || gizmo_mode > SAGE2_GIZMO_MODE_SCALE ||
+        gizmo_axis < SAGE2_GIZMO_AXIS_X || gizmo_axis > SAGE2_GIZMO_AXIS_Z ||
+        !std::isfinite(prev_nx) || !std::isfinite(prev_ny) ||
+        !std::isfinite(cur_nx) || !std::isfinite(cur_ny) ||
+        !std::isfinite(aspect) || aspect <= 1e-4f) {
+        return std::unexpected(SAGE2_ERROR_ARGUMENT);
+    }
+    const auto cur = scene.transform(entity);
+    if (!cur) return std::unexpected(cur.error());
+    Sage2Transform out = *cur;
+
+    const auto& s = *state_;
+    const CameraRay r0 = make_camera_ray(s.camera, prev_nx, prev_ny, aspect);
+    const CameraRay r1 = make_camera_ray(s.camera, cur_nx, cur_ny, aspect);
+    const math::Vec3 pivot{cur->position.x, cur->position.y, cur->position.z};
+    const math::Vec3 ax = axis_unit(gizmo_axis);
+    const float L = std::max(0.15f, math::length(pivot - r0.origin) * 0.16f * std::clamp(s.viewport_overlay.gizmo_scale, 0.25f, 4.0f));
+
+    if (gizmo_mode == SAGE2_GIZMO_MODE_TRANSLATE || gizmo_mode == SAGE2_GIZMO_MODE_SCALE) {
+        float t0 = 0.0f, d0 = 0.0f, t1 = 0.0f, d1 = 0.0f;
+        const float s0 = ray_axis_closest_s(r0, pivot, ax, t0, d0);
+        const float s1 = ray_axis_closest_s(r1, pivot, ax, t1, d1);
+        const float ds = std::clamp(s1 - s0, -20.0f, 20.0f);
+        if (gizmo_mode == SAGE2_GIZMO_MODE_TRANSLATE) {
+            out.position.x += ax.x * ds;
+            out.position.y += ax.y * ds;
+            out.position.z += ax.z * ds;
+        } else {
+            const float factor = std::clamp(1.0f + ds / std::max(L, 0.25f), 0.1f, 5.0f);
+            if (gizmo_axis == SAGE2_GIZMO_AXIS_X) out.scale.x = std::clamp(out.scale.x * factor, 0.05f, 50.0f);
+            else if (gizmo_axis == SAGE2_GIZMO_AXIS_Y) out.scale.y = std::clamp(out.scale.y * factor, 0.05f, 50.0f);
+            else out.scale.z = std::clamp(out.scale.z * factor, 0.05f, 50.0f);
+        }
+    } else if (gizmo_mode == SAGE2_GIZMO_MODE_ROTATE) {
+        float angle = (cur_nx - prev_nx) * 4.0f;
+        const float den0 = math::dot(r0.dir, ax);
+        const float den1 = math::dot(r1.dir, ax);
+        if (std::abs(den0) > 0.08f && std::abs(den1) > 0.08f) {
+            const float tp0 = math::dot(pivot - r0.origin, ax) / den0;
+            const float tp1 = math::dot(pivot - r1.origin, ax) / den1;
+            if (tp0 > 0.0f && tp1 > 0.0f) {
+                const math::Vec3 v0 = math::normalize((r0.origin + r0.dir * tp0) - pivot);
+                const math::Vec3 v1 = math::normalize((r1.origin + r1.dir * tp1) - pivot);
+                angle = std::atan2(math::dot(math::cross(v0, v1), ax), std::clamp(math::dot(v0, v1), -1.0f, 1.0f));
+            }
+        }
+        const float half = angle * 0.5f;
+        const float sh = std::sin(half), ch = std::cos(half);
+        const Sage2Quat dq{ax.x * sh, ax.y * sh, ax.z * sh, ch};
+        Sage2Quat q = quat_mul(dq, out.rotation);
+        const float len = std::sqrt(q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w);
+        if (len > 1e-6f) { q.x /= len; q.y /= len; q.z /= len; q.w /= len; }
+        out.rotation = q;
+    }
+    return out;
+}
+
+#undef VK_TRY
+} // namespace sage2

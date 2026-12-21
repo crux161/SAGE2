@@ -1,5 +1,8 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 #include <sage2/sage2_abi.h>
+#include <sage2/sage2_atmosphere_abi.h>
+#include <sage2/sage2_spline_abi.h>
+#include <sage2/sage2_overlay_abi.h>
 #include "check.h"
 #include <math.h>
 #include <string.h>

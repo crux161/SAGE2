@@ -4,6 +4,9 @@
 #include <sage2/sage2_lookdev_abi.h>
 #include <sage2/sage2_gameplay_abi.h>
 #include <sage2/sage2_viewport_abi.h>
+#include <sage2/sage2_atmosphere_abi.h>
+#include <sage2/sage2_spline_abi.h>
+#include <sage2/sage2_overlay_abi.h>
 #include <stdio.h>
 #include <inttypes.h>
 int main(void) {
@@ -293,5 +296,49 @@ int main(void) {
     printf("offset.Sage2ViewportApi.pick_ray\t%zu\n", offsetof(Sage2ViewportApi, pick_ray));
     printf("offset.Sage2ViewportApi.gizmo_drag\t%zu\n", offsetof(Sage2ViewportApi, gizmo_drag));
     printf("constant.viewport_version\t%u\n", SAGE2_VIEWPORT_ABI_VERSION);
+    printf("size.Sage2AtmosphereSettings\t%zu\nalign.Sage2AtmosphereSettings\t%zu\n", sizeof(Sage2AtmosphereSettings), _Alignof(Sage2AtmosphereSettings));
+    printf("offset.Sage2AtmosphereSettings.sun_elevation_deg\t%zu\n", offsetof(Sage2AtmosphereSettings, sun_elevation_deg));
+    printf("offset.Sage2AtmosphereSettings.mie_anisotropy\t%zu\n", offsetof(Sage2AtmosphereSettings, mie_anisotropy));
+    printf("offset.Sage2AtmosphereSettings.dither_strength\t%zu\n", offsetof(Sage2AtmosphereSettings, dither_strength));
+    printf("size.Sage2AtmosphereSample\t%zu\nalign.Sage2AtmosphereSample\t%zu\n", sizeof(Sage2AtmosphereSample), _Alignof(Sage2AtmosphereSample));
+    printf("offset.Sage2AtmosphereSample.transmittance\t%zu\n", offsetof(Sage2AtmosphereSample, transmittance));
+    printf("size.Sage2AtmosphereApi\t%zu\nalign.Sage2AtmosphereApi\t%zu\n", sizeof(Sage2AtmosphereApi), _Alignof(Sage2AtmosphereApi));
+    printf("offset.Sage2AtmosphereApi.settings_get\t%zu\n", offsetof(Sage2AtmosphereApi, settings_get));
+    printf("offset.Sage2AtmosphereApi.evaluate_sky_cpu\t%zu\n", offsetof(Sage2AtmosphereApi, evaluate_sky_cpu));
+    printf("offset.Sage2AtmosphereApi.evaluate_transmittance_cpu\t%zu\n", offsetof(Sage2AtmosphereApi, evaluate_transmittance_cpu));
+    printf("constant.atmosphere_version\t%u\n", SAGE2_ATMOSPHERE_ABI_VERSION);
+    printf("size.Sage2SplineDesc\t%zu\nalign.Sage2SplineDesc\t%zu\n", sizeof(Sage2SplineDesc), _Alignof(Sage2SplineDesc));
+    printf("offset.Sage2SplineDesc.spacing\t%zu\n", offsetof(Sage2SplineDesc, spacing));
+    printf("offset.Sage2SplineDesc.global_twist_deg\t%zu\n", offsetof(Sage2SplineDesc, global_twist_deg));
+    printf("size.Sage2SplineBounds\t%zu\nalign.Sage2SplineBounds\t%zu\n", sizeof(Sage2SplineBounds), _Alignof(Sage2SplineBounds));
+    printf("offset.Sage2SplineBounds.total_length\t%zu\n", offsetof(Sage2SplineBounds, total_length));
+    printf("offset.Sage2SplineBounds.sample_count\t%zu\n", offsetof(Sage2SplineBounds, sample_count));
+    printf("size.Sage2SplineSample\t%zu\nalign.Sage2SplineSample\t%zu\n", sizeof(Sage2SplineSample), _Alignof(Sage2SplineSample));
+    printf("offset.Sage2SplineSample.tangent\t%zu\n", offsetof(Sage2SplineSample, tangent));
+    printf("offset.Sage2SplineSample.normal\t%zu\n", offsetof(Sage2SplineSample, normal));
+    printf("offset.Sage2SplineSample.binormal\t%zu\n", offsetof(Sage2SplineSample, binormal));
+    printf("size.Sage2SplineExtrudeDesc\t%zu\nalign.Sage2SplineExtrudeDesc\t%zu\n", sizeof(Sage2SplineExtrudeDesc), _Alignof(Sage2SplineExtrudeDesc));
+    printf("offset.Sage2SplineExtrudeDesc.width_or_radius\t%zu\n", offsetof(Sage2SplineExtrudeDesc, width_or_radius));
+    printf("offset.Sage2SplineExtrudeDesc.uv_scale\t%zu\n", offsetof(Sage2SplineExtrudeDesc, uv_scale));
+    printf("size.Sage2SplineApi\t%zu\nalign.Sage2SplineApi\t%zu\n", sizeof(Sage2SplineApi), _Alignof(Sage2SplineApi));
+    printf("offset.Sage2SplineApi.create_from_anchors\t%zu\n", offsetof(Sage2SplineApi, create_from_anchors));
+    printf("offset.Sage2SplineApi.create_mesh_asset\t%zu\n", offsetof(Sage2SplineApi, create_mesh_asset));
+    printf("offset.Sage2SplineApi.evaluate_cubic_cpu\t%zu\n", offsetof(Sage2SplineApi, evaluate_cubic_cpu));
+    printf("constant.spline_version\t%u\n", SAGE2_SPLINE_ABI_VERSION);
+    printf("size.Sage2OverlayShape\t%zu\nalign.Sage2OverlayShape\t%zu\n", sizeof(Sage2OverlayShape), _Alignof(Sage2OverlayShape));
+    printf("offset.Sage2OverlayShape.a\t%zu\n", offsetof(Sage2OverlayShape, a));
+    printf("offset.Sage2OverlayShape.color\t%zu\n", offsetof(Sage2OverlayShape, color));
+    printf("offset.Sage2OverlayShape.clip_min_max\t%zu\n", offsetof(Sage2OverlayShape, clip_min_max));
+    printf("size.Sage2OverlayTextDesc\t%zu\nalign.Sage2OverlayTextDesc\t%zu\n", sizeof(Sage2OverlayTextDesc), _Alignof(Sage2OverlayTextDesc));
+    printf("offset.Sage2OverlayTextDesc.font_size_px\t%zu\n", offsetof(Sage2OverlayTextDesc, font_size_px));
+    printf("offset.Sage2OverlayTextDesc.align\t%zu\n", offsetof(Sage2OverlayTextDesc, align));
+    printf("size.Sage2FontMetrics\t%zu\nalign.Sage2FontMetrics\t%zu\n", sizeof(Sage2FontMetrics), _Alignof(Sage2FontMetrics));
+    printf("offset.Sage2FontMetrics.line_height_em\t%zu\n", offsetof(Sage2FontMetrics, line_height_em));
+    printf("offset.Sage2FontMetrics.total_curves\t%zu\n", offsetof(Sage2FontMetrics, total_curves));
+    printf("size.Sage2OverlayApi\t%zu\nalign.Sage2OverlayApi\t%zu\n", sizeof(Sage2OverlayApi), _Alignof(Sage2OverlayApi));
+    printf("offset.Sage2OverlayApi.load_font_file\t%zu\n", offsetof(Sage2OverlayApi, load_font_file));
+    printf("offset.Sage2OverlayApi.push_shape\t%zu\n", offsetof(Sage2OverlayApi, push_shape));
+    printf("offset.Sage2OverlayApi.stats_get\t%zu\n", offsetof(Sage2OverlayApi, stats_get));
+    printf("constant.overlay_version\t%u\n", SAGE2_OVERLAY_ABI_VERSION);
     return 0;
 }

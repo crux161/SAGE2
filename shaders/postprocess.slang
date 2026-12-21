@@ -14,12 +14,18 @@ struct PostParams {
     float bloom_threshold;
     uint denoise_enabled;
     uint auto_exposure;
+    uint aerial_enabled;
+    float aerial_strength;
+    float aerial_max_distance_m;
+    uint pad0;
 };
 
 [[vk::binding(0, 0)]] Texture2D<float4> src_hdr;
 [[vk::binding(1, 0)]] Texture2D<float4> src_gbuf;
 [[vk::binding(2, 0)]] RWTexture2D<float4> dst_hdr;
 [[vk::binding(3, 0)]] ConstantBuffer<PostParams> post;
+[[vk::binding(4, 0)]] Texture3D<float4> aerial_lut;
+[[vk::binding(5, 0)]] SamplerState aerial_sampler;
 
 float luma(float3 c) {
     return dot(c, float3(0.2126, 0.7152, 0.0722));
@@ -83,6 +89,15 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
         if (wsum > 1e-4) {
             color = lerp(center, sum / wsum, denoise_strength);
         }
+    }
+
+    // 1b. Hillaire 3D frustum aerial-perspective LUT compositing on primary geometry hits.
+    if (post.aerial_enabled != 0u && post.aerial_strength > 1e-4 && depth0 > 0.0) {
+        float2 uv = (float2(tid.xy) + 0.5) / float2(float(post.width), float(post.height));
+        float depth_t = saturate(depth0 / max(post.aerial_max_distance_m, 1.0));
+        float4 ap = aerial_lut.SampleLevel(aerial_sampler, float3(uv, depth_t), 0.0);
+        float3 aerial_col = color * ap.a + ap.rgb;
+        color = lerp(color, aerial_col, saturate(post.aerial_strength));
     }
 
     // 2. Wide multi-ring HDR bloom around emissive lights & bright specular peaks.

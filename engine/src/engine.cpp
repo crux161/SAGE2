@@ -2,6 +2,12 @@
 #include "scene.hpp"
 #include "manifest.hpp"
 #include "physics.hpp"
+#include "geom/spline.hpp"
+#include "render/atmosphere.hpp"
+#include "render/truetype.hpp"
+#include <sage2/sage2_atmosphere_abi.h>
+#include <sage2/sage2_overlay_abi.h>
+#include <sage2/sage2_spline_abi.h>
 #include <sage2/sage2_gameplay_abi.h>
 #include <sage2/sage2_graphics_abi.h>
 #include <sage2/sage2_lookdev_abi.h>
@@ -38,6 +44,18 @@ struct Engine {
     std::vector<RegisteredScriptType> script_types;
     ankerl::unordered_dense::map<std::string, float> persisted_props;
     Sage2Timing timing{};
+    std::uint64_t next_spline_id{1};
+    ankerl::unordered_dense::map<Sage2SplineId, geom::BakedSpline> splines;
+    std::uint64_t next_font_id{1};
+    struct LoadedFont {
+        render::VectorFont font;
+        std::uint32_t curve_base{0};
+    };
+    ankerl::unordered_dense::map<Sage2FontId, LoadedFont> fonts;
+    std::vector<render::GpuQuadBezier> packed_font_curves;
+    std::uint64_t font_curves_revision{1};
+    std::vector<Sage2OverlayShape> overlay_shapes;
+    std::vector<render::GpuGlyphInstance> overlay_glyphs;
     std::string graphics_diagnostic;
 #ifdef SAGE2_WITH_GRAPHICS
     std::unique_ptr<Renderer> renderer;
@@ -251,6 +269,8 @@ Sage2Result SAGE2_CDECL graphics_draw(Sage2Engine token, std::uint32_t width, st
     return access(token, [&](Engine& engine) -> Result<void> {
 #ifdef SAGE2_WITH_GRAPHICS
         if (!engine.renderer) return std::unexpected(SAGE2_GRAPHICS_STATE);
+        engine.renderer->set_overlay_batch(engine.overlay_shapes, engine.overlay_glyphs,
+                                           engine.packed_font_curves, engine.font_curves_revision);
         return copy_result(engine.renderer->draw(engine.assets, engine.scene, width, height, capture != 0), output);
 #else
         (void)engine; (void)width; (void)height; return std::unexpected(SAGE2_GRAPHICS_UNSUPPORTED);
@@ -733,10 +753,359 @@ Sage2Result SAGE2_CDECL vp_gizmo_drag(Sage2Engine token, Sage2Entity entity,
 #endif
     });
 }
+// ------------------------------------------------------------------ M4 Physical Atmosphere API
+Sage2Result SAGE2_CDECL atmo_settings_get(Sage2Engine token, Sage2AtmosphereSettings* out) noexcept {
+    if (!out) return SAGE2_ERROR_ARGUMENT;
+    return access(token, [&](Engine& engine) -> Result<void> {
+#ifdef SAGE2_WITH_GRAPHICS
+        if (!engine.renderer) return std::unexpected(SAGE2_GRAPHICS_STATE);
+        *out = engine.renderer->atmosphere_settings();
+        return {};
+#else
+        (void)engine; return std::unexpected(SAGE2_GRAPHICS_UNSUPPORTED);
+#endif
+    });
+}
+Sage2Result SAGE2_CDECL atmo_settings_set(Sage2Engine token, const Sage2AtmosphereSettings* value) noexcept {
+    if (!value) return SAGE2_ERROR_ARGUMENT;
+    return access(token, [&](Engine& engine) -> Result<void> {
+#ifdef SAGE2_WITH_GRAPHICS
+        if (!engine.renderer) return std::unexpected(SAGE2_GRAPHICS_STATE);
+        return engine.renderer->set_atmosphere_settings(*value);
+#else
+        (void)engine; return std::unexpected(SAGE2_GRAPHICS_UNSUPPORTED);
+#endif
+    });
+}
+Sage2Result SAGE2_CDECL atmo_evaluate_sky_cpu(const Sage2AtmosphereSettings* settings,
+                                              const Sage2Vec3* view_dir,
+                                              Sage2AtmosphereSample* out_sample) noexcept {
+    if (!settings || !view_dir || !out_sample || !render::validate_atmosphere_settings(*settings)) {
+        return SAGE2_ERROR_ARGUMENT;
+    }
+    if (!std::isfinite(view_dir->x) || !std::isfinite(view_dir->y) || !std::isfinite(view_dir->z)) {
+        return SAGE2_ERROR_ARGUMENT;
+    }
+    const math::Vec3 dir{view_dir->x, view_dir->y, view_dir->z};
+    if (math::dot(dir, dir) < 1e-10f) return SAGE2_ERROR_ARGUMENT;
+    *out_sample = render::evaluate_sky_cpu(*settings, dir);
+    return SAGE2_OK;
+}
+Sage2Result SAGE2_CDECL atmo_evaluate_transmittance_cpu(const Sage2AtmosphereSettings* settings,
+                                                        float altitude_km, float cos_zenith,
+                                                        Sage2Vec3* out_transmittance) noexcept {
+    if (!settings || !out_transmittance || !render::validate_atmosphere_settings(*settings) ||
+        !std::isfinite(altitude_km) || !std::isfinite(cos_zenith) ||
+        altitude_km < 0.0f || altitude_km > settings->atmosphere_thickness_km ||
+        cos_zenith < -1.0f || cos_zenith > 1.0f) {
+        return SAGE2_ERROR_ARGUMENT;
+    }
+    const float sin_z = std::sqrt(std::max(0.0f, 1.0f - cos_zenith * cos_zenith));
+    const math::Vec3 origin{0.0f, settings->planet_radius_km + altitude_km, 0.0f};
+    const math::Vec3 dir{sin_z, cos_zenith, 0.0f};
+    const math::Vec3 tr = render::compute_sun_transmittance(origin, dir, *settings);
+    *out_transmittance = {tr.x, tr.y, tr.z};
+    return SAGE2_OK;
+}
+
+// ------------------------------------------------------------------ M4 Cubic Bezier & RMF Spline API
+Sage2Result SAGE2_CDECL sp_create_from_anchors(Sage2Engine token, const Sage2Vec3* anchors,
+                                               std::uint32_t anchor_count,
+                                               const Sage2SplineDesc* desc,
+                                               Sage2SplineId* out_spline) noexcept {
+    if (!anchors || anchor_count < 2 || anchor_count > 4096 || !desc || !out_spline) return SAGE2_ERROR_ARGUMENT;
+    if (desc->closed > 1u || desc->flip_normals > 1u || desc->reserved1 != 0u || desc->reserved2 != 0u ||
+        !std::isfinite(desc->spacing) || desc->spacing <= 0.0f ||
+        !std::isfinite(desc->auto_control_length) || desc->auto_control_length <= 0.0f || desc->auto_control_length > 1.0f ||
+        !std::isfinite(desc->global_twist_deg)) {
+        return SAGE2_ERROR_ARGUMENT;
+    }
+    std::vector<math::Vec3> pts(anchor_count);
+    for (std::uint32_t i = 0; i < anchor_count; ++i) {
+        if (!std::isfinite(anchors[i].x) || !std::isfinite(anchors[i].y) || !std::isfinite(anchors[i].z)) {
+            return SAGE2_ERROR_ARGUMENT;
+        }
+        pts[i] = {anchors[i].x, anchors[i].y, anchors[i].z};
+    }
+    return access(token, [&](Engine& engine) -> Result<void> {
+        if (engine.next_spline_id == UINT64_MAX) return std::unexpected(SAGE2_ERROR_CAPACITY);
+        auto bz = geom::BezierSpline::from_anchors_auto(pts, desc->closed != 0u, desc->auto_control_length);
+        auto baked = geom::bake_spline_uniform(bz, desc->spacing, desc->global_twist_deg, desc->flip_normals != 0u);
+        if (!baked.valid()) return std::unexpected(SAGE2_ERROR_ARGUMENT);
+        const Sage2SplineId id = engine.next_spline_id++;
+        engine.splines.emplace(id, std::move(baked));
+        *out_spline = id;
+        return {};
+    });
+}
+Sage2Result SAGE2_CDECL sp_destroy(Sage2Engine token, Sage2SplineId spline) noexcept {
+    if (spline == SAGE2_INVALID_SPLINE) return SAGE2_ERROR_HANDLE;
+    return access(token, [&](Engine& engine) -> Result<void> {
+        if (engine.splines.erase(spline) == 0) return std::unexpected(SAGE2_ERROR_HANDLE);
+        return {};
+    });
+}
+Sage2Result SAGE2_CDECL sp_bounds_get(Sage2Engine token, Sage2SplineId spline, Sage2SplineBounds* out) noexcept {
+    if (!out) return SAGE2_ERROR_ARGUMENT;
+    return access(token, [&](Engine& engine) -> Result<void> {
+        const auto it = engine.splines.find(spline);
+        if (it == engine.splines.end()) return std::unexpected(SAGE2_ERROR_HANDLE);
+        const auto& b = it->second;
+        out->min_pt = {b.bounds.min_pt.x, b.bounds.min_pt.y, b.bounds.min_pt.z};
+        out->total_length = b.total_length;
+        out->max_pt = {b.bounds.max_pt.x, b.bounds.max_pt.y, b.bounds.max_pt.z};
+        out->sample_count = static_cast<std::uint32_t>(b.points.size());
+        return {};
+    });
+}
+Sage2Result SAGE2_CDECL sp_sample_distance(Sage2Engine token, Sage2SplineId spline, float distance,
+                                           std::uint32_t wrap_mode, Sage2SplineSample* out) noexcept {
+    if (!out || !std::isfinite(distance) || wrap_mode > SAGE2_SPLINE_WRAP_REVERSE) return SAGE2_ERROR_ARGUMENT;
+    return access(token, [&](Engine& engine) -> Result<void> {
+        const auto it = engine.splines.find(spline);
+        if (it == engine.splines.end()) return std::unexpected(SAGE2_ERROR_HANDLE);
+        *out = it->second.sample_at_distance(distance, wrap_mode);
+        return {};
+    });
+}
+Sage2Result SAGE2_CDECL sp_sample_time(Sage2Engine token, Sage2SplineId spline, float t,
+                                       std::uint32_t wrap_mode, Sage2SplineSample* out) noexcept {
+    if (!out || !std::isfinite(t) || wrap_mode > SAGE2_SPLINE_WRAP_REVERSE) return SAGE2_ERROR_ARGUMENT;
+    return access(token, [&](Engine& engine) -> Result<void> {
+        const auto it = engine.splines.find(spline);
+        if (it == engine.splines.end()) return std::unexpected(SAGE2_ERROR_HANDLE);
+        *out = it->second.sample_at_time(t, wrap_mode);
+        return {};
+    });
+}
+Sage2Result SAGE2_CDECL sp_closest_point(Sage2Engine token, Sage2SplineId spline,
+                                         const Sage2Vec3* query, Sage2SplineSample* out) noexcept {
+    if (!query || !out || !std::isfinite(query->x) || !std::isfinite(query->y) || !std::isfinite(query->z)) {
+        return SAGE2_ERROR_ARGUMENT;
+    }
+    return access(token, [&](Engine& engine) -> Result<void> {
+        const auto it = engine.splines.find(spline);
+        if (it == engine.splines.end()) return std::unexpected(SAGE2_ERROR_HANDLE);
+        *out = it->second.closest_point({query->x, query->y, query->z});
+        return {};
+    });
+}
+Sage2Result SAGE2_CDECL sp_create_mesh_asset(Sage2Engine token, Sage2SplineId spline, Sage2AssetGuid guid,
+                                             const Sage2SplineExtrudeDesc* desc, Sage2AssetHandle* out_mesh) noexcept {
+    if (!desc || !out_mesh || desc->kind > SAGE2_SPLINE_EXTRUDE_TUBE || desc->cap_ends > 1u || desc->reserved != 0u ||
+        !std::isfinite(desc->width_or_radius) || desc->width_or_radius <= 1e-4f ||
+        !std::isfinite(desc->uv_scale) || desc->uv_scale <= 1e-4f ||
+        (desc->kind == SAGE2_SPLINE_EXTRUDE_ROAD && (!std::isfinite(desc->thickness) || desc->thickness <= 1e-4f))) {
+        return SAGE2_ERROR_ARGUMENT;
+    }
+    return access(token, [&](Engine& engine) -> Result<void> {
+#ifdef SAGE2_WITH_GRAPHICS
+        if (!engine.renderer) return std::unexpected(SAGE2_GRAPHICS_STATE);
+        const auto it = engine.splines.find(spline);
+        if (it == engine.splines.end()) return std::unexpected(SAGE2_ERROR_HANDLE);
+        std::vector<render::GpuTriangle> tris = (desc->kind == SAGE2_SPLINE_EXTRUDE_ROAD)
+            ? geom::extrude_road_mesh(it->second, desc->width_or_radius, desc->thickness, desc->uv_scale, desc->cap_ends != 0u)
+            : geom::extrude_tube_mesh(it->second, desc->width_or_radius,
+                                      desc->radial_segments >= 3u ? desc->radial_segments : 12u,
+                                      desc->uv_scale, desc->cap_ends != 0u);
+        if (tris.empty()) return std::unexpected(SAGE2_ERROR_ARGUMENT);
+        return copy_result(engine.renderer->create_custom_mesh(engine.assets, guid, 0x53504C4EULL, std::move(tris)), out_mesh);
+#else
+        (void)engine; (void)spline; (void)guid; return std::unexpected(SAGE2_GRAPHICS_UNSUPPORTED);
+#endif
+    });
+}
+Sage2Result SAGE2_CDECL sp_evaluate_cubic_cpu(const Sage2Vec3* p0, const Sage2Vec3* p1,
+                                              const Sage2Vec3* p2, const Sage2Vec3* p3,
+                                              float t, Sage2Vec3* out_pos, Sage2Vec3* out_tangent) noexcept {
+    if (!p0 || !p1 || !p2 || !p3 || !out_pos || !std::isfinite(t)) return SAGE2_ERROR_ARGUMENT;
+    const math::Vec3 v0{p0->x, p0->y, p0->z}, v1{p1->x, p1->y, p1->z}, v2{p2->x, p2->y, p2->z}, v3{p3->x, p3->y, p3->z};
+    const math::Vec3 p = geom::cubic_eval(v0, v1, v2, v3, t);
+    *out_pos = {p.x, p.y, p.z};
+    if (out_tangent) {
+        const math::Vec3 d = geom::cubic_deriv(v0, v1, v2, v3, t);
+        *out_tangent = {d.x, d.y, d.z};
+    }
+    return SAGE2_OK;
+}
+
+// ------------------------------------------------------------------ M4 2D SDF Overlay & GPU Vector Text API
+void rebuild_packed_font_curves(Engine& engine) {
+    engine.packed_font_curves.clear();
+    for (auto& [id, entry] : engine.fonts) {
+        (void)id;
+        entry.curve_base = static_cast<std::uint32_t>(engine.packed_font_curves.size());
+        engine.packed_font_curves.insert(engine.packed_font_curves.end(),
+                                         entry.font.curves.begin(), entry.font.curves.end());
+    }
+    ++engine.font_curves_revision;
+}
+
+Sage2Result SAGE2_CDECL ov_load_font_file(Sage2Engine token, Sage2StringView path, Sage2FontId* out_font) noexcept {
+    if (!out_font || !valid_string_view(path) || path.len == 0) return SAGE2_ERROR_ARGUMENT;
+    return access(token, [&](Engine& engine) -> Result<void> {
+        if (engine.next_font_id == UINT64_MAX) return std::unexpected(SAGE2_ERROR_CAPACITY);
+        auto parsed = render::parse_truetype_file({path.data, path.len});
+        if (!parsed) {
+            engine.graphics_diagnostic = parsed.error();
+            return std::unexpected(SAGE2_ERROR_ARGUMENT);
+        }
+        const Sage2FontId id = engine.next_font_id++;
+        Engine::LoadedFont entry{};
+        entry.curve_base = static_cast<std::uint32_t>(engine.packed_font_curves.size());
+        engine.packed_font_curves.insert(engine.packed_font_curves.end(),
+                                         parsed->curves.begin(), parsed->curves.end());
+        entry.font = std::move(*parsed);
+        engine.fonts.emplace(id, std::move(entry));
+        ++engine.font_curves_revision;
+        *out_font = id;
+        return {};
+    });
+}
+Sage2Result SAGE2_CDECL ov_load_font_memory(Sage2Engine token, const std::uint8_t* bytes,
+                                            std::uint32_t byte_len, Sage2FontId* out_font) noexcept {
+    if (!bytes || byte_len == 0 || !out_font) return SAGE2_ERROR_ARGUMENT;
+    return access(token, [&](Engine& engine) -> Result<void> {
+        if (engine.next_font_id == UINT64_MAX) return std::unexpected(SAGE2_ERROR_CAPACITY);
+        auto parsed = render::parse_truetype_memory(std::span{bytes, byte_len});
+        if (!parsed) {
+            engine.graphics_diagnostic = parsed.error();
+            return std::unexpected(SAGE2_ERROR_ARGUMENT);
+        }
+        const Sage2FontId id = engine.next_font_id++;
+        Engine::LoadedFont entry{};
+        entry.curve_base = static_cast<std::uint32_t>(engine.packed_font_curves.size());
+        engine.packed_font_curves.insert(engine.packed_font_curves.end(),
+                                         parsed->curves.begin(), parsed->curves.end());
+        entry.font = std::move(*parsed);
+        engine.fonts.emplace(id, std::move(entry));
+        ++engine.font_curves_revision;
+        *out_font = id;
+        return {};
+    });
+}
+Sage2Result SAGE2_CDECL ov_destroy_font(Sage2Engine token, Sage2FontId font) noexcept {
+    if (font == SAGE2_INVALID_FONT) return SAGE2_ERROR_HANDLE;
+    return access(token, [&](Engine& engine) -> Result<void> {
+        if (engine.fonts.erase(font) == 0) return std::unexpected(SAGE2_ERROR_HANDLE);
+        engine.overlay_glyphs.clear();
+        rebuild_packed_font_curves(engine);
+        return {};
+    });
+}
+Sage2Result SAGE2_CDECL ov_font_metrics(Sage2Engine token, Sage2FontId font, Sage2FontMetrics* out) noexcept {
+    if (!out) return SAGE2_ERROR_ARGUMENT;
+    return access(token, [&](Engine& engine) -> Result<void> {
+        const auto it = engine.fonts.find(font);
+        if (it == engine.fonts.end()) return std::unexpected(SAGE2_ERROR_HANDLE);
+        *out = it->second.font.metrics();
+        return {};
+    });
+}
+Sage2Result SAGE2_CDECL ov_clear(Sage2Engine token) noexcept {
+    return access(token, [&](Engine& engine) -> Result<void> {
+        engine.overlay_shapes.clear();
+        engine.overlay_glyphs.clear();
+        return {};
+    });
+}
+Sage2Result SAGE2_CDECL ov_push_shape(Sage2Engine token, const Sage2OverlayShape* shape) noexcept {
+    if (!shape || shape->type > SAGE2_OVERLAY_LINE || shape->flags != 0u ||
+        !std::isfinite(shape->param0) || !std::isfinite(shape->param1) ||
+        !std::isfinite(shape->a[0]) || !std::isfinite(shape->a[1]) ||
+        !std::isfinite(shape->b[0]) || !std::isfinite(shape->b[1])) {
+        return SAGE2_ERROR_ARGUMENT;
+    }
+    for (int i = 0; i < 4; ++i) {
+        if (!std::isfinite(shape->color[i]) || !std::isfinite(shape->clip_min_max[i])) return SAGE2_ERROR_ARGUMENT;
+    }
+    return access(token, [&](Engine& engine) -> Result<void> {
+        if (engine.overlay_shapes.size() >= 65536u) return std::unexpected(SAGE2_ERROR_CAPACITY);
+        engine.overlay_shapes.push_back(*shape);
+        return {};
+    });
+}
+Sage2Result SAGE2_CDECL ov_push_text(Sage2Engine token, const Sage2OverlayTextDesc* desc,
+                                     Sage2StringView utf8_text) noexcept {
+    if (!desc || !valid_string_view(utf8_text) || desc->align > SAGE2_TEXT_ALIGN_RIGHT || desc->reserved != 0u ||
+        !std::isfinite(desc->x) || !std::isfinite(desc->y) ||
+        !std::isfinite(desc->font_size_px) || desc->font_size_px <= 0.0f ||
+        !std::isfinite(desc->max_width_px) || desc->max_width_px < 0.0f) {
+        return SAGE2_ERROR_ARGUMENT;
+    }
+    for (int i = 0; i < 4; ++i) {
+        if (!std::isfinite(desc->color[i])) return SAGE2_ERROR_ARGUMENT;
+    }
+    return access(token, [&](Engine& engine) -> Result<void> {
+        const auto it = engine.fonts.find(desc->font);
+        if (it == engine.fonts.end()) return std::unexpected(SAGE2_ERROR_HANDLE);
+        if (utf8_text.len == 0) return {};
+        render::layout_vector_text(it->second.font, *desc, {utf8_text.data, utf8_text.len},
+                                   it->second.curve_base, engine.overlay_glyphs);
+        return {};
+    });
+}
+Sage2Result SAGE2_CDECL ov_measure_text(Sage2Engine token, Sage2FontId font, float font_size_px,
+                                        Sage2StringView utf8_text, float* out_w, float* out_h) noexcept {
+    if (!valid_string_view(utf8_text) || !out_w || !out_h || !std::isfinite(font_size_px) || font_size_px <= 0.0f) {
+        return SAGE2_ERROR_ARGUMENT;
+    }
+    return access(token, [&](Engine& engine) -> Result<void> {
+        const auto it = engine.fonts.find(font);
+        if (it == engine.fonts.end()) return std::unexpected(SAGE2_ERROR_HANDLE);
+        const std::string_view sv = utf8_text.len ? std::string_view{utf8_text.data, utf8_text.len} : std::string_view{};
+        render::measure_vector_text(it->second.font, font_size_px, sv, *out_w, *out_h);
+        return {};
+    });
+}
+Sage2Result SAGE2_CDECL ov_stats_get(Sage2Engine token, std::uint32_t* out_shapes,
+                                     std::uint32_t* out_glyphs) noexcept {
+    if (!out_shapes || !out_glyphs) return SAGE2_ERROR_ARGUMENT;
+    return access(token, [&](Engine& engine) -> Result<void> {
+        *out_shapes = static_cast<std::uint32_t>(engine.overlay_shapes.size());
+        *out_glyphs = static_cast<std::uint32_t>(engine.overlay_glyphs.size());
+        return {};
+    });
+}
 } // namespace
 } // namespace sage2
 
 extern "C" {
+Sage2Result SAGE2_CDECL sage2_get_overlay_api(uint32_t version, uint32_t size, Sage2OverlayApi* output) noexcept {
+    if (!output) return SAGE2_ERROR_ARGUMENT;
+    if (version != SAGE2_OVERLAY_ABI_VERSION) return SAGE2_ERROR_ABI_VERSION;
+    if (size < sizeof(Sage2OverlayApi)) return SAGE2_ERROR_BUFFER_SIZE;
+    *output = Sage2OverlayApi{
+        SAGE2_OVERLAY_ABI_VERSION, sizeof(Sage2OverlayApi),
+        sage2::ov_load_font_file, sage2::ov_load_font_memory, sage2::ov_destroy_font,
+        sage2::ov_font_metrics, sage2::ov_clear, sage2::ov_push_shape,
+        sage2::ov_push_text, sage2::ov_measure_text, sage2::ov_stats_get,
+    };
+    return SAGE2_OK;
+}
+Sage2Result SAGE2_CDECL sage2_get_spline_api(uint32_t version, uint32_t size, Sage2SplineApi* output) noexcept {
+    if (!output) return SAGE2_ERROR_ARGUMENT;
+    if (version != SAGE2_SPLINE_ABI_VERSION) return SAGE2_ERROR_ABI_VERSION;
+    if (size < sizeof(Sage2SplineApi)) return SAGE2_ERROR_BUFFER_SIZE;
+    *output = Sage2SplineApi{
+        SAGE2_SPLINE_ABI_VERSION, sizeof(Sage2SplineApi),
+        sage2::sp_create_from_anchors, sage2::sp_destroy, sage2::sp_bounds_get,
+        sage2::sp_sample_distance, sage2::sp_sample_time, sage2::sp_closest_point,
+        sage2::sp_create_mesh_asset, sage2::sp_evaluate_cubic_cpu,
+    };
+    return SAGE2_OK;
+}
+Sage2Result SAGE2_CDECL sage2_get_atmosphere_api(uint32_t version, uint32_t size, Sage2AtmosphereApi* output) noexcept {
+    if (!output) return SAGE2_ERROR_ARGUMENT;
+    if (version != SAGE2_ATMOSPHERE_ABI_VERSION) return SAGE2_ERROR_ABI_VERSION;
+    if (size < sizeof(Sage2AtmosphereApi)) return SAGE2_ERROR_BUFFER_SIZE;
+    *output = Sage2AtmosphereApi{
+        SAGE2_ATMOSPHERE_ABI_VERSION, sizeof(Sage2AtmosphereApi),
+        sage2::atmo_settings_get, sage2::atmo_settings_set,
+        sage2::atmo_evaluate_sky_cpu, sage2::atmo_evaluate_transmittance_cpu,
+    };
+    return SAGE2_OK;
+}
 Sage2Result SAGE2_CDECL sage2_get_viewport_api(uint32_t version, uint32_t size, Sage2ViewportApi* output) noexcept {
     if (!output) return SAGE2_ERROR_ARGUMENT;
     if (version != SAGE2_VIEWPORT_ABI_VERSION) return SAGE2_ERROR_ABI_VERSION;

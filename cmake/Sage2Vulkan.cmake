@@ -58,6 +58,24 @@ if(SAGE2_SLANGC)
             COMMAND "${SAGE2_SPIRV_VAL}" --target-env vulkan1.3 "${SAGE2_SHADER_DIR}/present.${stage}.spv"
             DEPENDS "${PROJECT_SOURCE_DIR}/shaders/present.slang" VERBATIM)
     endforeach()
+    # Hillaire EGSR 2020 physical atmosphere LUT compute passes
+    foreach(atmo_entry transmittance sky aerial)
+        add_custom_command(OUTPUT "${SAGE2_SHADER_DIR}/atmosphere_${atmo_entry}.compute.spv"
+            COMMAND "${SAGE2_SLANGC}" "${PROJECT_SOURCE_DIR}/shaders/atmosphere_lut.slang" -target spirv -profile spirv_1_5
+                -entry ${atmo_entry}_main -stage compute -fvk-use-entrypoint-name -o "${SAGE2_SHADER_DIR}/atmosphere_${atmo_entry}.compute.spv"
+            COMMAND "${SAGE2_SPIRV_VAL}" --target-env vulkan1.3 "${SAGE2_SHADER_DIR}/atmosphere_${atmo_entry}.compute.spv"
+            DEPENDS "${PROJECT_SOURCE_DIR}/shaders/atmosphere_lut.slang" VERBATIM)
+    endforeach()
+    # Instanced 2D SDF overlay & GPU Quadratic Bezier Vector Text passes
+    foreach(ov_kind sdf text)
+        foreach(stage vertex fragment)
+            add_custom_command(OUTPUT "${SAGE2_SHADER_DIR}/overlay_${ov_kind}.${stage}.spv"
+                COMMAND "${SAGE2_SLANGC}" "${PROJECT_SOURCE_DIR}/shaders/overlay2d.slang" -target spirv -profile spirv_1_5
+                    -entry ${ov_kind}_${stage}_main -stage ${stage} -fvk-use-entrypoint-name -o "${SAGE2_SHADER_DIR}/overlay_${ov_kind}.${stage}.spv"
+                COMMAND "${SAGE2_SPIRV_VAL}" --target-env vulkan1.3 "${SAGE2_SHADER_DIR}/overlay_${ov_kind}.${stage}.spv"
+                DEPENDS "${PROJECT_SOURCE_DIR}/shaders/overlay2d.slang" VERBATIM)
+        endforeach()
+    endforeach()
 else()
     find_program(SAGE2_GLSLC glslc REQUIRED)
     set(SAGE2_SHADER_COMPILER "${SAGE2_GLSLC}")
@@ -89,11 +107,25 @@ if(SAGE2_SLANGC)
             --extra "postprocess_compute=${SAGE2_SHADER_DIR}/postprocess.compute.spv"
             --extra "present_vertex=${SAGE2_SHADER_DIR}/present.vertex.spv"
             --extra "present_fragment=${SAGE2_SHADER_DIR}/present.fragment.spv"
+            --extra "atmo_transmittance_compute=${SAGE2_SHADER_DIR}/atmosphere_transmittance.compute.spv"
+            --extra "atmo_sky_compute=${SAGE2_SHADER_DIR}/atmosphere_sky.compute.spv"
+            --extra "atmo_aerial_compute=${SAGE2_SHADER_DIR}/atmosphere_aerial.compute.spv"
+            --extra "overlay_sdf_vertex=${SAGE2_SHADER_DIR}/overlay_sdf.vertex.spv"
+            --extra "overlay_sdf_fragment=${SAGE2_SHADER_DIR}/overlay_sdf.fragment.spv"
+            --extra "overlay_text_vertex=${SAGE2_SHADER_DIR}/overlay_text.vertex.spv"
+            --extra "overlay_text_fragment=${SAGE2_SHADER_DIR}/overlay_text.fragment.spv"
             --output "${SAGE2_SHADER_DIR}/sage2_lookdev_spv.hpp"
         DEPENDS "${SAGE2_SHADER_DIR}/pathtrace.compute.spv"
                 "${SAGE2_SHADER_DIR}/postprocess.compute.spv"
                 "${SAGE2_SHADER_DIR}/present.vertex.spv"
                 "${SAGE2_SHADER_DIR}/present.fragment.spv"
+                "${SAGE2_SHADER_DIR}/atmosphere_transmittance.compute.spv"
+                "${SAGE2_SHADER_DIR}/atmosphere_sky.compute.spv"
+                "${SAGE2_SHADER_DIR}/atmosphere_aerial.compute.spv"
+                "${SAGE2_SHADER_DIR}/overlay_sdf.vertex.spv"
+                "${SAGE2_SHADER_DIR}/overlay_sdf.fragment.spv"
+                "${SAGE2_SHADER_DIR}/overlay_text.vertex.spv"
+                "${SAGE2_SHADER_DIR}/overlay_text.fragment.spv"
                 "${PROJECT_SOURCE_DIR}/tools/embed_spirv.py" VERBATIM)
     add_custom_target(sage2_shaders DEPENDS
         "${SAGE2_SHADER_DIR}/sage2_triangle_spv.hpp"

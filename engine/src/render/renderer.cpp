@@ -3,6 +3,7 @@
 #include <volk.h>
 #define VMA_IMPLEMENTATION
 #include <vk_mem_alloc.h>
+#include "atmosphere.hpp"
 #include "bvh.hpp"
 #include "ingest.hpp"
 #include "math.hpp"
@@ -126,8 +127,30 @@ struct alignas(16) GpuPostParams {
     float bloom_threshold{1.6f};
     std::uint32_t denoise_enabled{1};
     std::uint32_t auto_exposure{0};
+    std::uint32_t aerial_enabled{0};
+    float aerial_strength{1.0f};
+    float aerial_max_distance_m{32000.0f};
+    std::uint32_t pad0{0};
 };
-static_assert(sizeof(GpuPostParams) == 32);
+static_assert(sizeof(GpuPostParams) == 48);
+
+struct alignas(16) GpuAtmosphereParams {
+    float sun_dir_intensity[4]{};
+    float planet_atmo[4]{};
+    float medium_scales[4]{};
+    float cam_right[4]{};
+    float cam_up[4]{};
+    float cam_forward[4]{};
+    std::uint32_t dims[4]{};
+    std::uint32_t aerial_dims[4]{};
+};
+static_assert(sizeof(GpuAtmosphereParams) == 128);
+
+constexpr std::uint32_t kAtmoTransWidth = 256;
+constexpr std::uint32_t kAtmoTransHeight = 64;
+constexpr std::uint32_t kAtmoSkyWidth = 256;
+constexpr std::uint32_t kAtmoSkyHeight = 128;
+constexpr std::uint32_t kAtmoAerialSize = 32;
 
 Sage2PostSettings default_post_settings() noexcept {
     Sage2PostSettings p{};
@@ -147,8 +170,20 @@ struct PresentPush {
     std::uint32_t tonemap_mode{0};
     std::uint32_t debug_mode{0};
     std::uint32_t apply_srgb{0};
+    float dither_strength{1.0f};
+    std::uint32_t frame_index{0};
+    std::uint32_t pad0{0};
+    std::uint32_t pad1{0};
 };
-static_assert(sizeof(PresentPush) == 16);
+static_assert(sizeof(PresentPush) == 32);
+
+struct OverlayPush {
+    float viewport_width{1.0f};
+    float viewport_height{1.0f};
+    std::uint32_t apply_srgb{0};
+    std::uint32_t pad0{0};
+};
+static_assert(sizeof(OverlayPush) == 16);
 
 struct DynamicBuffer {
     VkBuffer buffer{};
@@ -284,6 +319,52 @@ struct VulkanState {
     VkPipelineLayout present_pipeline_layout{};
     VkPipeline present_pipeline{};
     VkFormat present_pipeline_format{};
+
+    // Hillaire EGSR 2020 physical atmosphere LUT compute pipelines & images
+    VkDescriptorSetLayout atmo_trans_set_layout{};
+    VkDescriptorSetLayout atmo_sky_set_layout{};
+    VkDescriptorSetLayout atmo_aerial_set_layout{};
+    VkDescriptorPool atmo_descriptor_pool{};
+    VkDescriptorSet atmo_trans_set{};
+    VkDescriptorSet atmo_sky_set{};
+    VkDescriptorSet atmo_aerial_set{};
+    VkPipelineLayout atmo_trans_pipeline_layout{};
+    VkPipelineLayout atmo_sky_pipeline_layout{};
+    VkPipelineLayout atmo_aerial_pipeline_layout{};
+    VkPipeline atmo_trans_pipeline{};
+    VkPipeline atmo_sky_pipeline{};
+    VkPipeline atmo_aerial_pipeline{};
+    VkImage atmo_trans_image{};
+    VmaAllocation atmo_trans_memory{};
+    VkImageView atmo_trans_view{};
+    VkImage atmo_sky_image{};
+    VmaAllocation atmo_sky_memory{};
+    VkImageView atmo_sky_view{};
+    VkImage atmo_aerial_image{};
+    VmaAllocation atmo_aerial_memory{};
+    VkImageView atmo_aerial_view{};
+    VkSampler atmo_clamp_sampler{};
+    DynamicBuffer atmo_ubo{};
+    bool atmo_luts_ready{};
+    std::uint64_t last_atmo_hash{0};
+    std::uint64_t last_aerial_hash{0};
+
+    // Instanced 2D SDF Overlay & GPU Vector Text resources
+    VkDescriptorSetLayout overlay_set_layout{};
+    VkDescriptorPool overlay_descriptor_pool{};
+    VkDescriptorSet overlay_descriptor_set{};
+    VkPipelineLayout overlay_pipeline_layout{};
+    VkPipeline overlay_sdf_pipeline{};
+    VkPipeline overlay_text_pipeline{};
+    DynamicBuffer overlay_shapes_ssbo{};
+    DynamicBuffer overlay_glyphs_ssbo{};
+    DynamicBuffer overlay_curves_ssbo{};
+    std::vector<Sage2OverlayShape> overlay_shapes;
+    std::vector<render::GpuGlyphInstance> overlay_glyphs;
+    std::vector<render::GpuQuadBezier> overlay_curves;
+    std::uint64_t overlay_curves_revision{0};
+    std::uint64_t synced_overlay_curves_revision{UINT64_MAX};
+
     VkSampler skybox_sampler{};
     VkSampler accum_sampler{};
     VkSampler material_sampler{};
@@ -332,10 +413,18 @@ struct VulkanState {
     std::vector<std::uint32_t> post_spv;
     std::vector<std::uint32_t> pv_spv;
     std::vector<std::uint32_t> pf_spv;
+    std::vector<std::uint32_t> atmo_trans_spv;
+    std::vector<std::uint32_t> atmo_sky_spv;
+    std::vector<std::uint32_t> atmo_aerial_spv;
+    std::vector<std::uint32_t> ov_sdf_v_spv;
+    std::vector<std::uint32_t> ov_sdf_f_spv;
+    std::vector<std::uint32_t> ov_txt_v_spv;
+    std::vector<std::uint32_t> ov_txt_f_spv;
 
     // Look-Dev runtime state
     Sage2RenderSettings render_settings{default_render_settings()};
     Sage2PostSettings post_settings{default_post_settings()};
+    Sage2AtmosphereSettings atmosphere_settings{render::default_atmosphere_settings()};
     Sage2Camera camera{default_camera()};
     Sage2ViewportOverlay viewport_overlay{SAGE2_INVALID_ENTITY, SAGE2_GIZMO_MODE_NONE, SAGE2_GIZMO_AXIS_NONE, SAGE2_GIZMO_AXIS_NONE, 1u, 1.0f, 0u};
     Sage2LookDevStats lookdev_stats{};
@@ -374,6 +463,10 @@ struct VulkanState {
             destroy_buffer(allocator, render_ubo);
             destroy_buffer(allocator, post_ubo);
             destroy_buffer(allocator, gizmo_ubo);
+            destroy_buffer(allocator, atmo_ubo);
+            destroy_buffer(allocator, overlay_shapes_ssbo);
+            destroy_buffer(allocator, overlay_glyphs_ssbo);
+            destroy_buffer(allocator, overlay_curves_ssbo);
             destroy_buffer(allocator, entities_ssbo);
             destroy_buffer(allocator, transforms_ssbo);
             destroy_buffer(allocator, materials_ssbo);
@@ -392,6 +485,28 @@ struct VulkanState {
             if (post_image) vmaDestroyImage(allocator, post_image, post_memory);
             if (skybox_view) d.vkDestroyImageView(device, skybox_view, nullptr);
             if (skybox_image) vmaDestroyImage(allocator, skybox_image, skybox_memory);
+            if (atmo_trans_view) d.vkDestroyImageView(device, atmo_trans_view, nullptr);
+            if (atmo_trans_image) vmaDestroyImage(allocator, atmo_trans_image, atmo_trans_memory);
+            if (atmo_sky_view) d.vkDestroyImageView(device, atmo_sky_view, nullptr);
+            if (atmo_sky_image) vmaDestroyImage(allocator, atmo_sky_image, atmo_sky_memory);
+            if (atmo_aerial_view) d.vkDestroyImageView(device, atmo_aerial_view, nullptr);
+            if (atmo_aerial_image) vmaDestroyImage(allocator, atmo_aerial_image, atmo_aerial_memory);
+            if (atmo_trans_pipeline) d.vkDestroyPipeline(device, atmo_trans_pipeline, nullptr);
+            if (atmo_sky_pipeline) d.vkDestroyPipeline(device, atmo_sky_pipeline, nullptr);
+            if (atmo_aerial_pipeline) d.vkDestroyPipeline(device, atmo_aerial_pipeline, nullptr);
+            if (atmo_trans_pipeline_layout) d.vkDestroyPipelineLayout(device, atmo_trans_pipeline_layout, nullptr);
+            if (atmo_sky_pipeline_layout) d.vkDestroyPipelineLayout(device, atmo_sky_pipeline_layout, nullptr);
+            if (atmo_aerial_pipeline_layout) d.vkDestroyPipelineLayout(device, atmo_aerial_pipeline_layout, nullptr);
+            if (atmo_descriptor_pool) d.vkDestroyDescriptorPool(device, atmo_descriptor_pool, nullptr);
+            if (atmo_trans_set_layout) d.vkDestroyDescriptorSetLayout(device, atmo_trans_set_layout, nullptr);
+            if (atmo_sky_set_layout) d.vkDestroyDescriptorSetLayout(device, atmo_sky_set_layout, nullptr);
+            if (atmo_aerial_set_layout) d.vkDestroyDescriptorSetLayout(device, atmo_aerial_set_layout, nullptr);
+            if (atmo_clamp_sampler) d.vkDestroySampler(device, atmo_clamp_sampler, nullptr);
+            if (overlay_sdf_pipeline) d.vkDestroyPipeline(device, overlay_sdf_pipeline, nullptr);
+            if (overlay_text_pipeline) d.vkDestroyPipeline(device, overlay_text_pipeline, nullptr);
+            if (overlay_pipeline_layout) d.vkDestroyPipelineLayout(device, overlay_pipeline_layout, nullptr);
+            if (overlay_descriptor_pool) d.vkDestroyDescriptorPool(device, overlay_descriptor_pool, nullptr);
+            if (overlay_set_layout) d.vkDestroyDescriptorSetLayout(device, overlay_set_layout, nullptr);
             if (pt_pipeline) d.vkDestroyPipeline(device, pt_pipeline, nullptr);
             if (pt_pipeline_layout) d.vkDestroyPipelineLayout(device, pt_pipeline_layout, nullptr);
             if (pt_descriptor_pool) d.vkDestroyDescriptorPool(device, pt_descriptor_pool, nullptr);
@@ -573,6 +688,13 @@ Renderer::Renderer() : state_{std::make_shared<VulkanState>()} {
     state_->post_spv.assign(std::begin(postprocess_compute), std::end(postprocess_compute));
     state_->pv_spv.assign(std::begin(present_vertex), std::end(present_vertex));
     state_->pf_spv.assign(std::begin(present_fragment), std::end(present_fragment));
+    state_->atmo_trans_spv.assign(std::begin(atmo_transmittance_compute), std::end(atmo_transmittance_compute));
+    state_->atmo_sky_spv.assign(std::begin(atmo_sky_compute), std::end(atmo_sky_compute));
+    state_->atmo_aerial_spv.assign(std::begin(atmo_aerial_compute), std::end(atmo_aerial_compute));
+    state_->ov_sdf_v_spv.assign(std::begin(overlay_sdf_vertex), std::end(overlay_sdf_vertex));
+    state_->ov_sdf_f_spv.assign(std::begin(overlay_sdf_fragment), std::end(overlay_sdf_fragment));
+    state_->ov_txt_v_spv.assign(std::begin(overlay_text_vertex), std::end(overlay_text_vertex));
+    state_->ov_txt_f_spv.assign(std::begin(overlay_text_fragment), std::end(overlay_text_fragment));
 }
 Renderer::~Renderer() { (void)idle(); clear_swapchain(); }
 
@@ -806,22 +928,25 @@ Result<void> Renderer::init_lookdev_resources() {
     pt_pl.pSetLayouts = &s.pt_set_layout;
     VK_TRY(s.d.vkCreatePipelineLayout(s.device, &pt_pl, nullptr, &s.pt_pipeline_layout));
 
-    // Post-process compute descriptor set layout (bindings 0..3 matching shaders/postprocess.slang)
-    const std::array<VkDescriptorSetLayoutBinding, 4> post_bindings{{
+    // Post-process compute descriptor set layout (bindings 0..5 matching shaders/postprocess.slang)
+    const std::array<VkDescriptorSetLayoutBinding, 6> post_bindings{{
         {0, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr},
         {1, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr},
         {2, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr},
         {3, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr},
+        {4, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr},
+        {5, VK_DESCRIPTOR_TYPE_SAMPLER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr},
     }};
     VkDescriptorSetLayoutCreateInfo post_layout_ci{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
     post_layout_ci.bindingCount = static_cast<std::uint32_t>(post_bindings.size());
     post_layout_ci.pBindings = post_bindings.data();
     VK_TRY(s.d.vkCreateDescriptorSetLayout(s.device, &post_layout_ci, nullptr, &s.post_set_layout));
 
-    const std::array<VkDescriptorPoolSize, 3> post_pool_sizes{{
-        {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 2},
+    const std::array<VkDescriptorPoolSize, 4> post_pool_sizes{{
+        {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 3},
         {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1},
         {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1},
+        {VK_DESCRIPTOR_TYPE_SAMPLER, 1},
     }};
     VkDescriptorPoolCreateInfo post_pool_ci{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
     post_pool_ci.maxSets = 1;
@@ -881,6 +1006,153 @@ Result<void> Renderer::init_lookdev_resources() {
     VK_TRY(ensure_host_buffer(s.allocator, s.render_ubo, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, sizeof(GpuRenderParams)));
     VK_TRY(ensure_host_buffer(s.allocator, s.post_ubo, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, sizeof(GpuPostParams)));
     VK_TRY(ensure_host_buffer(s.allocator, s.gizmo_ubo, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, sizeof(GpuGizmoOverlay)));
+    VK_TRY(ensure_host_buffer(s.allocator, s.atmo_ubo, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, sizeof(GpuAtmosphereParams)));
+
+    // Hillaire EGSR 2020 physical atmosphere LUT sampler, images & isolated descriptor sets
+    VkSamplerCreateInfo atmo_samp{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
+    atmo_samp.magFilter = atmo_samp.minFilter = hdr_filter;
+    atmo_samp.mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST;
+    atmo_samp.addressModeU = atmo_samp.addressModeV = atmo_samp.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+    VK_TRY(s.d.vkCreateSampler(s.device, &atmo_samp, nullptr, &s.atmo_clamp_sampler));
+
+    auto create_atmo_image = [&](VkImageType img_type, VkImageViewType view_type, VkFormat fmt,
+                                 VkExtent3D ext, VkImage& img, VmaAllocation& mem, VkImageView& view) -> Result<void> {
+        VkImageCreateInfo ci{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+        ci.imageType = img_type; ci.format = fmt; ci.extent = ext;
+        ci.mipLevels = ci.arrayLayers = 1; ci.samples = VK_SAMPLE_COUNT_1_BIT; ci.tiling = VK_IMAGE_TILING_OPTIMAL;
+        ci.usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+        VmaAllocationCreateInfo alloc{}; alloc.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
+        VK_TRY(vmaCreateImage(s.allocator, &ci, &alloc, &img, &mem, nullptr));
+        VkImageViewCreateInfo vci{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+        vci.image = img; vci.viewType = view_type; vci.format = fmt;
+        vci.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+        VK_TRY(s.d.vkCreateImageView(s.device, &vci, nullptr, &view));
+        return {};
+    };
+    if (auto r = create_atmo_image(VK_IMAGE_TYPE_2D, VK_IMAGE_VIEW_TYPE_2D, VK_FORMAT_R32G32B32A32_SFLOAT,
+                                   {kAtmoTransWidth, kAtmoTransHeight, 1},
+                                   s.atmo_trans_image, s.atmo_trans_memory, s.atmo_trans_view); !r) return r;
+    if (auto r = create_atmo_image(VK_IMAGE_TYPE_2D, VK_IMAGE_VIEW_TYPE_2D, VK_FORMAT_R32G32B32A32_SFLOAT,
+                                   {kAtmoSkyWidth, kAtmoSkyHeight, 1},
+                                   s.atmo_sky_image, s.atmo_sky_memory, s.atmo_sky_view); !r) return r;
+    if (auto r = create_atmo_image(VK_IMAGE_TYPE_3D, VK_IMAGE_VIEW_TYPE_3D, VK_FORMAT_R16G16B16A16_SFLOAT,
+                                   {kAtmoAerialSize, kAtmoAerialSize, kAtmoAerialSize},
+                                   s.atmo_aerial_image, s.atmo_aerial_memory, s.atmo_aerial_view); !r) return r;
+
+    const std::array<VkDescriptorSetLayoutBinding, 2> atmo_trans_bindings{{
+        {0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr},
+        {1, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr},
+    }};
+    VkDescriptorSetLayoutCreateInfo atmo_trans_lci{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
+    atmo_trans_lci.bindingCount = static_cast<std::uint32_t>(atmo_trans_bindings.size());
+    atmo_trans_lci.pBindings = atmo_trans_bindings.data();
+    VK_TRY(s.d.vkCreateDescriptorSetLayout(s.device, &atmo_trans_lci, nullptr, &s.atmo_trans_set_layout));
+
+    const std::array<VkDescriptorSetLayoutBinding, 4> atmo_sky_bindings{{
+        {0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr},
+        {2, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr},
+        {3, VK_DESCRIPTOR_TYPE_SAMPLER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr},
+        {4, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr},
+    }};
+    VkDescriptorSetLayoutCreateInfo atmo_sky_lci{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
+    atmo_sky_lci.bindingCount = static_cast<std::uint32_t>(atmo_sky_bindings.size());
+    atmo_sky_lci.pBindings = atmo_sky_bindings.data();
+    VK_TRY(s.d.vkCreateDescriptorSetLayout(s.device, &atmo_sky_lci, nullptr, &s.atmo_sky_set_layout));
+
+    const std::array<VkDescriptorSetLayoutBinding, 4> atmo_aerial_bindings{{
+        {0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr},
+        {2, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr},
+        {3, VK_DESCRIPTOR_TYPE_SAMPLER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr},
+        {5, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr},
+    }};
+    VkDescriptorSetLayoutCreateInfo atmo_aerial_lci{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
+    atmo_aerial_lci.bindingCount = static_cast<std::uint32_t>(atmo_aerial_bindings.size());
+    atmo_aerial_lci.pBindings = atmo_aerial_bindings.data();
+    VK_TRY(s.d.vkCreateDescriptorSetLayout(s.device, &atmo_aerial_lci, nullptr, &s.atmo_aerial_set_layout));
+
+    const std::array<VkDescriptorPoolSize, 4> atmo_pool_sizes{{
+        {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 3},
+        {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 3},
+        {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 2},
+        {VK_DESCRIPTOR_TYPE_SAMPLER, 2},
+    }};
+    VkDescriptorPoolCreateInfo atmo_pool_ci{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
+    atmo_pool_ci.maxSets = 3;
+    atmo_pool_ci.poolSizeCount = static_cast<std::uint32_t>(atmo_pool_sizes.size());
+    atmo_pool_ci.pPoolSizes = atmo_pool_sizes.data();
+    VK_TRY(s.d.vkCreateDescriptorPool(s.device, &atmo_pool_ci, nullptr, &s.atmo_descriptor_pool));
+
+    const std::array<VkDescriptorSetLayout, 3> atmo_layouts{s.atmo_trans_set_layout, s.atmo_sky_set_layout, s.atmo_aerial_set_layout};
+    std::array<VkDescriptorSet, 3> atmo_sets{};
+    VkDescriptorSetAllocateInfo atmo_alloc{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+    atmo_alloc.descriptorPool = s.atmo_descriptor_pool;
+    atmo_alloc.descriptorSetCount = 3;
+    atmo_alloc.pSetLayouts = atmo_layouts.data();
+    VK_TRY(s.d.vkAllocateDescriptorSets(s.device, &atmo_alloc, atmo_sets.data()));
+    s.atmo_trans_set = atmo_sets[0];
+    s.atmo_sky_set = atmo_sets[1];
+    s.atmo_aerial_set = atmo_sets[2];
+
+    VkPipelineLayoutCreateInfo atmo_pl{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+    atmo_pl.setLayoutCount = 1;
+    atmo_pl.pSetLayouts = &s.atmo_trans_set_layout;
+    VK_TRY(s.d.vkCreatePipelineLayout(s.device, &atmo_pl, nullptr, &s.atmo_trans_pipeline_layout));
+    atmo_pl.pSetLayouts = &s.atmo_sky_set_layout;
+    VK_TRY(s.d.vkCreatePipelineLayout(s.device, &atmo_pl, nullptr, &s.atmo_sky_pipeline_layout));
+    atmo_pl.pSetLayouts = &s.atmo_aerial_set_layout;
+    VK_TRY(s.d.vkCreatePipelineLayout(s.device, &atmo_pl, nullptr, &s.atmo_aerial_pipeline_layout));
+
+    // Write static atmosphere LUT descriptor sets once
+    const VkDescriptorBufferInfo atmo_ubo_info{s.atmo_ubo.buffer, 0, sizeof(GpuAtmosphereParams)};
+    const VkDescriptorImageInfo atmo_trans_w_info{VK_NULL_HANDLE, s.atmo_trans_view, VK_IMAGE_LAYOUT_GENERAL};
+    const VkDescriptorImageInfo atmo_trans_r_info{VK_NULL_HANDLE, s.atmo_trans_view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+    const VkDescriptorImageInfo atmo_samp_info{s.atmo_clamp_sampler, VK_NULL_HANDLE, VK_IMAGE_LAYOUT_UNDEFINED};
+    const VkDescriptorImageInfo atmo_sky_w_info{VK_NULL_HANDLE, s.atmo_sky_view, VK_IMAGE_LAYOUT_GENERAL};
+    const VkDescriptorImageInfo atmo_aerial_w_info{VK_NULL_HANDLE, s.atmo_aerial_view, VK_IMAGE_LAYOUT_GENERAL};
+
+    std::array<VkWriteDescriptorSet, 10> atmo_writes{};
+    for (auto& w : atmo_writes) { w.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET; w.descriptorCount = 1; }
+    atmo_writes[0].dstSet = s.atmo_trans_set;  atmo_writes[0].dstBinding = 0; atmo_writes[0].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER; atmo_writes[0].pBufferInfo = &atmo_ubo_info;
+    atmo_writes[1].dstSet = s.atmo_trans_set;  atmo_writes[1].dstBinding = 1; atmo_writes[1].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;  atmo_writes[1].pImageInfo = &atmo_trans_w_info;
+    atmo_writes[2].dstSet = s.atmo_sky_set;    atmo_writes[2].dstBinding = 0; atmo_writes[2].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER; atmo_writes[2].pBufferInfo = &atmo_ubo_info;
+    atmo_writes[3].dstSet = s.atmo_sky_set;    atmo_writes[3].dstBinding = 2; atmo_writes[3].descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;  atmo_writes[3].pImageInfo = &atmo_trans_r_info;
+    atmo_writes[4].dstSet = s.atmo_sky_set;    atmo_writes[4].dstBinding = 3; atmo_writes[4].descriptorType = VK_DESCRIPTOR_TYPE_SAMPLER;        atmo_writes[4].pImageInfo = &atmo_samp_info;
+    atmo_writes[5].dstSet = s.atmo_sky_set;    atmo_writes[5].dstBinding = 4; atmo_writes[5].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;  atmo_writes[5].pImageInfo = &atmo_sky_w_info;
+    atmo_writes[6].dstSet = s.atmo_aerial_set; atmo_writes[6].dstBinding = 0; atmo_writes[6].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER; atmo_writes[6].pBufferInfo = &atmo_ubo_info;
+    atmo_writes[7].dstSet = s.atmo_aerial_set; atmo_writes[7].dstBinding = 2; atmo_writes[7].descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;  atmo_writes[7].pImageInfo = &atmo_trans_r_info;
+    atmo_writes[8].dstSet = s.atmo_aerial_set; atmo_writes[8].dstBinding = 3; atmo_writes[8].descriptorType = VK_DESCRIPTOR_TYPE_SAMPLER;        atmo_writes[8].pImageInfo = &atmo_samp_info;
+    atmo_writes[9].dstSet = s.atmo_aerial_set; atmo_writes[9].dstBinding = 5; atmo_writes[9].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;  atmo_writes[9].pImageInfo = &atmo_aerial_w_info;
+    s.d.vkUpdateDescriptorSets(s.device, static_cast<std::uint32_t>(atmo_writes.size()), atmo_writes.data(), 0, nullptr);
+
+    // Instanced 2D SDF Overlay & GPU Vector Text descriptor set layout (bindings 0..2: shapes, glyphs, curves)
+    const std::array<VkDescriptorSetLayoutBinding, 3> ov_bindings{{
+        {0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
+        {1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
+        {2, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
+    }};
+    VkDescriptorSetLayoutCreateInfo ov_lci{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
+    ov_lci.bindingCount = static_cast<std::uint32_t>(ov_bindings.size());
+    ov_lci.pBindings = ov_bindings.data();
+    VK_TRY(s.d.vkCreateDescriptorSetLayout(s.device, &ov_lci, nullptr, &s.overlay_set_layout));
+
+    const VkDescriptorPoolSize ov_pool_sz{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 3};
+    VkDescriptorPoolCreateInfo ov_pool_ci{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
+    ov_pool_ci.maxSets = 1; ov_pool_ci.poolSizeCount = 1; ov_pool_ci.pPoolSizes = &ov_pool_sz;
+    VK_TRY(s.d.vkCreateDescriptorPool(s.device, &ov_pool_ci, nullptr, &s.overlay_descriptor_pool));
+
+    VkDescriptorSetAllocateInfo ov_alloc{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+    ov_alloc.descriptorPool = s.overlay_descriptor_pool; ov_alloc.descriptorSetCount = 1; ov_alloc.pSetLayouts = &s.overlay_set_layout;
+    VK_TRY(s.d.vkAllocateDescriptorSets(s.device, &ov_alloc, &s.overlay_descriptor_set));
+
+    const VkPushConstantRange ov_push{VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(OverlayPush)};
+    VkPipelineLayoutCreateInfo ov_pl{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+    ov_pl.setLayoutCount = 1; ov_pl.pSetLayouts = &s.overlay_set_layout;
+    ov_pl.pushConstantRangeCount = 1; ov_pl.pPushConstantRanges = &ov_push;
+    VK_TRY(s.d.vkCreatePipelineLayout(s.device, &ov_pl, nullptr, &s.overlay_pipeline_layout));
+
+    VK_TRY(ensure_host_buffer(s.allocator, s.overlay_shapes_ssbo, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, sizeof(Sage2OverlayShape)));
+    VK_TRY(ensure_host_buffer(s.allocator, s.overlay_glyphs_ssbo, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, sizeof(render::GpuGlyphInstance)));
+    VK_TRY(ensure_host_buffer(s.allocator, s.overlay_curves_ssbo, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, sizeof(render::GpuQuadBezier)));
     VK_TRY(ensure_host_buffer(s.allocator, s.entities_ssbo, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, sizeof(GpuEntityEntry)));
     VK_TRY(ensure_host_buffer(s.allocator, s.transforms_ssbo, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, sizeof(GpuTransformPair)));
     VK_TRY(ensure_host_buffer(s.allocator, s.materials_ssbo, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, sizeof(GpuPbrMaterial)));
@@ -903,16 +1175,31 @@ Result<void> Renderer::init_lookdev_resources() {
 Result<void> Renderer::build_lookdev_pipelines(std::span<const std::uint32_t> pt_spv,
                                                std::span<const std::uint32_t> post_spv,
                                                std::span<const std::uint32_t> pv_spv,
-                                               std::span<const std::uint32_t> pf_spv) {
+                                               std::span<const std::uint32_t> pf_spv,
+                                               std::span<const std::uint32_t> atmo_trans_spv,
+                                               std::span<const std::uint32_t> atmo_sky_spv,
+                                               std::span<const std::uint32_t> atmo_aerial_spv,
+                                               std::span<const std::uint32_t> ov_sdf_v_spv,
+                                               std::span<const std::uint32_t> ov_sdf_f_spv,
+                                               std::span<const std::uint32_t> ov_txt_v_spv,
+                                               std::span<const std::uint32_t> ov_txt_f_spv) {
     auto& s = *state_;
     if (!s.device || !s.lookdev_ready) return std::unexpected(SAGE2_GRAPHICS_STATE);
 
-    VkShaderModule pt_mod{}, post_mod{}, pv_mod{}, pf_mod{};
+    VkShaderModule pt_mod{}, post_mod{}, pv_mod{}, pf_mod{}, atmo_t_mod{}, atmo_s_mod{}, atmo_a_mod{};
+    VkShaderModule ov_sv_mod{}, ov_sf_mod{}, ov_tv_mod{}, ov_tf_mod{};
     auto destroy_mods = [&]() {
         if (pt_mod) s.d.vkDestroyShaderModule(s.device, pt_mod, nullptr);
         if (post_mod) s.d.vkDestroyShaderModule(s.device, post_mod, nullptr);
         if (pv_mod) s.d.vkDestroyShaderModule(s.device, pv_mod, nullptr);
         if (pf_mod) s.d.vkDestroyShaderModule(s.device, pf_mod, nullptr);
+        if (atmo_t_mod) s.d.vkDestroyShaderModule(s.device, atmo_t_mod, nullptr);
+        if (atmo_s_mod) s.d.vkDestroyShaderModule(s.device, atmo_s_mod, nullptr);
+        if (atmo_a_mod) s.d.vkDestroyShaderModule(s.device, atmo_a_mod, nullptr);
+        if (ov_sv_mod) s.d.vkDestroyShaderModule(s.device, ov_sv_mod, nullptr);
+        if (ov_sf_mod) s.d.vkDestroyShaderModule(s.device, ov_sf_mod, nullptr);
+        if (ov_tv_mod) s.d.vkDestroyShaderModule(s.device, ov_tv_mod, nullptr);
+        if (ov_tf_mod) s.d.vkDestroyShaderModule(s.device, ov_tf_mod, nullptr);
     };
 
     VkShaderModuleCreateInfo mci{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
@@ -932,8 +1219,43 @@ Result<void> Renderer::build_lookdev_pipelines(std::span<const std::uint32_t> pt
     if (auto r = s.d.vkCreateShaderModule(s.device, &mci, nullptr, &pf_mod); r != VK_SUCCESS) {
         destroy_mods(); return s.fail("present fragment module", r);
     }
+    mci.codeSize = atmo_trans_spv.size_bytes(); mci.pCode = atmo_trans_spv.data();
+    if (auto r = s.d.vkCreateShaderModule(s.device, &mci, nullptr, &atmo_t_mod); r != VK_SUCCESS) {
+        destroy_mods(); return s.fail("atmosphere transmittance module", r);
+    }
+    mci.codeSize = atmo_sky_spv.size_bytes(); mci.pCode = atmo_sky_spv.data();
+    if (auto r = s.d.vkCreateShaderModule(s.device, &mci, nullptr, &atmo_s_mod); r != VK_SUCCESS) {
+        destroy_mods(); return s.fail("atmosphere sky module", r);
+    }
+    mci.codeSize = atmo_aerial_spv.size_bytes(); mci.pCode = atmo_aerial_spv.data();
+    if (auto r = s.d.vkCreateShaderModule(s.device, &mci, nullptr, &atmo_a_mod); r != VK_SUCCESS) {
+        destroy_mods(); return s.fail("atmosphere aerial module", r);
+    }
+    mci.codeSize = ov_sdf_v_spv.size_bytes(); mci.pCode = ov_sdf_v_spv.data();
+    if (auto r = s.d.vkCreateShaderModule(s.device, &mci, nullptr, &ov_sv_mod); r != VK_SUCCESS) {
+        destroy_mods(); return s.fail("overlay sdf vertex module", r);
+    }
+    mci.codeSize = ov_sdf_f_spv.size_bytes(); mci.pCode = ov_sdf_f_spv.data();
+    if (auto r = s.d.vkCreateShaderModule(s.device, &mci, nullptr, &ov_sf_mod); r != VK_SUCCESS) {
+        destroy_mods(); return s.fail("overlay sdf fragment module", r);
+    }
+    mci.codeSize = ov_txt_v_spv.size_bytes(); mci.pCode = ov_txt_v_spv.data();
+    if (auto r = s.d.vkCreateShaderModule(s.device, &mci, nullptr, &ov_tv_mod); r != VK_SUCCESS) {
+        destroy_mods(); return s.fail("overlay text vertex module", r);
+    }
+    mci.codeSize = ov_txt_f_spv.size_bytes(); mci.pCode = ov_txt_f_spv.data();
+    if (auto r = s.d.vkCreateShaderModule(s.device, &mci, nullptr, &ov_tf_mod); r != VK_SUCCESS) {
+        destroy_mods(); return s.fail("overlay text fragment module", r);
+    }
 
-    VkPipeline new_pt{}, new_post{};
+    VkPipeline new_pt{}, new_post{}, new_atmo_t{}, new_atmo_s{}, new_atmo_a{};
+    auto destroy_new_compute = [&]() {
+        if (new_pt) s.d.vkDestroyPipeline(s.device, new_pt, nullptr);
+        if (new_post) s.d.vkDestroyPipeline(s.device, new_post, nullptr);
+        if (new_atmo_t) s.d.vkDestroyPipeline(s.device, new_atmo_t, nullptr);
+        if (new_atmo_s) s.d.vkDestroyPipeline(s.device, new_atmo_s, nullptr);
+        if (new_atmo_a) s.d.vkDestroyPipeline(s.device, new_atmo_a, nullptr);
+    };
     VkComputePipelineCreateInfo cpci{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
     cpci.stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
     cpci.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
@@ -946,11 +1268,27 @@ Result<void> Renderer::build_lookdev_pipelines(std::span<const std::uint32_t> pt
     cpci.stage.module = post_mod;
     cpci.layout = s.post_pipeline_layout;
     if (auto r = s.d.vkCreateComputePipelines(s.device, VK_NULL_HANDLE, 1, &cpci, nullptr, &new_post); r != VK_SUCCESS) {
-        s.d.vkDestroyPipeline(s.device, new_pt, nullptr);
-        destroy_mods(); return s.fail("postprocess compute pipeline", r);
+        destroy_new_compute(); destroy_mods(); return s.fail("postprocess compute pipeline", r);
+    }
+    cpci.stage.module = atmo_t_mod; cpci.stage.pName = "transmittance_main"; cpci.layout = s.atmo_trans_pipeline_layout;
+    if (auto r = s.d.vkCreateComputePipelines(s.device, VK_NULL_HANDLE, 1, &cpci, nullptr, &new_atmo_t); r != VK_SUCCESS) {
+        destroy_new_compute(); destroy_mods(); return s.fail("atmosphere transmittance pipeline", r);
+    }
+    cpci.stage.module = atmo_s_mod; cpci.stage.pName = "sky_main"; cpci.layout = s.atmo_sky_pipeline_layout;
+    if (auto r = s.d.vkCreateComputePipelines(s.device, VK_NULL_HANDLE, 1, &cpci, nullptr, &new_atmo_s); r != VK_SUCCESS) {
+        destroy_new_compute(); destroy_mods(); return s.fail("atmosphere sky pipeline", r);
+    }
+    cpci.stage.module = atmo_a_mod; cpci.stage.pName = "aerial_main"; cpci.layout = s.atmo_aerial_pipeline_layout;
+    if (auto r = s.d.vkCreateComputePipelines(s.device, VK_NULL_HANDLE, 1, &cpci, nullptr, &new_atmo_a); r != VK_SUCCESS) {
+        destroy_new_compute(); destroy_mods(); return s.fail("atmosphere aerial pipeline", r);
     }
 
-    VkPipeline new_present{};
+    VkPipeline new_present{}, new_ov_sdf{}, new_ov_text{};
+    auto destroy_new_gfx = [&]() {
+        if (new_present) s.d.vkDestroyPipeline(s.device, new_present, nullptr);
+        if (new_ov_sdf) s.d.vkDestroyPipeline(s.device, new_ov_sdf, nullptr);
+        if (new_ov_text) s.d.vkDestroyPipeline(s.device, new_ov_text, nullptr);
+    };
     if (s.format != VK_FORMAT_UNDEFINED) {
         std::array<VkPipelineShaderStageCreateInfo, 2> stages{};
         stages[0].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
@@ -984,27 +1322,58 @@ Result<void> Renderer::build_lookdev_pipelines(std::span<const std::uint32_t> pt
         gpci.pColorBlendState = &cb; gpci.pDynamicState = &dyn; gpci.layout = s.present_pipeline_layout;
 
         if (auto r = s.d.vkCreateGraphicsPipelines(s.device, VK_NULL_HANDLE, 1, &gpci, nullptr, &new_present); r != VK_SUCCESS) {
-            s.d.vkDestroyPipeline(s.device, new_pt, nullptr);
-            s.d.vkDestroyPipeline(s.device, new_post, nullptr);
-            destroy_mods();
+            destroy_new_compute(); destroy_mods();
             return s.fail("present graphics pipeline", r);
+        }
+
+        // Alpha-blended 2D SDF overlay & GPU Vector Text pipelines sharing the same swapchain format
+        cb_att.blendEnable = VK_TRUE;
+        cb_att.srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
+        cb_att.dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+        cb_att.colorBlendOp = VK_BLEND_OP_ADD;
+        cb_att.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+        cb_att.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+        cb_att.alphaBlendOp = VK_BLEND_OP_ADD;
+        gpci.layout = s.overlay_pipeline_layout;
+
+        stages[0].module = ov_sv_mod; stages[0].pName = "sdf_vertex_main";
+        stages[1].module = ov_sf_mod; stages[1].pName = "sdf_fragment_main";
+        if (auto r = s.d.vkCreateGraphicsPipelines(s.device, VK_NULL_HANDLE, 1, &gpci, nullptr, &new_ov_sdf); r != VK_SUCCESS) {
+            destroy_new_gfx(); destroy_new_compute(); destroy_mods();
+            return s.fail("overlay sdf pipeline", r);
+        }
+
+        stages[0].module = ov_tv_mod; stages[0].pName = "text_vertex_main";
+        stages[1].module = ov_tf_mod; stages[1].pName = "text_fragment_main";
+        if (auto r = s.d.vkCreateGraphicsPipelines(s.device, VK_NULL_HANDLE, 1, &gpci, nullptr, &new_ov_text); r != VK_SUCCESS) {
+            destroy_new_gfx(); destroy_new_compute(); destroy_mods();
+            return s.fail("overlay text pipeline", r);
         }
     }
 
     destroy_mods();
     if (auto w = idle(); !w) {
-        s.d.vkDestroyPipeline(s.device, new_pt, nullptr);
-        s.d.vkDestroyPipeline(s.device, new_post, nullptr);
-        if (new_present) s.d.vkDestroyPipeline(s.device, new_present, nullptr);
+        destroy_new_compute();
+        destroy_new_gfx();
         return w;
     }
     if (s.pt_pipeline) s.d.vkDestroyPipeline(s.device, s.pt_pipeline, nullptr);
     s.pt_pipeline = new_pt;
     if (s.post_pipeline) s.d.vkDestroyPipeline(s.device, s.post_pipeline, nullptr);
     s.post_pipeline = new_post;
+    if (s.atmo_trans_pipeline) s.d.vkDestroyPipeline(s.device, s.atmo_trans_pipeline, nullptr);
+    s.atmo_trans_pipeline = new_atmo_t;
+    if (s.atmo_sky_pipeline) s.d.vkDestroyPipeline(s.device, s.atmo_sky_pipeline, nullptr);
+    s.atmo_sky_pipeline = new_atmo_s;
+    if (s.atmo_aerial_pipeline) s.d.vkDestroyPipeline(s.device, s.atmo_aerial_pipeline, nullptr);
+    s.atmo_aerial_pipeline = new_atmo_a;
     if (new_present) {
         if (s.present_pipeline) s.d.vkDestroyPipeline(s.device, s.present_pipeline, nullptr);
         s.present_pipeline = new_present;
+        if (s.overlay_sdf_pipeline) s.d.vkDestroyPipeline(s.device, s.overlay_sdf_pipeline, nullptr);
+        s.overlay_sdf_pipeline = new_ov_sdf;
+        if (s.overlay_text_pipeline) s.d.vkDestroyPipeline(s.device, s.overlay_text_pipeline, nullptr);
+        s.overlay_text_pipeline = new_ov_text;
         s.present_pipeline_format = s.format;
     }
     return {};
@@ -1050,12 +1419,14 @@ Result<void> Renderer::ensure_accum_image(std::uint32_t width, std::uint32_t hei
     s.lookdev_stats.render_width = width;
     s.lookdev_stats.render_height = height;
 
-    // Update post-process descriptor set (reads accum + gbuf, writes post_image)
+    // Update post-process descriptor set (reads accum + gbuf + 3D aerial LUT, writes post_image)
     const VkDescriptorImageInfo src_hdr_info{VK_NULL_HANDLE, s.accum_view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
     const VkDescriptorImageInfo src_gbuf_info{VK_NULL_HANDLE, s.gbuf_view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
     const VkDescriptorImageInfo dst_hdr_info{VK_NULL_HANDLE, s.post_view, VK_IMAGE_LAYOUT_GENERAL};
     const VkDescriptorBufferInfo post_ubo_info{s.post_ubo.buffer, 0, sizeof(GpuPostParams)};
-    std::array<VkWriteDescriptorSet, 4> post_writes{};
+    const VkDescriptorImageInfo aerial_r_info{VK_NULL_HANDLE, s.atmo_aerial_view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+    const VkDescriptorImageInfo aerial_s_info{s.atmo_clamp_sampler, VK_NULL_HANDLE, VK_IMAGE_LAYOUT_UNDEFINED};
+    std::array<VkWriteDescriptorSet, 6> post_writes{};
     for (std::uint32_t bi = 0; bi < post_writes.size(); ++bi) {
         post_writes[bi].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
         post_writes[bi].dstSet = s.post_descriptor_set;
@@ -1066,6 +1437,8 @@ Result<void> Renderer::ensure_accum_image(std::uint32_t width, std::uint32_t hei
     post_writes[1].descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE; post_writes[1].pImageInfo = &src_gbuf_info;
     post_writes[2].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE; post_writes[2].pImageInfo = &dst_hdr_info;
     post_writes[3].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER; post_writes[3].pBufferInfo = &post_ubo_info;
+    post_writes[4].descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE; post_writes[4].pImageInfo = &aerial_r_info;
+    post_writes[5].descriptorType = VK_DESCRIPTOR_TYPE_SAMPLER;       post_writes[5].pImageInfo = &aerial_s_info;
     s.d.vkUpdateDescriptorSets(s.device, static_cast<std::uint32_t>(post_writes.size()), post_writes.data(), 0, nullptr);
 
     // Update present descriptor set (samples post_image + M3 Gizmo UBO)
@@ -1421,8 +1794,13 @@ Result<void> Renderer::pipeline(Assets& assets) {
             s.pipeline_format = s.format;
         }
     }
-    if (s.lookdev_ready && (!s.pt_pipeline || !s.post_pipeline || !s.present_pipeline || s.present_pipeline_format != s.format)) {
-        return build_lookdev_pipelines(s.pt_spv, s.post_spv, s.pv_spv, s.pf_spv);
+    if (s.lookdev_ready && (!s.pt_pipeline || !s.post_pipeline || !s.present_pipeline ||
+                            !s.atmo_trans_pipeline || !s.atmo_sky_pipeline || !s.atmo_aerial_pipeline ||
+                            !s.overlay_sdf_pipeline || !s.overlay_text_pipeline ||
+                            s.present_pipeline_format != s.format)) {
+        return build_lookdev_pipelines(s.pt_spv, s.post_spv, s.pv_spv, s.pf_spv,
+                                       s.atmo_trans_spv, s.atmo_sky_spv, s.atmo_aerial_spv,
+                                       s.ov_sdf_v_spv, s.ov_sdf_f_spv, s.ov_txt_v_spv, s.ov_txt_f_spv);
     }
     return {};
 }
@@ -1567,11 +1945,12 @@ Result<void> Renderer::draw_pathtrace(Assets& assets, Scene& scene, std::uint32_
     const std::uint32_t entity_count = static_cast<std::uint32_t>(gpu_entities.size());
     s.lookdev_stats.active_instances = entity_count;
 
-    // Detect any scene/camera/material/settings/fog change to reset progressive accumulation cleanly.
+    // Detect any scene/camera/material/settings/fog/atmosphere change to reset progressive accumulation cleanly.
     std::uint64_t scene_hash = fnv1a_bytes(&s.camera, sizeof(s.camera));
     scene_hash = fnv1a_bytes(&s.render_settings, sizeof(s.render_settings), scene_hash);
     scene_hash = fnv1a_bytes(&s.post_settings.fog_density, sizeof(float) * 2, scene_hash);
     scene_hash = fnv1a_bytes(&s.post_settings.fog_enabled, sizeof(std::uint32_t), scene_hash);
+    scene_hash = fnv1a_bytes(&s.atmosphere_settings, sizeof(s.atmosphere_settings), scene_hash);
     if (!gpu_entities.empty()) scene_hash = fnv1a_bytes(gpu_entities.data(), gpu_entities.size() * sizeof(GpuEntityEntry), scene_hash);
     if (!gpu_transforms.empty()) scene_hash = fnv1a_bytes(gpu_transforms.data(), gpu_transforms.size() * sizeof(GpuTransformPair), scene_hash);
     if (!gpu_materials.empty()) scene_hash = fnv1a_bytes(gpu_materials.data(), gpu_materials.size() * sizeof(GpuPbrMaterial), scene_hash);
@@ -1649,8 +2028,36 @@ Result<void> Renderer::draw_pathtrace(Assets& assets, Scene& scene, std::uint32_
     post_ubo.bloom_threshold = std::max(s.post_settings.bloom_threshold, 0.1f);
     post_ubo.denoise_enabled = s.post_settings.denoise_enabled ? 1u : 0u;
     post_ubo.auto_exposure = s.post_settings.auto_exposure ? 1u : 0u;
+    post_ubo.aerial_enabled = (s.atmosphere_settings.enabled != 0u && s.atmosphere_settings.aerial_strength > 1e-4f) ? 1u : 0u;
+    post_ubo.aerial_strength = std::clamp(s.atmosphere_settings.aerial_strength, 0.0f, 2.0f);
+    post_ubo.aerial_max_distance_m = std::max(s.atmosphere_settings.aerial_max_distance_km * 1000.0f, 100.0f);
     std::memcpy(s.post_ubo.mapped, &post_ubo, sizeof(post_ubo));
     VK_TRY(vmaFlushAllocation(s.allocator, s.post_ubo.allocation, 0, VK_WHOLE_SIZE));
+
+    // Upload Hillaire atmosphere LUT uniform payload
+    const math::Vec3 sun_dir = render::sun_direction_from_angles(
+        s.atmosphere_settings.sun_azimuth_deg, s.atmosphere_settings.sun_elevation_deg);
+    GpuAtmosphereParams atmo_ubo{};
+    atmo_ubo.sun_dir_intensity[0] = sun_dir.x;
+    atmo_ubo.sun_dir_intensity[1] = sun_dir.y;
+    atmo_ubo.sun_dir_intensity[2] = sun_dir.z;
+    atmo_ubo.sun_dir_intensity[3] = s.atmosphere_settings.sun_intensity;
+    atmo_ubo.planet_atmo[0] = s.atmosphere_settings.planet_radius_km;
+    atmo_ubo.planet_atmo[1] = s.atmosphere_settings.atmosphere_thickness_km;
+    atmo_ubo.planet_atmo[2] = s.atmosphere_settings.camera_altitude_km;
+    atmo_ubo.planet_atmo[3] = std::cos(s.atmosphere_settings.sun_disc_radius_deg * math::kDegToRad);
+    atmo_ubo.medium_scales[0] = s.atmosphere_settings.rayleigh_scale;
+    atmo_ubo.medium_scales[1] = s.atmosphere_settings.mie_scale;
+    atmo_ubo.medium_scales[2] = s.atmosphere_settings.mie_anisotropy;
+    atmo_ubo.medium_scales[3] = s.atmosphere_settings.ozone_scale;
+    atmo_ubo.cam_right[0] = cam_ubo.right[0]; atmo_ubo.cam_right[1] = cam_ubo.right[1]; atmo_ubo.cam_right[2] = cam_ubo.right[2]; atmo_ubo.cam_right[3] = focal_len;
+    atmo_ubo.cam_up[0] = cam_ubo.up[0];       atmo_ubo.cam_up[1] = cam_ubo.up[1];       atmo_ubo.cam_up[2] = cam_ubo.up[2];       atmo_ubo.cam_up[3] = cam_ubo.aspect;
+    atmo_ubo.cam_forward[0] = cam_ubo.forward[0]; atmo_ubo.cam_forward[1] = cam_ubo.forward[1]; atmo_ubo.cam_forward[2] = cam_ubo.forward[2]; atmo_ubo.cam_forward[3] = s.atmosphere_settings.aerial_max_distance_km;
+    atmo_ubo.dims[0] = kAtmoTransWidth; atmo_ubo.dims[1] = kAtmoTransHeight;
+    atmo_ubo.dims[2] = kAtmoSkyWidth;   atmo_ubo.dims[3] = kAtmoSkyHeight;
+    atmo_ubo.aerial_dims[0] = kAtmoAerialSize;
+    std::memcpy(s.atmo_ubo.mapped, &atmo_ubo, sizeof(atmo_ubo));
+    VK_TRY(vmaFlushAllocation(s.allocator, s.atmo_ubo.allocation, 0, VK_WHOLE_SIZE));
 
     // If selected entity has no renderable (empty entity), still allow gizmo at its Transform position.
     if (!has_gizmo_pivot && s.viewport_overlay.selected_entity != 0 &&
@@ -1679,7 +2086,8 @@ Result<void> Renderer::draw_pathtrace(Assets& assets, Scene& scene, std::uint32_
 
     // Update path-trace descriptor set bindings 0..10, 12, 13 (binding 11 is updated incrementally on texture upload)
     const VkDescriptorImageInfo accum_desc{VK_NULL_HANDLE, s.accum_view, VK_IMAGE_LAYOUT_GENERAL};
-    const VkDescriptorImageInfo sky_desc{VK_NULL_HANDLE, s.skybox_view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+    const VkImageView active_sky_view = (s.atmosphere_settings.enabled != 0u && s.atmo_sky_view) ? s.atmo_sky_view : s.skybox_view;
+    const VkDescriptorImageInfo sky_desc{VK_NULL_HANDLE, active_sky_view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
     const VkDescriptorImageInfo sky_samp_desc{s.skybox_sampler, VK_NULL_HANDLE, VK_IMAGE_LAYOUT_UNDEFINED};
     const VkDescriptorBufferInfo cam_desc{s.camera_ubo.buffer, 0, sizeof(GpuCameraParams)};
     const VkDescriptorBufferInfo ren_desc{s.render_ubo.buffer, 0, sizeof(GpuRenderParams)};
@@ -1734,13 +2142,69 @@ Result<void> Renderer::draw_pathtrace(Assets& assets, Scene& scene, std::uint32_
         s.images[index], VK_IMAGE_ASPECT_COLOR_BIT,
         s.initialized[index] ? VK_IMAGE_LAYOUT_PRESENT_SRC_KHR : VK_IMAGE_LAYOUT_UNDEFINED,
         VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, 0);
+    const std::uint32_t atmo_trans_id = scheduler.register_image(
+        s.atmo_trans_image, VK_IMAGE_ASPECT_COLOR_BIT,
+        s.atmo_luts_ready ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_UNDEFINED,
+        s.atmo_luts_ready ? VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT : VK_PIPELINE_STAGE_2_NONE,
+        s.atmo_luts_ready ? VK_ACCESS_2_SHADER_SAMPLED_READ_BIT : 0);
+    const std::uint32_t atmo_sky_id = scheduler.register_image(
+        s.atmo_sky_image, VK_IMAGE_ASPECT_COLOR_BIT,
+        s.atmo_luts_ready ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_UNDEFINED,
+        s.atmo_luts_ready ? VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT : VK_PIPELINE_STAGE_2_NONE,
+        s.atmo_luts_ready ? VK_ACCESS_2_SHADER_SAMPLED_READ_BIT : 0);
+    const std::uint32_t atmo_aerial_id = scheduler.register_image(
+        s.atmo_aerial_image, VK_IMAGE_ASPECT_COLOR_BIT,
+        s.atmo_luts_ready ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_UNDEFINED,
+        s.atmo_luts_ready ? VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT : VK_PIPELINE_STAGE_2_NONE,
+        s.atmo_luts_ready ? VK_ACCESS_2_SHADER_SAMPLED_READ_BIT : 0);
 
     std::vector<VkImageMemoryBarrier2> pass_barriers;
 
+    // Pass 0: Hillaire Atmosphere LUT Compute Passes (recomputed on first frame or parameter/camera change)
+    const std::uint64_t atmo_hash = fnv1a_bytes(&s.atmosphere_settings, sizeof(s.atmosphere_settings));
+    const std::uint64_t aerial_hash = fnv1a_bytes(&cam_ubo, sizeof(cam_ubo), atmo_hash);
+    const bool need_sky_lut = !s.atmo_luts_ready || (s.atmosphere_settings.enabled != 0u && atmo_hash != s.last_atmo_hash);
+    const bool need_aerial_lut = !s.atmo_luts_ready || (s.atmosphere_settings.enabled != 0u && aerial_hash != s.last_aerial_hash);
+
+    if (need_sky_lut && s.atmo_trans_pipeline && s.atmo_sky_pipeline) {
+        const std::array<render::PassImageUse, 1> trans_uses{{{atmo_trans_id, render::ImageUsage::ComputeStorageWrite}}};
+        (void)scheduler.plan_pass(trans_uses, pass_barriers);
+        barriers(s, pass_barriers);
+        s.d.vkCmdBindPipeline(s.command, VK_PIPELINE_BIND_POINT_COMPUTE, s.atmo_trans_pipeline);
+        s.d.vkCmdBindDescriptorSets(s.command, VK_PIPELINE_BIND_POINT_COMPUTE, s.atmo_trans_pipeline_layout, 0, 1, &s.atmo_trans_set, 0, nullptr);
+        s.d.vkCmdDispatch(s.command, (kAtmoTransWidth + 7u) / 8u, (kAtmoTransHeight + 7u) / 8u, 1u);
+
+        const std::array<render::PassImageUse, 2> sky_uses{{
+            {atmo_trans_id, render::ImageUsage::ComputeSampledRead},
+            {atmo_sky_id, render::ImageUsage::ComputeStorageWrite},
+        }};
+        (void)scheduler.plan_pass(sky_uses, pass_barriers);
+        barriers(s, pass_barriers);
+        s.d.vkCmdBindPipeline(s.command, VK_PIPELINE_BIND_POINT_COMPUTE, s.atmo_sky_pipeline);
+        s.d.vkCmdBindDescriptorSets(s.command, VK_PIPELINE_BIND_POINT_COMPUTE, s.atmo_sky_pipeline_layout, 0, 1, &s.atmo_sky_set, 0, nullptr);
+        s.d.vkCmdDispatch(s.command, (kAtmoSkyWidth + 7u) / 8u, (kAtmoSkyHeight + 7u) / 8u, 1u);
+        s.last_atmo_hash = atmo_hash;
+    }
+
+    if (need_aerial_lut && s.atmo_aerial_pipeline) {
+        const std::array<render::PassImageUse, 2> aerial_uses{{
+            {atmo_trans_id, render::ImageUsage::ComputeSampledRead},
+            {atmo_aerial_id, render::ImageUsage::ComputeStorageWrite},
+        }};
+        (void)scheduler.plan_pass(aerial_uses, pass_barriers);
+        barriers(s, pass_barriers);
+        s.d.vkCmdBindPipeline(s.command, VK_PIPELINE_BIND_POINT_COMPUTE, s.atmo_aerial_pipeline);
+        s.d.vkCmdBindDescriptorSets(s.command, VK_PIPELINE_BIND_POINT_COMPUTE, s.atmo_aerial_pipeline_layout, 0, 1, &s.atmo_aerial_set, 0, nullptr);
+        s.d.vkCmdDispatch(s.command, (kAtmoAerialSize + 3u) / 4u, (kAtmoAerialSize + 3u) / 4u, (kAtmoAerialSize + 3u) / 4u);
+        s.last_aerial_hash = aerial_hash;
+    }
+    s.atmo_luts_ready = true;
+
     // Pass 1: Compute Path Tracing -> HDR RGBA32F accumulation image + RGBA16F G-buffer
-    const std::array<render::PassImageUse, 2> pt_uses{{
+    const std::array<render::PassImageUse, 3> pt_uses{{
         {accum_id, render::ImageUsage::ComputeStorageReadWrite},
         {gbuf_id, render::ImageUsage::ComputeStorageWrite},
+        {atmo_sky_id, render::ImageUsage::ComputeSampledRead},
     }};
     (void)scheduler.plan_pass(pt_uses, pass_barriers);
     barriers(s, pass_barriers);
@@ -1749,10 +2213,11 @@ Result<void> Renderer::draw_pathtrace(Assets& assets, Scene& scene, std::uint32_
     s.d.vkCmdBindDescriptorSets(s.command, VK_PIPELINE_BIND_POINT_COMPUTE, s.pt_pipeline_layout, 0, 1, &s.pt_descriptor_set, 0, nullptr);
     s.d.vkCmdDispatch(s.command, (rw + 7u) / 8u, (rh + 3u) / 4u, 1u);
 
-    // Pass 2: Compute Post-Processing (À-Trous edge-preserving denoiser + HDR bloom + auto-exposure)
-    const std::array<render::PassImageUse, 3> post_uses{{
+    // Pass 2: Compute Post-Processing (À-Trous edge-preserving denoiser + 3D aerial perspective + HDR bloom + auto-exposure)
+    const std::array<render::PassImageUse, 4> post_uses{{
         {accum_id, render::ImageUsage::ComputeSampledRead},
         {gbuf_id, render::ImageUsage::ComputeSampledRead},
+        {atmo_aerial_id, render::ImageUsage::ComputeSampledRead},
         {post_id, render::ImageUsage::ComputeStorageWrite},
     }};
     (void)scheduler.plan_pass(post_uses, pass_barriers);
@@ -1793,11 +2258,72 @@ Result<void> Renderer::draw_pathtrace(Assets& assets, Scene& scene, std::uint32_
     pp.tonemap_mode = s.render_settings.tonemap_mode;
     pp.debug_mode = s.render_settings.debug_mode;
     pp.apply_srgb = (s.format == VK_FORMAT_B8G8R8A8_SRGB || s.format == VK_FORMAT_R8G8B8A8_SRGB) ? 0u : 1u;
+    pp.dither_strength = s.atmosphere_settings.dither_enabled ? s.atmosphere_settings.dither_strength : 0.0f;
+    pp.frame_index = static_cast<std::uint32_t>(s.stats.frames);
 
     s.d.vkCmdBindPipeline(s.command, VK_PIPELINE_BIND_POINT_GRAPHICS, s.present_pipeline);
     s.d.vkCmdBindDescriptorSets(s.command, VK_PIPELINE_BIND_POINT_GRAPHICS, s.present_pipeline_layout, 0, 1, &s.present_descriptor_set, 0, nullptr);
     s.d.vkCmdPushConstants(s.command, s.present_pipeline_layout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(pp), &pp);
     s.d.vkCmdDraw(s.command, 3, 1, 0, 0);
+
+    // Optional instanced 2D SDF shapes & GPU Vector Text overlay pass (zero cost when empty)
+    if ((!s.overlay_shapes.empty() || !s.overlay_glyphs.empty()) && s.overlay_sdf_pipeline && s.overlay_text_pipeline) {
+        if (!s.overlay_shapes.empty()) {
+            VK_TRY(ensure_host_buffer(s.allocator, s.overlay_shapes_ssbo, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+                                      s.overlay_shapes.size() * sizeof(Sage2OverlayShape)));
+            std::memcpy(s.overlay_shapes_ssbo.mapped, s.overlay_shapes.data(),
+                        s.overlay_shapes.size() * sizeof(Sage2OverlayShape));
+            VK_TRY(vmaFlushAllocation(s.allocator, s.overlay_shapes_ssbo.allocation, 0, VK_WHOLE_SIZE));
+        }
+        if (!s.overlay_glyphs.empty()) {
+            VK_TRY(ensure_host_buffer(s.allocator, s.overlay_glyphs_ssbo, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+                                      s.overlay_glyphs.size() * sizeof(render::GpuGlyphInstance)));
+            std::memcpy(s.overlay_glyphs_ssbo.mapped, s.overlay_glyphs.data(),
+                        s.overlay_glyphs.size() * sizeof(render::GpuGlyphInstance));
+            VK_TRY(vmaFlushAllocation(s.allocator, s.overlay_glyphs_ssbo.allocation, 0, VK_WHOLE_SIZE));
+        }
+        if (s.synced_overlay_curves_revision != s.overlay_curves_revision && !s.overlay_curves.empty()) {
+            VK_TRY(ensure_host_buffer(s.allocator, s.overlay_curves_ssbo, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+                                      s.overlay_curves.size() * sizeof(render::GpuQuadBezier)));
+            std::memcpy(s.overlay_curves_ssbo.mapped, s.overlay_curves.data(),
+                        s.overlay_curves.size() * sizeof(render::GpuQuadBezier));
+            VK_TRY(vmaFlushAllocation(s.allocator, s.overlay_curves_ssbo.allocation, 0, VK_WHOLE_SIZE));
+            s.synced_overlay_curves_revision = s.overlay_curves_revision;
+        }
+
+        const VkDescriptorBufferInfo ov_s_info{s.overlay_shapes_ssbo.buffer, 0, VK_WHOLE_SIZE};
+        const VkDescriptorBufferInfo ov_g_info{s.overlay_glyphs_ssbo.buffer, 0, VK_WHOLE_SIZE};
+        const VkDescriptorBufferInfo ov_c_info{s.overlay_curves_ssbo.buffer, 0, VK_WHOLE_SIZE};
+        std::array<VkWriteDescriptorSet, 3> ov_w{};
+        for (std::uint32_t bi = 0; bi < 3u; ++bi) {
+            ov_w[bi].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+            ov_w[bi].dstSet = s.overlay_descriptor_set;
+            ov_w[bi].dstBinding = bi;
+            ov_w[bi].descriptorCount = 1;
+            ov_w[bi].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+        }
+        ov_w[0].pBufferInfo = &ov_s_info;
+        ov_w[1].pBufferInfo = &ov_g_info;
+        ov_w[2].pBufferInfo = &ov_c_info;
+        s.d.vkUpdateDescriptorSets(s.device, 3, ov_w.data(), 0, nullptr);
+
+        OverlayPush ovp{};
+        ovp.viewport_width = static_cast<float>(s.extent.width);
+        ovp.viewport_height = static_cast<float>(s.extent.height);
+        ovp.apply_srgb = pp.apply_srgb;
+
+        s.d.vkCmdBindDescriptorSets(s.command, VK_PIPELINE_BIND_POINT_GRAPHICS, s.overlay_pipeline_layout, 0, 1, &s.overlay_descriptor_set, 0, nullptr);
+        s.d.vkCmdPushConstants(s.command, s.overlay_pipeline_layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(ovp), &ovp);
+        if (!s.overlay_shapes.empty()) {
+            s.d.vkCmdBindPipeline(s.command, VK_PIPELINE_BIND_POINT_GRAPHICS, s.overlay_sdf_pipeline);
+            s.d.vkCmdDraw(s.command, 6, static_cast<std::uint32_t>(s.overlay_shapes.size()), 0, 0);
+        }
+        if (!s.overlay_glyphs.empty()) {
+            s.d.vkCmdBindPipeline(s.command, VK_PIPELINE_BIND_POINT_GRAPHICS, s.overlay_text_pipeline);
+            s.d.vkCmdDraw(s.command, 6, static_cast<std::uint32_t>(s.overlay_glyphs.size()), 0, 0);
+        }
+    }
+
     s.d.vkCmdEndRendering(s.command);
     frame.draw_count = entity_count > 0 ? entity_count : 1;
 
@@ -2045,18 +2571,15 @@ void Renderer::reset_accumulation() noexcept {
     state_->lookdev_stats.accumulated_frames = 0;
 }
 
-Result<Sage2AssetHandle> Renderer::create_primitive_mesh(Assets& assets, Sage2AssetGuid guid, std::uint32_t kind) {
-    if (kind > SAGE2_PRIMITIVE_QUAD) return std::unexpected(SAGE2_ERROR_ARGUMENT);
-    std::vector<render::GpuTriangle> tris;
-    if (kind == SAGE2_PRIMITIVE_SPHERE) tris = render::make_uv_sphere(0.55f, 24, 36);
-    else if (kind == SAGE2_PRIMITIVE_BOX) tris = render::make_box(0.5f, 0.5f, 0.5f);
-    else tris = render::make_quad_xz(7.5f, 7.5f);
-
-    auto bvh = render::build_bvh(std::move(tris));
+Result<Sage2AssetHandle> Renderer::create_custom_mesh(Assets& assets, Sage2AssetGuid guid,
+                                                      std::uint64_t user_tag,
+                                                      std::vector<render::GpuTriangle> triangles) {
+    if (triangles.empty()) return std::unexpected(SAGE2_ERROR_ARGUMENT);
+    auto bvh = render::build_bvh(std::move(triangles));
     const std::uint64_t bytes = bvh.triangles.size() * sizeof(render::GpuTriangle) +
                                 bvh.nodes.size() * sizeof(render::BvhNode) +
                                 bvh.indices.size() * sizeof(std::uint32_t);
-    auto mh = assets.create(guid, SAGE2_ASSET_MESH, {bytes, kind});
+    auto mh = assets.create(guid, SAGE2_ASSET_MESH, {bytes, user_tag});
     if (!mh) return std::unexpected(mh.error());
     auto gm = std::make_shared<GpuMesh>();
     gm->state = state_;
@@ -2064,6 +2587,15 @@ Result<Sage2AssetHandle> Renderer::create_primitive_mesh(Assets& assets, Sage2As
     (*assets.meshes.edit(*mh))->gpu = std::move(gm);
     ++state_->geometry_revision;
     return *mh;
+}
+
+Result<Sage2AssetHandle> Renderer::create_primitive_mesh(Assets& assets, Sage2AssetGuid guid, std::uint32_t kind) {
+    if (kind > SAGE2_PRIMITIVE_QUAD) return std::unexpected(SAGE2_ERROR_ARGUMENT);
+    std::vector<render::GpuTriangle> tris;
+    if (kind == SAGE2_PRIMITIVE_SPHERE) tris = render::make_uv_sphere(0.55f, 24, 36);
+    else if (kind == SAGE2_PRIMITIVE_BOX) tris = render::make_box(0.5f, 0.5f, 0.5f);
+    else tris = render::make_quad_xz(7.5f, 7.5f);
+    return create_custom_mesh(assets, guid, kind, std::move(tris));
 }
 
 Result<std::pair<Sage2AssetHandle, Sage2AssetHandle>> Renderer::load_gltf_mesh(
@@ -2287,22 +2819,73 @@ Result<void> Renderer::reload_shaders() {
     if (!pv) { s.set_diagnostic(pv.error()); return std::unexpected(SAGE2_GRAPHICS_ERROR); }
     auto pf = compile_slang_stage(dir / "present.slang", "fragment_main", "fragment");
     if (!pf) { s.set_diagnostic(pf.error()); return std::unexpected(SAGE2_GRAPHICS_ERROR); }
+    auto at = compile_slang_stage(dir / "atmosphere_lut.slang", "transmittance_main", "compute");
+    if (!at) { s.set_diagnostic(at.error()); return std::unexpected(SAGE2_GRAPHICS_ERROR); }
+    auto as = compile_slang_stage(dir / "atmosphere_lut.slang", "sky_main", "compute");
+    if (!as) { s.set_diagnostic(as.error()); return std::unexpected(SAGE2_GRAPHICS_ERROR); }
+    auto aa = compile_slang_stage(dir / "atmosphere_lut.slang", "aerial_main", "compute");
+    if (!aa) { s.set_diagnostic(aa.error()); return std::unexpected(SAGE2_GRAPHICS_ERROR); }
+    auto osv = compile_slang_stage(dir / "overlay2d.slang", "sdf_vertex_main", "vertex");
+    if (!osv) { s.set_diagnostic(osv.error()); return std::unexpected(SAGE2_GRAPHICS_ERROR); }
+    auto osf = compile_slang_stage(dir / "overlay2d.slang", "sdf_fragment_main", "fragment");
+    if (!osf) { s.set_diagnostic(osf.error()); return std::unexpected(SAGE2_GRAPHICS_ERROR); }
+    auto otv = compile_slang_stage(dir / "overlay2d.slang", "text_vertex_main", "vertex");
+    if (!otv) { s.set_diagnostic(otv.error()); return std::unexpected(SAGE2_GRAPHICS_ERROR); }
+    auto otf = compile_slang_stage(dir / "overlay2d.slang", "text_fragment_main", "fragment");
+    if (!otf) { s.set_diagnostic(otf.error()); return std::unexpected(SAGE2_GRAPHICS_ERROR); }
 
-    auto rebuilt = build_lookdev_pipelines(*pt, *post, *pv, *pf);
+    auto rebuilt = build_lookdev_pipelines(*pt, *post, *pv, *pf, *at, *as, *aa, *osv, *osf, *otv, *otf);
     if (!rebuilt) return rebuilt;
 
     s.pt_spv = std::move(*pt);
     s.post_spv = std::move(*post);
     s.pv_spv = std::move(*pv);
     s.pf_spv = std::move(*pf);
+    s.atmo_trans_spv = std::move(*at);
+    s.atmo_sky_spv = std::move(*as);
+    s.atmo_aerial_spv = std::move(*aa);
+    s.ov_sdf_v_spv = std::move(*osv);
+    s.ov_sdf_f_spv = std::move(*osf);
+    s.ov_txt_v_spv = std::move(*otv);
+    s.ov_txt_f_spv = std::move(*otf);
+    s.last_atmo_hash = 0;
+    s.last_aerial_hash = 0;
     ++s.lookdev_stats.shader_reloads;
     s.lookdev_stats.accumulated_frames = 0;
-    s.set_diagnostic("Hot-reloaded M1 Look-Dev shaders cleanly (pathtrace + postprocess + present)");
+    s.set_diagnostic("Hot-reloaded Look-Dev + Atmosphere + Overlay shaders cleanly");
     return {};
 #endif
 }
 
 Sage2LookDevStats Renderer::lookdev_stats() const noexcept { return state_->lookdev_stats; }
+
+Sage2AtmosphereSettings Renderer::atmosphere_settings() const noexcept {
+    return state_->atmosphere_settings;
+}
+
+Result<void> Renderer::set_atmosphere_settings(const Sage2AtmosphereSettings& settings) {
+    if (!render::validate_atmosphere_settings(settings)) {
+        return std::unexpected(SAGE2_ERROR_ARGUMENT);
+    }
+    state_->atmosphere_settings = settings;
+    state_->last_atmo_hash = 0;
+    state_->last_aerial_hash = 0;
+    state_->lookdev_stats.accumulated_frames = 0;
+    return {};
+}
+
+void Renderer::set_overlay_batch(std::span<const Sage2OverlayShape> shapes,
+                                 std::span<const render::GpuGlyphInstance> glyphs,
+                                 std::span<const render::GpuQuadBezier> curves,
+                                 std::uint64_t curves_revision) {
+    auto& s = *state_;
+    s.overlay_shapes.assign(shapes.begin(), shapes.end());
+    s.overlay_glyphs.assign(glyphs.begin(), glyphs.end());
+    if (s.overlay_curves_revision != curves_revision) {
+        s.overlay_curves.assign(curves.begin(), curves.end());
+        s.overlay_curves_revision = curves_revision;
+    }
+}
 
 // ------------------------------------------------------------------ M3 Viewport Picking & 3D Gizmo
 namespace {

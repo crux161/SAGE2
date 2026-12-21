@@ -8,6 +8,10 @@ struct PresentPush {
     uint tonemap_mode;
     uint debug_mode;
     uint apply_srgb;
+    float dither_strength;
+    uint frame_index;
+    uint pad0;
+    uint pad1;
 };
 
 struct GizmoOverlay {
@@ -79,6 +83,25 @@ float3 linear_to_srgb(float3 c) {
     float3 lo = c * 12.92;
     float3 hi = 1.055 * pow(max(c, float3(1e-6, 1e-6, 1e-6)), float3(1.0 / 2.4, 1.0 / 2.4, 1.0 / 2.4)) - 0.055;
     return select(c <= 0.0031308, lo, hi);
+}
+
+// Exact symmetric triangular PDF mapping from uniform u in [0, 1] to [-1, 1] (mean 0).
+float remap_noise_triangular(float u) {
+    u = saturate(u);
+    return (u < 0.5) ? (sqrt(2.0 * u) - 1.0) : (1.0 - sqrt(2.0 * (1.0 - u)));
+}
+
+// Jimenez Interleaved Gradient Noise (high-frequency blue-noise spatial spectrum).
+float interleaved_gradient_noise(float2 px) {
+    return frac(52.9829189 * frac(dot(px, float2(0.06711056, 0.00583715))));
+}
+
+float3 apply_triangular_dither(float3 col, float2 pixel_pos, float strength) {
+    if (strength <= 1e-4) return col;
+    float n0 = remap_noise_triangular(interleaved_gradient_noise(pixel_pos));
+    float n1 = remap_noise_triangular(interleaved_gradient_noise(pixel_pos + float2(17.0, 31.0)));
+    float n2 = remap_noise_triangular(interleaved_gradient_noise(pixel_pos + float2(43.0, 11.0)));
+    return saturate(col + float3(n0, n1, n2) * (strength / 255.0));
 }
 
 // Ray-sphere intersection returning nearest positive t or 1e20.
@@ -232,5 +255,8 @@ float4 fragment_main(VsOut input) : SV_Target0 {
     }
     eval_gizmo_overlay(input.uv, color);
     if (push.apply_srgb != 0u) color = linear_to_srgb(color);
+    if (push.debug_mode == 0u && push.dither_strength > 1e-4) {
+        color = apply_triangular_dither(color, input.pos.xy, push.dither_strength);
+    }
     return float4(color, 1.0);
 }

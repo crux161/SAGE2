@@ -1,8 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 #include "../scene.hpp"
+#include "bvh.hpp"
+#include "truetype.hpp"
+#include <sage2/sage2_atmosphere_abi.h>
 #include <sage2/sage2_graphics_abi.h>
 #include <sage2/sage2_lookdev_abi.h>
+#include <sage2/sage2_overlay_abi.h>
 #include <sage2/sage2_viewport_abi.h>
 #include <memory>
 #include <string>
@@ -41,9 +45,22 @@ public:
     Result<std::pair<Sage2AssetHandle, Sage2AssetHandle>> load_gltf_mesh(
         Assets& assets, Sage2AssetGuid guid, std::string_view path);
     Result<Sage2AssetHandle> create_primitive_mesh(Assets& assets, Sage2AssetGuid guid, std::uint32_t kind);
+    Result<Sage2AssetHandle> create_custom_mesh(Assets& assets, Sage2AssetGuid guid,
+                                                std::uint64_t user_tag,
+                                                std::vector<render::GpuTriangle> triangles);
     Result<void> load_skybox_hdr(std::string_view path);
     Result<void> reload_shaders();
     Sage2LookDevStats lookdev_stats() const noexcept;
+
+    // M4 Physical Atmosphere LUT & Dithering API
+    Sage2AtmosphereSettings atmosphere_settings() const noexcept;
+    Result<void> set_atmosphere_settings(const Sage2AtmosphereSettings& settings);
+
+    // M4 2D SDF Overlay & GPU Vector Text Batch Synchronization
+    void set_overlay_batch(std::span<const Sage2OverlayShape> shapes,
+                           std::span<const render::GpuGlyphInstance> glyphs,
+                           std::span<const render::GpuQuadBezier> curves,
+                           std::uint64_t curves_revision);
 
     // M3 Viewport Picking, Selection Outline & 3D Transform Gizmo API
     Sage2ViewportOverlay viewport_overlay() const noexcept;
@@ -64,7 +81,14 @@ private:
     Result<void> build_lookdev_pipelines(std::span<const std::uint32_t> pt_spv,
                                          std::span<const std::uint32_t> post_spv,
                                          std::span<const std::uint32_t> pv_spv,
-                                         std::span<const std::uint32_t> pf_spv);
+                                         std::span<const std::uint32_t> pf_spv,
+                                         std::span<const std::uint32_t> atmo_trans_spv,
+                                         std::span<const std::uint32_t> atmo_sky_spv,
+                                         std::span<const std::uint32_t> atmo_aerial_spv,
+                                         std::span<const std::uint32_t> ov_sdf_v_spv,
+                                         std::span<const std::uint32_t> ov_sdf_f_spv,
+                                         std::span<const std::uint32_t> ov_txt_v_spv,
+                                         std::span<const std::uint32_t> ov_txt_f_spv);
     Result<void> ensure_accum_image(std::uint32_t width, std::uint32_t height);
     Result<void> upload_skybox(std::uint32_t width, std::uint32_t height, std::span<const float> rgba32f);
     Result<std::uint32_t> upload_material_texture(std::uint32_t width, std::uint32_t height,

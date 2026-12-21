@@ -1,3 +1,15 @@
 [submodule "legacy/sage"]
 	path = legacy/sage
 	url = https://github.com/crux161/sage.git
+[submodule "vendor/Terrain3D"]
+	path = vendor/Terrain3D
+	url = https://github.com/TokisanGames/Terrain3D.git
+[submodule "vendor/Effekseer"]
+	path = vendor/Effekseer
+	url = https://github.com/effekseer/Effekseer
+[submodule "vendor/godot_voxel"]
+	path = vendor/godot_voxel
+	url = https://github.com/Zylann/godot_voxel.git
+[submodule "vendor/recastnavigation"]
+	path = vendor/recastnavigation
+	url = https://github.com/recastnavigation/recastnavigation

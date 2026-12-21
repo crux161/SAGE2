@@ -7,3 +7,9 @@ CMakeUserPresets.json
 **/obj/
 __pycache__/
 *.pyc
+reference/
+captures/
+SAGE\302\267Labs-Folder/
+SAGE\302\267Labs.app/
+SAGE·Labs.app/
+SAGE·Labs-Folder/

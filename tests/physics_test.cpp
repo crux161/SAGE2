@@ -2,6 +2,7 @@
 // M2 Jolt Physics + Gameplay ABI unit test (drop, contacts, trigger, pose/velocity reset, quiesce, teardown).
 #include <sage2/sage2_gameplay_abi.h>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <stdexcept>
 #include <vector>

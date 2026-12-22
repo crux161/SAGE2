@@ -2,12 +2,15 @@
 #include "scene.hpp"
 #include "manifest.hpp"
 #include "physics.hpp"
+#include "core/jobs.hpp"
+#include "core/profiler.hpp"
 #include "geom/spline.hpp"
 #include "render/atmosphere.hpp"
 #include "render/truetype.hpp"
 #include <sage2/sage2_atmosphere_abi.h>
 #include <sage2/sage2_overlay_abi.h>
 #include <sage2/sage2_spline_abi.h>
+#include <sage2/sage2_telemetry_abi.h>
 #include <sage2/sage2_gameplay_abi.h>
 #include <sage2/sage2_graphics_abi.h>
 #include <sage2/sage2_lookdev_abi.h>
@@ -34,9 +37,13 @@ struct RegisteredScriptType {
 struct Engine {
     Engine(const Sage2EngineConfig& settings, GenerationSource& generations)
         : owner{std::this_thread::get_id()}, config{settings},
-          assets{generations, settings.max_assets_per_type}, scene{generations, settings.max_entities} {}
+          jobs{core::JobSystemConfig{std::min<std::uint32_t>(core::JobSystem::recommended_workers(), 4u), 2048u, 8192u, 1u}},
+          assets{generations, settings.max_assets_per_type}, scene{generations, settings.max_entities},
+          physics{&jobs} {}
     const std::thread::id owner;
     const Sage2EngineConfig config;
+    core::JobSystem jobs;
+    core::Profiler profiler;
     Assets assets;
     Scene scene;
     PhysicsWorld physics;
@@ -271,7 +278,7 @@ Sage2Result SAGE2_CDECL graphics_draw(Sage2Engine token, std::uint32_t width, st
         if (!engine.renderer) return std::unexpected(SAGE2_GRAPHICS_STATE);
         engine.renderer->set_overlay_batch(engine.overlay_shapes, engine.overlay_glyphs,
                                            engine.packed_font_curves, engine.font_curves_revision);
-        return copy_result(engine.renderer->draw(engine.assets, engine.scene, width, height, capture != 0), output);
+        return copy_result(engine.renderer->draw(engine.assets, engine.scene, width, height, capture != 0, &engine.profiler), output);
 #else
         (void)engine; (void)width; (void)height; return std::unexpected(SAGE2_GRAPHICS_UNSUPPORTED);
 #endif
@@ -1067,10 +1074,124 @@ Sage2Result SAGE2_CDECL ov_stats_get(Sage2Engine token, std::uint32_t* out_shape
         return {};
     });
 }
+
+// ------------------------------------------------------------------ M5 Telemetry API (editor-agnostic)
+Sage2Result SAGE2_CDECL tel_job_stats(Sage2Engine token, Sage2JobStats* out_stats) noexcept {
+    if (!out_stats) return SAGE2_ERROR_ARGUMENT;
+    return access(token, [&](Engine& engine) -> Result<void> {
+        *out_stats = engine.jobs.stats();
+        return {};
+    });
+}
+Sage2Result SAGE2_CDECL tel_frame_pacing(Sage2Engine token, Sage2FramePacingStats* out_stats) noexcept {
+    if (!out_stats) return SAGE2_ERROR_ARGUMENT;
+    return access(token, [&](Engine& engine) -> Result<void> {
+        *out_stats = engine.profiler.pacing_stats();
+        return {};
+    });
+}
+Sage2Result SAGE2_CDECL tel_memory_stats(Sage2Engine token, Sage2MemoryStats* out_stats) noexcept {
+    if (!out_stats) return SAGE2_ERROR_ARGUMENT;
+    return access(token, [&](Engine& engine) -> Result<void> {
+        *out_stats = Sage2MemoryStats{};
+#ifdef SAGE2_WITH_GRAPHICS
+        if (engine.renderer) *out_stats = engine.renderer->memory_stats();
+#else
+        (void)engine;
+#endif
+        return {};
+    });
+}
+Sage2Result SAGE2_CDECL tel_render_graph_stats(Sage2Engine token, Sage2RenderGraphStats* out_stats) noexcept {
+    if (!out_stats) return SAGE2_ERROR_ARGUMENT;
+    return access(token, [&](Engine& engine) -> Result<void> {
+        *out_stats = Sage2RenderGraphStats{};
+#ifdef SAGE2_WITH_GRAPHICS
+        if (engine.renderer) *out_stats = engine.renderer->render_graph_stats();
+#else
+        (void)engine;
+#endif
+        return {};
+    });
+}
+Sage2Result SAGE2_CDECL tel_queue_caps(Sage2Engine token, Sage2QueueCaps* out_caps) noexcept {
+    if (!out_caps) return SAGE2_ERROR_ARGUMENT;
+    return access(token, [&](Engine& engine) -> Result<void> {
+        *out_caps = Sage2QueueCaps{};
+#ifdef SAGE2_WITH_GRAPHICS
+        if (engine.renderer) *out_caps = engine.renderer->queue_caps();
+#else
+        (void)engine;
+#endif
+        return {};
+    });
+}
+Sage2Result SAGE2_CDECL tel_pass_timings(Sage2Engine token, Sage2GpuPassTiming* out_passes,
+                                         std::uint32_t capacity, std::uint32_t* out_required) noexcept {
+    if (!out_required || (!out_passes && capacity)) return SAGE2_ERROR_ARGUMENT;
+    return access(token, [&](Engine& engine) -> Result<void> {
+        std::vector<Sage2GpuPassTiming> items;
+#ifdef SAGE2_WITH_GRAPHICS
+        if (engine.renderer) items = engine.renderer->pass_timings();
+#else
+        (void)engine;
+#endif
+        return snapshot_copy(items, out_passes, capacity, out_required);
+    });
+}
+Sage2Result copy_string_out(const std::string& text, char* out_buf, std::uint32_t capacity, std::uint32_t* out_required) noexcept {
+    const auto needed = static_cast<std::uint32_t>(text.size() + 1u);
+    if (!out_buf && capacity == 0u) { *out_required = needed; return SAGE2_OK; }
+    if (capacity < needed) { *out_required = needed; return SAGE2_ERROR_BUFFER_SIZE; }
+    std::memcpy(out_buf, text.c_str(), needed);
+    *out_required = needed;
+    return SAGE2_OK;
+}
+Sage2Result SAGE2_CDECL tel_export_trace_json(Sage2Engine token, char* out_buf,
+                                              std::uint32_t capacity, std::uint32_t* out_required) noexcept {
+    if (!out_required || (!out_buf && capacity)) return SAGE2_ERROR_ARGUMENT;
+    return access(token, [&](Engine& engine) -> Result<void> {
+        const std::string json = engine.profiler.export_chrome_trace_json();
+        const Sage2Result r = copy_string_out(json, out_buf, capacity, out_required);
+        return r == SAGE2_OK ? Result<void>{} : std::unexpected(r);
+    });
+}
+Sage2Result SAGE2_CDECL tel_export_graph_json(Sage2Engine token, char* out_buf,
+                                              std::uint32_t capacity, std::uint32_t* out_required) noexcept {
+    if (!out_required || (!out_buf && capacity)) return SAGE2_ERROR_ARGUMENT;
+    return access(token, [&](Engine& engine) -> Result<void> {
+        std::string json = "{}";
+#ifdef SAGE2_WITH_GRAPHICS
+        if (engine.renderer) json = engine.renderer->export_graph_json();
+#else
+        (void)engine;
+#endif
+        const Sage2Result r = copy_string_out(json, out_buf, capacity, out_required);
+        return r == SAGE2_OK ? Result<void>{} : std::unexpected(r);
+    });
+}
+Sage2Result SAGE2_CDECL tel_reset_pacing(Sage2Engine token) noexcept {
+    return access(token, [&](Engine& engine) -> Result<void> {
+        engine.profiler.reset_pacing();
+        return {};
+    });
+}
 } // namespace
 } // namespace sage2
 
 extern "C" {
+Sage2Result SAGE2_CDECL sage2_get_telemetry_api(uint32_t version, uint32_t size, Sage2TelemetryApi* output) noexcept {
+    if (!output) return SAGE2_ERROR_ARGUMENT;
+    if (version != SAGE2_TELEMETRY_ABI_VERSION) return SAGE2_ERROR_ABI_VERSION;
+    if (size < sizeof(Sage2TelemetryApi)) return SAGE2_ERROR_BUFFER_SIZE;
+    *output = Sage2TelemetryApi{
+        SAGE2_TELEMETRY_ABI_VERSION, sizeof(Sage2TelemetryApi),
+        sage2::tel_job_stats, sage2::tel_frame_pacing, sage2::tel_memory_stats,
+        sage2::tel_render_graph_stats, sage2::tel_queue_caps, sage2::tel_pass_timings,
+        sage2::tel_export_trace_json, sage2::tel_export_graph_json, sage2::tel_reset_pacing,
+    };
+    return SAGE2_OK;
+}
 Sage2Result SAGE2_CDECL sage2_get_overlay_api(uint32_t version, uint32_t size, Sage2OverlayApi* output) noexcept {
     if (!output) return SAGE2_ERROR_ARGUMENT;
     if (version != SAGE2_OVERLAY_ABI_VERSION) return SAGE2_ERROR_ABI_VERSION;

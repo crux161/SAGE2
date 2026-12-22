@@ -7,6 +7,7 @@
 #include <sage2/sage2_atmosphere_abi.h>
 #include <sage2/sage2_spline_abi.h>
 #include <sage2/sage2_overlay_abi.h>
+#include <sage2/sage2_telemetry_abi.h>
 #include <stdio.h>
 #include <inttypes.h>
 int main(void) {
@@ -340,5 +341,29 @@ int main(void) {
     printf("offset.Sage2OverlayApi.push_shape\t%zu\n", offsetof(Sage2OverlayApi, push_shape));
     printf("offset.Sage2OverlayApi.stats_get\t%zu\n", offsetof(Sage2OverlayApi, stats_get));
     printf("constant.overlay_version\t%u\n", SAGE2_OVERLAY_ABI_VERSION);
+    printf("size.Sage2JobStats\t%zu\nalign.Sage2JobStats\t%zu\n", sizeof(Sage2JobStats), _Alignof(Sage2JobStats));
+    printf("offset.Sage2JobStats.submitted\t%zu\n", offsetof(Sage2JobStats, submitted));
+    printf("offset.Sage2JobStats.steals\t%zu\n", offsetof(Sage2JobStats, steals));
+    printf("size.Sage2GpuPassTiming\t%zu\nalign.Sage2GpuPassTiming\t%zu\n", sizeof(Sage2GpuPassTiming), _Alignof(Sage2GpuPassTiming));
+    printf("offset.Sage2GpuPassTiming.queue_kind\t%zu\n", offsetof(Sage2GpuPassTiming, queue_kind));
+    printf("offset.Sage2GpuPassTiming.gpu_ms\t%zu\n", offsetof(Sage2GpuPassTiming, gpu_ms));
+    printf("size.Sage2RenderGraphStats\t%zu\nalign.Sage2RenderGraphStats\t%zu\n", sizeof(Sage2RenderGraphStats), _Alignof(Sage2RenderGraphStats));
+    printf("offset.Sage2RenderGraphStats.logical_bytes\t%zu\n", offsetof(Sage2RenderGraphStats, logical_bytes));
+    printf("offset.Sage2RenderGraphStats.execute_cpu_ns\t%zu\n", offsetof(Sage2RenderGraphStats, execute_cpu_ns));
+    printf("size.Sage2MemoryStats\t%zu\nalign.Sage2MemoryStats\t%zu\n", sizeof(Sage2MemoryStats), _Alignof(Sage2MemoryStats));
+    printf("offset.Sage2MemoryStats.staging_used_bytes\t%zu\n", offsetof(Sage2MemoryStats, staging_used_bytes));
+    printf("offset.Sage2MemoryStats.deferred_reclaimed_total\t%zu\n", offsetof(Sage2MemoryStats, deferred_reclaimed_total));
+    printf("size.Sage2FramePacingStats\t%zu\nalign.Sage2FramePacingStats\t%zu\n", sizeof(Sage2FramePacingStats), _Alignof(Sage2FramePacingStats));
+    printf("offset.Sage2FramePacingStats.cpu_p50_ms\t%zu\n", offsetof(Sage2FramePacingStats, cpu_p50_ms));
+    printf("offset.Sage2FramePacingStats.gpu_p50_ms\t%zu\n", offsetof(Sage2FramePacingStats, gpu_p50_ms));
+    printf("offset.Sage2FramePacingStats.trace_overwritten\t%zu\n", offsetof(Sage2FramePacingStats, trace_overwritten));
+    printf("size.Sage2QueueCaps\t%zu\nalign.Sage2QueueCaps\t%zu\n", sizeof(Sage2QueueCaps), _Alignof(Sage2QueueCaps));
+    printf("offset.Sage2QueueCaps.has_device_fault\t%zu\n", offsetof(Sage2QueueCaps, has_device_fault));
+    printf("offset.Sage2QueueCaps.timestamp_period_ns\t%zu\n", offsetof(Sage2QueueCaps, timestamp_period_ns));
+    printf("size.Sage2TelemetryApi\t%zu\nalign.Sage2TelemetryApi\t%zu\n", sizeof(Sage2TelemetryApi), _Alignof(Sage2TelemetryApi));
+    printf("offset.Sage2TelemetryApi.job_stats\t%zu\n", offsetof(Sage2TelemetryApi, job_stats));
+    printf("offset.Sage2TelemetryApi.pass_timings\t%zu\n", offsetof(Sage2TelemetryApi, pass_timings));
+    printf("offset.Sage2TelemetryApi.reset_pacing\t%zu\n", offsetof(Sage2TelemetryApi, reset_pacing));
+    printf("constant.telemetry_version\t%u\n", SAGE2_TELEMETRY_ABI_VERSION);
     return 0;
 }

@@ -13,7 +13,7 @@
 using sage2::window::Session;
 
 int run_window(int argc, char** argv) {
-    bool test = false, lookdevTest = false, showcase = false, playMode = false, playSelfTest = false, m4SelfTest = false;
+    bool test = false, lookdevTest = false, showcase = false, playMode = false, playSelfTest = false, m4SelfTest = false, m5SelfTest = false;
     std::filesystem::path captures = "captures/sdl";
     std::string gltfPath, hdrPath, aotLibPath, manifestPath, fontPath;
     for (int i = 1; i < argc; ++i) {
@@ -24,6 +24,7 @@ int run_window(int argc, char** argv) {
         else if (arg == "--play") { playMode = true; showcase = true; }
         else if (arg == "--play-self-test") { playMode = true; playSelfTest = true; showcase = true; }
         else if (arg == "--m4-self-test") { m4SelfTest = true; showcase = true; }
+        else if (arg == "--m5-self-test") { m5SelfTest = true; showcase = true; }
         else if (arg == "--aot-lib" && i + 1 < argc) aotLibPath = argv[++i];
         else if (arg == "--manifest" && i + 1 < argc) manifestPath = argv[++i];
         else if (arg == "--font" && i + 1 < argc) fontPath = argv[++i];
@@ -63,7 +64,7 @@ int run_window(int argc, char** argv) {
             auto extensions = SDL_Vulkan_GetInstanceExtensions(&count);
             if (!extensions) throw std::runtime_error(SDL_GetError());
             session.create(reinterpret_cast<std::uint64_t>(SDL_Vulkan_GetVkGetInstanceProcAddr()),
-                           std::vector<const char*>(extensions, extensions + count), test || lookdevTest || playSelfTest || m4SelfTest);
+                           std::vector<const char*>(extensions, extensions + count), test || lookdevTest || playSelfTest || m4SelfTest || m5SelfTest);
             const auto instance = reinterpret_cast<VkInstance>(session.info().instance);
             auto attach = [&] {
                 if (!SDL_Vulkan_CreateSurface(window, instance, nullptr, &surface)) throw std::runtime_error(SDL_GetError());
@@ -428,6 +429,63 @@ int run_window(int argc, char** argv) {
                         else fname = "m4_sunset_clean.ppm";
                     }
                     session.capture(captures / fname, frame);
+                }
+                if (m5SelfTest && tick >= 28) {
+                    const auto ginfo = session.info();
+                    Sage2FramePacingStats pacing{};
+                    Sage2RenderGraphStats rg{};
+                    Sage2MemoryStats mem{};
+                    Sage2QueueCaps qcaps{};
+                    Sage2JobStats jst{};
+                    session.check(session.telemetry.frame_pacing(session.engine, &pacing), "m5 pacing");
+                    session.check(session.telemetry.render_graph_stats(session.engine, &rg), "m5 rg");
+                    session.check(session.telemetry.memory_stats(session.engine, &mem), "m5 mem");
+                    session.check(session.telemetry.queue_caps(session.engine, &qcaps), "m5 qcaps");
+                    session.check(session.telemetry.job_stats(session.engine, &jst), "m5 jobs");
+                    std::uint32_t passCount = 0;
+                    session.check(session.telemetry.pass_timings(session.engine, nullptr, 0, &passCount), "m5 pass count");
+                    std::vector<Sage2GpuPassTiming> passes(passCount);
+                    if (passCount > 0) {
+                        session.check(session.telemetry.pass_timings(session.engine, passes.data(), passCount, &passCount), "m5 passes");
+                    }
+                    std::uint32_t gJsonLen = 0, tJsonLen = 0;
+                    session.check(session.telemetry.export_graph_json(session.engine, nullptr, 0, &gJsonLen), "m5 gjson len");
+                    std::string gJson(gJsonLen, '\0');
+                    session.check(session.telemetry.export_graph_json(session.engine, gJson.data(), gJsonLen, &gJsonLen), "m5 gjson");
+                    session.check(session.telemetry.export_trace_json(session.engine, nullptr, 0, &tJsonLen), "m5 tjson len");
+                    std::string tJson(tJsonLen, '\0');
+                    session.check(session.telemetry.export_trace_json(session.engine, tJson.data(), tJsonLen, &tJsonLen), "m5 tjson");
+
+                    if (ginfo.validation_errors || ginfo.validation_warnings)
+                        throw std::runtime_error("SDL M5 telemetry validation errors/warnings");
+                    if (rg.pass_count < 3 || passCount < 3 || pacing.sample_count < 20 ||
+                        mem.vma_usage_bytes == 0 || mem.staging_capacity_bytes == 0 || jst.worker_count == 0)
+                        throw std::runtime_error("SDL M5 telemetry assertions failed");
+
+                    std::filesystem::create_directories(captures);
+                    if (auto* fg = std::fopen((captures / "m5_player_graph.json").string().c_str(), "w")) {
+                        std::fwrite(gJson.c_str(), 1, std::strlen(gJson.c_str()), fg);
+                        std::fclose(fg);
+                    }
+                    if (auto* ft = std::fopen((captures / "m5_player_trace.json").string().c_str(), "w")) {
+                        std::fwrite(tJson.c_str(), 1, std::strlen(tJson.c_str()), ft);
+                        std::fclose(ft);
+                    }
+                    if (auto* f = std::fopen((captures / "m5_player_result.json").string().c_str(), "w")) {
+                        std::fprintf(f, "{\"device\":\"%s\",\"frames\":%llu,\"rg_passes\":%u,\"rg_barriers\":%u,\"pass_timings\":%u,\"cpu_p50_ms\":%.3f,\"cpu_p95_ms\":%.3f,\"gpu_p50_ms\":%.3f,\"gpu_p95_ms\":%.3f,\"vma_bytes\":%llu,\"staging_capacity\":%llu,\"pipeline_cache_bytes\":%llu,\"workers\":%u,\"has_timestamps\":%u,\"validation_errors\":%llu,\"validation_warnings\":%llu}\n",
+                            ginfo.device_name, static_cast<unsigned long long>(ginfo.frames),
+                            rg.pass_count, rg.barrier_count, passCount,
+                            pacing.cpu_p50_ms, pacing.cpu_p95_ms, pacing.gpu_p50_ms, pacing.gpu_p95_ms,
+                            static_cast<unsigned long long>(mem.vma_usage_bytes),
+                            static_cast<unsigned long long>(mem.staging_capacity_bytes),
+                            static_cast<unsigned long long>(mem.pipeline_cache_bytes),
+                            jst.worker_count, qcaps.has_timestamps,
+                            static_cast<unsigned long long>(ginfo.validation_errors),
+                            static_cast<unsigned long long>(ginfo.validation_warnings));
+                        std::fclose(f);
+                    }
+                    std::puts("PASS SDL3 M5 Live RenderGraph + Hardware Timestamps + Telemetry Export");
+                    running = false;
                 }
                 if (m4SelfTest && tick >= 44) {
                     const auto ginfo = session.info();

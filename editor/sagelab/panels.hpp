@@ -6,6 +6,7 @@
 #include "widgets.hpp"
 #include <sage2/sage2_atmosphere_abi.h>
 #include <sage2/sage2_gameplay_abi.h>
+#include <sage2/sage2_telemetry_abi.h>
 #include <QDateTime>
 #include <QWidget>
 #include <functional>
@@ -255,6 +256,31 @@ public:
 };
 
 QPixmap brushPreview(int index, int size, qreal dpr);
+
+// ------------------------------------------------------------ TelemetryPanel
+// M5 Correlated CPU/GPU/RenderGraph/VMA/JobSystem telemetry dock (strictly via C11 ABI).
+class TelemetryPanel final : public QWidget {
+public:
+    explicit TelemetryPanel(QWidget* parent = nullptr);
+    void refresh(const Sage2FramePacingStats& pacing,
+                 const Sage2RenderGraphStats& graph,
+                 const Sage2MemoryStats& memory,
+                 const Sage2QueueCaps& queues,
+                 const Sage2JobStats& jobs,
+                 const std::vector<Sage2GpuPassTiming>& passes);
+    int passRowCount() const noexcept { return passRows_; }
+    std::function<void()> exportGraphJson;
+    std::function<void()> exportTraceJson;
+    std::function<void()> resetPacing;
+private:
+    QLabel* row(Section* section, const QString& name);
+    QLabel *cpuPacing_{}, *gpuPacing_{}, *hitches_{}, *traceRing_{};
+    QLabel *rgPasses_{}, *rgBarriers_{}, *rgAliasing_{}, *rgCompile_{};
+    QLabel *vmaResidency_{}, *stagingRing_{}, *pipeCache_{}, *deferredQ_{};
+    QLabel *queueCaps_{}, *faultCap_{}, *jobWorkers_{}, *jobCounters_{};
+    QTreeWidget* passTree_{};
+    int passRows_{0};
+};
 
 // ------------------------------------------------------------- GameplayPanel
 // M2 Roslyn-generated Script Inspector + PIE / Hot-Reload / Asset DB controls.

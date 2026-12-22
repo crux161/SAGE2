@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 #include "../scene.hpp"
+#include "../core/profiler.hpp"
 #include "bvh.hpp"
 #include "truetype.hpp"
 #include <sage2/sage2_atmosphere_abi.h>
 #include <sage2/sage2_graphics_abi.h>
 #include <sage2/sage2_lookdev_abi.h>
 #include <sage2/sage2_overlay_abi.h>
+#include <sage2/sage2_telemetry_abi.h>
 #include <sage2/sage2_viewport_abi.h>
 #include <memory>
 #include <string>
@@ -26,7 +28,8 @@ public:
     Result<void> attach(std::uint64_t surface, Assets& assets, Scene& scene);
     Result<void> detach();
     Result<void> idle();
-    Result<Sage2GraphicsFrame> draw(Assets&, Scene&, std::uint32_t width, std::uint32_t height, bool capture);
+    Result<Sage2GraphicsFrame> draw(Assets&, Scene&, std::uint32_t width, std::uint32_t height, bool capture,
+                                    core::Profiler* profiler = nullptr);
     Sage2GraphicsInfo info() const;
     const std::vector<std::uint8_t>& pixels() const;
     void release_demo(Assets&, Scene&);
@@ -61,6 +64,13 @@ public:
                            std::span<const render::GpuGlyphInstance> glyphs,
                            std::span<const render::GpuQuadBezier> curves,
                            std::uint64_t curves_revision);
+
+    // M5 Render Graph, Hardware Timestamp & GPU Memory Telemetry API
+    Sage2RenderGraphStats render_graph_stats() const noexcept;
+    Sage2MemoryStats memory_stats() const noexcept;
+    Sage2QueueCaps queue_caps() const noexcept;
+    std::vector<Sage2GpuPassTiming> pass_timings() const;
+    std::string export_graph_json() const;
 
     // M3 Viewport Picking, Selection Outline & 3D Transform Gizmo API
     Sage2ViewportOverlay viewport_overlay() const noexcept;

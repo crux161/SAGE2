@@ -1575,4 +1575,144 @@ void GameplayPanel::setScripts(const std::vector<ScriptTypeView>& scripts) {
     }
     syncing_ = false;
 }
+
+// ------------------------------------------------------------ TelemetryPanel
+TelemetryPanel::TelemetryPanel(QWidget* parent) : QWidget(parent) {
+    auto layout = new QVBoxLayout(this);
+    layout->setContentsMargins(0, 0, 0, 0);
+    auto content = new QWidget;
+    auto v = new QVBoxLayout(content);
+    v->setContentsMargins(0, 0, 0, 0);
+    v->setSpacing(0);
+
+    auto pacingSec = new Section("Frame Pacing (M5)", Glyph::Stats, theme::ok);
+    cpuPacing_ = row(pacingSec, "CPU p50/95/99");
+    gpuPacing_ = row(pacingSec, "GPU p50/95/99");
+    hitches_ = row(pacingSec, "Hitches (>33ms)");
+    traceRing_ = row(pacingSec, "Trace Ring");
+    v->addWidget(pacingSec);
+
+    auto passSec = new Section("GPU Pass Timestamps", Glyph::Gpu, theme::accentHi);
+    passTree_ = new QTreeWidget;
+    passTree_->setHeaderLabels({"Pass", "Queue", "Bar", "GPU ms", "CPU ms"});
+    passTree_->setRootIsDecorated(false);
+    passTree_->setAlternatingRowColors(true);
+    passTree_->setMinimumHeight(130);
+    passTree_->setMaximumHeight(200);
+    passTree_->setColumnWidth(0, 128);
+    passTree_->setColumnWidth(1, 56);
+    passTree_->setColumnWidth(2, 34);
+    passTree_->setColumnWidth(3, 62);
+    passTree_->setColumnWidth(4, 58);
+    passSec->body()->addWidget(passTree_);
+    v->addWidget(passSec);
+
+    auto rgSec = new Section("Render Graph DAG", Glyph::LookDev, theme::material);
+    rgPasses_ = row(rgSec, "Passes / Res");
+    rgBarriers_ = row(rgSec, "Deps / Sync2");
+    rgAliasing_ = row(rgSec, "Aliased Saved");
+    rgCompile_ = row(rgSec, "Compile / Exec");
+    v->addWidget(rgSec);
+
+    auto memSec = new Section("VMA & GPU Resources", Glyph::Mesh, theme::texture);
+    vmaResidency_ = row(memSec, "VMA Usage");
+    stagingRing_ = row(memSec, "Staging Ring");
+    pipeCache_ = row(memSec, "Pipeline Cache");
+    deferredQ_ = row(memSec, "Deferred Free");
+    v->addWidget(memSec);
+
+    auto sysSec = new Section("Queues & Job System", Glyph::Shader, theme::shader);
+    queueCaps_ = row(sysSec, "Vulkan Queues");
+    faultCap_ = row(sysSec, "Timestamps/Fault");
+    jobWorkers_ = row(sysSec, "Job Workers");
+    jobCounters_ = row(sysSec, "Done / Steals");
+    auto actions = new QWidget;
+    auto al = new QHBoxLayout(actions);
+    al->setContentsMargins(0, 4, 0, 2);
+    al->setSpacing(6);
+    auto btnGraph = new QPushButton("Graph JSON");
+    auto btnTrace = new QPushButton("Trace JSON");
+    auto btnReset = new QPushButton("Reset");
+    for (auto* b : {btnGraph, btnTrace, btnReset}) {
+        b->setObjectName("ghost");
+        b->setCursor(Qt::PointingHandCursor);
+        al->addWidget(b);
+    }
+    sysSec->body()->addWidget(actions);
+    v->addWidget(sysSec);
+    v->addStretch(1);
+    layout->addWidget(scroller(content));
+
+    QObject::connect(btnGraph, &QPushButton::clicked, this, [this] { if (exportGraphJson) exportGraphJson(); });
+    QObject::connect(btnTrace, &QPushButton::clicked, this, [this] { if (exportTraceJson) exportTraceJson(); });
+    QObject::connect(btnReset, &QPushButton::clicked, this, [this] { if (resetPacing) resetPacing(); });
+}
+
+QLabel* TelemetryPanel::row(Section* section, const QString& name) {
+    auto value = label("—", "mono");
+    section->addRow(name, value);
+    return value;
+}
+
+void TelemetryPanel::refresh(const Sage2FramePacingStats& p,
+                             const Sage2RenderGraphStats& rg,
+                             const Sage2MemoryStats& mem,
+                             const Sage2QueueCaps& q,
+                             const Sage2JobStats& jobs,
+                             const std::vector<Sage2GpuPassTiming>& passes) {
+    cpuPacing_->setText(QString("%1 / %2 / %3 ms (max %4)")
+        .arg(p.cpu_p50_ms, 0, 'f', 2).arg(p.cpu_p95_ms, 0, 'f', 2)
+        .arg(p.cpu_p99_ms, 0, 'f', 2).arg(p.cpu_max_ms, 0, 'f', 2));
+    gpuPacing_->setText(QString("%1 / %2 / %3 ms (last %4)")
+        .arg(p.gpu_p50_ms, 0, 'f', 2).arg(p.gpu_p95_ms, 0, 'f', 2)
+        .arg(p.gpu_p99_ms, 0, 'f', 2).arg(p.last_gpu_ms, 0, 'f', 2));
+    hitches_->setText(QString("%1 / %2 frames").arg(p.hitch_count_33ms).arg(p.total_frames));
+    traceRing_->setText(QString("%1 events (%2 ovr)").arg(p.trace_recorded).arg(p.trace_overwritten));
+
+    rgPasses_->setText(QString("%1 passes · %2 res · %3 phys")
+        .arg(rg.pass_count).arg(rg.resource_count).arg(rg.physical_slots));
+    rgBarriers_->setText(QString("%1 deps · %2 barriers")
+        .arg(rg.dependency_count).arg(rg.barrier_count));
+    rgAliasing_->setText(QString("%1 reuses · %2 KiB saved")
+        .arg(rg.aliased_reuses).arg(static_cast<double>(rg.bytes_saved) / 1024.0, 0, 'f', 1));
+    rgCompile_->setText(QString("%1 µs / %2 µs")
+        .arg(static_cast<double>(rg.compile_ns) * 1e-3, 0, 'f', 1)
+        .arg(static_cast<double>(rg.execute_cpu_ns) * 1e-3, 0, 'f', 1));
+
+    const double vmaMiB = static_cast<double>(mem.vma_usage_bytes) / (1024.0 * 1024.0);
+    const double budMiB = static_cast<double>(mem.vma_budget_bytes) / (1024.0 * 1024.0);
+    vmaResidency_->setText(QString("%1 / %2 MiB (%3 allocs)")
+        .arg(vmaMiB, 0, 'f', 1).arg(budMiB, 0, 'f', 0).arg(mem.vma_allocation_count));
+    stagingRing_->setText(QString("%1 / %2 KiB")
+        .arg(static_cast<double>(mem.staging_used_bytes) / 1024.0, 0, 'f', 1)
+        .arg(static_cast<double>(mem.staging_capacity_bytes) / 1024.0, 0, 'f', 0));
+    pipeCache_->setText(QString("%1 KiB").arg(static_cast<double>(mem.pipeline_cache_bytes) / 1024.0, 0, 'f', 1));
+    deferredQ_->setText(QString("%1 pending · %2 freed")
+        .arg(mem.deferred_pending_count).arg(mem.deferred_reclaimed_total));
+
+    queueCaps_->setText(QString("G:%1 C:%2(%3) T:%4(%5)")
+        .arg(q.graphics_family)
+        .arg(q.compute_family).arg(q.has_async_compute ? "async" : "shared")
+        .arg(q.transfer_family).arg(q.has_dedicated_transfer ? "dma" : "shared"));
+    faultCap_->setText(QString("TS:%1 (%2ns) · Fault:%3")
+        .arg(q.has_timestamps ? "on" : "off")
+        .arg(q.timestamp_period_ns, 0, 'f', 1)
+        .arg(q.has_device_fault ? "EXT" : "std"));
+    jobWorkers_->setText(QString("%1 workers · %2 live (peak %3)")
+        .arg(jobs.worker_count).arg(jobs.live_tasks).arg(jobs.peak_live_tasks));
+    jobCounters_->setText(QString("%1 done · %2 steals")
+        .arg(jobs.completed).arg(jobs.steals));
+
+    passTree_->clear();
+    static constexpr const char* kQNames[] = {"Gfx", "Compute", "Xfer"};
+    for (const auto& pt : passes) {
+        auto* item = new QTreeWidgetItem(passTree_);
+        item->setText(0, QString::fromUtf8(pt.name));
+        item->setText(1, kQNames[pt.queue_kind % 3u]);
+        item->setText(2, QString::number(pt.barrier_count));
+        item->setText(3, QString::number(pt.gpu_ms, 'f', 3));
+        item->setText(4, QString::number(pt.cpu_record_ms, 'f', 3));
+    }
+    passRows_ = static_cast<int>(passes.size());
+}
 } // namespace lab

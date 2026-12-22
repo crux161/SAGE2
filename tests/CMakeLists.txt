@@ -103,6 +103,7 @@ if(MSVC)
 else()
     target_compile_options(atmosphere_test PRIVATE -Wall -Wextra -Wpedantic -Werror)
 endif()
+sage2_sanitize(atmosphere_test)
 add_test(NAME m4.atmosphere-math COMMAND atmosphere_test)
 set_tests_properties(m4.atmosphere-math PROPERTIES LABELS m4 TIMEOUT 30)
 
@@ -114,6 +115,7 @@ if(MSVC)
 else()
     target_compile_options(spline_test PRIVATE -Wall -Wextra -Wpedantic -Werror)
 endif()
+sage2_sanitize(spline_test)
 add_test(NAME m4.spline-rmf COMMAND spline_test)
 set_tests_properties(m4.spline-rmf PROPERTIES LABELS m4 TIMEOUT 30)
 
@@ -126,6 +128,7 @@ if(MSVC)
 else()
     target_compile_options(overlay_text_test PRIVATE -Wall -Wextra -Wpedantic -Werror)
 endif()
+sage2_sanitize(overlay_text_test)
 add_test(NAME m4.overlay-text COMMAND overlay_text_test)
 set_tests_properties(m4.overlay-text PROPERTIES LABELS m4 TIMEOUT 30)
 
@@ -137,6 +140,7 @@ if(MSVC)
 else()
     target_compile_options(physics_test PRIVATE -Wall -Wextra -Wpedantic -Werror)
 endif()
+sage2_sanitize(physics_test)
 add_test(NAME m2.physics-jolt COMMAND physics_test)
 set_tests_properties(m2.physics-jolt PROPERTIES LABELS m2 TIMEOUT 30)
 
@@ -229,4 +233,68 @@ if(SAGE2_BUILD_GRAPHICS AND SAGE2_BUILD_EDITOR)
             --source "${PROJECT_SOURCE_DIR}"
             --output "${PROJECT_BINARY_DIR}/captures/m4-qt")
     set_tests_properties(m4.editor-showcase PROPERTIES LABELS m4 ENVIRONMENT "${SAGE2_WINDOW_ENV}" TIMEOUT 120 RUN_SERIAL TRUE)
+endif()
+
+# M5 Engine Scale, Work-Stealing Jobs, Production Render Graph, GPU Infra & Telemetry ABI tests
+add_executable(jobs_test jobs_test.cpp "${PROJECT_SOURCE_DIR}/engine/src/core/jobs.cpp")
+target_compile_definitions(jobs_test PRIVATE ENTT_USE_ATOMIC)
+target_include_directories(jobs_test PRIVATE "${PROJECT_SOURCE_DIR}/engine/src" "${PROJECT_SOURCE_DIR}/include")
+target_link_libraries(jobs_test PRIVATE SAGE2::Engine EnTT::EnTT unordered_dense::unordered_dense Threads::Threads)
+if(MSVC)
+    target_compile_options(jobs_test PRIVATE /W4 /WX)
+else()
+    target_compile_options(jobs_test PRIVATE -Wall -Wextra -Wpedantic -Werror)
+endif()
+sage2_sanitize(jobs_test)
+if(WIN32)
+    add_custom_command(TARGET jobs_test POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "$<TARGET_FILE:sage2_engine>" "$<TARGET_FILE_DIR:jobs_test>" VERBATIM)
+endif()
+add_test(NAME m5.jobs-parallel-ecs COMMAND jobs_test)
+set_tests_properties(m5.jobs-parallel-ecs PROPERTIES LABELS m5 TIMEOUT 60)
+
+add_executable(render_graph_test render_graph_test.cpp "${PROJECT_SOURCE_DIR}/engine/src/render/render_graph.cpp")
+target_include_directories(render_graph_test PRIVATE "${PROJECT_SOURCE_DIR}/engine/src" "${PROJECT_SOURCE_DIR}/include")
+target_link_libraries(render_graph_test PRIVATE Threads::Threads)
+if(MSVC)
+    target_compile_options(render_graph_test PRIVATE /W4 /WX)
+else()
+    target_compile_options(render_graph_test PRIVATE -Wall -Wextra -Wpedantic -Werror)
+endif()
+sage2_sanitize(render_graph_test)
+add_test(NAME m5.render-graph COMMAND render_graph_test)
+set_tests_properties(m5.render-graph PROPERTIES LABELS m5 TIMEOUT 30)
+
+if(SAGE2_BUILD_GRAPHICS)
+    add_executable(render_graph_vk_test render_graph_vk_test.cpp "${PROJECT_SOURCE_DIR}/engine/src/render/render_graph.cpp")
+    target_include_directories(render_graph_vk_test PRIVATE "${PROJECT_SOURCE_DIR}/engine/src" "${PROJECT_SOURCE_DIR}/include")
+    target_link_libraries(render_graph_vk_test PRIVATE volk::volk GPUOpen::VulkanMemoryAllocator ${CMAKE_DL_LIBS} Threads::Threads)
+    target_compile_definitions(render_graph_vk_test PRIVATE
+        SAGE2_WITH_GRAPHICS
+        VMA_STATIC_VULKAN_FUNCTIONS=0
+        VMA_DYNAMIC_VULKAN_FUNCTIONS=1
+        SAGE2_VULKAN_LIBRARY="${SAGE2_VULKAN_LIBRARY}")
+    if(MSVC)
+        target_compile_options(render_graph_vk_test PRIVATE /W4)
+    else()
+        target_compile_options(render_graph_vk_test PRIVATE -Wall -Wextra -Wpedantic -Werror -Wno-missing-field-initializers -Wno-unused-parameter -Wno-unused-variable -Wno-unused-private-field -Wno-nullability-completeness -Wno-nullability-extension)
+    endif()
+    add_test(NAME m5.vulkan-graph-live COMMAND render_graph_vk_test)
+    set_tests_properties(m5.vulkan-graph-live PROPERTIES LABELS m5 ENVIRONMENT "${SAGE2_WINDOW_ENV}" TIMEOUT 60 RUN_SERIAL TRUE)
+
+    add_test(NAME m5.player-telemetry
+        COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tools/check_m5_player.py"
+            --player "$<TARGET_FILE:sage2_player>"
+            --source "${PROJECT_SOURCE_DIR}"
+            --output "${PROJECT_BINARY_DIR}/captures/m5-sdl")
+    set_tests_properties(m5.player-telemetry PROPERTIES LABELS m5 ENVIRONMENT "${SAGE2_WINDOW_ENV}" TIMEOUT 120 RUN_SERIAL TRUE)
+endif()
+
+if(SAGE2_BUILD_GRAPHICS AND SAGE2_BUILD_EDITOR)
+    add_test(NAME m5.editor-telemetry
+        COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tools/check_m5_editor.py"
+            --program "$<TARGET_FILE:sagelab>"
+            --source "${PROJECT_SOURCE_DIR}"
+            --output "${PROJECT_BINARY_DIR}/captures/m5-qt")
+    set_tests_properties(m5.editor-telemetry PROPERTIES LABELS m5 ENVIRONMENT "${SAGE2_WINDOW_ENV}" TIMEOUT 120 RUN_SERIAL TRUE)
 endif()

@@ -286,7 +286,8 @@ int main(int argc, char** argv) {
     try {
 #ifdef SAGE2_WITH_GRAPHICS
         if (argc == 1 || std::string{argv[1]} == "--window" || std::string{argv[1]} == "--play" ||
-            std::string{argv[1]} == "--play-self-test") return run_window(argc, argv);
+            std::string{argv[1]} == "--play-self-test" || std::string{argv[1]} == "--m5-self-test" ||
+            std::string{argv[1]} == "--m4-self-test") return run_window(argc, argv);
 #endif
         if (argc == 3 && std::string{argv[1]} == "--aot") run_aot(std::filesystem::absolute(argv[2]));
         else if (argc == 7 && std::string{argv[1]} == "--coreclr")

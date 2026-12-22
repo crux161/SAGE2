@@ -385,5 +385,36 @@ internal static unsafe class Program {
         Emit("offset.Sage2OverlayApi.push_shape", (ulong)((byte*)&vOA.push_shape - (byte*)&vOA));
         Emit("offset.Sage2OverlayApi.stats_get", (ulong)((byte*)&vOA.stats_get - (byte*)&vOA));
         Emit("constant.overlay_version", OverlayAbi.Version);
+        Emit("size.Sage2JobStats", (ulong)sizeof(Sage2JobStats)); Emit("align.Sage2JobStats", Align<Sage2JobStats>());
+        Sage2JobStats vJS = default;
+        Emit("offset.Sage2JobStats.submitted", (ulong)((byte*)&vJS.submitted - (byte*)&vJS));
+        Emit("offset.Sage2JobStats.steals", (ulong)((byte*)&vJS.steals - (byte*)&vJS));
+        Emit("size.Sage2GpuPassTiming", (ulong)sizeof(Sage2GpuPassTiming)); Emit("align.Sage2GpuPassTiming", Align<Sage2GpuPassTiming>());
+        Sage2GpuPassTiming vGPT = default;
+        Emit("offset.Sage2GpuPassTiming.queue_kind", (ulong)((byte*)&vGPT.queue_kind - (byte*)&vGPT));
+        Emit("offset.Sage2GpuPassTiming.gpu_ms", (ulong)((byte*)&vGPT.gpu_ms - (byte*)&vGPT));
+        Emit("size.Sage2RenderGraphStats", (ulong)sizeof(Sage2RenderGraphStats)); Emit("align.Sage2RenderGraphStats", Align<Sage2RenderGraphStats>());
+        Sage2RenderGraphStats vRGS = default;
+        Emit("offset.Sage2RenderGraphStats.logical_bytes", (ulong)((byte*)&vRGS.logical_bytes - (byte*)&vRGS));
+        Emit("offset.Sage2RenderGraphStats.execute_cpu_ns", (ulong)((byte*)&vRGS.execute_cpu_ns - (byte*)&vRGS));
+        Emit("size.Sage2MemoryStats", (ulong)sizeof(Sage2MemoryStats)); Emit("align.Sage2MemoryStats", Align<Sage2MemoryStats>());
+        Sage2MemoryStats vMS = default;
+        Emit("offset.Sage2MemoryStats.staging_used_bytes", (ulong)((byte*)&vMS.staging_used_bytes - (byte*)&vMS));
+        Emit("offset.Sage2MemoryStats.deferred_reclaimed_total", (ulong)((byte*)&vMS.deferred_reclaimed_total - (byte*)&vMS));
+        Emit("size.Sage2FramePacingStats", (ulong)sizeof(Sage2FramePacingStats)); Emit("align.Sage2FramePacingStats", Align<Sage2FramePacingStats>());
+        Sage2FramePacingStats vFPS = default;
+        Emit("offset.Sage2FramePacingStats.cpu_p50_ms", (ulong)((byte*)&vFPS.cpu_p50_ms - (byte*)&vFPS));
+        Emit("offset.Sage2FramePacingStats.gpu_p50_ms", (ulong)((byte*)&vFPS.gpu_p50_ms - (byte*)&vFPS));
+        Emit("offset.Sage2FramePacingStats.trace_overwritten", (ulong)((byte*)&vFPS.trace_overwritten - (byte*)&vFPS));
+        Emit("size.Sage2QueueCaps", (ulong)sizeof(Sage2QueueCaps)); Emit("align.Sage2QueueCaps", Align<Sage2QueueCaps>());
+        Sage2QueueCaps vQC = default;
+        Emit("offset.Sage2QueueCaps.has_device_fault", (ulong)((byte*)&vQC.has_device_fault - (byte*)&vQC));
+        Emit("offset.Sage2QueueCaps.timestamp_period_ns", (ulong)((byte*)&vQC.timestamp_period_ns - (byte*)&vQC));
+        Emit("size.Sage2TelemetryApi", (ulong)sizeof(Sage2TelemetryApi)); Emit("align.Sage2TelemetryApi", Align<Sage2TelemetryApi>());
+        Sage2TelemetryApi vTA = default;
+        Emit("offset.Sage2TelemetryApi.job_stats", (ulong)((byte*)&vTA.job_stats - (byte*)&vTA));
+        Emit("offset.Sage2TelemetryApi.pass_timings", (ulong)((byte*)&vTA.pass_timings - (byte*)&vTA));
+        Emit("offset.Sage2TelemetryApi.reset_pacing", (ulong)((byte*)&vTA.reset_pacing - (byte*)&vTA));
+        Emit("constant.telemetry_version", TelemetryAbi.Version);
     }
 }

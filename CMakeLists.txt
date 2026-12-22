@@ -7,7 +7,11 @@ option(SAGE2_BUILD_SCRIPTING "Build the .NET 10 SDK and dual-mode script player"
 option(SAGE2_BUILD_GRAPHICS "Build the Vulkan renderer and SDL3 player" OFF)
 option(SAGE2_BUILD_EDITOR "Build the shared Qt6 Widgets SAGE Lab shell" OFF)
 option(SAGE2_ENABLE_SANITIZERS "Instrument engine and native tests with ASan/UBSan" OFF)
+option(SAGE2_ENABLE_TSAN "Instrument engine and native tests with ThreadSanitizer" OFF)
 
+if(SAGE2_ENABLE_SANITIZERS AND SAGE2_ENABLE_TSAN)
+    message(FATAL_ERROR "SAGE2_ENABLE_SANITIZERS and SAGE2_ENABLE_TSAN cannot be enabled together")
+endif()
 if(SAGE2_BUILD_EDITOR AND NOT SAGE2_BUILD_GRAPHICS)
     message(FATAL_ERROR "SAGE Lab requires SAGE2_BUILD_GRAPHICS")
 endif()
@@ -15,7 +19,7 @@ if(SAGE2_BUILD_GRAPHICS AND NOT SAGE2_BUILD_CORE)
     message(FATAL_ERROR "Graphics requires SAGE2_BUILD_CORE")
 endif()
 
-if(SAGE2_BUILD_SCRIPTING AND (NOT SAGE2_BUILD_CORE OR SAGE2_ENABLE_SANITIZERS))
+if(SAGE2_BUILD_SCRIPTING AND (NOT SAGE2_BUILD_CORE OR SAGE2_ENABLE_SANITIZERS OR SAGE2_ENABLE_TSAN))
     message(FATAL_ERROR "M0.2 requires the native core; keep managed runtime and native sanitizer qualification in separate builds")
 endif()
 

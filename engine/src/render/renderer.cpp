@@ -5,9 +5,11 @@
 #include <vk_mem_alloc.h>
 #include "atmosphere.hpp"
 #include "bvh.hpp"
+#include "gpu_infra.hpp"
 #include "ingest.hpp"
 #include "math.hpp"
 #include "pass_scheduler.hpp"
+#include "render_graph.hpp"
 #include "sage2_triangle_spv.hpp"
 #include "sage2_lookdev_spv.hpp"
 #include <algorithm>
@@ -271,6 +273,28 @@ struct VulkanState {
     VkDevice device{};
     VkQueue queue{};
     std::uint32_t family{};
+    VkQueue compute_queue{};
+    VkQueue transfer_queue{};
+    std::uint32_t compute_family{UINT32_MAX};
+    std::uint32_t transfer_family{UINT32_MAX};
+    bool has_async_compute{};
+    bool has_dedicated_transfer{};
+    bool has_timestamps{};
+    float timestamp_period_ns{1.0f};
+    std::uint8_t pipeline_cache_uuid[16]{};
+    VkQueryPool timestamp_pool{};
+    VkPipelineCache pipeline_cache{};
+    render::StagingRingBuffer staging_ring;
+    render::DeferredDestructionQueue deferred_destroy;
+    render::DeviceFaultState fault_state;
+    render::RenderGraph render_graph;
+    std::uint64_t submission_serial{0};
+    std::uint64_t completed_serial{0};
+    bool has_pending_timestamps{};
+    float last_gpu_total_ms{0.0f};
+    std::vector<Sage2GpuPassTiming> last_pass_timings;
+    Sage2RenderGraphStats last_graph_stats{};
+    std::string last_graph_json{"{}"};
     VmaAllocator allocator{};
     VkSurfaceKHR surface{}; // Borrowed from the host.
     VkSwapchainKHR chain{};
@@ -530,6 +554,11 @@ struct VulkanState {
             if (acquired) d.vkDestroySemaphore(device, acquired, nullptr);
             if (fence) d.vkDestroyFence(device, fence, nullptr);
             if (command_pool) d.vkDestroyCommandPool(device, command_pool, nullptr);
+            render_graph.detach_vulkan();
+            deferred_destroy.flush_all();
+            staging_ring.shutdown();
+            if (timestamp_pool) d.vkDestroyQueryPool(device, timestamp_pool, nullptr);
+            if (pipeline_cache) d.vkDestroyPipelineCache(device, pipeline_cache, nullptr);
             if (allocator) vmaDestroyAllocator(allocator);
             d.vkDestroyDevice(device, nullptr);
         }
@@ -776,6 +805,15 @@ Result<void> Renderer::initialize(const Sage2GraphicsConfig& config) {
         s.stats.dynamic_rendering = s.stats.synchronization2 = s.stats.runtime_descriptor_array = 1;
         s.stats.partially_bound = s.stats.nonuniform_sampled_images = 1;
         s.stats.portability_subset = has(device_extensions, "VK_KHR_portability_subset");
+        s.timestamp_period_ns = properties.limits.timestampPeriod > 0.0f ? properties.limits.timestampPeriod : 1.0f;
+        std::memcpy(s.pipeline_cache_uuid, properties.pipelineCacheUUID, sizeof(s.pipeline_cache_uuid));
+        if (has(device_extensions, VK_EXT_DEVICE_FAULT_EXTENSION_NAME)) {
+            VkPhysicalDeviceFaultFeaturesEXT fault_feat{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FAULT_FEATURES_EXT};
+            VkPhysicalDeviceFeatures2 f_probe{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
+            f_probe.pNext = &fault_feat;
+            s.i.vkGetPhysicalDeviceFeatures2(physical, &f_probe);
+            s.fault_state.supported = (fault_feat.deviceFault == VK_TRUE);
+        }
         std::snprintf(s.stats.device_name, sizeof(s.stats.device_name), "%s", properties.deviceName);
         return {};
     }
@@ -794,6 +832,26 @@ Result<void> Renderer::device() {
         }
     }
     if (!found) return s.fail("A combined graphics/compute/present queue is required", VK_ERROR_FEATURE_NOT_PRESENT, SAGE2_GRAPHICS_UNSUPPORTED);
+    // Probe capability-gated dedicated Async Compute and DMA Transfer queue families.
+    s.compute_family = s.family;
+    s.transfer_family = s.family;
+    s.has_async_compute = false;
+    s.has_dedicated_transfer = false;
+    for (std::uint32_t n = 0; n < count; ++n) {
+        if (n == s.family || families[n].queueCount == 0) continue;
+        const VkQueueFlags qf = families[n].queueFlags;
+        if (!s.has_async_compute && (qf & VK_QUEUE_COMPUTE_BIT) && !(qf & VK_QUEUE_GRAPHICS_BIT)) {
+            s.compute_family = n;
+            s.has_async_compute = true;
+        }
+        if (!s.has_dedicated_transfer && (qf & VK_QUEUE_TRANSFER_BIT) &&
+            !(qf & VK_QUEUE_GRAPHICS_BIT) && !(qf & VK_QUEUE_COMPUTE_BIT)) {
+            s.transfer_family = n;
+            s.has_dedicated_transfer = true;
+        }
+    }
+    s.has_timestamps = (families[s.family].timestampValidBits > 0u);
+
     VkFormatProperties depth_properties{}; s.i.vkGetPhysicalDeviceFormatProperties(s.physical, VK_FORMAT_D32_SFLOAT, &depth_properties);
     if (!(depth_properties.optimalTilingFeatures & VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT))
         return s.fail("D32 depth attachment required", VK_ERROR_FORMAT_NOT_SUPPORTED, SAGE2_GRAPHICS_UNSUPPORTED);
@@ -801,9 +859,22 @@ Result<void> Renderer::device() {
     VkFormatProperties hdr_props{}; s.i.vkGetPhysicalDeviceFormatProperties(s.physical, VK_FORMAT_R32G32B32A32_SFLOAT, &hdr_props);
     s.rgba32f_linear_filter = (hdr_props.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT) != 0;
 
-    const float priority = 1;
-    VkDeviceQueueCreateInfo queue{VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO}; queue.queueFamilyIndex = s.family; queue.queueCount = 1; queue.pQueuePriorities = &priority;
+    const float priority = 1.0f;
+    std::vector<VkDeviceQueueCreateInfo> queue_cis;
+    auto push_qci = [&](std::uint32_t fam) {
+        for (const auto& existing : queue_cis) if (existing.queueFamilyIndex == fam) return;
+        VkDeviceQueueCreateInfo q{VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO};
+        q.queueFamilyIndex = fam; q.queueCount = 1; q.pQueuePriorities = &priority;
+        queue_cis.push_back(q);
+    };
+    push_qci(s.family);
+    if (s.has_async_compute) push_qci(s.compute_family);
+    if (s.has_dedicated_transfer) push_qci(s.transfer_family);
+
+    VkPhysicalDeviceFaultFeaturesEXT f_fault{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FAULT_FEATURES_EXT};
+    f_fault.deviceFault = VK_TRUE;
     VkPhysicalDeviceVulkan13Features f13{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES}; f13.dynamicRendering = f13.synchronization2 = VK_TRUE;
+    if (s.fault_state.supported) f13.pNext = &f_fault;
     VkPhysicalDeviceVulkan12Features f12{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES}; f12.pNext = &f13;
     f12.runtimeDescriptorArray = f12.descriptorBindingPartiallyBound = f12.shaderSampledImageArrayNonUniformIndexing = VK_TRUE;
     VkPhysicalDeviceVulkan11Features f11{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES}; f11.pNext = &f12;
@@ -811,16 +882,33 @@ Result<void> Renderer::device() {
     VkPhysicalDeviceFeatures core{}; core.shaderSampledImageArrayDynamicIndexing = VK_TRUE;
     std::vector<const char*> extensions{VK_KHR_SWAPCHAIN_EXTENSION_NAME};
     if (s.stats.portability_subset) extensions.push_back("VK_KHR_portability_subset");
+    if (s.fault_state.supported) extensions.push_back(VK_EXT_DEVICE_FAULT_EXTENSION_NAME);
     VkDeviceCreateInfo create{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO}; create.pNext = &f11; create.pEnabledFeatures = &core;
-    create.queueCreateInfoCount = 1; create.pQueueCreateInfos = &queue;
+    create.queueCreateInfoCount = static_cast<std::uint32_t>(queue_cis.size()); create.pQueueCreateInfos = queue_cis.data();
     create.enabledExtensionCount = static_cast<std::uint32_t>(extensions.size()); create.ppEnabledExtensionNames = extensions.data();
     VK_TRY(s.i.vkCreateDevice(s.physical, &create, nullptr, &s.device));
     { const std::lock_guard loading{loader_mutex}; volkInitializeCustom(s.get_proc); volkLoadInstance(s.instance); volkLoadDeviceTable(&s.d, s.device); }
     s.d.vkGetDeviceQueue(s.device, s.family, 0, &s.queue);
+    s.compute_queue = s.queue;
+    s.transfer_queue = s.queue;
+    if (s.has_async_compute) s.d.vkGetDeviceQueue(s.device, s.compute_family, 0, &s.compute_queue);
+    if (s.has_dedicated_transfer) s.d.vkGetDeviceQueue(s.device, s.transfer_family, 0, &s.transfer_queue);
     VmaVulkanFunctions functions{}; functions.vkGetInstanceProcAddr = s.get_proc; functions.vkGetDeviceProcAddr = s.i.vkGetDeviceProcAddr;
     VmaAllocatorCreateInfo allocation{}; allocation.instance = s.instance; allocation.physicalDevice = s.physical;
     allocation.device = s.device; allocation.vulkanApiVersion = VK_API_VERSION_1_3; allocation.pVulkanFunctions = &functions;
     VK_TRY(vmaCreateAllocator(&allocation, &s.allocator));
+    VkPipelineCacheCreateInfo pcci{VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO};
+    VK_TRY(s.d.vkCreatePipelineCache(s.device, &pcci, nullptr, &s.pipeline_cache));
+    if (s.has_timestamps) {
+        VkQueryPoolCreateInfo qpci{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
+        qpci.queryType = VK_QUERY_TYPE_TIMESTAMP;
+        qpci.queryCount = 64u;
+        VK_TRY(s.d.vkCreateQueryPool(s.device, &qpci, nullptr, &s.timestamp_pool));
+    }
+    if (auto sr = s.staging_ring.init_vulkan(s.allocator, 4ull << 20); !sr) {
+        return std::unexpected(sr.error());
+    }
+    s.render_graph.attach_vulkan(s.device, &s.d, s.allocator, s.timestamp_period_ns);
     VkCommandPoolCreateInfo pool{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO}; pool.queueFamilyIndex = s.family; pool.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
     VK_TRY(s.d.vkCreateCommandPool(s.device, &pool, nullptr, &s.command_pool));
     VkCommandBufferAllocateInfo commands{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO}; commands.commandPool = s.command_pool; commands.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY; commands.commandBufferCount = 1;
@@ -1262,24 +1350,24 @@ Result<void> Renderer::build_lookdev_pipelines(std::span<const std::uint32_t> pt
     cpci.stage.module = pt_mod;
     cpci.stage.pName = "compute_main";
     cpci.layout = s.pt_pipeline_layout;
-    if (auto r = s.d.vkCreateComputePipelines(s.device, VK_NULL_HANDLE, 1, &cpci, nullptr, &new_pt); r != VK_SUCCESS) {
+    if (auto r = s.d.vkCreateComputePipelines(s.device, s.pipeline_cache, 1, &cpci, nullptr, &new_pt); r != VK_SUCCESS) {
         destroy_mods(); return s.fail("pathtrace compute pipeline", r);
     }
     cpci.stage.module = post_mod;
     cpci.layout = s.post_pipeline_layout;
-    if (auto r = s.d.vkCreateComputePipelines(s.device, VK_NULL_HANDLE, 1, &cpci, nullptr, &new_post); r != VK_SUCCESS) {
+    if (auto r = s.d.vkCreateComputePipelines(s.device, s.pipeline_cache, 1, &cpci, nullptr, &new_post); r != VK_SUCCESS) {
         destroy_new_compute(); destroy_mods(); return s.fail("postprocess compute pipeline", r);
     }
     cpci.stage.module = atmo_t_mod; cpci.stage.pName = "transmittance_main"; cpci.layout = s.atmo_trans_pipeline_layout;
-    if (auto r = s.d.vkCreateComputePipelines(s.device, VK_NULL_HANDLE, 1, &cpci, nullptr, &new_atmo_t); r != VK_SUCCESS) {
+    if (auto r = s.d.vkCreateComputePipelines(s.device, s.pipeline_cache, 1, &cpci, nullptr, &new_atmo_t); r != VK_SUCCESS) {
         destroy_new_compute(); destroy_mods(); return s.fail("atmosphere transmittance pipeline", r);
     }
     cpci.stage.module = atmo_s_mod; cpci.stage.pName = "sky_main"; cpci.layout = s.atmo_sky_pipeline_layout;
-    if (auto r = s.d.vkCreateComputePipelines(s.device, VK_NULL_HANDLE, 1, &cpci, nullptr, &new_atmo_s); r != VK_SUCCESS) {
+    if (auto r = s.d.vkCreateComputePipelines(s.device, s.pipeline_cache, 1, &cpci, nullptr, &new_atmo_s); r != VK_SUCCESS) {
         destroy_new_compute(); destroy_mods(); return s.fail("atmosphere sky pipeline", r);
     }
     cpci.stage.module = atmo_a_mod; cpci.stage.pName = "aerial_main"; cpci.layout = s.atmo_aerial_pipeline_layout;
-    if (auto r = s.d.vkCreateComputePipelines(s.device, VK_NULL_HANDLE, 1, &cpci, nullptr, &new_atmo_a); r != VK_SUCCESS) {
+    if (auto r = s.d.vkCreateComputePipelines(s.device, s.pipeline_cache, 1, &cpci, nullptr, &new_atmo_a); r != VK_SUCCESS) {
         destroy_new_compute(); destroy_mods(); return s.fail("atmosphere aerial pipeline", r);
     }
 
@@ -1321,7 +1409,7 @@ Result<void> Renderer::build_lookdev_pipelines(std::span<const std::uint32_t> pt
         gpci.pRasterizationState = &rs; gpci.pMultisampleState = &ms; gpci.pDepthStencilState = &ds;
         gpci.pColorBlendState = &cb; gpci.pDynamicState = &dyn; gpci.layout = s.present_pipeline_layout;
 
-        if (auto r = s.d.vkCreateGraphicsPipelines(s.device, VK_NULL_HANDLE, 1, &gpci, nullptr, &new_present); r != VK_SUCCESS) {
+        if (auto r = s.d.vkCreateGraphicsPipelines(s.device, s.pipeline_cache, 1, &gpci, nullptr, &new_present); r != VK_SUCCESS) {
             destroy_new_compute(); destroy_mods();
             return s.fail("present graphics pipeline", r);
         }
@@ -1338,14 +1426,14 @@ Result<void> Renderer::build_lookdev_pipelines(std::span<const std::uint32_t> pt
 
         stages[0].module = ov_sv_mod; stages[0].pName = "sdf_vertex_main";
         stages[1].module = ov_sf_mod; stages[1].pName = "sdf_fragment_main";
-        if (auto r = s.d.vkCreateGraphicsPipelines(s.device, VK_NULL_HANDLE, 1, &gpci, nullptr, &new_ov_sdf); r != VK_SUCCESS) {
+        if (auto r = s.d.vkCreateGraphicsPipelines(s.device, s.pipeline_cache, 1, &gpci, nullptr, &new_ov_sdf); r != VK_SUCCESS) {
             destroy_new_gfx(); destroy_new_compute(); destroy_mods();
             return s.fail("overlay sdf pipeline", r);
         }
 
         stages[0].module = ov_tv_mod; stages[0].pName = "text_vertex_main";
         stages[1].module = ov_tf_mod; stages[1].pName = "text_fragment_main";
-        if (auto r = s.d.vkCreateGraphicsPipelines(s.device, VK_NULL_HANDLE, 1, &gpci, nullptr, &new_ov_text); r != VK_SUCCESS) {
+        if (auto r = s.d.vkCreateGraphicsPipelines(s.device, s.pipeline_cache, 1, &gpci, nullptr, &new_ov_text); r != VK_SUCCESS) {
             destroy_new_gfx(); destroy_new_compute(); destroy_mods();
             return s.fail("overlay text pipeline", r);
         }
@@ -2121,153 +2209,10 @@ Result<void> Renderer::draw_pathtrace(Assets& assets, Scene& scene, std::uint32_
     writes[12].dstBinding = 13; writes[12].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;  writes[12].pImageInfo = &gbuf_desc;
     s.d.vkUpdateDescriptorSets(s.device, static_cast<std::uint32_t>(writes.size()), writes.data(), 0, nullptr);
 
-    // Schedule 3-pass M1 frame via Sync2Scheduler: PathTrace -> PostProcess (À-Trous/Bloom/AutoExp) -> Present
-    render::Sync2Scheduler scheduler;
-    const std::uint32_t accum_id = scheduler.register_image(
-        s.accum_image, VK_IMAGE_ASPECT_COLOR_BIT,
-        s.accum_initialized ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_UNDEFINED,
-        s.accum_initialized ? VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT : VK_PIPELINE_STAGE_2_NONE,
-        s.accum_initialized ? VK_ACCESS_2_SHADER_SAMPLED_READ_BIT : 0);
-    const std::uint32_t gbuf_id = scheduler.register_image(
-        s.gbuf_image, VK_IMAGE_ASPECT_COLOR_BIT,
-        s.gbuf_initialized ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_UNDEFINED,
-        s.gbuf_initialized ? VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT : VK_PIPELINE_STAGE_2_NONE,
-        s.gbuf_initialized ? VK_ACCESS_2_SHADER_SAMPLED_READ_BIT : 0);
-    const std::uint32_t post_id = scheduler.register_image(
-        s.post_image, VK_IMAGE_ASPECT_COLOR_BIT,
-        s.post_initialized ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_UNDEFINED,
-        s.post_initialized ? VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT : VK_PIPELINE_STAGE_2_NONE,
-        s.post_initialized ? VK_ACCESS_2_SHADER_SAMPLED_READ_BIT : 0);
-    const std::uint32_t swap_id = scheduler.register_image(
-        s.images[index], VK_IMAGE_ASPECT_COLOR_BIT,
-        s.initialized[index] ? VK_IMAGE_LAYOUT_PRESENT_SRC_KHR : VK_IMAGE_LAYOUT_UNDEFINED,
-        VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, 0);
-    const std::uint32_t atmo_trans_id = scheduler.register_image(
-        s.atmo_trans_image, VK_IMAGE_ASPECT_COLOR_BIT,
-        s.atmo_luts_ready ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_UNDEFINED,
-        s.atmo_luts_ready ? VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT : VK_PIPELINE_STAGE_2_NONE,
-        s.atmo_luts_ready ? VK_ACCESS_2_SHADER_SAMPLED_READ_BIT : 0);
-    const std::uint32_t atmo_sky_id = scheduler.register_image(
-        s.atmo_sky_image, VK_IMAGE_ASPECT_COLOR_BIT,
-        s.atmo_luts_ready ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_UNDEFINED,
-        s.atmo_luts_ready ? VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT : VK_PIPELINE_STAGE_2_NONE,
-        s.atmo_luts_ready ? VK_ACCESS_2_SHADER_SAMPLED_READ_BIT : 0);
-    const std::uint32_t atmo_aerial_id = scheduler.register_image(
-        s.atmo_aerial_image, VK_IMAGE_ASPECT_COLOR_BIT,
-        s.atmo_luts_ready ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_UNDEFINED,
-        s.atmo_luts_ready ? VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT : VK_PIPELINE_STAGE_2_NONE,
-        s.atmo_luts_ready ? VK_ACCESS_2_SHADER_SAMPLED_READ_BIT : 0);
-
-    std::vector<VkImageMemoryBarrier2> pass_barriers;
-
-    // Pass 0: Hillaire Atmosphere LUT Compute Passes (recomputed on first frame or parameter/camera change)
-    const std::uint64_t atmo_hash = fnv1a_bytes(&s.atmosphere_settings, sizeof(s.atmosphere_settings));
-    const std::uint64_t aerial_hash = fnv1a_bytes(&cam_ubo, sizeof(cam_ubo), atmo_hash);
-    const bool need_sky_lut = !s.atmo_luts_ready || (s.atmosphere_settings.enabled != 0u && atmo_hash != s.last_atmo_hash);
-    const bool need_aerial_lut = !s.atmo_luts_ready || (s.atmosphere_settings.enabled != 0u && aerial_hash != s.last_aerial_hash);
-
-    if (need_sky_lut && s.atmo_trans_pipeline && s.atmo_sky_pipeline) {
-        const std::array<render::PassImageUse, 1> trans_uses{{{atmo_trans_id, render::ImageUsage::ComputeStorageWrite}}};
-        (void)scheduler.plan_pass(trans_uses, pass_barriers);
-        barriers(s, pass_barriers);
-        s.d.vkCmdBindPipeline(s.command, VK_PIPELINE_BIND_POINT_COMPUTE, s.atmo_trans_pipeline);
-        s.d.vkCmdBindDescriptorSets(s.command, VK_PIPELINE_BIND_POINT_COMPUTE, s.atmo_trans_pipeline_layout, 0, 1, &s.atmo_trans_set, 0, nullptr);
-        s.d.vkCmdDispatch(s.command, (kAtmoTransWidth + 7u) / 8u, (kAtmoTransHeight + 7u) / 8u, 1u);
-
-        const std::array<render::PassImageUse, 2> sky_uses{{
-            {atmo_trans_id, render::ImageUsage::ComputeSampledRead},
-            {atmo_sky_id, render::ImageUsage::ComputeStorageWrite},
-        }};
-        (void)scheduler.plan_pass(sky_uses, pass_barriers);
-        barriers(s, pass_barriers);
-        s.d.vkCmdBindPipeline(s.command, VK_PIPELINE_BIND_POINT_COMPUTE, s.atmo_sky_pipeline);
-        s.d.vkCmdBindDescriptorSets(s.command, VK_PIPELINE_BIND_POINT_COMPUTE, s.atmo_sky_pipeline_layout, 0, 1, &s.atmo_sky_set, 0, nullptr);
-        s.d.vkCmdDispatch(s.command, (kAtmoSkyWidth + 7u) / 8u, (kAtmoSkyHeight + 7u) / 8u, 1u);
-        s.last_atmo_hash = atmo_hash;
-    }
-
-    if (need_aerial_lut && s.atmo_aerial_pipeline) {
-        const std::array<render::PassImageUse, 2> aerial_uses{{
-            {atmo_trans_id, render::ImageUsage::ComputeSampledRead},
-            {atmo_aerial_id, render::ImageUsage::ComputeStorageWrite},
-        }};
-        (void)scheduler.plan_pass(aerial_uses, pass_barriers);
-        barriers(s, pass_barriers);
-        s.d.vkCmdBindPipeline(s.command, VK_PIPELINE_BIND_POINT_COMPUTE, s.atmo_aerial_pipeline);
-        s.d.vkCmdBindDescriptorSets(s.command, VK_PIPELINE_BIND_POINT_COMPUTE, s.atmo_aerial_pipeline_layout, 0, 1, &s.atmo_aerial_set, 0, nullptr);
-        s.d.vkCmdDispatch(s.command, (kAtmoAerialSize + 3u) / 4u, (kAtmoAerialSize + 3u) / 4u, (kAtmoAerialSize + 3u) / 4u);
-        s.last_aerial_hash = aerial_hash;
-    }
-    s.atmo_luts_ready = true;
-
-    // Pass 1: Compute Path Tracing -> HDR RGBA32F accumulation image + RGBA16F G-buffer
-    const std::array<render::PassImageUse, 3> pt_uses{{
-        {accum_id, render::ImageUsage::ComputeStorageReadWrite},
-        {gbuf_id, render::ImageUsage::ComputeStorageWrite},
-        {atmo_sky_id, render::ImageUsage::ComputeSampledRead},
-    }};
-    (void)scheduler.plan_pass(pt_uses, pass_barriers);
-    barriers(s, pass_barriers);
-
-    s.d.vkCmdBindPipeline(s.command, VK_PIPELINE_BIND_POINT_COMPUTE, s.pt_pipeline);
-    s.d.vkCmdBindDescriptorSets(s.command, VK_PIPELINE_BIND_POINT_COMPUTE, s.pt_pipeline_layout, 0, 1, &s.pt_descriptor_set, 0, nullptr);
-    s.d.vkCmdDispatch(s.command, (rw + 7u) / 8u, (rh + 3u) / 4u, 1u);
-
-    // Pass 2: Compute Post-Processing (À-Trous edge-preserving denoiser + 3D aerial perspective + HDR bloom + auto-exposure)
-    const std::array<render::PassImageUse, 4> post_uses{{
-        {accum_id, render::ImageUsage::ComputeSampledRead},
-        {gbuf_id, render::ImageUsage::ComputeSampledRead},
-        {atmo_aerial_id, render::ImageUsage::ComputeSampledRead},
-        {post_id, render::ImageUsage::ComputeStorageWrite},
-    }};
-    (void)scheduler.plan_pass(post_uses, pass_barriers);
-    barriers(s, pass_barriers);
-
-    s.d.vkCmdBindPipeline(s.command, VK_PIPELINE_BIND_POINT_COMPUTE, s.post_pipeline);
-    s.d.vkCmdBindDescriptorSets(s.command, VK_PIPELINE_BIND_POINT_COMPUTE, s.post_pipeline_layout, 0, 1, &s.post_descriptor_set, 0, nullptr);
-    s.d.vkCmdDispatch(s.command, (rw + 7u) / 8u, (rh + 7u) / 8u, 1u);
-
-    // Pass 3: HDR Filmic Tonemap (AgX / ACES / Reinhard / Linear) -> Swapchain via Dynamic Rendering
-    const std::array<render::PassImageUse, 2> present_uses{{
-        {post_id, render::ImageUsage::FragmentSampledRead},
-        {swap_id, render::ImageUsage::ColorAttachmentWrite},
-    }};
-    (void)scheduler.plan_pass(present_uses, pass_barriers);
-    barriers(s, pass_barriers);
-
-    VkRenderingAttachmentInfo color{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
-    color.imageView = s.views[index];
-    color.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-    color.loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
-    color.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
-
-    VkRenderingInfo rendering{VK_STRUCTURE_TYPE_RENDERING_INFO};
-    rendering.renderArea.extent = s.extent;
-    rendering.layerCount = 1;
-    rendering.colorAttachmentCount = 1;
-    rendering.pColorAttachments = &color;
-    s.d.vkCmdBeginRendering(s.command, &rendering);
-
-    const VkViewport viewport{0, 0, float(s.extent.width), float(s.extent.height), 0, 1};
-    const VkRect2D scissor{{0, 0}, s.extent};
-    s.d.vkCmdSetViewport(s.command, 0, 1, &viewport);
-    s.d.vkCmdSetScissor(s.command, 0, 1, &scissor);
-
-    PresentPush pp{};
-    pp.exposure_ev = s.render_settings.exposure_ev;
-    pp.tonemap_mode = s.render_settings.tonemap_mode;
-    pp.debug_mode = s.render_settings.debug_mode;
-    pp.apply_srgb = (s.format == VK_FORMAT_B8G8R8A8_SRGB || s.format == VK_FORMAT_R8G8B8A8_SRGB) ? 0u : 1u;
-    pp.dither_strength = s.atmosphere_settings.dither_enabled ? s.atmosphere_settings.dither_strength : 0.0f;
-    pp.frame_index = static_cast<std::uint32_t>(s.stats.frames);
-
-    s.d.vkCmdBindPipeline(s.command, VK_PIPELINE_BIND_POINT_GRAPHICS, s.present_pipeline);
-    s.d.vkCmdBindDescriptorSets(s.command, VK_PIPELINE_BIND_POINT_GRAPHICS, s.present_pipeline_layout, 0, 1, &s.present_descriptor_set, 0, nullptr);
-    s.d.vkCmdPushConstants(s.command, s.present_pipeline_layout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(pp), &pp);
-    s.d.vkCmdDraw(s.command, 3, 1, 0, 0);
-
-    // Optional instanced 2D SDF shapes & GPU Vector Text overlay pass (zero cost when empty)
-    if ((!s.overlay_shapes.empty() || !s.overlay_glyphs.empty()) && s.overlay_sdf_pipeline && s.overlay_text_pipeline) {
+    // Upload optional 2D overlay SSBOs before RenderGraph recording so descriptor writes stay host-ordered.
+    const bool has_overlay = (!s.overlay_shapes.empty() || !s.overlay_glyphs.empty()) &&
+                             s.overlay_sdf_pipeline && s.overlay_text_pipeline;
+    if (has_overlay) {
         if (!s.overlay_shapes.empty()) {
             VK_TRY(ensure_host_buffer(s.allocator, s.overlay_shapes_ssbo, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
                                       s.overlay_shapes.size() * sizeof(Sage2OverlayShape)));
@@ -2290,7 +2235,6 @@ Result<void> Renderer::draw_pathtrace(Assets& assets, Scene& scene, std::uint32_
             VK_TRY(vmaFlushAllocation(s.allocator, s.overlay_curves_ssbo.allocation, 0, VK_WHOLE_SIZE));
             s.synced_overlay_curves_revision = s.overlay_curves_revision;
         }
-
         const VkDescriptorBufferInfo ov_s_info{s.overlay_shapes_ssbo.buffer, 0, VK_WHOLE_SIZE};
         const VkDescriptorBufferInfo ov_g_info{s.overlay_glyphs_ssbo.buffer, 0, VK_WHOLE_SIZE};
         const VkDescriptorBufferInfo ov_c_info{s.overlay_curves_ssbo.buffer, 0, VK_WHOLE_SIZE};
@@ -2306,52 +2250,230 @@ Result<void> Renderer::draw_pathtrace(Assets& assets, Scene& scene, std::uint32_
         ov_w[1].pBufferInfo = &ov_g_info;
         ov_w[2].pBufferInfo = &ov_c_info;
         s.d.vkUpdateDescriptorSets(s.device, 3, ov_w.data(), 0, nullptr);
-
-        OverlayPush ovp{};
-        ovp.viewport_width = static_cast<float>(s.extent.width);
-        ovp.viewport_height = static_cast<float>(s.extent.height);
-        ovp.apply_srgb = pp.apply_srgb;
-
-        s.d.vkCmdBindDescriptorSets(s.command, VK_PIPELINE_BIND_POINT_GRAPHICS, s.overlay_pipeline_layout, 0, 1, &s.overlay_descriptor_set, 0, nullptr);
-        s.d.vkCmdPushConstants(s.command, s.overlay_pipeline_layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(ovp), &ovp);
-        if (!s.overlay_shapes.empty()) {
-            s.d.vkCmdBindPipeline(s.command, VK_PIPELINE_BIND_POINT_GRAPHICS, s.overlay_sdf_pipeline);
-            s.d.vkCmdDraw(s.command, 6, static_cast<std::uint32_t>(s.overlay_shapes.size()), 0, 0);
-        }
-        if (!s.overlay_glyphs.empty()) {
-            s.d.vkCmdBindPipeline(s.command, VK_PIPELINE_BIND_POINT_GRAPHICS, s.overlay_text_pipeline);
-            s.d.vkCmdDraw(s.command, 6, static_cast<std::uint32_t>(s.overlay_glyphs.size()), 0, 0);
-        }
     }
 
-    s.d.vkCmdEndRendering(s.command);
-    frame.draw_count = entity_count > 0 ? entity_count : 1;
+    // M5 Production RenderGraph: Atmosphere LUTs -> PathTrace -> PostProcess -> Present+Overlay -> Optional Capture
+    auto& rg = s.render_graph;
+    if (const Sage2Result rr = rg.reset(); rr != SAGE2_OK) return std::unexpected(rr);
 
-    // Pass 3: Optional GPU Readback + Present transition via Sync2Scheduler
+    auto make_img_desc = [](std::uint32_t w, std::uint32_t h, std::uint32_t depth, VkFormat fmt, std::uint32_t bpp) {
+        render::GraphImageDesc d{};
+        d.width = w; d.height = h; d.depth = depth; d.layers = 1; d.mip_levels = 1;
+        d.vk_format = static_cast<std::uint32_t>(fmt);
+        d.vk_usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+        d.vk_aspect = VK_IMAGE_ASPECT_COLOR_BIT;
+        d.bytes_per_pixel = bpp;
+        return d;
+    };
+
+    const auto accum_id = rg.import_image(
+        "accum_hdr", make_img_desc(rw, rh, 1, VK_FORMAT_R32G32B32A32_SFLOAT, 16),
+        reinterpret_cast<std::uint64_t>(s.accum_image), reinterpret_cast<std::uint64_t>(s.accum_view),
+        s.accum_initialized ? render::GraphAccess::ComputeSampledRead : render::GraphAccess::Undefined,
+        s.accum_initialized);
+    const auto gbuf_id = rg.import_image(
+        "gbuf", make_img_desc(rw, rh, 1, VK_FORMAT_R16G16B16A16_SFLOAT, 8),
+        reinterpret_cast<std::uint64_t>(s.gbuf_image), reinterpret_cast<std::uint64_t>(s.gbuf_view),
+        s.gbuf_initialized ? render::GraphAccess::ComputeSampledRead : render::GraphAccess::Undefined,
+        s.gbuf_initialized);
+    const auto post_id = rg.import_image(
+        "post_hdr", make_img_desc(rw, rh, 1, VK_FORMAT_R32G32B32A32_SFLOAT, 16),
+        reinterpret_cast<std::uint64_t>(s.post_image), reinterpret_cast<std::uint64_t>(s.post_view),
+        s.post_initialized ? render::GraphAccess::FragmentSampledRead : render::GraphAccess::Undefined,
+        s.post_initialized);
+    const auto swap_id = rg.import_image(
+        "swapchain", make_img_desc(s.extent.width, s.extent.height, 1, s.format, 4),
+        reinterpret_cast<std::uint64_t>(s.images[index]), reinterpret_cast<std::uint64_t>(s.views[index]),
+        s.initialized[index] ? render::GraphAccess::Present : render::GraphAccess::Undefined,
+        false);
+    const auto atmo_trans_id = rg.import_image(
+        "atmo_transmittance", make_img_desc(kAtmoTransWidth, kAtmoTransHeight, 1, VK_FORMAT_R32G32B32A32_SFLOAT, 16),
+        reinterpret_cast<std::uint64_t>(s.atmo_trans_image), reinterpret_cast<std::uint64_t>(s.atmo_trans_view),
+        s.atmo_luts_ready ? render::GraphAccess::ComputeSampledRead : render::GraphAccess::Undefined,
+        s.atmo_luts_ready);
+    const auto atmo_sky_id = rg.import_image(
+        "atmo_sky", make_img_desc(kAtmoSkyWidth, kAtmoSkyHeight, 1, VK_FORMAT_R32G32B32A32_SFLOAT, 16),
+        reinterpret_cast<std::uint64_t>(s.atmo_sky_image), reinterpret_cast<std::uint64_t>(s.atmo_sky_view),
+        s.atmo_luts_ready ? render::GraphAccess::ComputeSampledRead : render::GraphAccess::Undefined,
+        s.atmo_luts_ready);
+    const auto atmo_aerial_id = rg.import_image(
+        "atmo_aerial_3d", make_img_desc(kAtmoAerialSize, kAtmoAerialSize, kAtmoAerialSize, VK_FORMAT_R16G16B16A16_SFLOAT, 8),
+        reinterpret_cast<std::uint64_t>(s.atmo_aerial_image), reinterpret_cast<std::uint64_t>(s.atmo_aerial_view),
+        s.atmo_luts_ready ? render::GraphAccess::ComputeSampledRead : render::GraphAccess::Undefined,
+        s.atmo_luts_ready);
+
+    const std::uint64_t atmo_hash = fnv1a_bytes(&s.atmosphere_settings, sizeof(s.atmosphere_settings));
+    const std::uint64_t aerial_hash = fnv1a_bytes(&cam_ubo, sizeof(cam_ubo), atmo_hash);
+    const bool need_sky_lut = !s.atmo_luts_ready || (s.atmosphere_settings.enabled != 0u && atmo_hash != s.last_atmo_hash);
+    const bool need_aerial_lut = !s.atmo_luts_ready || (s.atmosphere_settings.enabled != 0u && aerial_hash != s.last_aerial_hash);
+
+    struct FrameGraphCtx {
+        VulkanState* s;
+        std::uint32_t index;
+        std::uint32_t rw;
+        std::uint32_t rh;
+        bool has_overlay;
+    } fg_ctx{&s, index, rw, rh, has_overlay};
+
+    if (need_sky_lut && s.atmo_trans_pipeline && s.atmo_sky_pipeline) {
+        const auto p_trans = rg.add_pass("AtmoTransmittance", render::GraphPassKind::Compute, render::GraphQueueKind::Graphics,
+            [](const render::GraphPassExecContext& ctx, void* ud) noexcept -> Sage2Result {
+                auto& st = *static_cast<FrameGraphCtx*>(ud)->s;
+                ctx.d->vkCmdBindPipeline(ctx.cmd, VK_PIPELINE_BIND_POINT_COMPUTE, st.atmo_trans_pipeline);
+                ctx.d->vkCmdBindDescriptorSets(ctx.cmd, VK_PIPELINE_BIND_POINT_COMPUTE, st.atmo_trans_pipeline_layout, 0, 1, &st.atmo_trans_set, 0, nullptr);
+                ctx.d->vkCmdDispatch(ctx.cmd, (kAtmoTransWidth + 7u) / 8u, (kAtmoTransHeight + 7u) / 8u, 1u);
+                return SAGE2_OK;
+            }, &fg_ctx);
+        (void)rg.use(p_trans, atmo_trans_id, render::GraphAccess::ComputeStorageWrite);
+
+        const auto p_sky = rg.add_pass("AtmoSkyView", render::GraphPassKind::Compute, render::GraphQueueKind::Graphics,
+            [](const render::GraphPassExecContext& ctx, void* ud) noexcept -> Sage2Result {
+                auto& st = *static_cast<FrameGraphCtx*>(ud)->s;
+                ctx.d->vkCmdBindPipeline(ctx.cmd, VK_PIPELINE_BIND_POINT_COMPUTE, st.atmo_sky_pipeline);
+                ctx.d->vkCmdBindDescriptorSets(ctx.cmd, VK_PIPELINE_BIND_POINT_COMPUTE, st.atmo_sky_pipeline_layout, 0, 1, &st.atmo_sky_set, 0, nullptr);
+                ctx.d->vkCmdDispatch(ctx.cmd, (kAtmoSkyWidth + 7u) / 8u, (kAtmoSkyHeight + 7u) / 8u, 1u);
+                return SAGE2_OK;
+            }, &fg_ctx);
+        (void)rg.use(p_sky, atmo_trans_id, render::GraphAccess::ComputeSampledRead);
+        (void)rg.use(p_sky, atmo_sky_id, render::GraphAccess::ComputeStorageWrite);
+        s.last_atmo_hash = atmo_hash;
+    }
+
+    if (need_aerial_lut && s.atmo_aerial_pipeline) {
+        const auto p_aerial = rg.add_pass("AtmoAerial3D", render::GraphPassKind::Compute, render::GraphQueueKind::Graphics,
+            [](const render::GraphPassExecContext& ctx, void* ud) noexcept -> Sage2Result {
+                auto& st = *static_cast<FrameGraphCtx*>(ud)->s;
+                ctx.d->vkCmdBindPipeline(ctx.cmd, VK_PIPELINE_BIND_POINT_COMPUTE, st.atmo_aerial_pipeline);
+                ctx.d->vkCmdBindDescriptorSets(ctx.cmd, VK_PIPELINE_BIND_POINT_COMPUTE, st.atmo_aerial_pipeline_layout, 0, 1, &st.atmo_aerial_set, 0, nullptr);
+                ctx.d->vkCmdDispatch(ctx.cmd, (kAtmoAerialSize + 3u) / 4u, (kAtmoAerialSize + 3u) / 4u, (kAtmoAerialSize + 3u) / 4u);
+                return SAGE2_OK;
+            }, &fg_ctx);
+        (void)rg.use(p_aerial, atmo_trans_id, render::GraphAccess::ComputeSampledRead);
+        (void)rg.use(p_aerial, atmo_aerial_id, render::GraphAccess::ComputeStorageWrite);
+        s.last_aerial_hash = aerial_hash;
+    }
+    s.atmo_luts_ready = true;
+
+    const auto p_pt = rg.add_pass("PathTrace", render::GraphPassKind::Compute, render::GraphQueueKind::Graphics,
+        [](const render::GraphPassExecContext& ctx, void* ud) noexcept -> Sage2Result {
+            auto* f = static_cast<FrameGraphCtx*>(ud);
+            auto& st = *f->s;
+            ctx.d->vkCmdBindPipeline(ctx.cmd, VK_PIPELINE_BIND_POINT_COMPUTE, st.pt_pipeline);
+            ctx.d->vkCmdBindDescriptorSets(ctx.cmd, VK_PIPELINE_BIND_POINT_COMPUTE, st.pt_pipeline_layout, 0, 1, &st.pt_descriptor_set, 0, nullptr);
+            ctx.d->vkCmdDispatch(ctx.cmd, (f->rw + 7u) / 8u, (f->rh + 3u) / 4u, 1u);
+            return SAGE2_OK;
+        }, &fg_ctx);
+    (void)rg.use(p_pt, accum_id, s.accum_initialized ? render::GraphAccess::ComputeStorageReadWrite : render::GraphAccess::ComputeStorageWrite);
+    (void)rg.use(p_pt, gbuf_id, render::GraphAccess::ComputeStorageWrite);
+    (void)rg.use(p_pt, atmo_sky_id, render::GraphAccess::ComputeSampledRead);
+
+    const auto p_post = rg.add_pass("PostProcess", render::GraphPassKind::Compute, render::GraphQueueKind::Graphics,
+        [](const render::GraphPassExecContext& ctx, void* ud) noexcept -> Sage2Result {
+            auto* f = static_cast<FrameGraphCtx*>(ud);
+            auto& st = *f->s;
+            ctx.d->vkCmdBindPipeline(ctx.cmd, VK_PIPELINE_BIND_POINT_COMPUTE, st.post_pipeline);
+            ctx.d->vkCmdBindDescriptorSets(ctx.cmd, VK_PIPELINE_BIND_POINT_COMPUTE, st.post_pipeline_layout, 0, 1, &st.post_descriptor_set, 0, nullptr);
+            ctx.d->vkCmdDispatch(ctx.cmd, (f->rw + 7u) / 8u, (f->rh + 7u) / 8u, 1u);
+            return SAGE2_OK;
+        }, &fg_ctx);
+    (void)rg.use(p_post, accum_id, render::GraphAccess::ComputeSampledRead);
+    (void)rg.use(p_post, gbuf_id, render::GraphAccess::ComputeSampledRead);
+    (void)rg.use(p_post, atmo_aerial_id, render::GraphAccess::ComputeSampledRead);
+    (void)rg.use(p_post, post_id, render::GraphAccess::ComputeStorageWrite);
+
+    const auto p_present = rg.add_pass("PresentAndOverlay", render::GraphPassKind::Raster, render::GraphQueueKind::Graphics,
+        [](const render::GraphPassExecContext& ctx, void* ud) noexcept -> Sage2Result {
+            auto* f = static_cast<FrameGraphCtx*>(ud);
+            auto& st = *f->s;
+            VkRenderingAttachmentInfo color{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
+            color.imageView = st.views[f->index];
+            color.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+            color.loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+            color.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+
+            VkRenderingInfo rendering{VK_STRUCTURE_TYPE_RENDERING_INFO};
+            rendering.renderArea.extent = st.extent;
+            rendering.layerCount = 1;
+            rendering.colorAttachmentCount = 1;
+            rendering.pColorAttachments = &color;
+            ctx.d->vkCmdBeginRendering(ctx.cmd, &rendering);
+
+            const VkViewport viewport{0, 0, float(st.extent.width), float(st.extent.height), 0, 1};
+            const VkRect2D scissor{{0, 0}, st.extent};
+            ctx.d->vkCmdSetViewport(ctx.cmd, 0, 1, &viewport);
+            ctx.d->vkCmdSetScissor(ctx.cmd, 0, 1, &scissor);
+
+            PresentPush pp{};
+            pp.exposure_ev = st.render_settings.exposure_ev;
+            pp.tonemap_mode = st.render_settings.tonemap_mode;
+            pp.debug_mode = st.render_settings.debug_mode;
+            pp.apply_srgb = (st.format == VK_FORMAT_B8G8R8A8_SRGB || st.format == VK_FORMAT_R8G8B8A8_SRGB) ? 0u : 1u;
+            pp.dither_strength = st.atmosphere_settings.dither_enabled ? st.atmosphere_settings.dither_strength : 0.0f;
+            pp.frame_index = static_cast<std::uint32_t>(st.stats.frames);
+
+            ctx.d->vkCmdBindPipeline(ctx.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, st.present_pipeline);
+            ctx.d->vkCmdBindDescriptorSets(ctx.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, st.present_pipeline_layout, 0, 1, &st.present_descriptor_set, 0, nullptr);
+            ctx.d->vkCmdPushConstants(ctx.cmd, st.present_pipeline_layout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(pp), &pp);
+            ctx.d->vkCmdDraw(ctx.cmd, 3, 1, 0, 0);
+
+            if (f->has_overlay) {
+                OverlayPush ovp{};
+                ovp.viewport_width = static_cast<float>(st.extent.width);
+                ovp.viewport_height = static_cast<float>(st.extent.height);
+                ovp.apply_srgb = pp.apply_srgb;
+                ctx.d->vkCmdBindDescriptorSets(ctx.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, st.overlay_pipeline_layout, 0, 1, &st.overlay_descriptor_set, 0, nullptr);
+                ctx.d->vkCmdPushConstants(ctx.cmd, st.overlay_pipeline_layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(ovp), &ovp);
+                if (!st.overlay_shapes.empty()) {
+                    ctx.d->vkCmdBindPipeline(ctx.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, st.overlay_sdf_pipeline);
+                    ctx.d->vkCmdDraw(ctx.cmd, 6, static_cast<std::uint32_t>(st.overlay_shapes.size()), 0, 0);
+                }
+                if (!st.overlay_glyphs.empty()) {
+                    ctx.d->vkCmdBindPipeline(ctx.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, st.overlay_text_pipeline);
+                    ctx.d->vkCmdDraw(ctx.cmd, 6, static_cast<std::uint32_t>(st.overlay_glyphs.size()), 0, 0);
+                }
+            }
+            ctx.d->vkCmdEndRendering(ctx.cmd);
+            return SAGE2_OK;
+        }, &fg_ctx);
+    (void)rg.use(p_present, post_id, render::GraphAccess::FragmentSampledRead);
+    (void)rg.use(p_present, swap_id, render::GraphAccess::ColorAttachmentWrite);
+
     if (capture) {
-        const std::array<render::PassImageUse, 1> cap_uses{{{swap_id, render::ImageUsage::TransferSrc}}};
-        (void)scheduler.plan_pass(cap_uses, pass_barriers);
-        barriers(s, pass_barriers);
+        const auto p_cap = rg.add_pass("CaptureReadback", render::GraphPassKind::Transfer, render::GraphQueueKind::Graphics,
+            [](const render::GraphPassExecContext& ctx, void* ud) noexcept -> Sage2Result {
+                auto* f = static_cast<FrameGraphCtx*>(ud);
+                auto& st = *f->s;
+                VkBufferImageCopy copy{};
+                copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+                copy.imageExtent = {st.extent.width, st.extent.height, 1};
+                ctx.d->vkCmdCopyImageToBuffer(ctx.cmd, st.images[f->index], VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, st.readback, 1, &copy);
 
-        VkBufferImageCopy copy{};
-        copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-        copy.imageExtent = {s.extent.width, s.extent.height, 1};
-        s.d.vkCmdCopyImageToBuffer(s.command, s.images[index], VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, s.readback, 1, &copy);
-
-        VkBufferMemoryBarrier2 bmb{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2};
-        bmb.srcStageMask = VK_PIPELINE_STAGE_2_COPY_BIT; bmb.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
-        bmb.dstStageMask = VK_PIPELINE_STAGE_2_HOST_BIT; bmb.dstAccessMask = VK_ACCESS_2_HOST_READ_BIT;
-        bmb.srcQueueFamilyIndex = bmb.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-        bmb.buffer = s.readback; bmb.size = VK_WHOLE_SIZE;
-        VkDependencyInfo dep{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
-        dep.bufferMemoryBarrierCount = 1; dep.pBufferMemoryBarriers = &bmb;
-        s.d.vkCmdPipelineBarrier2(s.command, &dep);
+                VkBufferMemoryBarrier2 bmb{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2};
+                bmb.srcStageMask = VK_PIPELINE_STAGE_2_COPY_BIT; bmb.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
+                bmb.dstStageMask = VK_PIPELINE_STAGE_2_HOST_BIT; bmb.dstAccessMask = VK_ACCESS_2_HOST_READ_BIT;
+                bmb.srcQueueFamilyIndex = bmb.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+                bmb.buffer = st.readback; bmb.size = VK_WHOLE_SIZE;
+                VkDependencyInfo dep{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+                dep.bufferMemoryBarrierCount = 1; dep.pBufferMemoryBarriers = &bmb;
+                ctx.d->vkCmdPipelineBarrier2(ctx.cmd, &dep);
+                return SAGE2_OK;
+            }, &fg_ctx);
+        (void)rg.use(p_cap, swap_id, render::GraphAccess::ImageTransferSrc);
     }
 
-    const std::array<render::PassImageUse, 1> fin_uses{{{swap_id, render::ImageUsage::Present}}};
-    (void)scheduler.plan_pass(fin_uses, pass_barriers);
-    barriers(s, pass_barriers);
+    (void)rg.export_resource(swap_id, render::GraphAccess::Present);
+    if (const Sage2Result cr = rg.compile(s.completed_serial); cr != SAGE2_OK) {
+        s.set_diagnostic("RenderGraph compile failed: " + rg.last_error());
+        return std::unexpected(cr);
+    }
+    if (const Sage2Result er = rg.execute(s.submission_serial + 1u, s.command, s.timestamp_pool); er != SAGE2_OK) {
+        s.set_diagnostic("RenderGraph execute failed: " + rg.last_error());
+        return std::unexpected(er);
+    }
+    s.last_graph_stats = rg.stats();
+    if (s.last_graph_json.empty()) s.last_graph_json = rg.export_json();
 
+    frame.draw_count = entity_count > 0 ? entity_count : 1;
     s.accum_initialized = s.gbuf_initialized = s.post_initialized = true;
     if (s.render_settings.accumulate && s.render_settings.debug_mode == SAGE2_DEBUG_LIT) {
         ++s.lookdev_stats.accumulated_frames;
@@ -2361,10 +2483,12 @@ Result<void> Renderer::draw_pathtrace(Assets& assets, Scene& scene, std::uint32_
     return {};
 }
 
-Result<Sage2GraphicsFrame> Renderer::draw(Assets& assets, Scene& scene, std::uint32_t width, std::uint32_t height, bool capture) {
+Result<Sage2GraphicsFrame> Renderer::draw(Assets& assets, Scene& scene, std::uint32_t width, std::uint32_t height, bool capture,
+                                          core::Profiler* profiler) {
     auto& s = *state_;
+    const std::uint64_t prof_t0 = core::Profiler::now_ns();
     const auto t0 = std::chrono::steady_clock::now();
-    if (!s.surface || !s.device || s.lost) return std::unexpected(SAGE2_GRAPHICS_STATE);
+    if (!s.surface || !s.device || s.lost || s.fault_state.device_lost) return std::unexpected(SAGE2_GRAPHICS_STATE);
     Sage2GraphicsFrame frame{}; frame.frame_index = s.stats.frames;
     if (!width || !height) { frame.skipped = 1; return frame; }
     if (!s.chain || s.dirty || s.extent.width != width || s.extent.height != height) {
@@ -2372,6 +2496,26 @@ Result<Sage2GraphicsFrame> Renderer::draw(Assets& assets, Scene& scene, std::uin
     }
     if (!s.chain || !s.extent.width || !s.extent.height) { frame.skipped = 1; return frame; }
     VK_TRY(s.d.vkWaitForFences(s.device, 1, &s.fence, VK_TRUE, UINT64_MAX));
+    s.completed_serial = s.submission_serial;
+    (void)s.staging_ring.reclaim(s.completed_serial);
+    (void)s.deferred_destroy.reclaim(s.completed_serial);
+    if (s.has_pending_timestamps && s.timestamp_pool) {
+        s.render_graph.resolve_gpu_timestamps(s.timestamp_pool);
+        const auto pt = s.render_graph.pass_timings();
+        s.last_pass_timings.assign(pt.begin(), pt.end());
+        float total_gpu = 0.0f;
+        for (const auto& p : s.last_pass_timings) total_gpu += p.gpu_ms;
+        s.last_gpu_total_ms = total_gpu;
+        s.last_graph_json = s.render_graph.export_json();
+        s.has_pending_timestamps = false;
+        if (profiler) {
+            for (const auto& p : s.last_pass_timings) {
+                profiler->record_span(core::TraceCategory::Gpu, p.name, prof_t0,
+                                      static_cast<std::uint64_t>(std::max(0.0f, p.gpu_ms) * 1e6f),
+                                      s.stats.frames, p.queue_kind, 0);
+            }
+        }
+    }
     std::uint32_t index{};
     auto result = s.d.vkAcquireNextImageKHR(s.device, s.chain, UINT64_MAX, s.acquired, VK_NULL_HANDLE, &index);
     if (result == VK_ERROR_OUT_OF_DATE_KHR) { s.dirty = true; frame.skipped = 1; return frame; }
@@ -2382,7 +2526,8 @@ Result<Sage2GraphicsFrame> Renderer::draw(Assets& assets, Scene& scene, std::uin
     VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO}; begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
     VK_TRY(s.d.vkBeginCommandBuffer(s.command, &begin));
 
-    if (s.render_settings.render_mode == SAGE2_RENDER_MODE_PATH_TRACE && s.pt_pipeline && s.post_pipeline && s.present_pipeline) {
+    const bool ran_pathtrace = (s.render_settings.render_mode == SAGE2_RENDER_MODE_PATH_TRACE && s.pt_pipeline && s.post_pipeline && s.present_pipeline);
+    if (ran_pathtrace) {
         if (auto r = draw_pathtrace(assets, scene, index, capture, frame); !r) return std::unexpected(r.error());
     } else {
         // M0.3 Reverse-Z Raster Preview pass (preserved verbatim for M0.3 regression tests)
@@ -2447,7 +2592,16 @@ Result<Sage2GraphicsFrame> Renderer::draw(Assets& assets, Scene& scene, std::uin
     submit.signalSemaphoreInfoCount = 1; submit.pSignalSemaphoreInfos = &signal; submit.commandBufferInfoCount = 1; submit.pCommandBufferInfos = &command;
     VK_TRY(s.d.vkResetFences(s.device, 1, &s.fence));
     result = s.d.vkQueueSubmit2(s.queue, 1, &submit, s.fence);
-    if (result != VK_SUCCESS) { s.lost = true; return s.fail("vkQueueSubmit2", result); }
+    if (result != VK_SUCCESS) {
+        s.lost = true;
+        if (result == VK_ERROR_DEVICE_LOST) {
+            s.fault_state.query_vk_fault(s.device, s.d);
+            s.set_diagnostic(s.fault_state.breadcrumb);
+        }
+        return s.fail("vkQueueSubmit2", result);
+    }
+    ++s.submission_serial;
+    s.has_pending_timestamps = (ran_pathtrace && s.timestamp_pool != VK_NULL_HANDLE);
     s.initialized[index] = true;
     VkPresentInfoKHR present{VK_STRUCTURE_TYPE_PRESENT_INFO_KHR}; present.waitSemaphoreCount = 1; present.pWaitSemaphores = &s.ready[index];
     present.swapchainCount = 1; present.pSwapchains = &s.chain; present.pImageIndices = &index;
@@ -2459,6 +2613,17 @@ Result<Sage2GraphicsFrame> Renderer::draw(Assets& assets, Scene& scene, std::uin
     frame.frame_index = s.stats.frames; frame.width = s.extent.width; frame.height = s.extent.height;
     if (capture) {
         VK_TRY(s.d.vkWaitForFences(s.device, 1, &s.fence, VK_TRUE, UINT64_MAX)); VK_TRY(vmaInvalidateAllocation(s.allocator, s.readback_memory, 0, VK_WHOLE_SIZE));
+        s.completed_serial = s.submission_serial;
+        if (s.has_pending_timestamps && s.timestamp_pool) {
+            s.render_graph.resolve_gpu_timestamps(s.timestamp_pool);
+            const auto pt = s.render_graph.pass_timings();
+            s.last_pass_timings.assign(pt.begin(), pt.end());
+            float total_gpu = 0.0f;
+            for (const auto& p : s.last_pass_timings) total_gpu += p.gpu_ms;
+            s.last_gpu_total_ms = total_gpu;
+            s.last_graph_json = s.render_graph.export_json();
+            s.has_pending_timestamps = false;
+        }
         frame.captured_bytes = frame.width * frame.height * 4; s.pixels.resize(frame.captured_bytes);
         std::memcpy(s.pixels.data(), s.mapped_readback, s.pixels.size());
         if (s.format == VK_FORMAT_B8G8R8A8_SRGB || s.format == VK_FORMAT_B8G8R8A8_UNORM)
@@ -2468,7 +2633,72 @@ Result<Sage2GraphicsFrame> Renderer::draw(Assets& assets, Scene& scene, std::uin
     const float ms = std::chrono::duration<float, std::milli>(t1 - t0).count();
     s.lookdev_stats.last_frame_ms = ms;
     s.lookdev_stats.avg_frame_ms = s.lookdev_stats.avg_frame_ms <= 0.0f ? ms : (s.lookdev_stats.avg_frame_ms * 0.9f + ms * 0.1f);
+    if (profiler) {
+        profiler->record_frame(ms, s.last_gpu_total_ms);
+        profiler->record_span(core::TraceCategory::Cpu, "renderer.draw", prof_t0,
+                              core::Profiler::now_ns() - prof_t0, s.stats.frames, 0, 0);
+    }
     return frame;
+}
+
+Sage2RenderGraphStats Renderer::render_graph_stats() const noexcept {
+    return state_->last_graph_stats;
+}
+
+Sage2MemoryStats Renderer::memory_stats() const noexcept {
+    auto& s = *state_;
+    Sage2MemoryStats out{};
+    if (s.allocator) {
+        VmaTotalStatistics stats{};
+        vmaCalculateStatistics(s.allocator, &stats);
+        out.vma_usage_bytes = stats.total.statistics.allocationBytes;
+        out.vma_block_bytes = stats.total.statistics.blockBytes;
+        out.vma_allocation_count = stats.total.statistics.allocationCount;
+
+        VmaBudget budgets[VK_MAX_MEMORY_HEAPS]{};
+        vmaGetHeapBudgets(s.allocator, budgets);
+        VkPhysicalDeviceMemoryProperties mp{};
+        s.i.vkGetPhysicalDeviceMemoryProperties(s.physical, &mp);
+        std::uint64_t total_budget = 0u;
+        for (std::uint32_t i = 0; i < mp.memoryHeapCount; ++i) {
+            total_budget += budgets[i].budget;
+        }
+        out.vma_budget_bytes = total_budget;
+    }
+    out.staging_used_bytes = s.staging_ring.used_bytes();
+    out.staging_capacity_bytes = s.staging_ring.capacity();
+    if (s.device && s.pipeline_cache) {
+        std::size_t pc_bytes = 0;
+        if (s.d.vkGetPipelineCacheData(s.device, s.pipeline_cache, &pc_bytes, nullptr) == VK_SUCCESS) {
+            out.pipeline_cache_bytes = static_cast<std::uint64_t>(pc_bytes);
+        }
+    }
+    out.deferred_pending_count = s.deferred_destroy.pending_count();
+    out.deferred_reclaimed_total = s.deferred_destroy.reclaimed_total();
+    return out;
+}
+
+Sage2QueueCaps Renderer::queue_caps() const noexcept {
+    auto& s = *state_;
+    Sage2QueueCaps out{};
+    out.graphics_family = s.family;
+    out.compute_family = s.compute_family;
+    out.transfer_family = s.transfer_family;
+    out.has_async_compute = s.has_async_compute ? 1u : 0u;
+    out.has_dedicated_transfer = s.has_dedicated_transfer ? 1u : 0u;
+    out.has_timestamps = s.has_timestamps ? 1u : 0u;
+    out.has_device_fault = s.fault_state.supported ? 1u : 0u;
+    out.device_lost = (s.lost || s.fault_state.device_lost) ? 1u : 0u;
+    out.timestamp_period_ns = s.timestamp_period_ns;
+    return out;
+}
+
+std::vector<Sage2GpuPassTiming> Renderer::pass_timings() const {
+    return state_->last_pass_timings;
+}
+
+std::string Renderer::export_graph_json() const {
+    return state_->last_graph_json;
 }
 
 void Renderer::release_demo(Assets& assets, Scene& scene) {

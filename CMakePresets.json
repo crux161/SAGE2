@@ -37,6 +37,15 @@
       }
     },
     {
+      "name": "m01-tsan",
+      "displayName": "M0.1/M5 with ThreadSanitizer (Clang/GCC)",
+      "inherits": "m01",
+      "binaryDir": "${sourceDir}/build/m01-tsan",
+      "cacheVariables": {
+        "SAGE2_ENABLE_TSAN": "ON"
+      }
+    },
+    {
       "name": "m02",
       "displayName": "M0.2 .NET 10 dual-mode host",
       "inherits": "m01",
@@ -79,6 +88,10 @@
       "configurePreset": "m01-sanitize"
     },
     {
+      "name": "m01-tsan",
+      "configurePreset": "m01-tsan"
+    },
+    {
       "name": "m02",
       "configurePreset": "m02"
     },
@@ -115,6 +128,16 @@
     {
       "name": "m01-sanitize",
       "configurePreset": "m01-sanitize",
+      "output": {
+        "outputOnFailure": true
+      },
+      "execution": {
+        "noTestsAction": "error"
+      }
+    },
+    {
+      "name": "m01-tsan",
+      "configurePreset": "m01-tsan",
       "output": {
         "outputOnFailure": true
       },

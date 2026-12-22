@@ -3,7 +3,9 @@
 #include <Jolt/Jolt.h>
 #include <Jolt/RegisterTypes.h>
 #include <Jolt/Core/Factory.h>
+#include <Jolt/Core/FixedSizeFreeList.h>
 #include <Jolt/Core/JobSystemSingleThreaded.h>
+#include <Jolt/Core/JobSystemWithBarrier.h>
 #include <Jolt/Core/TempAllocator.h>
 #include <Jolt/Physics/Body/BodyActivationListener.h>
 #include <Jolt/Physics/Body/BodyCreationSettings.h>
@@ -118,6 +120,79 @@ JPH::Quat to_jph_quat(const Sage2Quat& q) noexcept {
     return JPH::Quat(q.x * inv, q.y * inv, q.z * inv, q.w * inv);
 }
 
+// Bridges Jolt Physics jobs directly onto SAGE2's shared Chase-Lev work-stealing JobSystem.
+class Sage2JoltJobSystem final : public JPH::JobSystemWithBarrier {
+public:
+    Sage2JoltJobSystem(core::JobSystem* pool, JPH::uint max_jobs, JPH::uint max_barriers)
+        : JPH::JobSystemWithBarrier(max_barriers), pool_{pool} {
+        jobs_.Init(max_jobs, max_jobs);
+    }
+
+    int GetMaxConcurrency() const override {
+        return pool_ ? static_cast<int>(pool_->worker_count()) + 1 : 1;
+    }
+
+    JPH::JobHandle CreateJob(const char* name, JPH::ColorArg color, const JobFunction& fn,
+                             JPH::uint32 num_dependencies = 0) override {
+        JPH::uint32 idx = JPH::FixedSizeFreeList<Job>::cInvalidObjectIndex;
+        for (;;) {
+            idx = jobs_.ConstructObject(name, color, this, fn, num_dependencies);
+            if (idx != JPH::FixedSizeFreeList<Job>::cInvalidObjectIndex) break;
+            std::this_thread::yield();
+        }
+        Job* job = &jobs_.Get(idx);
+        JPH::JobHandle handle(job);
+        if (num_dependencies == 0) QueueJob(job);
+        return handle;
+    }
+
+    void CreateJobs(const char* name, JPH::ColorArg color, const JobFunction& fn,
+                    JPH::JobHandle* out_jobs, JPH::uint32 num_jobs,
+                    JPH::uint32 num_dependencies = 0) override {
+        for (JPH::uint32 i = 0; i < num_jobs; ++i) {
+            out_jobs[i] = CreateJob(name, color, fn, num_dependencies);
+        }
+    }
+
+protected:
+    void QueueJob(Job* job) override {
+        job->AddRef();
+        if (!pool_ || pool_->worker_count() == 0u) {
+            job->Execute();
+            job->Release();
+            return;
+        }
+        core::TaskDesc desc{};
+        desc.priority = core::TaskPriority::High;
+        desc.flags = core::kTaskDetached;
+        desc.function = [](const core::TaskContext&, void* ud) noexcept -> Sage2Result {
+            auto* j = static_cast<Job*>(ud);
+            j->Execute();
+            j->Release();
+            return SAGE2_OK;
+        };
+        desc.user_data = job;
+        desc.name = "jolt.job";
+        if (!pool_->submit(desc)) {
+            // Saturated fallback: execute inline so Jolt barrier never starves.
+            job->Execute();
+            job->Release();
+        }
+    }
+
+    void QueueJobs(Job** jobs, JPH::uint count) override {
+        for (JPH::uint i = 0; i < count; ++i) QueueJob(jobs[i]);
+    }
+
+    void FreeJob(Job* job) override {
+        jobs_.DestructObject(job);
+    }
+
+private:
+    core::JobSystem* pool_{nullptr};
+    JPH::FixedSizeFreeList<Job> jobs_;
+};
+
 } // namespace
 
 struct PhysicsWorld::Impl final : public JPH::ContactListener {
@@ -125,7 +200,7 @@ struct PhysicsWorld::Impl final : public JPH::ContactListener {
     ObjectVsBroadPhaseLayerFilterImpl obj_vs_bp_filter;
     ObjectLayerPairFilterImpl obj_pair_filter;
     std::unique_ptr<JPH::TempAllocatorImpl> temp_alloc;
-    std::unique_ptr<JPH::JobSystemSingleThreaded> job_system;
+    std::unique_ptr<JPH::JobSystem> job_system;
     JPH::PhysicsSystem system;
 
     ankerl::unordered_dense::map<Sage2Entity, JPH::BodyID> entity_to_body;
@@ -136,10 +211,14 @@ struct PhysicsWorld::Impl final : public JPH::ContactListener {
     std::vector<Sage2ContactEvent> pending_contacts;
     std::atomic<bool> quiesced{false};
 
-    Impl() {
+    explicit Impl(core::JobSystem* jobs) {
         GlobalJoltGuard::acquire();
-        temp_alloc = std::make_unique<JPH::TempAllocatorImpl>(4 * 1024 * 1024);
-        job_system = std::make_unique<JPH::JobSystemSingleThreaded>(JPH::cMaxPhysicsJobs);
+        temp_alloc = std::make_unique<JPH::TempAllocatorImpl>(8 * 1024 * 1024);
+        if (jobs && jobs->worker_count() > 0u) {
+            job_system = std::make_unique<Sage2JoltJobSystem>(jobs, JPH::cMaxPhysicsJobs, JPH::cMaxPhysicsBarriers);
+        } else {
+            job_system = std::make_unique<JPH::JobSystemSingleThreaded>(JPH::cMaxPhysicsJobs);
+        }
         constexpr JPH::uint max_bodies = 4096;
         constexpr JPH::uint num_body_mutexes = 0;
         constexpr JPH::uint max_body_pairs = 8192;
@@ -213,7 +292,7 @@ struct PhysicsWorld::Impl final : public JPH::ContactListener {
     }
 };
 
-PhysicsWorld::PhysicsWorld() : impl_{std::make_unique<Impl>()} {}
+PhysicsWorld::PhysicsWorld(core::JobSystem* jobs) : impl_{std::make_unique<Impl>(jobs)} {}
 PhysicsWorld::~PhysicsWorld() = default;
 
 Result<void> PhysicsWorld::add_body(Scene& scene, Sage2Entity entity, const Sage2PhysicsBodyDesc& desc) {

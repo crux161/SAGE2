@@ -11,6 +11,7 @@
 #pragma once
 
 #include "scene.hpp"
+#include "core/jobs.hpp"
 #include <sage2/sage2_gameplay_abi.h>
 #include <cstdint>
 #include <memory>
@@ -20,7 +21,7 @@ namespace sage2 {
 
 class PhysicsWorld {
 public:
-    PhysicsWorld();
+    explicit PhysicsWorld(core::JobSystem* jobs = nullptr);
     ~PhysicsWorld();
     PhysicsWorld(const PhysicsWorld&) = delete;
     PhysicsWorld& operator=(const PhysicsWorld&) = delete;

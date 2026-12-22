@@ -6,6 +6,7 @@
 #include <sage2/sage2_lookdev_abi.h>
 #include <sage2/sage2_overlay_abi.h>
 #include <sage2/sage2_spline_abi.h>
+#include <sage2/sage2_telemetry_abi.h>
 #include <sage2/sage2_viewport_abi.h>
 #include <cstdio>
 #include <cstring>
@@ -23,6 +24,7 @@ struct Session {
     Sage2AtmosphereApi atmosphere{};
     Sage2SplineApi spline{};
     Sage2OverlayApi overlay{};
+    Sage2TelemetryApi telemetry{};
     Sage2Engine engine{};
     Session(void (SAGE2_CDECL *callback)(void*, Sage2LogLevel, Sage2StringView) = &log, void* user = nullptr) {
         check(sage2_get_engine_api(SAGE2_ABI_VERSION, sizeof(core), &core), "core API");
@@ -33,6 +35,7 @@ struct Session {
         check(sage2_get_atmosphere_api(SAGE2_ATMOSPHERE_ABI_VERSION, sizeof(atmosphere), &atmosphere), "atmosphere API");
         check(sage2_get_spline_api(SAGE2_SPLINE_ABI_VERSION, sizeof(spline), &spline), "spline API");
         check(sage2_get_overlay_api(SAGE2_OVERLAY_ABI_VERSION, sizeof(overlay), &overlay), "overlay API");
+        check(sage2_get_telemetry_api(SAGE2_TELEMETRY_ABI_VERSION, sizeof(telemetry), &telemetry), "telemetry API");
         const Sage2EngineConfig config{SAGE2_ABI_VERSION, sizeof(config), 64, 64, callback, user};
         check(core.create(&config, &engine), "engine create");
     }

@@ -78,9 +78,9 @@ bool same(const Sage2Transform& a, const Sage2Transform& b) {
 
 class Lab final : public QMainWindow {
 public:
-    Lab(bool test, bool lookdevTest, bool m2Test, bool m3Test, bool m4Test, std::filesystem::path captures,
+    Lab(bool test, bool lookdevTest, bool m2Test, bool m3Test, bool m4Test, bool m5Test, std::filesystem::path captures,
         std::filesystem::path gltfPath = {}, std::filesystem::path hdrPath = {}, std::filesystem::path fontPath = {})
-        : test_{test}, lookdevTest_{lookdevTest}, m2Test_{m2Test}, m3Test_{m3Test}, m4Test_{m4Test}, captures_{std::move(captures)},
+        : test_{test}, lookdevTest_{lookdevTest}, m2Test_{m2Test}, m3Test_{m3Test}, m4Test_{m4Test}, m5Test_{m5Test}, captures_{std::move(captures)},
           gltfPath_{std::move(gltfPath)}, hdrPath_{std::move(hdrPath)}, fontPath_{std::move(fontPath)},
           loader_{QStringLiteral(SAGE2_VULKAN_LIBRARY)} {
         setWindowTitle(QStringLiteral("SAGE·Lab"));
@@ -105,7 +105,7 @@ public:
         constexpr std::array candidates{"VK_KHR_surface", "VK_EXT_metal_surface", "VK_MVK_macos_surface",
             "VK_KHR_win32_surface", "VK_KHR_xcb_surface", "VK_KHR_xlib_surface", "VK_KHR_wayland_surface"};
         for (auto name : candidates) if (available.contains(name)) extensions.push_back(name);
-        session_->create(reinterpret_cast<std::uint64_t>(proc), extensions, test_ || lookdevTest_ || m2Test_ || m3Test_ || m4Test_);
+        session_->create(reinterpret_cast<std::uint64_t>(proc), extensions, test_ || lookdevTest_ || m2Test_ || m3Test_ || m4Test_ || m5Test_);
         instance_.setFlags(QVulkanInstance::NoDebugOutputRedirect);
         instance_.setVkInstance(reinterpret_cast<VkInstance>(session_->info().instance));
         if (!instance_.create()) throw std::runtime_error("Qt cannot adopt engine VkInstance");
@@ -300,6 +300,27 @@ private:
         library_ = new MaterialLibrary;
         rendererPanel_ = new RendererPanel;
         renderSettings_ = new RenderSettingsPanel;
+        telemetryPanel_ = new TelemetryPanel;
+        telemetryPanel_->resetPacing = [this] {
+            if (session_ && attached_) (void)session_->telemetry.reset_pacing(session_->engine);
+        };
+        telemetryPanel_->exportGraphJson = [this] {
+            if (!session_ || !attached_) return;
+            std::uint32_t req = 0;
+            if (session_->telemetry.export_graph_json(session_->engine, nullptr, 0, &req) == SAGE2_OK && req > 0) {
+                std::string buf(req, '\0');
+                if (session_->telemetry.export_graph_json(session_->engine, buf.data(), req, &req) == SAGE2_OK) {
+                    console_->append(SAGE2_LOG_INFO, QString("RenderGraph JSON: %1").arg(QString::fromUtf8(buf.c_str())));
+                }
+            }
+        };
+        telemetryPanel_->exportTraceJson = [this] {
+            if (!session_ || !attached_) return;
+            std::uint32_t req = 0;
+            if (session_->telemetry.export_trace_json(session_->engine, nullptr, 0, &req) == SAGE2_OK && req > 0) {
+                console_->append(SAGE2_LOG_INFO, QString("Chrome Trace JSON ready (%1 bytes)").arg(req));
+            }
+        };
         gameplayPanel_ = new GameplayPanel;
         shelf_ = new SculptShelf;
         sculptTools_ = new SculptTools;
@@ -308,6 +329,7 @@ private:
         outlinerDock_->addPage("Outliner", outliner_);
         rendererDock_ = new PanelDock("Renderer", this);
         rendererDock_->addPage("Render Settings", renderSettings_);
+        rendererDock_->addPage("Telemetry (M5)", telemetryPanel_);
         rendererDock_->addPage("Gameplay (M2)", gameplayPanel_);
         rendererDock_->addPage("Renderer", rendererPanel_);
         inspectorDock_ = new PanelDock("Inspector", this);
@@ -1558,6 +1580,25 @@ private:
                                     "<span style='color:#62666f'>&nbsp;&nbsp;/&nbsp;&nbsp;Clip-space preview</span>");
                 }
             }
+            if (telemetryPanel_) {
+                Sage2FramePacingStats pacing{};
+                Sage2RenderGraphStats rg{};
+                Sage2MemoryStats mem{};
+                Sage2QueueCaps qcaps{};
+                Sage2JobStats jst{};
+                std::uint32_t passCount = 0;
+                (void)session_->telemetry.frame_pacing(session_->engine, &pacing);
+                (void)session_->telemetry.render_graph_stats(session_->engine, &rg);
+                (void)session_->telemetry.memory_stats(session_->engine, &mem);
+                (void)session_->telemetry.queue_caps(session_->engine, &qcaps);
+                (void)session_->telemetry.job_stats(session_->engine, &jst);
+                std::vector<Sage2GpuPassTiming> passes;
+                if (session_->telemetry.pass_timings(session_->engine, nullptr, 0, &passCount) == SAGE2_OK && passCount > 0) {
+                    passes.resize(passCount);
+                    (void)session_->telemetry.pass_timings(session_->engine, passes.data(), passCount, &passCount);
+                }
+                telemetryPanel_->refresh(pacing, rg, mem, qcaps, jst, passes);
+            }
         }
     }
 
@@ -1602,6 +1643,71 @@ private:
                     showcaseBooted_ = true;
                     if (m2Test_ || m3Test_) loadGlassDragonShowcase();
                     else loadShowcaseScene();
+                }
+            }
+            if (m5Test_ && attached_) {
+                if (ticks_ == 8) {
+                    rendererDock_->setCurrent(1); // Telemetry (M5) page
+                }
+                if (ticks_ == 24) captureRequested_ = true;
+                if (ticks_ >= 30) {
+                    const auto ginfo = session_->info();
+                    Sage2FramePacingStats pacing{};
+                    Sage2RenderGraphStats rg{};
+                    Sage2MemoryStats mem{};
+                    Sage2QueueCaps qcaps{};
+                    Sage2JobStats jst{};
+                    session_->check(session_->telemetry.frame_pacing(session_->engine, &pacing), "M5 editor pacing");
+                    session_->check(session_->telemetry.render_graph_stats(session_->engine, &rg), "M5 editor rg");
+                    session_->check(session_->telemetry.memory_stats(session_->engine, &mem), "M5 editor mem");
+                    session_->check(session_->telemetry.queue_caps(session_->engine, &qcaps), "M5 editor qcaps");
+                    session_->check(session_->telemetry.job_stats(session_->engine, &jst), "M5 editor jobs");
+                    std::uint32_t passCount = 0;
+                    session_->check(session_->telemetry.pass_timings(session_->engine, nullptr, 0, &passCount), "M5 editor pass count");
+                    std::vector<Sage2GpuPassTiming> passes(passCount);
+                    if (passCount > 0) {
+                        session_->check(session_->telemetry.pass_timings(session_->engine, passes.data(), passCount, &passCount), "M5 editor passes");
+                    }
+                    telemetryPanel_->refresh(pacing, rg, mem, qcaps, jst, passes);
+
+                    std::uint32_t gJsonLen = 0, tJsonLen = 0;
+                    session_->check(session_->telemetry.export_graph_json(session_->engine, nullptr, 0, &gJsonLen), "M5 graph json len");
+                    std::string gJson(gJsonLen, '\0');
+                    session_->check(session_->telemetry.export_graph_json(session_->engine, gJson.data(), gJsonLen, &gJsonLen), "M5 graph json");
+                    session_->check(session_->telemetry.export_trace_json(session_->engine, nullptr, 0, &tJsonLen), "M5 trace json len");
+                    std::string tJson(tJsonLen, '\0');
+                    session_->check(session_->telemetry.export_trace_json(session_->engine, tJson.data(), tJsonLen, &tJsonLen), "M5 trace json");
+
+                    if (ginfo.validation_errors || ginfo.validation_warnings)
+                        throw std::runtime_error("M5 Qt Vulkan validation errors/warnings");
+                    if (rg.pass_count < 3 || passCount < 3 || pacing.sample_count < 10 || mem.vma_usage_bytes == 0 ||
+                        jst.worker_count == 0 || telemetryPanel_->passRowCount() < 3)
+                        throw std::runtime_error("M5 Qt telemetry assertions failed");
+
+                    std::filesystem::create_directories(captures_);
+                    if (auto* fg = std::fopen((captures_ / "m5_editor_graph.json").string().c_str(), "w")) {
+                        std::fwrite(gJson.c_str(), 1, std::strlen(gJson.c_str()), fg);
+                        std::fclose(fg);
+                    }
+                    if (auto* ft = std::fopen((captures_ / "m5_editor_trace.json").string().c_str(), "w")) {
+                        std::fwrite(tJson.c_str(), 1, std::strlen(tJson.c_str()), ft);
+                        std::fclose(ft);
+                    }
+                    if (auto* f = std::fopen((captures_ / "m5_editor_result.json").string().c_str(), "w")) {
+                        std::fprintf(f, "{\"device\":\"%s\",\"frames\":%llu,\"rg_passes\":%u,\"rg_barriers\":%u,\"pass_timings\":%u,\"cpu_p50_ms\":%.3f,\"gpu_p50_ms\":%.3f,\"vma_bytes\":%llu,\"workers\":%u,\"has_timestamps\":%u,\"validation_errors\":%llu,\"validation_warnings\":%llu}\n",
+                            ginfo.device_name, static_cast<unsigned long long>(ginfo.frames),
+                            rg.pass_count, rg.barrier_count, passCount,
+                            pacing.cpu_p50_ms, pacing.gpu_p50_ms,
+                            static_cast<unsigned long long>(mem.vma_usage_bytes),
+                            jst.worker_count, qcaps.has_timestamps,
+                            static_cast<unsigned long long>(ginfo.validation_errors),
+                            static_cast<unsigned long long>(ginfo.validation_warnings));
+                        std::fclose(f);
+                    }
+                    std::puts("PASS Qt M5 Live Telemetry Dock (RenderGraph + Hardware GPU Timestamps + VMA + JobSystem via C11 ABI)");
+                    timer_.stop();
+                    close();
+                    return;
                 }
             }
             if (m4Test_ && attached_) {
@@ -1962,7 +2068,7 @@ private:
     }
 
     // State.
-    bool test_{}, lookdevTest_{}, m2Test_{}, m3Test_{}, m4Test_{}, attached_{}, captureRequested_{}, layoutReady_{}, showcaseBooted_{}, rightMouseHeld_{};
+    bool test_{}, lookdevTest_{}, m2Test_{}, m3Test_{}, m4Test_{}, m5Test_{}, attached_{}, captureRequested_{}, layoutReady_{}, showcaseBooted_{}, rightMouseHeld_{};
     bool playing_{}, hudEnabled_{};
     int playRevision_{1};
     unsigned scriptReloadCount_{}, m3Picks_{}, splineSpawnCount_{};
@@ -2008,6 +2114,7 @@ private:
     Console* console_{};
     RendererPanel* rendererPanel_{};
     RenderSettingsPanel* renderSettings_{};
+    TelemetryPanel* telemetryPanel_{};
     GameplayPanel* gameplayPanel_{};
     SculptShelf* shelf_{};
     SculptTools* sculptTools_{};
@@ -2076,7 +2183,7 @@ int main(int argc, char** argv) {
     theme::apply(app);
     app.setApplicationName("SAGE·Lab");
     app.setOrganizationName("SAGE2");
-    bool test = false, lookdevTest = false, m2Test = false, m3Test = false, m4Test = false;
+    bool test = false, lookdevTest = false, m2Test = false, m3Test = false, m4Test = false, m5Test = false;
     std::filesystem::path captures = "captures/qt";
     std::filesystem::path gltfPath, hdrPath, fontPath;
     for (int i = 1; i < argc; ++i) {
@@ -2086,13 +2193,14 @@ int main(int argc, char** argv) {
         else if (arg == "--m2-self-test") m2Test = true;
         else if (arg == "--m3-self-test") m3Test = true;
         else if (arg == "--m4-self-test") m4Test = true;
+        else if (arg == "--m5-self-test") m5Test = true;
         else if (arg == "--capture-dir" && i + 1 < argc) captures = argv[++i];
         else if (arg == "--gltf" && i + 1 < argc) gltfPath = argv[++i];
         else if (arg == "--hdr" && i + 1 < argc) hdrPath = argv[++i];
         else if (arg == "--font" && i + 1 < argc) fontPath = argv[++i];
     }
     try {
-        Lab lab(test, lookdevTest, m2Test, m3Test, m4Test, captures, gltfPath, hdrPath, fontPath);
+        Lab lab(test, lookdevTest, m2Test, m3Test, m4Test, m5Test, captures, gltfPath, hdrPath, fontPath);
         lab.show();
         return app.exec();
     } catch (const std::exception& e) {

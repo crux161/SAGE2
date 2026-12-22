@@ -1,14 +1,18 @@
-# SAGE2 roadmap — one finished scene, then a game loop
+# SAGE2 roadmap — vertical slice to AAA open-world engine
 
-**Direction:** [SEED.md](../SEED.md). **Baseline date:** 2026-12-21.
+**Direction:** [SEED.md](../SEED.md), [ADR 0001](decisions/0001-sage2-architecture.md), [ADR 0002](decisions/0002-hybrid-gpu-driven-architecture.md), and [notes/thoughts.md](../notes/thoughts.md). **Ratified:** 2026-12-22.
 **Current delivery:** Milestones 0, 1, 2, 3, and 4 complete on macOS arm64 (bootstrap, M0.1 C++23 core/C11 ABI, M0.2 dual-mode C# host, M0.3 Vulkan 1.3+ player & redesigned SAGE·Lab Qt6 shell, M1 Laura-inspired Vulkan 1.3+ compute path tracer + Look-Dev showcase, M2 Gameplay & Authoring Loop with Roslyn SourceGen/SQLite AssetDB/Jolt/MarbleCourse, M3 Viewport Ray-Picking, 3D Gizmo, Selection Outlines & Playable Native AOT SDL3 Runtime, and M4 Physical Atmosphere LUTs, RMF Spline Geometry & GPU Vector HUD — 45/45 CTests + 11/11 ASan/UBSan passing).
-**Next task:** Linux/Windows cross-platform qualification or post-M4 roadmap selection. See [M4 acceptance evidence](evidence/M4-2026-12-21.md).
+**Next task:** **M5 — Engine Scale, Production Render Graph, Profiler & Cross-Platform Qualification.** See [M4 acceptance evidence](evidence/M4-2026-12-21.md) and [ADR 0002](decisions/0002-hybrid-gpu-driven-architecture.md).
 
-SAGE v1 remains a frozen C99 baseline. SAGE2 starts a new C++23 engine with
-C#/.NET 10 gameplay, a pure C11 ABI, Vulkan 1.3+, and the Qt6 Widgets
-SAGE·Lab editor. The first product proof is one finished showcase scene.
-The second is a usable gameplay and authoring loop around that scene.
-Feature breadth and comparisons with RAGE or Unreal are not acceptance gates.
+SAGE v1 remains a frozen C99 reference baseline. SAGE2 is a C++23 engine with
+C#/.NET 10 gameplay, a pure C11 ABI, exclusive Vulkan 1.3+, and the Qt6 Widgets
+SAGE·Lab editor. M0–M4 proved the core architecture, look-dev quality, and
+authoring/gameplay loop. M5–M11 expand SAGE2 into an industry-grounded AAA
+open-world engine built around *Meiro*'s directional vision (massive multi-biome
+vertical worlds, floating islands, GPU-driven geometry streaming, unified
+water/atmosphere/cloth/hair/foliage simulation, and toggleable real-time RT GI),
+keeping every milestone gated on measurable test, visual, and performance
+evidence rather than unchecked feature breadth.
 
 ## Status and sequencing
 
@@ -22,12 +26,17 @@ Feature breadth and comparisons with RAGE or Unreal are not acceptance gates.
 | M2 — gameplay and authoring | Passed on macOS arm64, 2026-12-15 | 30/30 combined CTests; Roslyn SourceGen (`SAGE2001`–`SAGE2003`) & zero-reflection C11 Script Inspector, editor-only SQLite Asset DB & byte-deterministic manifest cooker, Jolt Physics v5.7.0, OBJ + Beer-Lambert glass/checkerboard, playable MarbleCourse in CoreCLR reload & zero-SQLite/Qt Native AOT player; [report](evidence/M2-2026-12-15.md) |
 | M3 — viewport picking, gizmo, outlines & playable runtime | Passed on macOS arm64, 2026-12-15 | 33/33 combined CTests; C11 `Sage2ViewportApi`, exact SAH BVH ray-picking, GPU amber silhouette outline, analytical 3D Translate/Rotate/Scale gizmo + QUndoStack drag, live Native AOT SDL3 playable MarbleCourse (zero CoreCLR/SQLite/Qt); [report](evidence/M3-2026-12-15.md) |
 | M4 — physical atmosphere, RMF splines & GPU vector HUD | Passed on macOS arm64, 2026-12-21 | 45/45 combined CTests + 11/11 ASan/UBSan; C11 `Sage2AtmosphereApi`/`Sage2SplineApi`/`Sage2OverlayApi` parity, Hillaire Transmittance/Sky/3D Aerial LUTs + triangular-PDF IGN dithering, Double-Reflection RMF road/tube BVH extrusion, pure C++23 TrueType SFNT parser + 3× supersampled GPU quadratic Bézier text & 2D SDF overlays, live SDL3 & Qt6 SAGE·Lab showcases (0 validation errors/warnings); [report](evidence/M4-2026-12-21.md) |
+| M5 — engine scale, Render Graph, profiler & cross-platform qualification | Planned (Next) | Work-stealing C++23 job system + parallel EnTT phases, Vulkan 1.3+ Render Graph with transient VMA aliasing & async compute/transfer queues, CPU/GPU timestamp profiler, Linux/Windows Vulkan qualification |
+| M6 — GPU-driven Visibility Buffer, virtualized geometry & micro-displacement | Planned | Offline `meshoptimizer` Cluster-DAG 64 KiB page cooker, Two-Pass GPU Hi-Z culling, HW + Compute micro-triangle Visibility Buffer, GPU residency feedback & VRAM page eviction, adaptive compute micro-displacement, clustered PBR decals |
+| M7 — toggleable hybrid lighting, shadows, temporal pipeline & RT GI | Planned | Virtual Shadow Maps / cached CSM, clustered many-light grid, motion vectors + TAA/TAAU (FSR), RT-OFF (GTAO/SSGI/SSR/SW probes) ↔ RT-ON (`VK_KHR_ray_query` shadows, glossy RT, ReSTIR/DDGI + SVGF), ACEScg/OCIO calibration, M1 path tracer Reference Oracle |
+| M8 — 64-bit large-world 3D partition, async I/O & biome PCG | Planned | `double`/sector LWC + camera-relative GPU space (EnTT + `JPH_DOUBLE_PRECISION`), 3D World Partition (floating islands + multi-source streaming foci), OS-native async I/O (`io_uring`/`IoRing`), hybrid terrain + overhangs, biome PCG + M4 spline roads/rivers + HLOD landmarks + GPU foliage |
+| M9 — unified world field bus, reactive fog, 3-tier water & XPBD cloth/hair | Planned | Shared 3D Wind/Velocity & Surface Wetness/Snow clipmaps, Temporal Froxel fog + local GPU Eulerian velocity advection + volumetric clouds, 3-tier water (FFT Ocean + GPU SWE shoreline + proximity-activated GPU FLIP bubble), GPU XPBD cloth & strand hair + Marschner/sheen shading |
+| M10 — characters, animation, spatial audio, GPU VFX & 3D crowd AI | Planned | GPU skeletal skinning + IK + Motion Matching + Jolt active ragdoll, spatial 3D audio + occlusion + FDN reverb + stems, modular GPU compute VFX, tiled + 3D volumetric navmesh & tiered crowd/battlefield LOD |
+| M11 — production authoring scale, DDC, prefabs, saves, DCC & packaging | Planned | Content-addressed DDC, nested prefabs/variants + One-File-Per-Actor world layering in SAGE·Lab, versioned atomic saves, OpenUSD/Alembic/Blender live-link, offline PSO precompile manifests & zero-stutter Native AOT shipping export |
 
-Run M0.1 → M0.2 → M0.3 in order, keeping earlier CTests green before advancing.
-The bootstrap's `bootstrap.*` tests only check repository provenance and source
-integrity. They cannot satisfy any M0 gate. Native and managed work now has
-`m01.*` and `m02.*` tests. The headless player is implemented; graphics/editor
-presentation remains future work.
+Keep all prior CTest and sanitizer gates green as M5–M11 advance. The
+bootstrap's `bootstrap.*` tests only check repository provenance and source
+integrity and never satisfy engine milestone gates.
 
 ## Transition from SAGE v1
 
@@ -58,51 +67,53 @@ M0/M1/M2 are a separate sequence.
 
 | V1 scope | SAGE2 disposition | New owner / trigger |
 | --- | --- | --- |
-| v1 M0 frame pacing; M1 HAL, allocator/VFS/jobs | Adapt fixed-tick, interpolation and timing lessons; SDL3 desktop host. Keep failure/ownership discipline; replace the custom portability scaffolding only as needed | M0 player lifecycle; M2 fixed gameplay tick. A broad job system is demand driven |
-| v1 ECS and M32 access/scheduling | Replace the custom ECS with `entt::basic_registry<std::uint64_t>`; adapt stale-handle and transform tests. Do not port the scheduler first | M0.1 |
-| v1 M2 multi-backend RHI, M4 renderer; G-track | Replace with direct Vulkan 1.3+, volk/VMA, dynamic rendering, Sync2 and bindless descriptors. No GL/GLES, native Metal, CUDA or backend-vtable project | M0.3 then M1 |
-| v1 M3/M3.5 packs, M34 reproducible cooking; I-track | Keep stable identity, hash/dependency and reproducibility lessons. Replace runtime lookups with load-time GUID registry + typed pools. No promise of `.sagepack`/`SAGEBIN1` binary compatibility | M0.1 handles; M1 direct glTF ingest; M2 flat manifest/cooker |
-| v1 M5 sky/weather; M8.5 hybrid screen-space lighting; M14–M18 materials; M21–M25 cinematic rendering | Adapt BSDF math tests, color, temporal and visual-reference lessons selectively. Build the bounded deferred PBR/IBL, shadows, GTAO/SSR/bounce, fog and post stack below | M1, limited to the showcase. Full weather, SSS/transmission, lens effects and probe GI wait for a scene need |
-| v1 M6 physics/vehicles; M19 collision research | Use Jolt as the single initial physics foundation. Adapt body reset, contact delivery and fixed-tick tests. Vehicles and dynamic concave/SDF research are deferred | M2 basic rigid-body gameplay |
-| v1 M7 animation/ragdolls; M40–M41 character production | Preserve as reference; do not recreate these systems for a static look-dev scene | Reconsider after M2 if the selected game needs animation |
-| v1 M8 audio/radio; M50 audio production | Preserve as reference. A simple sound hook may serve an M2 scene requirement; no radio/DSP platform milestone now | Explicit game requirement after the core loop |
-| v1 M9 streaming/terrain; M10 AI; M43–M45 and M49 production scale | Deferred. No streaming world, traffic/population, virtual geometry or procedural terrain prerequisite | A measured scene/game bottleneck after M2 |
-| v1 M11/M36 Waka/custom VM, bindings/graphs; retained UI/React-Lua; Ω UI work | Replace gameplay with C#/.NET 10 and the new ABI. Use Roslyn registration rather than a second scripting stack. Runtime UI choice remains open | M0.2 execution modes; M2 generated registration. No Waka runtime or React-Lua carryover |
-| v1 M12 VFX/destruction; M20/M20.5 Vibrant volumes; M26–M30 fluid solvers; M42/M48 authoring | Preserve research and numerical tests in v1. No fluid solver, volume codec, destruction or particle-authoring expansion before the scene is finished | Deferred beyond M2; require a concrete game need |
-| v1 M13 hardware RT/NPU and proprietary GPU paths | Deferred; use the screen-space M1 stack. No native Metal or CUDA engine backend | Separate future proposal only |
-| v1 M31 diagnostics/qualification | Retain the distinction between source integration, tested scope and hardware qualification; start a small evidence trail immediately | Every gate, scaled to its actual fixture |
-| v1 M33 graph and GPU lifetime contracts | Adapt hazard/lifetime lessons into a small pass/barrier scheduler; do not port the full graph/RHI | M1 prerequisite, about 300–500 LOC as a sizing target |
-| v1 M35 scenes/saves; S3/S4 identities/hierarchy/reflection | Keep durable GUIDs separate from transient handles. Design a new scene/component schema with generated C# metadata | M2; v1 file conversion is a separately tested tool if later required |
-| v1 M37 host + MarbleCourse | Treat the actual implemented slice as a regression/design reference for fixed ordering, contact delivery, respawn and ownership. Port gameplay concepts selectively into C#, not the Waka/host stack | M2 minimal playable fixture |
-| v1 M38–M39/M58 networking/services | Explicitly deferred; no replication, prediction, online accounts or service abstractions in M0–M2 | After M2 and a separate product decision |
-| v1 M46/M47 lighting/material production | Pull only showcase requirements into M1. No general material graph or broad hair/fabric system | M1 bounded shading, later authoring proposal |
-| v1 M51 UI/localization, M52 cinematics/capture | Minimal reproducible capture for M1 evidence; full UI/media/editor products deferred | Game-driven work after M2 |
-| v1 S0–S7, old Lab/Mochibu E0–E9, M53 authoring; D-track | Replace the old editor stack with Qt6 Widgets through C11. Reuse transaction/PIE/schema lessons; do not inherit old E/S completion claims or sculptor/DCC scope | M0.3 shell; M1 debug views/hot shaders; M2 asset/inspector workflow |
-| v1 M54/M59 platform/console and KUMO/RK3588/128 MiB profile | Preserve v1 as that portability baseline. SAGE2's initial matrix is macOS Vulkan portability plus Linux/Windows Vulkan desktop. KUMO, mobile, consoles and their budgets are outside this plan | No automatic platform promise; qualify actual desktop runs |
-| v1 M55 packaging, M56 SDK, M57 production qualification | Carry ownership, notices and reproducible packaged-run discipline into each narrow gate. Full patching/services/ecosystem support is deferred | M0 ABI contract; M2 exported game proof |
-| v1 M60 XR/Web/2D/virtual production; full capture C-track | Deferred expansion inventory, not active milestones | Separate product scope after M2 |
-| Meiro V0–V3 | Keep the existing hold: no full-game restart here. A bounded room may be used only if assets are ready; Bistro or an original room is equally acceptable | M1 selects one available scene; no full Meiro dependency |
+| v1 M0 frame pacing; M1 HAL, allocator/VFS/jobs; M32 scheduling | Adapt fixed-tick, interpolation, timing and dependency-scheduling lessons; SDL3 desktop host. Build a work-stealing C++23 job system with parallel EnTT phases | M0/M2 lifecycle; **M5** work-stealing job system & parallel ECS |
+| v1 ECS and M32 access/commands | Replace the custom C99 ECS with `entt::basic_registry<std::uint64_t>` + deferred structural command buffers and explicit read/write phases | M0.1 core; **M5** parallel phase scheduling |
+| v1 M2 multi-backend RHI, M4 renderer; G-track | Replace with exclusive Vulkan 1.3+ (volk/VMA, Dynamic Rendering, Sync2, Bindless, BDA). No GL/GLES, native Metal, CUDA or backend-vtable tax; adopt G-track multi-queue/PSO/upload discipline directly on Vulkan | M0.3/M1 baseline; **M5** Render Graph & async queues; **M6–M7** hybrid GPU-driven pipeline |
+| v1 M3/M3.5 packs, M34 reproducible cooking; I-track | Keep stable GUIDs, hash/dependency graphs and locality-ordered streaming lessons. Load-time GUID map + typed pools; OS-native async I/O (`io_uring`/`IoRing`) + content-addressed DDC | M0.1/M2 baseline; **M8** async I/O & streaming pages; **M11** shared DDC |
+| v1 M5 sky/weather; M8.5/M13 RT; M14–M18 materials; M21–M25 cinematic rendering; M46–M47 lighting/materials | M4 delivered Hillaire physical sky/aerial LUTs; M1 compute path tracer serves as the Look-Dev Reference Oracle. Adopt temporal motion vectors/TAAU, VSM/CSM, clustered lights/decals, toggleable RT-OFF/RT-ON GI & reflections, and ACEScg/OCIO color calibration | M1/M4 shipped; **M6** clustered decals/micro-displacement; **M7** toggleable hybrid lighting & RT GI; **M9** reactive froxel fog & volumetric clouds |
+| v1 M6 physics/vehicles; M19 collision research | Use Jolt v5.7.0 (`JPH_DOUBLE_PRECISION` in M8) as the single physics foundation; adapt contact delivery, fixed-tick determinism, and active-ragdoll/buoyancy coupling | M2 rigid-body baseline; **M8** LWC physics; **M9** fluid/cloth colliders; **M10** active ragdoll |
+| v1 M7 animation/ragdolls; M40–M41 character production | Build GPU skeletal skinning (with skinned motion vectors), IK, Motion Matching, retargeting, active ragdolls and facial blendshapes natively in C++23/Vulkan | **M10** characters & animation |
+| v1 M8 audio/radio; M50 audio production | Build streaming 3D spatial audio, Jolt raycast occlusion, FDN reverb zones, adaptive stems and authorable DSP graphs | **M10** spatial audio & acoustics |
+| v1 M9 streaming/terrain; M10 AI; M43–M45 and M49 production scale | Adopt and modernize for *Meiro*: 64-bit LWC + 3D World Partition (supporting floating islands), GPU-driven Cluster-DAG virtualized geometry + VRAM eviction, hybrid terrain/overhangs, biome PCG, and 3D volumetric nav + tiered crowd LOD | **M6** virtualized geometry; **M8** 3D World Partition & biome PCG; **M10** 3D nav & crowd AI |
+| v1 M11/M36 Waka/custom VM, bindings/graphs; retained UI/React-Lua; Ω UI work | Replaced by C#/.NET 10 (CoreCLR hot-reload + Native AOT shipping) + Roslyn SourceGen behind C11 ABI; M4 GPU vector text & 2D SDF overlays form the runtime HUD/UI foundation | M0.2/M2/M4 shipped; no Waka or React-Lua carryover |
+| v1 M12 VFX/destruction; M20/M20.5 Vibrant volumes; M26–M30 fluid solvers; M42/M48 authoring | Port proven numerical foundations (conservative SWE + particle exchange, Narrow-Band FLIP/PBF, Eulerian advection + curl noise, XPBD cloth/hair) directly to Vulkan compute behind the Unified World Field Bus | **M9** 3-tier water, reactive fog & XPBD cloth/hair; **M10** GPU compute VFX |
+| v1 M31 diagnostics/qualification | Retain honest evidence, sanitization, and hardware-scoped qualification; add CPU/GPU timestamp profiler, VMA/residency telemetry and frame-pacing regression gates | Every gate; **M5** full profiler & cross-platform CI |
+| v1 M33 graph and GPU lifetime contracts | Evolve M1's 3-pass `Sync2Scheduler` into a full Vulkan 1.3+ Render Graph with transient VMA aliasing, indirect args, cross-frame Hi-Z/history tracking and async compute/transfer | **M5** Render Graph |
+| v1 M35 scenes/saves; S3/S4 identities/hierarchy/reflection | Persistent 128-bit GUIDs, nested prefabs/variants, One-File-Per-Actor world layering, versioned atomic saves, and explicit authority metadata tags | M2 baseline; **M8** persistent world IDs; **M11** prefabs, OFPA & atomic saves |
+| v1 M38–M39/M58 networking/services | Multiplayer development deferred out of M5–M11, **while preserving clean architectural seams** for future online co-op (authoritative vs cosmetic sim split, multi-source streaming foci, GUID authority tags, command-frame input) | Seams maintained across **M5–M11**; network transport/replication in a future post-M11 track |
+| v1 M51 UI/localization, M52 cinematics/capture; D/C-tracks | Extend M4 GPU vector text/SDF as needed; add host-only OpenUSD/Alembic/Blender live-link interchange and offline PSO precompile manifests | **M11** DCC interchange & shipping export |
+| v1 S0–S7, old Lab/Mochibu E0–E9, M53 authoring | Replaced by Qt6 Widgets SAGE·Lab strictly behind the C11 ABI; grow into world partition, biome PCG, prefab, look-dev and profiler tools | M0.3/M1–M4 shipped; **M5–M11** companion SAGE·Lab views |
+| v1 M54/M59 platform/console and KUMO/RK3588/128 MiB profile | Active M5–M11 design center is desktop Vulkan 1.3+ (Linux/Windows discrete GPUs + Apple Silicon dev parity). **KUMO lies dormant for now:** v1's 128 MiB cap was solely a first-light constraint for KUMO's immature GPU/framebuffer stack and is not baked into SAGE2's desktop architecture; KUMO will be revived later against a mature spec as a scaled quality/residency profile | **M5** Linux/Windows desktop qualification; future KUMO revival track when driver/FB stack matures |
+| v1 M55 packaging, M56 SDK, M57 production qualification | Carry provenance, notices, offline PSO manifests and standalone Native AOT packaged-run discipline into every gate | **M11** zero-stutter shipping export |
+| v1 M60 XR/Web/2D/virtual production | Out of active scope; optional future profiles only | Separate product decision |
+| Meiro reference game | Evolved per [notes/thoughts.md](../notes/thoughts.md) from v1's single-district night driver into a massive, vertical, multi-biome open-world showcase driving M5–M11 | Pulls and validates **M5–M11** acceptance fixtures |
 
-V1's good defaults survive: explicit ownership, bounded work, representative
-fixtures, useful error messages, license provenance and honest evidence.
+V1's engineering discipline survives: explicit ownership, bounded memory/frame
+budgets, representative fixtures, license provenance, and honest evidence.
 Its C99-only runtime, custom ECS, multi-backend portability ladder, custom
-scripting stack, KUMO budget and sixty-milestone expansion plan do not govern
-SAGE2. The new [architecture contract](decisions/0001-sage2-architecture.md)
-spells out the replacement boundaries.
+scripting stack, and early KUMO 128 MiB bring-up cap do not constrain SAGE2.
+[ADR 0001](decisions/0001-sage2-architecture.md) and
+[ADR 0002](decisions/0002-hybrid-gpu-driven-architecture.md) define the binding
+architecture contracts.
 
 ## Architectural commitments
 
 | Concern | Contract |
 | --- | --- |
-| Engine | C++23, standard headers/PCH, no modules; engine-private no-exceptions/no-RTTI options; `std::expected` for recoverable errors; `{fmt}` fallback if required |
-| Scene | EnTT 64-bit registry; C++ owns entities, transforms, renderables, cameras and lights |
-| Assets | Editor SQLite/cooking → flat manifest → load-time GUID map → contiguous typed generational pools. Runtime never links SQLite |
-| Handles | Asset `uint64_t`: bits 0–23 slot, 24–55 generation, 56–63 type. Validate type/generation/bounds; stale and wrong-type accesses fail. GUIDs are persistent; handles are process/world-local |
-| Public waist | `include/sage2/sage2_abi.h`, strict C11 PODs, versioned/sized function tables, explicit status/Cdecl/ownership; no C++/Qt/STL types crossing |
-| Gameplay | One C# game implementation; CoreCLR/hostfxr + collectible ALC for development, Native AOT for shipping. Explicit Cdecl and layout checks |
-| Rendering | Vulkan 1.3+ exclusively; volk/VMA; dynamic rendering + Sync2 + bindless; Reverse-Z near=1/far=0, clear=0, `GREATER_OR_EQUAL` |
-| Shader tools | Prefer Slang; GLSL/glslc is the sanctioned fallback. Select one reproducible SPIR-V compilation path per build, shared by build and later hot reload |
-| Editor | MPL-2.0, dynamically linked Qt6 Core/Gui/Widgets only; engine access through C11; adopted `QVulkanInstance`/`surfaceForWindow()` |
+| Engine | C++23, standard headers/PCH, no modules; engine-private no-exceptions/no-RTTI options; `std::expected` for recoverable errors; work-stealing job system (M5) |
+| Scene & LWC | EnTT 64-bit registry; C++ owns entities, transforms, renderables, cameras, lights; 64-bit Large-World Coordinates (`double`/sector + `JPH_DOUBLE_PRECISION`) converted to camera-relative `float32` for GPU upload (M8) |
+| Assets | Editor SQLite/DDC/cooking → flat manifest & 64 KiB streaming pages → load-time GUID map → contiguous typed generational pools & bounded VRAM page pools. Runtime never links SQLite |
+| Handles | Asset `uint64_t`: bits 0–23 slot, 24–55 generation, 56–63 type. Validate type/generation/bounds; stale and wrong-type accesses fail. Persistent 128-bit GUIDs are durable; handles are process/world-local |
+| Public waist | `include/sage2/sage2_abi.h` (+ modular `sage2_*_abi.h`), strict C11 PODs, versioned/sized function tables, explicit status/Cdecl/ownership; no C++/Qt/STL types crossing |
+| Gameplay | One C# (.NET 10) game implementation; CoreCLR/hostfxr + collectible ALC for development, Native AOT for shipping. Explicit Cdecl, layout checks, and command-frame input seams for future co-op |
+| Rendering | Vulkan 1.3+ exclusively; volk/VMA; Dynamic Rendering + Sync2 + Bindless + BDA; Reverse-Z near=1/far=0, clear=0, `GREATER_OR_EQUAL`. Primary runtime shifts in M6–M7 to GPU-Driven Visibility Buffer + Toggleable Hybrid Lighting (`RT_OFF` / `RT_ON`); M1 compute path tracer retained as `REFERENCE_PT` Look-Dev Oracle |
+| Geometry & Displacement | Offline `meshoptimizer` Cluster-DAG 64 KiB pages, Two-Pass GPU Hi-Z culling, HW + Compute micro-triangle Visibility Buffer, GPU residency feedback & VRAM page eviction, adaptive compute micro-displacement (no fixed-function `TCS`/`TES` tessellation in core pipeline) |
+| Unified World Sim | Shared GPU 3D Wind/Velocity & Surface Wetness/Snow clipmaps coupling temporal froxel fog + local fluid advection, 3-tier proximity-activated water, GPU XPBD cloth/hair, reactive foliage, and PBR/physics/audio responses (M9) |
+| Co-Op Readiness | Authoritative gameplay simulation strictly separated from cosmetic client-local GPU simulation; multi-source streaming foci; persistent GUID authority tags; no networking stack built in M5–M11 |
+| Target Hardware | Active M5–M11 design center: Desktop Vulkan 1.3+ (Linux/Windows discrete GPUs + Apple Silicon MoltenVK dev parity). KUMO lies dormant until its GPU/framebuffer stack matures beyond v1's 128 MiB bring-up cap |
+| Shader tools | Slang (`slangc` + `spirv-val --target-env vulkan1.3`) as primary compilation & hot-reload path; offline PSO precompile manifests in M11 |
+| Editor | MPL-2.0, dynamically linked Qt6 Core/Gui/Widgets only; engine access strictly through C11; adopted `QVulkanInstance`/`surfaceForWindow()` |
 | Dependency policy | Consume local pinned source snapshots; no configure-time downloads. External tool versions and actual redistribution notices are recorded at the gate that uses them |
 
 ## M0 — Bootstrap and vertical slice
@@ -320,23 +331,169 @@ ordering, and repeated play/stop/reload. Verify the exported player has no
 SQLite or Qt dependency and boots without the editor database. Record Native
 AOT and development-host results separately. Earlier gates remain green.
 
+## M3 — Viewport Picking, 3D Gizmo, Selection Outlines & Playable Native AOT Runtime *(Complete on macOS arm64)*
+
+**Passed on macOS arm64 (33/33 CTests):** see [M3 evidence](evidence/M3-2026-12-15.md).
+Delivered `include/sage2/sage2_viewport_abi.h` (`Sage2ViewportApi`), zero-readback CPU SAH BVH ray-picking, GPU amber silhouette selection outlines, analytical post-tonemap 3D Translate/Rotate/Scale gizmos with `QUndoStack` drag undo in SAGE·Lab, and the standalone Native AOT SDL3 playable MarbleCourse runtime (zero CoreCLR, SQLite, or Qt).
+
+## M4 — Physical Atmosphere LUTs, RMF Spline Geometry & GPU Vector HUD *(Complete on macOS arm64)*
+
+**Passed on macOS arm64 (45/45 CTests + 11/11 ASan/UBSan):** see [M4 evidence](evidence/M4-2026-12-21.md).
+Delivered `Sage2AtmosphereApi` (Hillaire Transmittance, Sky-View, and 32³ Aerial Perspective LUTs + triangular-PDF IGN dithering), `Sage2SplineApi` (piecewise cubic Bézier + Double-Reflection RMF road/tube extrusion into `AssetPool`/BVH), and `Sage2OverlayApi` (pure C++23 TrueType SFNT parser + 3× supersampled GPU quadratic Bézier text & 2D SDF overlays) across live SDL3 and Qt6 SAGE·Lab showcases.
+
+---
+
+## Post-M4 AAA Engine Roadmap (M5–M11)
+
+Ratified 2026-12-22 to bridge SAGE2 from its completed vertical slice (M0–M4)
+to the massive, vertical, multi-biome open-world architecture required by
+*Meiro* ([notes/thoughts.md](../notes/thoughts.md)) and specified in
+[ADR 0002](decisions/0002-hybrid-gpu-driven-architecture.md).
+
+**Sequencing & qualification rules (inherited by every milestone M5–M11):**
+- Every milestone extends the C11 ABI (`include/sage2/sage2_*_abi.h`) with matching C# layout parity checks (`m02.abi-parity`), retains private engine `-fno-exceptions -fno-rtti`, keeps SQLite/Qt out of the shipping player, and stays compatible with Native AOT shipping builds.
+- Every milestone preserves the four future co-op architectural seams defined in [ADR 0002 §6](decisions/0002-hybrid-gpu-driven-architecture.md#6-architectural-seams-preserved-for-future-online-co-op): authoritative vs. cosmetic simulation separation, multi-source streaming foci, persistent 128-bit GUID authority metadata, and command-frame C# input.
+- Every milestone publishes reproducible captures, per-pass GPU/CPU timings (`p50`/`p95`/`p99` + hitch counts), peak RAM/VRAM, and named hardware/driver metadata under `docs/evidence/`.
+
+### M5 — Engine Scale, Production Render Graph, Profiler & Cross-Platform Qualification
+
+**Goal:** Establish the multi-threaded CPU, multi-queue Vulkan 1.3+ GPU, and observability spine required before GPU-driven geometry and large-world streaming land.
+
+1. **Work-stealing C++23 job system & parallel ECS (`engine/src/core/jobs.*`):**
+   - Lock-free / work-stealing task scheduler with priorities, DAG dependencies, cancellation, bounded queues, and main-thread work budgets.
+   - Declared read/write phase execution over `entt::basic_registry<std::uint64_t>` with deferred structural command buffers; wire Jolt's job system into the shared worker pool.
+2. **Production Vulkan 1.3+ Render Graph (`engine/src/render/render_graph.*`):**
+   - Replace M1's 3-pass `Sync2Scheduler` with a full DAG Render Graph: automatic RAW/WAR/WAW `Sync2` barrier & layout derivation, transient VMA resource aliasing across non-overlapping lifetimes, explicit cross-frame persistent history/Hi-Z handles, compute-written indirect argument resources, and capability-gated async compute & DMA transfer queues.
+   - Add bounded staging ring buffers (zero frame-thread allocation/waits on uploads), deferred fence-tracked GPU destruction, `VkPipelineCache` persistence, and `VK_EXT_device_fault` breadcrumb diagnostics.
+3. **Observability & performance obsession:**
+   - Correlated CPU/GPU/job/memory profiler (hardware Vulkan timestamp queries per Render Graph pass, VMA heap residency telemetry, frame-pacing `p50`/`p95`/`p99` & hitch tracker) exposed to a live SAGE·Lab Telemetry dock through the C11 ABI.
+4. **Linux & Windows Vulkan qualification:**
+   - Execute and record full CTest, sanitizer, SDL3 player, and Qt6 SAGE·Lab verification on Linux x86-64 (Vulkan 1.3+) and Windows x64 alongside macOS arm64.
+
+**Exit:** Mixed raster/compute/async-upload Render Graph fixture matches single-pass reference with zero Vulkan validation/sync hazards; parallel ECS + Jolt stress benchmark publishes core-count scaling and passes ASan/UBSan/TSan; live profiler reports per-pass GPU timestamps and VMA residency; macOS + Linux/Windows evidence recorded.
+
+### M6 — GPU-Driven Visibility Buffer, Virtualized Geometry & Micro-Displacement
+
+**Goal:** Fulfill *Meiro*'s polygon-density, vertical architecture, and VRAM vertex-eviction goals ([notes/thoughts.md](../notes/thoughts.md) §2 & §5) without fixed-function `TCS`/`TES` tessellation bottlenecks.
+
+1. **Offline Cluster-DAG & 64 KiB Page Cooker (`editor/assetdb/`):**
+   - Integrate `meshoptimizer` to partition meshes into meshlets (≤ 64 verts / ≤ 124 tris), build monotonic screen-space-error simplification DAGs with backface cones, pack clusters into fixed 64 KiB streaming pages, and bake km-range landmark HLODs.
+2. **Two-Pass GPU-Driven Hi-Z Culling & Visibility Buffer:**
+   - Maintain a persistent GPU scene/instance table via Vulkan Buffer Device Address (BDA) and bindless descriptors.
+   - Pass 1 compute frustum/cone/previous-Hi-Z culling → draw visible clusters → Reverse-Z Hi-Z pyramid downsample → Pass 2 disoccluded cluster culling (zero occlusion pop-in).
+   - 64-bit `VisibilityBuffer` (`depth | instance_id | cluster_id | tri_id`) combining hardware rasterization (large triangles / optional mesh shaders) with a **compute software rasterizer** for sub-pixel micro-triangles, followed by material-binned deferred PBR shading.
+3. **GPU Residency Feedback & Active VRAM Eviction ("Deleting Vertices"):**
+   - GPU shaders record requested cluster pages into a compact feedback buffer; a bounded VRAM geometry page pool **evicts cold/occluded high-detail pages** (retaining only coarse root clusters/HLODs) and streams demanded pages back asynchronously over M5's DMA transfer queue.
+   - Companion **Virtual Texture (SVT/RVT)** page-table feedback and LRU tile cache for high-resolution terrain and architectural surface detail.
+4. **Adaptive Compute Micro-Displacement & Surface Detail:**
+   - Screen-space adaptive compute micro-displacement on close-range visible clusters (masonry, cliffs, terrain), layered triplanar/vertex material blending, and single-pass **clustered projected PBR decals** (weathering, moss, overgrowth, battle marks).
+
+**Exit:** A 20M+ polygon vertical Asian-inspired courtyard/tower showcase renders at ≥ 60 FPS on desktop Vulkan 1.3+ within a fixed VRAM geometry/texture page budget, proving active page eviction/re-streaming during camera traversal, zero occlusion pop-in, and zero fixed-function tessellation shaders in the core pipeline.
+
+### M7 — Toggleable Hybrid Lighting, Shadows, Temporal Pipeline & RT GI
+
+**Goal:** Deliver real-time lighting with a live **`RT OFF ↔ RT ON`** toggle ([notes/thoughts.md](../notes/thoughts.md) §6) validated against M1's compute path tracer.
+
+1. **Direct Lighting & Shadows (Shared Baseline):**
+   - **Virtual Shadow Maps (VSM)** (or cached Reverse-Z CSM + local shadow atlas) for crisp directional and local-light shadows across tall vertical silhouettes, plus a **Clustered / Froxel Many-Light Grid** supporting hundreds of dynamic lanterns, torches, and fires.
+2. **Temporal Foundation & Physical Camera:**
+   - Per-object and skinned **2D Motion Vectors**, Halton-jittered **TAA** and **Temporal Upscaling (TAAU / optional permissive FSR)**, dynamic resolution scaling, physical camera DoF, and per-object motion blur.
+3. **RT-OFF Indirect Lighting Tier (`SAGE2_RENDER_MODE_HYBRID_RT_OFF`):**
+   - Ground-Truth Ambient Occlusion (**GTAO**), Screen-Space GI (**SSGI**), Hi-Z **SSR**, and **Cascaded Dynamic Radiance/Irradiance Probes** (DDGI-style surface cache with Chebyshev octahedral visibility against wall light-leaking, relit dynamically by M4's Hillaire sky).
+4. **RT-ON Hardware/Compute RT Upgrade (`SAGE2_RENDER_MODE_HYBRID_RT_ON`):**
+   - Runtime-toggleable `VK_KHR_acceleration_structure` + `VK_KHR_ray_query` (with compute BVH fallback on non-RTU GPUs) upgrading:
+     - Ray-traced soft fire & area-light shadows;
+     - Ray-traced glossy reflections on rain-slicked architecture, puddles, water, and metallic armor;
+     - Multi-bounce dynamic GI (**ReSTIR GI** + RT-updated DDGI radiance cache) reconstructed via a **lobe-demodulated SVGF temporal denoiser**.
+5. **Color-Managed Look-Dev & Reference Validation:**
+   - End-to-end **ACEScg** working color space / OCIO calibration, PBR albedo/roughness range validator overlays in SAGE·Lab, and automated PSNR/SSIM regression checks comparing `RT_OFF` and `RT_ON` against `SAGE2_RENDER_MODE_REFERENCE_PT` (M1 compute path tracer).
+
+**Exit:** Firelit rain-slicked courtyard showcase switches live between `RT_OFF`, `RT_ON`, and `REFERENCE_PT` with zero reallocations or validation hazards, demonstrating dramatic visual gains on firelight, wet reflections, and indirect bounce when `RT_ON` is enabled while maintaining full playable real-time lighting with `RT_OFF`.
+
+### M8 — 64-Bit Large-World 3D Partition, Async I/O & Biome PCG
+
+**Goal:** Enable multi-kilometer, multi-biome open worlds with **floating islands**, vertical cities, and artistic cohesion ([notes/thoughts.md](../notes/thoughts.md) §0–§2).
+
+1. **64-Bit Large-World Coordinates (LWC):**
+   - Upgrade scene transforms, streaming bounds, spatial queries, and vendored Jolt (`JPH_DOUBLE_PRECISION`) to 64-bit world precision; subtract camera origin on CPU to keep all GPU matrices, motion vectors, and lighting in camera-relative `float32`.
+2. **3D World Partition & Multi-Source Async Streaming:**
+   - 3D spatial cell/strata partitioning (supporting aerial **floating islands**, overhangs, and deep vertical city tiers) accepting a dynamic list of streaming focus positions (`std::span<WorldPosition64>` — co-op ready).
+   - OS-native **Async I/O layer** (`io_uring` on Linux, `IoRing`/overlapped on Windows, worker `pread` on macOS) reading locality-ordered 64 KiB LZ4/Zstd chunks straight into M5's Vulkan DMA staging rings under a unified deadline scheduler.
+3. **Hybrid Terrain, Biome PCG & Spline Infrastructure:**
+   - 2.5D clipmap/heightfield terrain paired with sculpted/voxel overhang & floating-island meshes, Runtime Virtual Texturing (RVT) biome splatting, and smooth per-biome Atmosphere/Color-Grading LUT blending.
+   - Deterministic seeded **Biome PCG graphs** with non-destructive artist override masks driving rock formations, forests, snow lines, and city props; extend M4's RMF splines (`spline.hpp`) for terrain-conforming roads, bridges, city walls, and riverbeds.
+4. **GPU-Instanced Foliage & Impostors:**
+   - GPU-culled instanced vegetation with distance impostor cards and stable per-biome asset libraries.
+
+**Exit:** Continuous 10 km multi-biome traversal spanning rocky coastline → dense forest → snowy mountain → vertical city → floating island with zero floating-point jitter, streaming main-thread cost ≤ 1 ms, bounded VRAM residency, and verified multi-focus streaming.
+
+### M9 — Unified World Field Bus, Reactive Fog, 3-Tier Volumetric Water & XPBD Cloth/Hair
+
+**Goal:** Unify atmosphere, water, cloth, hair, and vegetation into one reactive physical world ([notes/thoughts.md](../notes/thoughts.md) §3, §4, §7).
+
+1. **Unified World Field Bus (Cosmetic GPU Clipmaps + Authoritative Weather State):**
+   - Shared **3D Wind/Velocity & Impulse Clipmap** (ambient wind + curl turbulence + moving entity/explosion/fire impulses) and **Surface Wetness/Snow/Heat Clipmap** driving PBR porosity/roughness, Jolt friction, and all simulation passes below.
+   - Enforce strict separation between authoritative Jolt gameplay state and client-local cosmetic GPU simulation (ADR 0002 §6).
+2. **Reactive Volumetric Atmosphere & Clouds:**
+   - Upgrade M4's 32³ Aerial LUT into a **Camera-Frustum Temporal Froxel Volumetric Fog** volume (`160×90×128+`) coupled to VSM/CSM shadows, dynamic fire/local lights, and Hillaire multi-scattering sky gradients.
+   - Inject a bounded **Player-Centered GPU 3D Eulerian Velocity/Density Grid** so character movement, weapons, and fire physically swirl and part the fog; add temporal quarter-res volumetric clouds with ground shadows.
+3. **3-Tier Proximity-Activated Volumetric Water:**
+   - **Far-field:** GPU Compute **FFT Spectral Ocean Cascades** with shoreline SDF wave refraction/damping and Jolt buoyancy sampling.
+   - **Mid-field:** Player-centered GPU Compute **Conservative 2.5D Shallow Water Equations (SWE)** clipmap reacting to terrain bathymetry, shore run-up, rivers, and Jolt bodies.
+   - **Near-field:** **Proximity-Activated GPU Narrow-Band FLIP / PBF** volumetric liquid bubble that spawns/activates only around active focus radii via mass-conserving SWE ↔ particle exchange and hibernates cleanly (zero idle GPU cost) when out of range.
+   - Volumetric Beer-Lambert depth extinction, subsurface wave scattering, caustics, and RT-OFF/RT-ON reflections.
+4. **GPU XPBD Cloth, Strand Hair & Interactive Foliage:**
+   - Unified **Vulkan Compute XPBD Solver** for garments, capes, banners, ropes, and hair guide-strands with Jolt capsule collision, aerodynamic wind drag, and automatic distance LOD/sleep.
+   - **Marschner/Chiang Dual-Scattering Hair BSDF** (close-range strands → mid/far cards), **Charlie Sheen woven fabric BSDF**, and **Interactive Foliage** (pivot-baked hierarchical wind + player-contact bend-away with damped spring recovery).
+
+**Exit:** Single showcase traversing rocky shoreline → misty lantern-lit street → windy tower bridge proving: shoreline waves interact with terrain, near-player volumetric FLIP splashes activate and hibernate cleanly on proximity, fog visibly swirls around movement and firelight, and cloth/hair/foliage respond coherently to the same wind and contact impulses within desktop frame budgets.
+
+### M10 — Characters, Animation, Spatial Audio, GPU VFX & 3D Crowd AI
+
+**Goal:** Populate *Meiro*'s massive cities, forests, and battlefields with responsive characters, acoustics, effects, and scalable AI ([notes/thoughts.md](../notes/thoughts.md) §0).
+
+1. **Animation, Motion Matching & Active Ragdoll:**
+   - GPU skeletal skinning emitting per-vertex skinned motion vectors for M7 TAA/RT; compressed clips, additive/layered blend spaces, uneven-terrain foot/full-body IK, **Motion Matching** locomotion search, skeletal retargeting, facial morph targets, and Jolt PD-motor active ragdolls.
+2. **Spatial 3D Audio & Acoustics:**
+   - Streaming QOA/Opus banks (zero audio-callback allocations), 3D spatialization/Doppler, Jolt raycast occlusion, biome/interior Hadamard FDN reverb zones, authorable DSP buses, adaptive music stems, and physical-material footsteps/impacts driven by M9 surface state.
+3. **Modular GPU Compute VFX:**
+   - Data-driven GPU emitter/ribbon/mesh particle system reading M9's Velocity Field & SWE/Terrain heightfields, emitting fire embers, rain splashes, snow flurries, and battlefield smoke/sparks coupled to M7 clustered/RT lighting.
+4. **3D Navigation & Tiered Battlefield/City Crowd AI:**
+   - Tiled dynamic navmesh + **3D volumetric navigation** for vertical cities and floating islands; perception, utility/behavior trees, and **tiered ECS Crowd LOD** (1,000+ background agents promoted seamlessly to full Jolt/skinned/AI characters near focus points).
+
+**Exit:** Populated vertical city + battlefield skirmish slice running 1,000+ tiered agents, responsive Motion-Matched player traversal, occluded/reverberant biome audio, and GPU VFX within the 16.67 ms desktop budget.
+
+### M11 — Production Authoring Scale, DDC, Prefabs, Saves, DCC Interchange & Shipping Export
+
+**Goal:** Close the studio-grade authoring, iteration, and shipping loop in SAGE·Lab and the standalone Native AOT player.
+
+1. **Derived Data Cache (DDC) & Incremental Cooking:**
+   - Content-addressed derived data cache keyed by source hash, cooker version, settings, and target profile (local + shared filesystem cache, corruption recovery) feeding M6 Cluster-DAG, virtual texture, and biome cooks.
+2. **Prefabs, One-File-Per-Actor (OFPA) & Atomic Persistence:**
+   - Nested prefabs/variants with stable property overrides over persistent 128-bit GUIDs; **One-File-Per-Actor** world partitioning in SAGE·Lab for conflict-free editing; versioned, atomic save-game & persistent unloaded-world state serialization with corruption recovery.
+3. **Host-Only DCC Interchange:**
+   - Separate host tools/bridges (keeping heavy/GPL/proprietary SDKs out of core runtime) for **OpenUSD** scene layout import, **Alembic** baked caches, and a local-socket **Blender Live-Link** bridge into SAGE·Lab.
+4. **Zero-Stutter Shipping Export:**
+   - Offline **PSO Precompilation Manifests** covering cooked material × pass permutations, signed release manifests, SBOM/license notices, and a standalone **Native AOT** packaged build of a vertical-slice *Meiro* region booting cold with zero frame-thread shader compilation hitches.
+
+**Exit:** An author edits a multi-biome *Meiro* slice in SAGE·Lab (prefabs, biome PCG overrides, materials, scripts), cooks incrementally via DDC, and exports a standalone Native AOT player with zero SQLite/Qt/CoreCLR linkage and zero cold-traversal shader stutter.
+
 ## Evidence and change control
 
-Keep acceptance artifacts under `docs/evidence/` once implementation starts.
+Keep acceptance artifacts under `docs/evidence/` for every milestone gate.
 Each report records the source revision, commands, dependency/tool revisions,
-OS, GPU/driver, required features, content hash, test totals and known gaps.
-Do not report absent, skipped, fallback or inherited v1 tests as passed.
-Sanitizer results and performance captures are separate runs.
+OS, GPU/driver, required features, content hash, test totals, timings, peak
+memory, and known gaps. Do not report absent, skipped, fallback or inherited
+v1 tests as passed. Sanitizer results and performance captures are separate runs.
 
-The [bootstrap report](BOOTSTRAP.md) preserves the initial import observations;
-the [M0.1 report](evidence/M0.1-2026-12-15.md) records native implementation commands.
-The [M0.2 report](evidence/M0.2-2026-12-15.md) records managed hosting and reload proof.
-The [M0.3 report](evidence/M0.3-2026-12-15.md) records live Vulkan 1.3+ and SAGE·Lab verification.
-The [M1 report](evidence/M1-2026-12-15.md) records the qualified Look-Dev showcase, moving-camera review, and timings.
-The [M2 report](evidence/M2-2026-12-15.md) records the qualified Roslyn SourceGen, editor-only SQLite cooker, Jolt Physics, Glass Dragon OBJ, and MarbleCourse authoring/export loop.
-The [M3 report](evidence/M3-2026-12-15.md) records the qualified BVH viewport picking, GPU selection silhouette outlines, 3D Translate/Rotate/Scale gizmo with undo, and playable Native AOT SDL3 runtime.
-The [M4 report](evidence/M4-2026-12-21.md) records the qualified Hillaire physical atmosphere LUTs, symmetric triangular-PDF dithering, cubic Bézier + Double-Reflection RMF spline extrusion, pure C++23 TrueType GPU vector text & 2D SDF overlays, and live SDL3/Qt6 showcases.
-No cross-platform engine pass is asserted by this document.
-After M2, choose the next work from measured game/authoring needs. The v1
-backlog remains available as research; it does not create new SAGE2 milestones,
-delivery dates, multiplayer commitments or broad engine-parity claims.
+- [bootstrap report](BOOTSTRAP.md): initial import observations.
+- [M0.1 report](evidence/M0.1-2026-12-15.md): native C++23 core & C11 ABI.
+- [M0.2 report](evidence/M0.2-2026-12-15.md): dual-mode C#/.NET 10 hosting & reload proof.
+- [M0.3 report](evidence/M0.3-2026-12-15.md): live Vulkan 1.3+ player & SAGE·Lab Qt6 verification.
+- [M1 report](evidence/M1-2026-12-15.md): qualified Look-Dev showcase, moving-camera review, and timings.
+- [M2 report](evidence/M2-2026-12-15.md): qualified Roslyn SourceGen, editor-only SQLite cooker, Jolt Physics, and MarbleCourse authoring/export loop.
+- [M3 report](evidence/M3-2026-12-15.md): qualified BVH viewport picking, GPU selection outlines, 3D gizmo with undo, and playable Native AOT SDL3 runtime.
+- [M4 report](evidence/M4-2026-12-21.md): qualified Hillaire physical atmosphere LUTs, triangular-PDF dithering, RMF spline extrusion, pure C++23 TrueType GPU vector text & 2D SDF overlays, and live SDL3/Qt6 showcases.
+
+No Linux/Windows cross-platform pass is asserted until M5 records actual runs on those hosts.
+The frozen v1 backlog in `legacy/sage/` remains available as algorithm and numerical-test reference; it never creates automatic dependencies or delivery promises for SAGE2.

@@ -211,3 +211,22 @@ if(SAGE2_BUILD_GRAPHICS AND SAGE2_BUILD_SCRIPTING AND SAGE2_BUILD_EDITOR)
             --output "${PROJECT_BINARY_DIR}/captures/m3-sdl")
     set_tests_properties(m3.player-playable PROPERTIES LABELS m3 ENVIRONMENT "${SAGE2_WINDOW_ENV}" TIMEOUT 120 RUN_SERIAL TRUE)
 endif()
+
+# M4 Live GPU Atmosphere, RMF Spline Geometry & GPU Vector HUD Showcase tests
+if(SAGE2_BUILD_GRAPHICS)
+    add_test(NAME m4.player-showcase
+        COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tools/check_m4_player.py"
+            --player "$<TARGET_FILE:sage2_player>"
+            --source "${PROJECT_SOURCE_DIR}"
+            --output "${PROJECT_BINARY_DIR}/captures/m4-sdl")
+    set_tests_properties(m4.player-showcase PROPERTIES LABELS m4 ENVIRONMENT "${SAGE2_WINDOW_ENV}" TIMEOUT 120 RUN_SERIAL TRUE)
+endif()
+
+if(SAGE2_BUILD_GRAPHICS AND SAGE2_BUILD_EDITOR)
+    add_test(NAME m4.editor-showcase
+        COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tools/check_m4_editor.py"
+            --program "$<TARGET_FILE:sagelab>"
+            --source "${PROJECT_SOURCE_DIR}"
+            --output "${PROJECT_BINARY_DIR}/captures/m4-qt")
+    set_tests_properties(m4.editor-showcase PROPERTIES LABELS m4 ENVIRONMENT "${SAGE2_WINDOW_ENV}" TIMEOUT 120 RUN_SERIAL TRUE)
+endif()

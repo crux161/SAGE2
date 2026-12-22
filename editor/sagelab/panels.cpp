@@ -974,7 +974,49 @@ RenderSettingsPanel::RenderSettingsPanel(QWidget* parent) : QWidget(parent) {
     postSec->addRow("Bloom Knee", bloomThreshold_);
     v->addWidget(postSec);
 
-    auto actions = new Section("Showcase & Shaders", Glyph::Shader, theme::shader);
+    auto atmoSec = new Section("Physical Sky & HUD (M4)", Glyph::LookDev, theme::accentHi);
+    physicalSky_ = new QCheckBox("Hillaire Physical Sky LUT");
+    atmoSec->addRow("Sky Model", physicalSky_);
+    sunElevation_ = new QDoubleSpinBox;
+    sunElevation_->setRange(-10.0, 89.0);
+    sunElevation_->setSingleStep(2.0);
+    sunElevation_->setDecimals(1);
+    sunElevation_->setSuffix("°");
+    sunElevation_->setValue(22.0);
+    atmoSec->addRow("Sun Elev", sunElevation_);
+    sunAzimuth_ = new QDoubleSpinBox;
+    sunAzimuth_->setRange(0.0, 360.0);
+    sunAzimuth_->setSingleStep(5.0);
+    sunAzimuth_->setDecimals(1);
+    sunAzimuth_->setSuffix("°");
+    sunAzimuth_->setValue(35.0);
+    atmoSec->addRow("Sun Azim", sunAzimuth_);
+    sunIntensity_ = new QDoubleSpinBox;
+    sunIntensity_->setRange(1.0, 80.0);
+    sunIntensity_->setSingleStep(2.0);
+    sunIntensity_->setDecimals(1);
+    sunIntensity_->setValue(20.0);
+    atmoSec->addRow("Sun Power", sunIntensity_);
+    mieAnisotropy_ = new QDoubleSpinBox;
+    mieAnisotropy_->setRange(-0.90, 0.95);
+    mieAnisotropy_->setSingleStep(0.05);
+    mieAnisotropy_->setDecimals(2);
+    mieAnisotropy_->setValue(0.80);
+    atmoSec->addRow("Mie g", mieAnisotropy_);
+    aerialStrength_ = new QDoubleSpinBox;
+    aerialStrength_->setRange(0.0, 2.0);
+    aerialStrength_->setSingleStep(0.1);
+    aerialStrength_->setDecimals(2);
+    aerialStrength_->setValue(1.0);
+    atmoSec->addRow("Aerial LUT", aerialStrength_);
+    ditherEnabled_ = new QCheckBox("Triangular Blue-Noise Dither");
+    ditherEnabled_->setChecked(true);
+    atmoSec->addRow("Dithering", ditherEnabled_);
+    hudEnabled_ = new QCheckBox("GPU Vector Text & SDF HUD");
+    atmoSec->addRow("Overlay", hudEnabled_);
+    v->addWidget(atmoSec);
+
+    auto actions = new Section("Showcase, Splines & Shaders", Glyph::Shader, theme::shader);
     auto btnBox = new QWidget;
     auto bl = new QGridLayout(btnBox);
     bl->setContentsMargins(0, 2, 0, 2);
@@ -983,7 +1025,9 @@ RenderSettingsPanel::RenderSettingsPanel(QWidget* parent) : QWidget(parent) {
     auto gltfBtn = new QPushButton("Import glTF...");
     auto hdrBtn = new QPushButton("Load HDR Sky...");
     auto reloadBtn = new QPushButton("Reload Shaders");
-    for (auto b : {showcaseBtn, gltfBtn, hdrBtn, reloadBtn}) {
+    auto splineRoadBtn = new QPushButton("Spawn Spline Track");
+    auto splineTubeBtn = new QPushButton("Spawn Spline Tube");
+    for (auto b : {showcaseBtn, gltfBtn, hdrBtn, reloadBtn, splineRoadBtn, splineTubeBtn}) {
         b->setObjectName("ghost");
         b->setCursor(Qt::PointingHandCursor);
     }
@@ -991,6 +1035,8 @@ RenderSettingsPanel::RenderSettingsPanel(QWidget* parent) : QWidget(parent) {
     bl->addWidget(gltfBtn, 0, 1);
     bl->addWidget(hdrBtn, 1, 0);
     bl->addWidget(reloadBtn, 1, 1);
+    bl->addWidget(splineRoadBtn, 2, 0);
+    bl->addWidget(splineTubeBtn, 2, 1);
     actions->body()->addWidget(btnBox);
     v->addWidget(actions);
 
@@ -1034,6 +1080,19 @@ RenderSettingsPanel::RenderSettingsPanel(QWidget* parent) : QWidget(parent) {
     QObject::connect(gltfBtn, &QPushButton::clicked, this, [this] { if (importGltf) importGltf(); });
     QObject::connect(hdrBtn, &QPushButton::clicked, this, [this] { if (loadSkybox) loadSkybox(); });
     QObject::connect(reloadBtn, &QPushButton::clicked, this, [this] { if (reloadShaders) reloadShaders(); });
+    QObject::connect(splineRoadBtn, &QPushButton::clicked, this, [this] { if (spawnSplineTrack) spawnSplineTrack(); });
+    QObject::connect(splineTubeBtn, &QPushButton::clicked, this, [this] { if (spawnSplineTube) spawnSplineTube(); });
+    auto atmoChanged = [this] { emitAtmosphereSettings(); };
+    QObject::connect(physicalSky_, &QCheckBox::toggled, this, atmoChanged);
+    QObject::connect(ditherEnabled_, &QCheckBox::toggled, this, atmoChanged);
+    QObject::connect(sunElevation_, &QDoubleSpinBox::valueChanged, this, atmoChanged);
+    QObject::connect(sunAzimuth_, &QDoubleSpinBox::valueChanged, this, atmoChanged);
+    QObject::connect(sunIntensity_, &QDoubleSpinBox::valueChanged, this, atmoChanged);
+    QObject::connect(mieAnisotropy_, &QDoubleSpinBox::valueChanged, this, atmoChanged);
+    QObject::connect(aerialStrength_, &QDoubleSpinBox::valueChanged, this, atmoChanged);
+    QObject::connect(hudEnabled_, &QCheckBox::toggled, this, [this](bool on) {
+        if (!syncing_ && hudToggled) hudToggled(on);
+    });
 }
 
 QLabel* RenderSettingsPanel::statRow(Section* section, const QString& name) {
@@ -1102,6 +1161,46 @@ void RenderSettingsPanel::emitPostSettings() {
     p.auto_exposure = autoExposure_->isChecked() ? 1u : 0u;
     p.fog_enabled = fogEnabled_->isChecked() ? 1u : 0u;
     postSettingsChanged(p);
+}
+
+void RenderSettingsPanel::setAtmosphereSettings(const Sage2AtmosphereSettings& a) {
+    syncing_ = true;
+    physicalSky_->setChecked(a.enabled != 0);
+    ditherEnabled_->setChecked(a.dither_enabled != 0);
+    sunElevation_->setValue(a.sun_elevation_deg);
+    sunAzimuth_->setValue(a.sun_azimuth_deg);
+    sunIntensity_->setValue(a.sun_intensity);
+    mieAnisotropy_->setValue(a.mie_anisotropy);
+    aerialStrength_->setValue(a.aerial_strength);
+    syncing_ = false;
+}
+
+void RenderSettingsPanel::setHudEnabled(bool enabled) {
+    syncing_ = true;
+    hudEnabled_->setChecked(enabled);
+    syncing_ = false;
+}
+
+void RenderSettingsPanel::emitAtmosphereSettings() {
+    if (syncing_ || !atmosphereChanged) return;
+    Sage2AtmosphereSettings a{};
+    a.enabled = physicalSky_->isChecked() ? 1u : 0u;
+    a.dither_enabled = ditherEnabled_->isChecked() ? 1u : 0u;
+    a.sun_azimuth_deg = static_cast<float>(sunAzimuth_->value());
+    a.sun_elevation_deg = static_cast<float>(sunElevation_->value());
+    a.sun_intensity = static_cast<float>(sunIntensity_->value());
+    a.sun_disc_radius_deg = 0.54f;
+    a.planet_radius_km = 6360.0f;
+    a.atmosphere_thickness_km = 100.0f;
+    a.camera_altitude_km = 0.1f;
+    a.rayleigh_scale = 1.0f;
+    a.mie_scale = 1.0f;
+    a.mie_anisotropy = static_cast<float>(mieAnisotropy_->value());
+    a.ozone_scale = 1.0f;
+    a.aerial_strength = static_cast<float>(aerialStrength_->value());
+    a.aerial_max_distance_km = 32.0f;
+    a.dither_strength = 1.0f;
+    atmosphereChanged(a);
 }
 
 void RenderSettingsPanel::refreshStats(const Sage2LookDevStats& st) {

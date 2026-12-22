@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
+#include <sage2/sage2_atmosphere_abi.h>
 #include <sage2/sage2_gameplay_abi.h>
 #include <sage2/sage2_graphics_abi.h>
 #include <sage2/sage2_lookdev_abi.h>
+#include <sage2/sage2_overlay_abi.h>
+#include <sage2/sage2_spline_abi.h>
 #include <sage2/sage2_viewport_abi.h>
 #include <cstdio>
 #include <cstring>
@@ -17,6 +20,9 @@ struct Session {
     Sage2LookDevApi lookdev{};
     Sage2GameplayApi gameplay{};
     Sage2ViewportApi viewport{};
+    Sage2AtmosphereApi atmosphere{};
+    Sage2SplineApi spline{};
+    Sage2OverlayApi overlay{};
     Sage2Engine engine{};
     Session(void (SAGE2_CDECL *callback)(void*, Sage2LogLevel, Sage2StringView) = &log, void* user = nullptr) {
         check(sage2_get_engine_api(SAGE2_ABI_VERSION, sizeof(core), &core), "core API");
@@ -24,6 +30,9 @@ struct Session {
         check(sage2_get_lookdev_api(SAGE2_LOOKDEV_ABI_VERSION, sizeof(lookdev), &lookdev), "lookdev API");
         check(sage2_get_gameplay_api(SAGE2_GAMEPLAY_ABI_VERSION, sizeof(gameplay), &gameplay), "gameplay API");
         check(sage2_get_viewport_api(SAGE2_VIEWPORT_ABI_VERSION, sizeof(viewport), &viewport), "viewport API");
+        check(sage2_get_atmosphere_api(SAGE2_ATMOSPHERE_ABI_VERSION, sizeof(atmosphere), &atmosphere), "atmosphere API");
+        check(sage2_get_spline_api(SAGE2_SPLINE_ABI_VERSION, sizeof(spline), &spline), "spline API");
+        check(sage2_get_overlay_api(SAGE2_OVERLAY_ABI_VERSION, sizeof(overlay), &overlay), "overlay API");
         const Sage2EngineConfig config{SAGE2_ABI_VERSION, sizeof(config), 64, 64, callback, user};
         check(core.create(&config, &engine), "engine create");
     }

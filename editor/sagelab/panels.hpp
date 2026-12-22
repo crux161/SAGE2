@@ -4,6 +4,7 @@
 #pragma once
 #include "model.hpp"
 #include "widgets.hpp"
+#include <sage2/sage2_atmosphere_abi.h>
 #include <sage2/sage2_gameplay_abi.h>
 #include <QDateTime>
 #include <QWidget>
@@ -172,17 +173,24 @@ public:
     explicit RenderSettingsPanel(QWidget* parent = nullptr);
     void setSettings(const Sage2RenderSettings& s);
     void setPostSettings(const Sage2PostSettings& p);
+    void setAtmosphereSettings(const Sage2AtmosphereSettings& a);
+    void setHudEnabled(bool enabled);
     void refreshStats(const Sage2LookDevStats& stats);
     std::function<void(const Sage2RenderSettings&)> settingsChanged;
     std::function<void(const Sage2PostSettings&)> postSettingsChanged;
+    std::function<void(const Sage2AtmosphereSettings&)> atmosphereChanged;
+    std::function<void(bool)> hudToggled;
     std::function<void()> resetAccumulation;
     std::function<void()> loadShowcase;
     std::function<void()> importGltf;
     std::function<void()> loadSkybox;
     std::function<void()> reloadShaders;
+    std::function<void()> spawnSplineTrack;
+    std::function<void()> spawnSplineTube;
 private:
     void emitSettings();
     void emitPostSettings();
+    void emitAtmosphereSettings();
     QLabel* statRow(Section* section, const QString& name);
     QComboBox* renderMode_{};
     QComboBox* debugMode_{};
@@ -203,6 +211,15 @@ private:
     QDoubleSpinBox* fogFalloff_{};
     QDoubleSpinBox* bloomIntensity_{};
     QDoubleSpinBox* bloomThreshold_{};
+    // M4 Physical Atmosphere & GPU HUD controls
+    QCheckBox* physicalSky_{};
+    QCheckBox* ditherEnabled_{};
+    QCheckBox* hudEnabled_{};
+    QDoubleSpinBox* sunElevation_{};
+    QDoubleSpinBox* sunAzimuth_{};
+    QDoubleSpinBox* sunIntensity_{};
+    QDoubleSpinBox* mieAnisotropy_{};
+    QDoubleSpinBox* aerialStrength_{};
     QLabel *samples_{}, *tris_{}, *bvhNodes_{}, *instances_{}, *skybox_{}, *reloads_{}, *renderExtent_{};
     bool syncing_{};
 };

@@ -78,10 +78,10 @@ bool same(const Sage2Transform& a, const Sage2Transform& b) {
 
 class Lab final : public QMainWindow {
 public:
-    Lab(bool test, bool lookdevTest, bool m2Test, bool m3Test, std::filesystem::path captures,
-        std::filesystem::path gltfPath = {}, std::filesystem::path hdrPath = {})
-        : test_{test}, lookdevTest_{lookdevTest}, m2Test_{m2Test}, m3Test_{m3Test}, captures_{std::move(captures)},
-          gltfPath_{std::move(gltfPath)}, hdrPath_{std::move(hdrPath)},
+    Lab(bool test, bool lookdevTest, bool m2Test, bool m3Test, bool m4Test, std::filesystem::path captures,
+        std::filesystem::path gltfPath = {}, std::filesystem::path hdrPath = {}, std::filesystem::path fontPath = {})
+        : test_{test}, lookdevTest_{lookdevTest}, m2Test_{m2Test}, m3Test_{m3Test}, m4Test_{m4Test}, captures_{std::move(captures)},
+          gltfPath_{std::move(gltfPath)}, hdrPath_{std::move(hdrPath)}, fontPath_{std::move(fontPath)},
           loader_{QStringLiteral(SAGE2_VULKAN_LIBRARY)} {
         setWindowTitle(QStringLiteral("SAGE·Lab"));
         resize(1440, 900);
@@ -105,7 +105,7 @@ public:
         constexpr std::array candidates{"VK_KHR_surface", "VK_EXT_metal_surface", "VK_MVK_macos_surface",
             "VK_KHR_win32_surface", "VK_KHR_xcb_surface", "VK_KHR_xlib_surface", "VK_KHR_wayland_surface"};
         for (auto name : candidates) if (available.contains(name)) extensions.push_back(name);
-        session_->create(reinterpret_cast<std::uint64_t>(proc), extensions, test_ || lookdevTest_ || m2Test_ || m3Test_);
+        session_->create(reinterpret_cast<std::uint64_t>(proc), extensions, test_ || lookdevTest_ || m2Test_ || m3Test_ || m4Test_);
         instance_.setFlags(QVulkanInstance::NoDebugOutputRedirect);
         instance_.setVkInstance(reinterpret_cast<VkInstance>(session_->info().instance));
         if (!instance_.create()) throw std::runtime_error("Qt cannot adopt engine VkInstance");
@@ -558,6 +558,20 @@ private:
                 console_->append(SAGE2_LOG_WARNING, "Post/atmosphere settings rejected by engine.");
             }
         };
+        renderSettings_->atmosphereChanged = [this](const Sage2AtmosphereSettings& a) {
+            if (!attached_) return;
+            if (session_->atmosphere.settings_set(session_->engine, &a) != SAGE2_OK) {
+                console_->append(SAGE2_LOG_WARNING, "Physical atmosphere settings rejected by engine.");
+            } else {
+                refreshGpuHud();
+            }
+        };
+        renderSettings_->hudToggled = [this](bool on) {
+            hudEnabled_ = on;
+            refreshGpuHud();
+        };
+        renderSettings_->spawnSplineTrack = [this] { spawnSplineMesh(SAGE2_SPLINE_EXTRUDE_ROAD); };
+        renderSettings_->spawnSplineTube = [this] { spawnSplineMesh(SAGE2_SPLINE_EXTRUDE_TUBE); };
         renderSettings_->resetAccumulation = [this] {
             if (attached_) (void)session_->lookdev.reset_accumulation(session_->engine);
         };
@@ -637,7 +651,7 @@ private:
 
     void restoreLayout() {
         int ws = (test_ ? Layout : LookDev);
-        if (!test_ && !lookdevTest_) {
+        if (!test_ && !lookdevTest_ && !m4Test_) {
             QSettings settings("SAGE2", "SAGE·Lab");
             settings.beginGroup(kSettingsVersion);
             restoreGeometry(settings.value("geometry").toByteArray());
@@ -650,7 +664,7 @@ private:
     }
 
     void saveLayout() {
-        if (test_ || lookdevTest_ || !layoutReady_) return;
+        if (test_ || lookdevTest_ || m4Test_ || !layoutReady_) return;
         states_[workspace_] = saveState();
         QSettings settings("SAGE2", "SAGE·Lab");
         settings.beginGroup(kSettingsVersion);
@@ -676,6 +690,149 @@ private:
         ov.show_outline = (selected_ && !playing_) ? 1u : 0u;
         ov.gizmo_scale = 1.0f;
         (void)session_->viewport.overlay_set(session_->engine, &ov);
+    }
+
+    void ensureHudFont() {
+        if (hudFont_ != SAGE2_INVALID_FONT || !session_) return;
+        std::vector<std::filesystem::path> candidates;
+        if (!fontPath_.empty()) candidates.push_back(fontPath_);
+        candidates.push_back(std::filesystem::path{SAGE2_SOURCE_DIR} / "reference/Text-Rendering/Assets/Fonts/OpenSans/OpenSans-Regular.ttf");
+        candidates.push_back(std::filesystem::path{SAGE2_SOURCE_DIR} / "reference/Text-Rendering/Assets/Fonts/JetBrains-Mono/JetBrainsMonoNL-Regular.ttf");
+        for (const auto& p : candidates) {
+            if (std::filesystem::is_regular_file(p)) {
+                const std::string s = p.string();
+                if (session_->overlay.load_font_file(session_->engine,
+                        {s.data(), static_cast<std::uint32_t>(s.size()), 0}, &hudFont_) == SAGE2_OK) {
+                    console_->append(SAGE2_LOG_INFO, QString("Loaded GPU vector font: %1").arg(QString::fromStdString(p.filename().string())));
+                    return;
+                }
+            }
+        }
+    }
+
+    void refreshGpuHud() {
+        if (!session_ || !attached_) return;
+        (void)session_->overlay.clear(session_->engine);
+        if (!hudEnabled_) return;
+        ensureHudFont();
+        if (hudFont_ == SAGE2_INVALID_FONT) return;
+
+        Sage2AtmosphereSettings atmo{};
+        (void)session_->atmosphere.settings_get(session_->engine, &atmo);
+        const bool warm = (atmo.enabled != 0u && atmo.sun_elevation_deg < 10.0f);
+
+        Sage2OverlayShape card{};
+        card.type = SAGE2_OVERLAY_RECT;
+        card.param0 = 10.0f;
+        card.a[0] = 240.0f; card.a[1] = 52.0f;
+        card.b[0] = 222.0f; card.b[1] = 34.0f;
+        card.color[0] = 0.04f; card.color[1] = 0.06f; card.color[2] = 0.10f; card.color[3] = 0.82f;
+        (void)session_->overlay.push_shape(session_->engine, &card);
+
+        Sage2OverlayShape accent{};
+        accent.type = SAGE2_OVERLAY_LINE;
+        accent.param0 = 3.0f;
+        accent.a[0] = 26.0f; accent.a[1] = 20.0f;
+        accent.b[0] = 454.0f; accent.b[1] = 20.0f;
+        accent.color[0] = warm ? 0.98f : 0.25f;
+        accent.color[1] = warm ? 0.56f : 0.72f;
+        accent.color[2] = warm ? 0.16f : 0.98f;
+        accent.color[3] = 0.95f;
+        (void)session_->overlay.push_shape(session_->engine, &accent);
+
+        Sage2OverlayShape ring{};
+        ring.type = SAGE2_OVERLAY_RING;
+        ring.param0 = 2.0f;
+        ring.a[0] = 40.0f; ring.a[1] = 44.0f;
+        ring.b[0] = 8.0f; ring.b[1] = 8.0f;
+        ring.color[0] = accent.color[0]; ring.color[1] = accent.color[1]; ring.color[2] = accent.color[2]; ring.color[3] = 0.95f;
+        (void)session_->overlay.push_shape(session_->engine, &ring);
+
+        const char* skyTag = atmo.enabled ? (warm ? "Physical Sky (Sunset)" : "Physical Sky (Day)") : "HDR Skybox";
+        char line1[128], line2[128];
+        std::snprintf(line1, sizeof(line1), "SAGE·LAB M4 · %s", skyTag);
+        std::snprintf(line2, sizeof(line2), "Sun %.1f deg  |  Entities %zu  |  Vector HUD",
+                      atmo.sun_elevation_deg, entities_.size());
+
+        Sage2OverlayTextDesc td{};
+        td.font = hudFont_;
+        td.x = 58.0f; td.y = 28.0f; td.font_size_px = 18.0f;
+        td.color[0] = 0.96f; td.color[1] = 0.98f; td.color[2] = 1.0f; td.color[3] = 1.0f;
+        td.align = SAGE2_TEXT_ALIGN_LEFT;
+        (void)session_->overlay.push_text(session_->engine, &td, {line1, static_cast<std::uint32_t>(std::strlen(line1)), 0});
+        td.y = 54.0f; td.font_size_px = 14.0f;
+        td.color[0] = 0.74f; td.color[1] = 0.82f; td.color[2] = 0.92f; td.color[3] = 0.95f;
+        (void)session_->overlay.push_text(session_->engine, &td, {line2, static_cast<std::uint32_t>(std::strlen(line2)), 0});
+    }
+
+    Sage2Entity spawnSplineMesh(std::uint32_t extrudeKind) {
+        if (!session_ || !attached_) return SAGE2_INVALID_ENTITY;
+        const std::array<Sage2Vec3, 8> anchors{{
+            { 2.5f, 0.20f,  0.0f},
+            { 1.8f, 0.50f,  2.0f},
+            { 0.0f, 0.80f,  2.5f},
+            {-1.9f, 0.50f,  1.9f},
+            {-2.5f, 0.20f,  0.0f},
+            {-1.8f, 0.45f, -2.0f},
+            { 0.0f, 0.90f, -2.4f},
+            { 1.9f, 0.50f, -1.9f},
+        }};
+        Sage2SplineDesc sdesc{};
+        sdesc.closed = 1u;
+        sdesc.spacing = 0.16f;
+        sdesc.auto_control_length = 0.35f;
+        Sage2SplineId sp = SAGE2_INVALID_SPLINE;
+        if (session_->spline.create_from_anchors(session_->engine, anchors.data(),
+                static_cast<std::uint32_t>(anchors.size()), &sdesc, &sp) != SAGE2_OK) {
+            console_->append(SAGE2_LOG_WARNING, "Failed to create RMF spline.");
+            return SAGE2_INVALID_ENTITY;
+        }
+        ++splineSpawnCount_;
+        const Sage2AssetGuid meshGuid = 0x534147454D341000ULL + static_cast<std::uint64_t>(splineSpawnCount_) * 2ULL;
+        const Sage2AssetGuid matGuid = meshGuid + 1ULL;
+        Sage2SplineExtrudeDesc ed{};
+        ed.kind = extrudeKind;
+        ed.radial_segments = 14u;
+        ed.cap_ends = 0u;
+        ed.width_or_radius = (extrudeKind == SAGE2_SPLINE_EXTRUDE_ROAD) ? 0.40f : 0.085f;
+        ed.thickness = 0.12f;
+        ed.uv_scale = 0.8f;
+
+        Sage2AssetHandle meshH = SAGE2_INVALID_ASSET;
+        if (session_->spline.create_mesh_asset(session_->engine, sp, meshGuid, &ed, &meshH) != SAGE2_OK) {
+            (void)session_->spline.destroy(session_->engine, sp);
+            console_->append(SAGE2_LOG_WARNING, "Failed to extrude spline mesh asset.");
+            return SAGE2_INVALID_ENTITY;
+        }
+        (void)session_->spline.destroy(session_->engine, sp);
+
+        Sage2AssetHandle matH = SAGE2_INVALID_ASSET;
+        Sage2AssetData matData{sizeof(Sage2MaterialParams), 0x4D345350ULL};
+        if (session_->core.asset_create(session_->engine, matGuid, SAGE2_ASSET_MATERIAL, &matData, &matH) == SAGE2_OK) {
+            Sage2MaterialParams pbr{};
+            if (extrudeKind == SAGE2_SPLINE_EXTRUDE_ROAD) {
+                pbr = {{0.18f, 0.22f, 0.28f, 1.0f}, {0,0,0,0}, {0.10f, 0.12f, 0.16f, 2.2f}, 0.15f, 0.48f, 1.5f, SAGE2_MAT_FLAG_CHECKERED};
+            } else {
+                pbr = {{0.94f, 0.72f, 0.28f, 1.0f}, {0,0,0,0}, {0,0,0,0}, 0.94f, 0.12f, 1.5f, SAGE2_MAT_FLAG_DEFAULT};
+            }
+            (void)session_->lookdev.material_set(session_->engine, matH, &pbr);
+        }
+
+        Sage2Entity ent = SAGE2_INVALID_ENTITY;
+        if (session_->core.entity_create(session_->engine, &ent) == SAGE2_OK) {
+            Sage2Transform xf{{0.0f, extrudeKind == SAGE2_SPLINE_EXTRUDE_TUBE ? 0.34f : 0.0f, 0.0f}, {0,0,0,1}, {1,1,1}};
+            (void)session_->core.transform_set(session_->engine, ent, &xf);
+            Sage2Renderable rend{meshH, matH};
+            (void)session_->core.renderable_set(session_->engine, ent, &rend);
+            names_[ent] = extrudeKind == SAGE2_SPLINE_EXTRUDE_ROAD
+                ? QString("RMF Spline Track #%1").arg(splineSpawnCount_)
+                : QString("RMF Spline Tube #%1").arg(splineSpawnCount_);
+            snapshots();
+            select(ent);
+            refreshGpuHud();
+            console_->append(SAGE2_LOG_INFO, QString("Spawned %1 via C11 Sage2SplineApi → SAH BVH").arg(names_[ent]));
+        }
+        return ent;
     }
 
     // ---------------------------------------------------------------- tools
@@ -1216,6 +1373,10 @@ private:
 
     void togglePlayMode() {
         if (playing_) stopPlayMode();
+        if (hudFont_ != SAGE2_INVALID_FONT) {
+            (void)session_->overlay.destroy_font(session_->engine, hudFont_);
+            hudFont_ = SAGE2_INVALID_FONT;
+        }
         else startPlayMode(1);
     }
 
@@ -1443,6 +1604,91 @@ private:
                     else loadShowcaseScene();
                 }
             }
+            if (m4Test_ && attached_) {
+                if (ticks_ == 10) {
+                    const Sage2Entity roadEnt = spawnSplineMesh(SAGE2_SPLINE_EXTRUDE_ROAD);
+                    const Sage2Entity tubeEnt = spawnSplineMesh(SAGE2_SPLINE_EXTRUDE_TUBE);
+                    if (roadEnt == SAGE2_INVALID_ENTITY || tubeEnt == SAGE2_INVALID_ENTITY)
+                        throw std::runtime_error("M4 editor failed to spawn spline road/tube");
+                    select(roadEnt);
+                    setTool(Tool::Move);
+                    hoveredAxis_ = SAGE2_GIZMO_AXIS_Y;
+                    syncViewportOverlay();
+
+                    Sage2AtmosphereSettings atmo{};
+                    session_->check(session_->atmosphere.settings_get(session_->engine, &atmo), "M4 editor atmo get");
+                    atmo.enabled = 1u;
+                    atmo.dither_enabled = 1u;
+                    atmo.sun_azimuth_deg = 25.0f;
+                    atmo.sun_elevation_deg = 26.0f;
+                    atmo.sun_intensity = 22.0f;
+                    atmo.aerial_strength = 0.85f;
+                    session_->check(session_->atmosphere.settings_set(session_->engine, &atmo), "M4 editor atmo day");
+                    renderSettings_->setAtmosphereSettings(atmo);
+
+                    Sage2Camera cam{};
+                    session_->check(session_->lookdev.camera_get(session_->engine, &cam), "M4 editor cam");
+                    cam.position = {0.0f, 2.15f, 5.45f};
+                    cam.yaw_deg = 0.0f;
+                    cam.pitch_deg = -14.0f;
+                    session_->check(session_->lookdev.camera_set(session_->engine, &cam), "M4 editor cam set");
+
+                    Sage2RenderSettings rs{};
+                    session_->check(session_->lookdev.settings_get(session_->engine, &rs), "M4 editor rs");
+                    rs.exposure_ev = -0.55f;
+                    rs.sky_intensity = 1.0f;
+                    session_->check(session_->lookdev.settings_set(session_->engine, &rs), "M4 editor rs set");
+                    renderSettings_->setSettings(rs);
+
+                    hudEnabled_ = true;
+                    renderSettings_->setHudEnabled(true);
+                    refreshGpuHud();
+                }
+                if (ticks_ == 24) captureRequested_ = true; // editor_m4_day.ppm
+                if (ticks_ == 28) {
+                    session_->check(session_->lookdev.reload_shaders(session_->engine), "M4 editor shader hot-reload");
+                    Sage2AtmosphereSettings atmo{};
+                    session_->check(session_->atmosphere.settings_get(session_->engine, &atmo), "M4 editor atmo get sunset");
+                    atmo.sun_azimuth_deg = 172.0f;
+                    atmo.sun_elevation_deg = 4.0f;
+                    atmo.sun_intensity = 24.0f;
+                    atmo.mie_anisotropy = 0.84f;
+                    session_->check(session_->atmosphere.settings_set(session_->engine, &atmo), "M4 editor atmo sunset");
+                    renderSettings_->setAtmosphereSettings(atmo);
+
+                    Sage2Camera cam{};
+                    session_->check(session_->lookdev.camera_get(session_->engine, &cam), "M4 editor sunset cam");
+                    cam.position = {0.0f, 1.55f, 5.20f};
+                    cam.pitch_deg = -4.0f;
+                    session_->check(session_->lookdev.camera_set(session_->engine, &cam), "M4 editor sunset cam set");
+                    refreshGpuHud();
+                }
+                if (ticks_ == 42) captureRequested_ = true; // editor_m4_sunset.ppm
+                if (ticks_ >= 46) {
+                    const auto ginfo = session_->info();
+                    Sage2LookDevStats st{};
+                    session_->check(session_->lookdev.stats_get(session_->engine, &st), "M4 editor stats");
+                    std::uint32_t hudShapes = 0, hudGlyphs = 0;
+                    session_->check(session_->overlay.stats_get(session_->engine, &hudShapes, &hudGlyphs), "M4 editor hud stats");
+                    if (ginfo.validation_errors || ginfo.validation_warnings)
+                        throw std::runtime_error("M4 Qt Vulkan validation errors/warnings");
+                    if (st.shader_reloads < 1 || splineSpawnCount_ < 2 || hudShapes < 3 || hudGlyphs < 20)
+                        throw std::runtime_error("M4 Qt telemetry assertions failed");
+                    std::filesystem::create_directories(captures_);
+                    if (auto* f = std::fopen((captures_ / "m4_editor_result.json").string().c_str(), "w")) {
+                        std::fprintf(f, "{\"device\":\"%s\",\"frames\":%llu,\"splines_spawned\":%u,\"shader_reloads\":%u,\"hud_shapes\":%u,\"hud_glyphs\":%u,\"validation_errors\":%llu,\"validation_warnings\":%llu}\n",
+                            ginfo.device_name, static_cast<unsigned long long>(ginfo.frames),
+                            splineSpawnCount_, st.shader_reloads, hudShapes, hudGlyphs,
+                            static_cast<unsigned long long>(ginfo.validation_errors),
+                            static_cast<unsigned long long>(ginfo.validation_warnings));
+                        std::fclose(f);
+                    }
+                    std::puts("PASS Qt M4 Authoring Showcase (Physical Sky LUT + Dithering + RMF Spline Track/Tube + GPU Vector HUD + Hot-Reload)");
+                    timer_.stop();
+                    close();
+                    return;
+                }
+            }
             if (m3Test_ && attached_) {
                 const auto vpSz = viewport_->size();
                 const float aspect = static_cast<float>(std::max(1, vpSz.width())) / static_cast<float>(std::max(1, vpSz.height()));
@@ -1633,6 +1879,8 @@ private:
                     if (ticks_ <= 35) fname = "gizmo_translate.ppm";
                     else if (ticks_ <= 48) fname = "gizmo_rotate.ppm";
                     else fname = "gizmo_scale.ppm";
+                } else if (m4Test_) {
+                    fname = (ticks_ < 30) ? "editor_m4_day.ppm" : "editor_m4_sunset.ppm";
                 }
                 const auto path = captures_ / fname;
                 session_->capture(path, frame);
@@ -1687,6 +1935,10 @@ private:
         if (!session_) return;
         timer_.stop();
         if (playing_) stopPlayMode();
+        if (hudFont_ != SAGE2_INVALID_FONT) {
+            (void)session_->overlay.destroy_font(session_->engine, hudFont_);
+            hudFont_ = SAGE2_INVALID_FONT;
+        }
 #ifdef SAGE2_WITH_SCRIPTING
         scriptHost_.reset();
 #endif
@@ -1710,13 +1962,14 @@ private:
     }
 
     // State.
-    bool test_{}, lookdevTest_{}, m2Test_{}, m3Test_{}, attached_{}, captureRequested_{}, layoutReady_{}, showcaseBooted_{}, rightMouseHeld_{};
-    bool playing_{};
+    bool test_{}, lookdevTest_{}, m2Test_{}, m3Test_{}, m4Test_{}, attached_{}, captureRequested_{}, layoutReady_{}, showcaseBooted_{}, rightMouseHeld_{};
+    bool playing_{}, hudEnabled_{};
     int playRevision_{1};
-    unsigned scriptReloadCount_{}, m3Picks_{};
+    unsigned scriptReloadCount_{}, m3Picks_{}, splineSpawnCount_{};
+    Sage2FontId hudFont_{SAGE2_INVALID_FONT};
     std::uint32_t hoveredAxis_{SAGE2_GIZMO_AXIS_NONE}, activeAxis_{SAGE2_GIZMO_AXIS_NONE};
     float gizmoPrevNx_{}, gizmoPrevNy_{};
-    std::filesystem::path captures_, gltfPath_, hdrPath_;
+    std::filesystem::path captures_, gltfPath_, hdrPath_, fontPath_;
     sage2::assetdb::AssetDatabase assetDb_;
 #ifdef SAGE2_WITH_SCRIPTING
     std::unique_ptr<sage2::player::CoreClrHost> scriptHost_;
@@ -1823,21 +2076,23 @@ int main(int argc, char** argv) {
     theme::apply(app);
     app.setApplicationName("SAGE·Lab");
     app.setOrganizationName("SAGE2");
-    bool test = false, lookdevTest = false, m2Test = false, m3Test = false;
+    bool test = false, lookdevTest = false, m2Test = false, m3Test = false, m4Test = false;
     std::filesystem::path captures = "captures/qt";
-    std::filesystem::path gltfPath, hdrPath;
+    std::filesystem::path gltfPath, hdrPath, fontPath;
     for (int i = 1; i < argc; ++i) {
         const std::string arg{argv[i]};
         if (arg == "--self-test") test = true;
         else if (arg == "--lookdev-self-test") lookdevTest = true;
         else if (arg == "--m2-self-test") m2Test = true;
         else if (arg == "--m3-self-test") m3Test = true;
+        else if (arg == "--m4-self-test") m4Test = true;
         else if (arg == "--capture-dir" && i + 1 < argc) captures = argv[++i];
         else if (arg == "--gltf" && i + 1 < argc) gltfPath = argv[++i];
         else if (arg == "--hdr" && i + 1 < argc) hdrPath = argv[++i];
+        else if (arg == "--font" && i + 1 < argc) fontPath = argv[++i];
     }
     try {
-        Lab lab(test, lookdevTest, m2Test, m3Test, captures, gltfPath, hdrPath);
+        Lab lab(test, lookdevTest, m2Test, m3Test, m4Test, captures, gltfPath, hdrPath, fontPath);
         lab.show();
         return app.exec();
     } catch (const std::exception& e) {

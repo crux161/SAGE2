@@ -13,9 +13,9 @@
 using sage2::window::Session;
 
 int run_window(int argc, char** argv) {
-    bool test = false, lookdevTest = false, showcase = false, playMode = false, playSelfTest = false;
+    bool test = false, lookdevTest = false, showcase = false, playMode = false, playSelfTest = false, m4SelfTest = false;
     std::filesystem::path captures = "captures/sdl";
-    std::string gltfPath, hdrPath, aotLibPath, manifestPath;
+    std::string gltfPath, hdrPath, aotLibPath, manifestPath, fontPath;
     for (int i = 1; i < argc; ++i) {
         const std::string arg{argv[i]};
         if (arg == "--self-test") test = true;
@@ -23,16 +23,19 @@ int run_window(int argc, char** argv) {
         else if (arg == "--showcase") showcase = true;
         else if (arg == "--play") { playMode = true; showcase = true; }
         else if (arg == "--play-self-test") { playMode = true; playSelfTest = true; showcase = true; }
+        else if (arg == "--m4-self-test") { m4SelfTest = true; showcase = true; }
         else if (arg == "--aot-lib" && i + 1 < argc) aotLibPath = argv[++i];
         else if (arg == "--manifest" && i + 1 < argc) manifestPath = argv[++i];
+        else if (arg == "--font" && i + 1 < argc) fontPath = argv[++i];
         else if (arg == "--capture-dir" && i + 1 < argc) captures = argv[++i];
         else if (arg == "--gltf" && i + 1 < argc) gltfPath = argv[++i];
         else if (arg == "--hdr" && i + 1 < argc) hdrPath = argv[++i];
     }
     if (!SDL_Init(SDL_INIT_VIDEO)) throw std::runtime_error(SDL_GetError());
     if (!SDL_Vulkan_LoadLibrary(SAGE2_VULKAN_LIBRARY)) throw std::runtime_error(SDL_GetError());
-    const char* title = playMode ? "SAGE2 · M3 Playable MarbleCourse (Native AOT + Jolt + Vulkan Path Tracer)"
-                      : showcase ? "SAGE2 · M1 Look-Dev Path Tracer (SDL3)"
+    const char* title = m4SelfTest ? "SAGE2 · M4 Physical Atmosphere, RMF Splines & GPU Vector HUD (SDL3)"
+                      : playMode ? "SAGE2 · Playable MarbleCourse (Native AOT + Jolt + Vulkan Path Tracer)"
+                      : showcase ? "SAGE2 · Look-Dev Path Tracer (SDL3)"
                                  : "SAGE2 · SDL3 Vulkan player";
     auto window = SDL_CreateWindow(title,
         800, 600, SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
@@ -60,7 +63,7 @@ int run_window(int argc, char** argv) {
             auto extensions = SDL_Vulkan_GetInstanceExtensions(&count);
             if (!extensions) throw std::runtime_error(SDL_GetError());
             session.create(reinterpret_cast<std::uint64_t>(SDL_Vulkan_GetVkGetInstanceProcAddr()),
-                           std::vector<const char*>(extensions, extensions + count), test || lookdevTest || playSelfTest);
+                           std::vector<const char*>(extensions, extensions + count), test || lookdevTest || playSelfTest || m4SelfTest);
             const auto instance = reinterpret_cast<VkInstance>(session.info().instance);
             auto attach = [&] {
                 if (!SDL_Vulkan_CreateSurface(window, instance, nullptr, &surface)) throw std::runtime_error(SDL_GetError());
@@ -78,6 +81,154 @@ int run_window(int argc, char** argv) {
                 const Sage2StringView gv{gltfPath.empty() ? nullptr : gltfPath.data(), static_cast<std::uint32_t>(gltfPath.size()), 0};
                 const Sage2StringView hv{hdrPath.empty() ? nullptr : hdrPath.data(), static_cast<std::uint32_t>(hdrPath.size()), 0};
                 session.check(session.lookdev.load_showcase(session.engine, gv, hv), "load showcase");
+            }
+            Sage2FontId hudFont = SAGE2_INVALID_FONT;
+            Sage2SplineId m4Spline = SAGE2_INVALID_SPLINE;
+            float m4SplineLength = 0.0f;
+            std::uint32_t m4HudShapes = 0, m4HudGlyphs = 0;
+            auto push_m4_hud = [&](const char* titleLine, const char* detailLine, bool warmAccent) {
+                session.check(session.overlay.clear(session.engine), "overlay clear");
+                if (hudFont == SAGE2_INVALID_FONT) return;
+                // Top-left dark translucent rounded SDF HUD panel
+                Sage2OverlayShape panel{};
+                panel.type = SAGE2_OVERLAY_RECT;
+                panel.param0 = 10.0f;
+                panel.a[0] = 248.0f; panel.a[1] = 56.0f;
+                panel.b[0] = 228.0f; panel.b[1] = 38.0f;
+                panel.color[0] = 0.04f; panel.color[1] = 0.06f; panel.color[2] = 0.10f; panel.color[3] = 0.84f;
+                session.check(session.overlay.push_shape(session.engine, &panel), "hud panel");
+
+                // Crisp accent bar along top edge of HUD panel
+                Sage2OverlayShape bar{};
+                bar.type = SAGE2_OVERLAY_LINE;
+                bar.param0 = 3.5f;
+                bar.a[0] = 30.0f; bar.a[1] = 20.0f;
+                bar.b[0] = 466.0f; bar.b[1] = 20.0f;
+                bar.color[0] = warmAccent ? 0.98f : 0.24f;
+                bar.color[1] = warmAccent ? 0.56f : 0.72f;
+                bar.color[2] = warmAccent ? 0.18f : 0.98f;
+                bar.color[3] = 0.96f;
+                session.check(session.overlay.push_shape(session.engine, &bar), "hud bar");
+
+                // Status ring + glowing center dot
+                Sage2OverlayShape ring{};
+                ring.type = SAGE2_OVERLAY_RING;
+                ring.param0 = 2.5f;
+                ring.a[0] = 42.0f; ring.a[1] = 44.0f;
+                ring.b[0] = 9.0f; ring.b[1] = 9.0f;
+                ring.color[0] = bar.color[0]; ring.color[1] = bar.color[1]; ring.color[2] = bar.color[2]; ring.color[3] = 0.95f;
+                session.check(session.overlay.push_shape(session.engine, &ring), "hud ring");
+
+                Sage2OverlayShape dot{};
+                dot.type = SAGE2_OVERLAY_CIRCLE;
+                dot.a[0] = 42.0f; dot.a[1] = 44.0f;
+                dot.b[0] = 4.0f; dot.b[1] = 4.0f;
+                dot.color[0] = 0.98f; dot.color[1] = 0.98f; dot.color[2] = 1.0f; dot.color[3] = 0.95f;
+                session.check(session.overlay.push_shape(session.engine, &dot), "hud dot");
+
+                // Resolution-independent GPU Quadratic Bezier vector text
+                Sage2OverlayTextDesc td{};
+                td.font = hudFont;
+                td.x = 62.0f; td.y = 30.0f; td.font_size_px = 20.0f;
+                td.color[0] = 0.96f; td.color[1] = 0.98f; td.color[2] = 1.0f; td.color[3] = 1.0f;
+                td.align = SAGE2_TEXT_ALIGN_LEFT;
+                session.check(session.overlay.push_text(session.engine, &td,
+                    {titleLine, static_cast<std::uint32_t>(std::strlen(titleLine)), 0}), "hud title");
+
+                td.y = 58.0f; td.font_size_px = 15.0f;
+                td.color[0] = 0.72f; td.color[1] = 0.80f; td.color[2] = 0.90f; td.color[3] = 0.96f;
+                session.check(session.overlay.push_text(session.engine, &td,
+                    {detailLine, static_cast<std::uint32_t>(std::strlen(detailLine)), 0}), "hud detail");
+                session.check(session.overlay.stats_get(session.engine, &m4HudShapes, &m4HudGlyphs), "hud stats");
+            };
+
+            if (!fontPath.empty() && std::filesystem::is_regular_file(fontPath)) {
+                session.check(session.overlay.load_font_file(session.engine,
+                    {fontPath.data(), static_cast<std::uint32_t>(fontPath.size()), 0}, &hudFont), "load hud font");
+            }
+            if (m4SelfTest) {
+                // Create a sweeping 3D closed-loop RMF Cubic Bezier spline around the showcase hero!
+                const std::array<Sage2Vec3, 8> anchors{{
+                    { 2.6f, 0.25f,  0.0f},
+                    { 1.9f, 0.55f,  2.1f},
+                    { 0.0f, 0.85f,  2.7f},
+                    {-2.0f, 0.55f,  2.0f},
+                    {-2.7f, 0.25f,  0.0f},
+                    {-1.9f, 0.45f, -2.1f},
+                    { 0.0f, 0.95f, -2.6f},
+                    { 2.0f, 0.55f, -2.0f},
+                }};
+                Sage2SplineDesc sdesc{};
+                sdesc.closed = 1u;
+                sdesc.spacing = 0.14f;
+                sdesc.auto_control_length = 0.35f;
+                session.check(session.spline.create_from_anchors(session.engine, anchors.data(),
+                    static_cast<std::uint32_t>(anchors.size()), &sdesc, &m4Spline), "m4 create spline");
+                Sage2SplineBounds sb{};
+                session.check(session.spline.bounds_get(session.engine, m4Spline, &sb), "m4 spline bounds");
+                m4SplineLength = sb.total_length;
+
+                // Extrude 3D road slab + metallic guard-rail tube directly into AssetPool + SAH BVH
+                Sage2SplineExtrudeDesc roadDesc{SAGE2_SPLINE_EXTRUDE_ROAD, 12u, 0u, 0u, 0.42f, 0.12f, 0.8f, 0.0f};
+                Sage2AssetHandle roadMesh = SAGE2_INVALID_ASSET;
+                session.check(session.spline.create_mesh_asset(session.engine, m4Spline, 0x534147454D340001ULL, &roadDesc, &roadMesh), "m4 extrude road");
+
+                Sage2SplineExtrudeDesc tubeDesc{SAGE2_SPLINE_EXTRUDE_TUBE, 14u, 0u, 0u, 0.085f, 0.0f, 0.6f, 0.0f};
+                Sage2AssetHandle tubeMesh = SAGE2_INVALID_ASSET;
+                session.check(session.spline.create_mesh_asset(session.engine, m4Spline, 0x534147454D340002ULL, &tubeDesc, &tubeMesh), "m4 extrude tube");
+
+                Sage2AssetHandle roadMat = SAGE2_INVALID_ASSET, tubeMat = SAGE2_INVALID_ASSET;
+                Sage2AssetData matData{sizeof(Sage2MaterialParams), 0x4D340001ULL};
+                session.check(session.core.asset_create(session.engine, 0x534147454D340011ULL, SAGE2_ASSET_MATERIAL, &matData, &roadMat), "m4 road mat");
+                session.check(session.core.asset_create(session.engine, 0x534147454D340012ULL, SAGE2_ASSET_MATERIAL, &matData, &tubeMat), "m4 tube mat");
+
+                Sage2MaterialParams roadPbr{{0.18f, 0.22f, 0.28f, 1.0f}, {0,0,0,0}, {0.10f, 0.12f, 0.16f, 2.2f}, 0.15f, 0.48f, 1.5f, SAGE2_MAT_FLAG_CHECKERED};
+                Sage2MaterialParams tubePbr{{0.94f, 0.72f, 0.28f, 1.0f}, {0,0,0,0}, {0,0,0,0}, 0.94f, 0.12f, 1.5f, SAGE2_MAT_FLAG_DEFAULT};
+                session.check(session.lookdev.material_set(session.engine, roadMat, &roadPbr), "m4 set road mat");
+                session.check(session.lookdev.material_set(session.engine, tubeMat, &tubePbr), "m4 set tube mat");
+
+                Sage2Entity roadEnt{}, tubeEnt{};
+                session.check(session.core.entity_create(session.engine, &roadEnt), "m4 road entity");
+                session.check(session.core.entity_create(session.engine, &tubeEnt), "m4 tube entity");
+                Sage2Transform xfRoad{{0.0f, 0.0f, 0.0f}, {0,0,0,1}, {1,1,1}};
+                Sage2Transform xfTube{{0.0f, 0.34f, 0.0f}, {0,0,0,1}, {1,1,1}};
+                session.check(session.core.transform_set(session.engine, roadEnt, &xfRoad), "m4 road xf");
+                session.check(session.core.transform_set(session.engine, tubeEnt, &xfTube), "m4 tube xf");
+                Sage2Renderable rRoad{roadMesh, roadMat}, rTube{tubeMesh, tubeMat};
+                session.check(session.core.renderable_set(session.engine, roadEnt, &rRoad), "m4 road rend");
+                session.check(session.core.renderable_set(session.engine, tubeEnt, &rTube), "m4 tube rend");
+
+                // Enable Hillaire Physical Atmosphere LUTs + Triangular-PDF Dithering (midday sun first)
+                Sage2AtmosphereSettings atmo{};
+                session.check(session.atmosphere.settings_get(session.engine, &atmo), "m4 atmo get");
+                atmo.enabled = 1u;
+                atmo.dither_enabled = 1u;
+                atmo.sun_azimuth_deg = 22.0f;
+                atmo.sun_elevation_deg = 28.0f;
+                atmo.sun_intensity = 22.0f;
+                atmo.aerial_strength = 0.85f;
+                session.check(session.atmosphere.settings_set(session.engine, &atmo), "m4 atmo midday");
+
+                Sage2Camera cam{};
+                session.check(session.lookdev.camera_get(session.engine, &cam), "m4 cam get");
+                cam.position = {0.0f, 2.15f, 5.45f};
+                cam.yaw_deg = 0.0f;
+                cam.pitch_deg = -14.0f;
+                session.check(session.lookdev.camera_set(session.engine, &cam), "m4 cam set");
+
+                Sage2RenderSettings rs{};
+                session.check(session.lookdev.settings_get(session.engine, &rs), "m4 rs get");
+                rs.render_mode = SAGE2_RENDER_MODE_PATH_TRACE;
+                rs.rays_per_pixel = 4;
+                rs.bounces_per_ray = 6;
+                rs.accumulate = 1;
+                rs.exposure_ev = -0.55f;
+                rs.sky_intensity = 1.0f;
+                session.check(session.lookdev.settings_set(session.engine, &rs), "m4 rs set");
+
+                char detail[128];
+                std::snprintf(detail, sizeof(detail), "Hillaire Sky 28 deg  |  RMF Spline %.1fm  |  SebText GPU", m4SplineLength);
+                push_m4_hud("SAGE2 M4 · MIDDAY PHYSICAL SKY", detail, false);
             }
             if (playMode) {
 #ifdef SAGE2_WITH_SCRIPTING
@@ -217,13 +368,38 @@ int run_window(int argc, char** argv) {
                         }
                     }
                 }
+                if (m4SelfTest) {
+                    if (tick == 20) {
+                        // Switch to golden-hour sunset with sun in view ahead of camera (-Z -> azimuth 180 deg)
+                        Sage2AtmosphereSettings atmo{};
+                        session.check(session.atmosphere.settings_get(session.engine, &atmo), "m4 atmo get");
+                        atmo.sun_azimuth_deg = 172.0f;
+                        atmo.sun_elevation_deg = 4.0f;
+                        atmo.sun_intensity = 24.0f;
+                        atmo.mie_anisotropy = 0.84f;
+                        session.check(session.atmosphere.settings_set(session.engine, &atmo), "m4 atmo sunset");
+
+                        Sage2Camera cam{};
+                        session.check(session.lookdev.camera_get(session.engine, &cam), "m4 sunset cam");
+                        cam.position = {0.0f, 1.55f, 5.20f};
+                        cam.pitch_deg = -4.0f;
+                        session.check(session.lookdev.camera_set(session.engine, &cam), "m4 sunset cam set");
+
+                        char detail[128];
+                        std::snprintf(detail, sizeof(detail), "Sunset 4 deg  |  Rayleigh + Mie + Ozone  |  RMF %.1fm", m4SplineLength);
+                        push_m4_hud("SAGE2 M4 · GOLDEN HOUR SUNSET", detail, true);
+                    } else if (tick == 38) {
+                        session.check(session.overlay.clear(session.engine), "m4 clear hud");
+                    }
+                }
                 int width{}, height{};
                 SDL_GetWindowSizeInPixels(window, &width, &height);
                 if ((SDL_GetWindowFlags(window) & SDL_WINDOW_MINIMIZED) || (test && tick >= 60 && tick < 67)) width = height = 0;
                 const bool capture = (test && (tick == 25 || tick == 50 || tick == 110)) ||
                                      (lookdevTest && (tick == 18 || tick == 22 || tick == 26 || tick == 38 ||
                                                       tick == 46 || tick == 58 || tick == 70)) ||
-                                     (playSelfTest && (tick == 24 || tick == 66));
+                                     (playSelfTest && (tick == 24 || tick == 66)) ||
+                                     (m4SelfTest && (tick == 18 || tick == 36 || tick == 42));
                 Sage2GraphicsFrame frame{};
                 auto status = session.graphics.draw(session.engine, static_cast<std::uint32_t>(width),
                                                     static_cast<std::uint32_t>(height), capture ? 1 : 0, &frame);
@@ -246,8 +422,35 @@ int run_window(int argc, char** argv) {
                         else if (tick == 70) fname = "orbit_2.ppm";
                     } else if (playSelfTest) {
                         fname = (tick < 45) ? "play_rolling.ppm" : "play_goal.ppm";
+                    } else if (m4SelfTest) {
+                        if (tick == 18) fname = "m4_midday_hud.ppm";
+                        else if (tick == 36) fname = "m4_sunset_hud.ppm";
+                        else fname = "m4_sunset_clean.ppm";
                     }
                     session.capture(captures / fname, frame);
+                }
+                if (m4SelfTest && tick >= 44) {
+                    const auto ginfo = session.info();
+                    Sage2LookDevStats st{};
+                    session.check(session.lookdev.stats_get(session.engine, &st), "m4 stats");
+                    if (ginfo.validation_errors || ginfo.validation_warnings)
+                        throw std::runtime_error("SDL M4 showcase validation errors/warnings");
+                    if (m4HudShapes < 4 || m4HudGlyphs < 20 || m4SplineLength < 10.0f)
+                        throw std::runtime_error("SDL M4 showcase telemetry assertions failed");
+                    std::filesystem::create_directories(captures);
+                    if (auto* f = std::fopen((captures / "m4_player_result.json").string().c_str(), "w")) {
+                        std::fprintf(f, "{\"device\":\"%s\",\"frames\":%llu,\"triangles\":%u,\"bvh_nodes\":%u,\"instances\":%u,\"spline_length\":%.3f,\"hud_shapes\":%u,\"hud_glyphs\":%u,\"validation_errors\":%llu,\"validation_warnings\":%llu}\n",
+                            ginfo.device_name, static_cast<unsigned long long>(ginfo.frames),
+                            st.total_triangles, st.total_bvh_nodes, st.active_instances,
+                            m4SplineLength, m4HudShapes, m4HudGlyphs,
+                            static_cast<unsigned long long>(ginfo.validation_errors),
+                            static_cast<unsigned long long>(ginfo.validation_warnings));
+                        std::fclose(f);
+                    }
+                    if (m4Spline != SAGE2_INVALID_SPLINE) (void)session.spline.destroy(session.engine, m4Spline);
+                    if (hudFont != SAGE2_INVALID_FONT) (void)session.overlay.destroy_font(session.engine, hudFont);
+                    std::puts("PASS SDL3 M4 Showcase (Hillaire Physical Sky + Dithering + RMF Spline Road/Tube + GPU Vector HUD)");
+                    running = false;
                 }
                 if (playSelfTest && tick >= 76) {
                     const auto ginfo = session.info();

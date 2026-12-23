@@ -33,10 +33,17 @@ failed 3 of 3 runs without the fix and passed 3 of 3 with it.
 CPU did not reproduce it. A reliable one must hold the pool's workers, step, then
 destroy `PhysicsWorld`, which the engine library does not export.
 
-### Test results for this commit
+### Test results
 
-Pending: the full suites were still running when this was committed. Before the physics
-fix, `50ce9ff` passed 101/101 CTests, 22/22 ASan/UBSan and 22/22 TSan.
+Run on 2026-12-23 with the physics fix in place, all three trees rebuilt:
+
+| Build | Result |
+| --- | --- |
+| `build/m03` (Debug, editor and player) | 101/101 |
+| `build/m01-sanitize` (ASan/UBSan) | 22/22 |
+| `build/m01-tsan` (TSan) | 22/22 |
+
+`m8.player-world` and `m8.editor-world`, which check streaming times, are included.
 
 ## Start here
 

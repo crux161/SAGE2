@@ -19,6 +19,7 @@
 #include <sage2/sage2_graphics_abi.h>
 #include <sage2/sage2_lookdev_abi.h>
 #include <sage2/sage2_viewport_abi.h>
+#include <sage2/sage2_scene_abi.h>
 #ifdef SAGE2_WITH_GRAPHICS
 #include "render/renderer.hpp"
 #endif
@@ -153,9 +154,16 @@ Sage2Result SAGE2_CDECL entity_create(Sage2Engine token, Sage2Entity* output) no
     if (!output) { return SAGE2_ERROR_ARGUMENT; }
     return access(token, [&](Engine& engine) { return copy_result(engine.scene.create(), output); });
 }
+Sage2Result SAGE2_CDECL scene_unload(Sage2Engine,Sage2Entity) noexcept;
 Sage2Result SAGE2_CDECL entity_destroy(Sage2Engine token, Sage2Entity entity) noexcept {
     return access(token, [&](Engine& engine) -> Result<void> {
-        if (engine.physics.has_body(entity)) (void)engine.physics.remove_body(entity);
+        if (engine.scene.registry().valid(entity) && engine.scene.registry().all_of<ImportAssets>(entity)) {
+            const auto result=scene_unload(token,entity);
+            return result==SAGE2_OK ? Result<void>{} : std::unexpected(result);
+        }
+        const auto children=engine.scene.subtree(entity);
+        for (auto child : children)
+            if (engine.physics.has_body(child)) (void)engine.physics.remove_body(child);
         return engine.scene.destroy(entity);
     });
 }
@@ -1375,10 +1383,125 @@ Sage2Result SAGE2_CDECL lt_compare_psnr_ssim(const std::uint8_t* rgb_a, const st
     if (out_ssim) *out_ssim = ssim;
     return SAGE2_OK;
 }
+
+Sage2Result SAGE2_CDECL scene_import(Sage2Engine token, Sage2AssetGuid guid, Sage2StringView path,
+                                     float meters_per_unit, Sage2Entity* output) noexcept {
+    if (!output || !valid_string_view(path) || !path.len || !guid || !std::isfinite(meters_per_unit) || meters_per_unit<=0)
+        return SAGE2_ERROR_ARGUMENT;
+    return access(token,[&](Engine& engine)->Result<void> {
+#ifdef SAGE2_WITH_GRAPHICS
+        if (!engine.renderer) return std::unexpected(SAGE2_GRAPHICS_STATE);
+        return copy_result(engine.renderer->import_gltf_scene(engine.assets,engine.scene,guid,{path.data,path.len},meters_per_unit),output);
+#else
+        (void)engine; return std::unexpected(SAGE2_GRAPHICS_UNSUPPORTED);
+#endif
+    });
+}
+Sage2Result SAGE2_CDECL scene_nodes(Sage2Engine token,Sage2Entity root,Sage2SceneNode* output,
+                                    std::uint32_t capacity,std::uint32_t* required) noexcept {
+    if (!required || (!output && capacity)) return SAGE2_ERROR_ARGUMENT;
+    return access(token,[&](Engine& engine)->Result<void> {
+        auto& registry=engine.scene.registry();
+        if (root!=SAGE2_INVALID_ENTITY && (!registry.valid(root) || !registry.all_of<ImportAssets>(root)))
+            return std::unexpected(SAGE2_ERROR_HANDLE);
+        std::vector<Sage2SceneNode> items;
+        for (auto entity : registry.view<Transform>()) {
+            const auto* imported=registry.try_get<ImportedNode>(entity);
+            if (root!=SAGE2_INVALID_ENTITY && (!imported || imported->root!=root)) continue;
+            Sage2SceneNode item{};
+            item.entity=entity; item.parent=engine.scene.parent(entity);
+            item.node_index=imported ? imported->node_index : UINT32_MAX;
+            item.primitive_index=imported ? imported->primitive_index : UINT32_MAX;
+            const auto local=engine.scene.local_matrix(entity),world=engine.scene.world_matrix(entity);
+            std::copy(std::begin(local.m),std::end(local.m),item.local_matrix);
+            std::copy(std::begin(world.m),std::end(world.m),item.world_matrix);
+            items.push_back(item);
+        }
+        return snapshot_copy(items,output,capacity,required);
+    });
+}
+Sage2Result SAGE2_CDECL scene_parent(Sage2Engine token,Sage2Entity entity,Sage2Entity parent) noexcept {
+    return access(token,[&](Engine& engine){ return engine.scene.set_parent(entity,parent); });
+}
+Sage2Result SAGE2_CDECL scene_metadata_set(Sage2Engine token,Sage2Entity entity,Sage2StringView text) noexcept {
+    if (!valid_string_view(text) || text.len>1048576) return SAGE2_ERROR_ARGUMENT;
+    return access(token,[&](Engine& engine)->Result<void> {
+        auto& registry=engine.scene.registry();
+        if (!registry.valid(entity)) return std::unexpected(SAGE2_ERROR_HANDLE);
+        registry.emplace_or_replace<ImportMetadata>(entity,std::string{text.data ? text.data : "",text.len});
+        return {};
+    });
+}
+Sage2Result SAGE2_CDECL scene_metadata_read(Sage2Engine token,Sage2Entity entity,char* output,
+                                            std::uint32_t capacity,std::uint32_t* required) noexcept {
+    if (!required || (!output && capacity)) return SAGE2_ERROR_ARGUMENT;
+    return access(token,[&](Engine& engine)->Result<void> {
+        auto& registry=engine.scene.registry();
+        if (!registry.valid(entity)) return std::unexpected(SAGE2_ERROR_HANDLE);
+        const auto* meta=registry.try_get<ImportMetadata>(entity);
+        if (!meta) return std::unexpected(SAGE2_ERROR_NOT_FOUND);
+        const auto size=static_cast<std::uint32_t>(meta->json.size()+1);
+        if (!output && !capacity) { *required=size; return {}; }
+        if (capacity<size) return std::unexpected(SAGE2_ERROR_BUFFER_SIZE);
+        std::memcpy(output,meta->json.c_str(),size); *required=size; return {};
+    });
+}
+Sage2Result SAGE2_CDECL scene_tags_get(Sage2Engine token,Sage2Entity entity,Sage2SceneTags* output) noexcept {
+    if (!output) return SAGE2_ERROR_ARGUMENT;
+    return access(token,[&](Engine& engine)->Result<void> {
+        const auto& registry=engine.scene.registry();
+        if (!registry.valid(entity)) return std::unexpected(SAGE2_ERROR_HANDLE);
+        const auto* value=registry.try_get<ImportedTags>(entity);
+        if (!value) return std::unexpected(SAGE2_ERROR_NOT_FOUND);
+        *output=*value; return {};
+    });
+}
+Sage2Result SAGE2_CDECL scene_tags_set(Sage2Engine token,Sage2Entity entity,const Sage2SceneTags* value) noexcept {
+    if (!value || value->reserved || (value->flags&~3u) ||
+        ((value->flags&SAGE2_SCENE_TAG_COLLIDER) && (value->collider_shape<1 || value->collider_shape>5)) ||
+        ((value->flags&SAGE2_SCENE_TAG_LOD) && value->lod_tier>31)) return SAGE2_ERROR_ARGUMENT;
+    return access(token,[&](Engine& engine)->Result<void> {
+        auto& registry=engine.scene.registry();
+        if (!registry.valid(entity)) return std::unexpected(SAGE2_ERROR_HANDLE);
+        registry.emplace_or_replace<ImportedTags>(entity,*value); return {};
+    });
+}
+Sage2Result SAGE2_CDECL scene_unload(Sage2Engine token,Sage2Entity root) noexcept {
+    return access(token,[&](Engine& engine)->Result<void> {
+        auto& registry=engine.scene.registry();
+        if (!registry.valid(root) || !registry.all_of<ImportAssets>(root)) return std::unexpected(SAGE2_ERROR_HANDLE);
+#ifdef SAGE2_WITH_GRAPHICS
+        if (engine.renderer) { if (auto ready=engine.renderer->idle();!ready) return ready; }
+#endif
+        const auto handles=registry.get<ImportAssets>(root).handles;
+#ifdef SAGE2_WITH_GRAPHICS
+        if (engine.renderer) engine.renderer->release_import_textures(engine.assets,handles);
+#endif
+        std::vector<Sage2Entity> entities;
+        for (auto entity : registry.view<ImportedNode>())
+            if (registry.get<ImportedNode>(entity).root==root) entities.push_back(entity);
+        const auto descendants=engine.scene.subtree(entities);
+        for (auto entity : descendants)
+            if (engine.physics.has_body(entity)) (void)engine.physics.remove_body(entity);
+        engine.scene.destroy_many(entities);
+        for (auto handle : handles) (void)engine.assets.erase(handle);
+        return {};
+    });
+}
+
 } // namespace
 } // namespace sage2
 
 extern "C" {
+Sage2Result SAGE2_CDECL sage2_get_scene_api(uint32_t version,uint32_t size,Sage2SceneApi* output) noexcept {
+    if (!output) return SAGE2_ERROR_ARGUMENT;
+    if (version!=SAGE2_SCENE_ABI_VERSION) return SAGE2_ERROR_ABI_VERSION;
+    if (size<sizeof(Sage2SceneApi)) return SAGE2_ERROR_BUFFER_SIZE;
+    *output={SAGE2_SCENE_ABI_VERSION,sizeof(Sage2SceneApi),sage2::scene_import,sage2::scene_nodes,
+             sage2::scene_parent,sage2::scene_metadata_set,sage2::scene_metadata_read,sage2::scene_unload,
+             sage2::scene_tags_get,sage2::scene_tags_set};
+    return SAGE2_OK;
+}
 Sage2Result SAGE2_CDECL sage2_get_lighting_api(uint32_t version, uint32_t size, Sage2LightingApi* output) noexcept {
     if (!output) return SAGE2_ERROR_ARGUMENT;
     if (version != SAGE2_LIGHTING_ABI_VERSION) return SAGE2_ERROR_ABI_VERSION;

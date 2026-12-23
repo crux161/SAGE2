@@ -75,6 +75,7 @@ private:
     QLineEdit* name_{};
     QLabel* entityId_{};
     QLabel* entityKind_{};
+    QTextEdit* sourceMetadata_{};
     Vec3Editor* position_{};
     Vec3Editor* rotation_{};
     Vec3Editor* scale_{};

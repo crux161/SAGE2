@@ -2,7 +2,13 @@
 find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets)
 include("${PROJECT_SOURCE_DIR}/cmake/Sage2QtPolicy.cmake")
 sage2_require_shared_qt()
+add_library(sagelab_import STATIC process_plugin.cpp scene_import.cpp)
+target_include_directories(sagelab_import PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}" "${PROJECT_SOURCE_DIR}/include")
+target_link_libraries(sagelab_import PUBLIC Qt6::Core)
 add_executable(sagelab MACOSX_BUNDLE main.cpp theme.cpp icons.cpp widgets.cpp panels.cpp)
+target_link_libraries(sagelab PRIVATE sagelab_import)
+set(SAGE2_SALTIMBOCCA_MANIFEST "${PROJECT_SOURCE_DIR}/../saltimbocca/bridge/plugin.json" CACHE FILEPATH "Local Saltimbocca process manifest")
+target_compile_definitions(sagelab PRIVATE SAGE2_SALTIMBOCCA_MANIFEST="${SAGE2_SALTIMBOCCA_MANIFEST}")
 target_link_libraries(sagelab PRIVATE SAGE2::Engine SAGE2::AssetDb Qt6::Core Qt6::Gui Qt6::Widgets Vulkan::Headers)
 target_compile_definitions(sagelab PRIVATE
     SAGE2_VULKAN_LIBRARY="${SAGE2_VULKAN_LIBRARY}"
@@ -25,6 +31,7 @@ endif()
 set_target_properties(sagelab PROPERTIES MACOSX_BUNDLE_GUI_IDENTIFIER org.sage2.lab MACOSX_BUNDLE_BUNDLE_NAME "SAGE Lab")
 if(NOT MSVC)
     target_compile_options(sagelab PRIVATE -Wall -Wextra -Wpedantic -Werror)
+    target_compile_options(sagelab_import PRIVATE -Wall -Wextra -Wpedantic -Werror)
 endif()
 if(BUILD_TESTING)
     add_test(NAME m03.qt-window COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tools/check_window.py"
@@ -39,3 +46,24 @@ if(BUILD_TESTING)
 endif()
 
 add_custom_target(run-lab COMMAND "${CMAKE_COMMAND}" -E env ${SAGE2_WINDOW_ENV} "$<TARGET_FILE:sagelab>" DEPENDS sagelab WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}" USES_TERMINAL VERBATIM)
+
+if(BUILD_TESTING)
+    add_executable(scene_import_test "${PROJECT_SOURCE_DIR}/tests/scene_import_test.cpp")
+    target_link_libraries(scene_import_test PRIVATE sagelab_import SAGE2::Engine Qt6::Core)
+    target_compile_definitions(scene_import_test PRIVATE
+        SAGE2_VULKAN_LIBRARY="${SAGE2_VULKAN_LIBRARY}"
+        SAGE2_TEST_PYTHON="${Python3_EXECUTABLE}")
+    if(NOT MSVC)
+        target_compile_options(scene_import_test PRIVATE -Wall -Wextra -Wpedantic -Werror)
+    endif()
+    add_test(NAME dcc.scene-import COMMAND scene_import_test)
+    set_tests_properties(dcc.scene-import PROPERTIES LABELS dcc ENVIRONMENT "${SAGE2_WINDOW_ENV}" TIMEOUT 60)
+    find_program(SAGE2_TEST_BLENDER NAMES blender Blender HINTS "/Applications/Blender.app/Contents/MacOS")
+    if(SAGE2_TEST_BLENDER AND EXISTS "${SAGE2_SALTIMBOCCA_MANIFEST}")
+        add_test(NAME dcc.blend-editor COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tools/check_blend_import.py"
+            --program "$<TARGET_FILE:sagelab>" --blender "${SAGE2_TEST_BLENDER}"
+            --source "${PROJECT_SOURCE_DIR}" --manifest "${SAGE2_SALTIMBOCCA_MANIFEST}"
+            --output "${PROJECT_BINARY_DIR}/captures/blend-import")
+        set_tests_properties(dcc.blend-editor PROPERTIES LABELS dcc ENVIRONMENT "${SAGE2_WINDOW_ENV}" TIMEOUT 240 RUN_SERIAL TRUE)
+    endif()
+endif()

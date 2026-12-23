@@ -10,6 +10,7 @@
 #include <sage2/sage2_telemetry_abi.h>
 #include <sage2/sage2_visbuf_abi.h>
 #include <sage2/sage2_lighting_abi.h>
+#include <sage2/sage2_scene_abi.h>
 #include <stdio.h>
 #include <inttypes.h>
 int main(void) {
@@ -404,5 +405,29 @@ int main(void) {
     printf("offset.Sage2LightingApi.set_rt_enabled\t%zu\n", offsetof(Sage2LightingApi, set_rt_enabled));
     printf("offset.Sage2LightingApi.compare_images_psnr_ssim\t%zu\n", offsetof(Sage2LightingApi, compare_images_psnr_ssim));
     printf("constant.lighting_version\t%u\n", SAGE2_LIGHTING_ABI_VERSION);
+    printf("size.Sage2SceneNode\t%zu\nalign.Sage2SceneNode\t%zu\n",sizeof(Sage2SceneNode),_Alignof(Sage2SceneNode));
+    printf("offset.Sage2SceneNode.entity\t%zu\n",offsetof(Sage2SceneNode,entity));
+    printf("offset.Sage2SceneNode.parent\t%zu\n",offsetof(Sage2SceneNode,parent));
+    printf("offset.Sage2SceneNode.node_index\t%zu\n",offsetof(Sage2SceneNode,node_index));
+    printf("offset.Sage2SceneNode.primitive_index\t%zu\n",offsetof(Sage2SceneNode,primitive_index));
+    printf("offset.Sage2SceneNode.local_matrix\t%zu\n",offsetof(Sage2SceneNode,local_matrix));
+    printf("offset.Sage2SceneNode.world_matrix\t%zu\n",offsetof(Sage2SceneNode,world_matrix));
+    printf("size.Sage2SceneApi\t%zu\nalign.Sage2SceneApi\t%zu\n",sizeof(Sage2SceneApi),_Alignof(Sage2SceneApi));
+    printf("offset.Sage2SceneApi.abi_version\t%zu\n",offsetof(Sage2SceneApi,abi_version));
+    printf("offset.Sage2SceneApi.struct_size\t%zu\n",offsetof(Sage2SceneApi,struct_size));
+    printf("offset.Sage2SceneApi.import_gltf\t%zu\n",offsetof(Sage2SceneApi,import_gltf));
+    printf("offset.Sage2SceneApi.nodes\t%zu\n",offsetof(Sage2SceneApi,nodes));
+    printf("offset.Sage2SceneApi.parent_set\t%zu\n",offsetof(Sage2SceneApi,parent_set));
+    printf("offset.Sage2SceneApi.metadata_set\t%zu\n",offsetof(Sage2SceneApi,metadata_set));
+    printf("offset.Sage2SceneApi.metadata_read\t%zu\n",offsetof(Sage2SceneApi,metadata_read));
+    printf("offset.Sage2SceneApi.unload\t%zu\n",offsetof(Sage2SceneApi,unload));
+    printf("constant.scene_version\t%u\n",SAGE2_SCENE_ABI_VERSION);
+    printf("size.Sage2SceneTags\t%zu\nalign.Sage2SceneTags\t%zu\n",sizeof(Sage2SceneTags),_Alignof(Sage2SceneTags));
+    printf("offset.Sage2SceneTags.flags\t%zu\n",offsetof(Sage2SceneTags,flags));
+    printf("offset.Sage2SceneTags.collider_shape\t%zu\n",offsetof(Sage2SceneTags,collider_shape));
+    printf("offset.Sage2SceneTags.lod_tier\t%zu\n",offsetof(Sage2SceneTags,lod_tier));
+    printf("offset.Sage2SceneTags.reserved\t%zu\n",offsetof(Sage2SceneTags,reserved));
+    printf("offset.Sage2SceneApi.tags_get\t%zu\n",offsetof(Sage2SceneApi,tags_get));
+    printf("offset.Sage2SceneApi.tags_set\t%zu\n",offsetof(Sage2SceneApi,tags_set));
     return 0;
 }

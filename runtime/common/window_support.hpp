@@ -10,6 +10,7 @@
 #include <sage2/sage2_viewport_abi.h>
 #include <sage2/sage2_visbuf_abi.h>
 #include <sage2/sage2_lighting_abi.h>
+#include <sage2/sage2_scene_abi.h>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
@@ -29,8 +30,10 @@ struct Session {
     Sage2TelemetryApi telemetry{};
     Sage2VisBufApi visbuf{};
     Sage2LightingApi lighting{};
+    Sage2SceneApi scene{};
     Sage2Engine engine{};
-    Session(void (SAGE2_CDECL *callback)(void*, Sage2LogLevel, Sage2StringView) = &log, void* user = nullptr) {
+    Session(void (SAGE2_CDECL *callback)(void*, Sage2LogLevel, Sage2StringView) = &log, void* user = nullptr,
+            std::uint32_t max_entities=256,std::uint32_t max_assets=256) {
         check(sage2_get_engine_api(SAGE2_ABI_VERSION, sizeof(core), &core), "core API");
         check(sage2_get_graphics_api(SAGE2_GRAPHICS_ABI_VERSION, sizeof(graphics), &graphics), "graphics API");
         check(sage2_get_lookdev_api(SAGE2_LOOKDEV_ABI_VERSION, sizeof(lookdev), &lookdev), "lookdev API");
@@ -42,7 +45,8 @@ struct Session {
         check(sage2_get_telemetry_api(SAGE2_TELEMETRY_ABI_VERSION, sizeof(telemetry), &telemetry), "telemetry API");
         check(sage2_get_visbuf_api(SAGE2_VISBUF_ABI_VERSION, sizeof(visbuf), &visbuf), "visbuf API");
         check(sage2_get_lighting_api(SAGE2_LIGHTING_ABI_VERSION, sizeof(lighting), &lighting), "lighting API");
-        const Sage2EngineConfig config{SAGE2_ABI_VERSION, sizeof(config), 256, 256, callback, user};
+        check(sage2_get_scene_api(SAGE2_SCENE_ABI_VERSION,sizeof(scene),&scene), "scene import API");
+        const Sage2EngineConfig config{SAGE2_ABI_VERSION, sizeof(config), max_entities, max_assets, callback, user};
         check(core.create(&config, &engine), "engine create");
     }
     ~Session() { if (engine) (void)core.destroy(engine); }

@@ -49,10 +49,12 @@ public:
     Result<void> load_showcase(Assets& assets, Scene& scene, std::string_view gltf_path, std::string_view hdr_path);
     Result<std::pair<Sage2AssetHandle, Sage2AssetHandle>> load_gltf_mesh(
         Assets& assets, Sage2AssetGuid guid, std::string_view path);
+    Result<Sage2Entity> import_gltf_scene(Assets&, Scene&, Sage2AssetGuid, std::string_view, float meters_per_unit);
     Result<Sage2AssetHandle> create_primitive_mesh(Assets& assets, Sage2AssetGuid guid, std::uint32_t kind);
     Result<Sage2AssetHandle> create_custom_mesh(Assets& assets, Sage2AssetGuid guid,
                                                 std::uint64_t user_tag,
                                                 std::vector<render::GpuTriangle> triangles);
+    void release_import_textures(const Assets&,std::span<const Sage2AssetHandle>);
     Result<void> load_skybox_hdr(std::string_view path);
     Result<void> reload_shaders();
     Sage2LookDevStats lookdev_stats() const noexcept;
@@ -105,6 +107,7 @@ public:
                                       float prev_nx, float prev_ny,
                                       float cur_nx, float cur_ny, float aspect) const;
 private:
+    void release_material_texture(std::uint32_t);
     std::shared_ptr<VulkanState> state_;
     Result<void> device();
     Result<void> demo(Assets&, Scene&);

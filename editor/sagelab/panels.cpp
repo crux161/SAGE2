@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 #include "panels.hpp"
+#include <QJsonDocument>
+#include <QTreeWidgetItemIterator>
 #include <QApplication>
 #include <QButtonGroup>
 #include <QCheckBox>
@@ -187,8 +189,10 @@ void Outliner::setEntities(const std::vector<EntityView>& entities, Sage2Entity 
     syncing_ = true;
     qDeleteAll(root_->takeChildren());
     QTreeWidgetItem* current{};
+    QHash<Sage2Entity,QTreeWidgetItem*> items;
     for (const auto& e : entities) {
-        auto item = new QTreeWidgetItem(root_, {e.name, e.hasRenderable ? "Mesh" : "Empty"});
+        auto item = new QTreeWidgetItem(QStringList{e.name, e.hasRenderable ? "Mesh" : "Empty"});
+        items.insert(e.id,item);
         item->setData(0, Qt::UserRole, QVariant::fromValue<qulonglong>(e.id));
         item->setIcon(0, e.hasRenderable ? icon(Glyph::Mesh, theme::mesh) : icon(Glyph::Entity, theme::textDim));
         item->setForeground(1, theme::textFaint);
@@ -196,6 +200,11 @@ void Outliner::setEntities(const std::vector<EntityView>& entities, Sage2Entity 
         item->setToolTip(0, QString("Entity #%1\nPosition (%2, %3, %4)").arg(e.id)
             .arg(e.transform.position.x, 0, 'f', 3).arg(e.transform.position.y, 0, 'f', 3).arg(e.transform.position.z, 0, 'f', 3));
         if (e.id == selection) current = item;
+    }
+    for (const auto& e : entities) {
+        auto* item=items.value(e.id);
+        auto* parent=items.value(e.parent,root_);
+        parent->addChild(item); parent->setExpanded(true);
     }
     root_->setExpanded(true);
     root_->setText(1, QString::number(entities.size()));
@@ -208,8 +217,8 @@ void Outliner::setEntities(const std::vector<EntityView>& entities, Sage2Entity 
 
 void Outliner::select(Sage2Entity entity) {
     syncing_ = true;
-    for (int i = 0; i < root_->childCount(); ++i)
-        if (root_->child(i)->data(0, Qt::UserRole).toULongLong() == entity) tree_->setCurrentItem(root_->child(i));
+    for (QTreeWidgetItemIterator it(tree_); *it; ++it)
+        if (*it!=root_ && (*it)->data(0,Qt::UserRole).toULongLong()==entity) tree_->setCurrentItem(*it);
     if (!entity) tree_->setCurrentItem(nullptr);
     syncing_ = false;
 }
@@ -218,11 +227,17 @@ void Outliner::beginRename() {
     if (auto item = tree_->currentItem(); item && item != root_) tree_->editItem(item, 0);
 }
 
-int Outliner::entityCount() const { return root_->childCount(); }
+int Outliner::entityCount() const {
+    int count=0;
+    for (QTreeWidgetItemIterator it(tree_);*it;++it) if (*it!=root_) ++count;
+    return count;
+}
 
 void Outliner::filter(const QString& text) {
-    for (int i = 0; i < root_->childCount(); ++i)
-        root_->child(i)->setHidden(!text.isEmpty() && !root_->child(i)->text(0).contains(text, Qt::CaseInsensitive));
+    for (QTreeWidgetItemIterator it(tree_);*it;++it)
+        if (*it!=root_) (*it)->setHidden(!text.isEmpty() && !(*it)->text(0).contains(text,Qt::CaseInsensitive));
+    for (QTreeWidgetItemIterator it(tree_);*it;++it)
+        if (!(*it)->isHidden()) for (auto* parent=(*it)->parent();parent;parent=parent->parent()) parent->setHidden(false);
 }
 
 // ----------------------------------------------------------------- Inspector
@@ -279,6 +294,10 @@ Inspector::Inspector(QWidget* parent) : QWidget(parent) {
     names->addLayout(meta);
     hl->addLayout(names, 1);
     v->addWidget(head);
+    sourceMetadata_=new QTextEdit;
+    sourceMetadata_->setReadOnly(true); sourceMetadata_->setMaximumHeight(160);
+    sourceMetadata_->setPlaceholderText("Source metadata");
+    v->addWidget(sourceMetadata_);
 
     auto transform = new Section("Transform", Glyph::Move, theme::accentHi);
     position_ = new Vec3Editor(0.05, 3);
@@ -433,6 +452,22 @@ void Inspector::showEntity(const EntityView& e, const std::vector<AssetView>& as
     name_->setText(e.name);
     entityId_->setText(QString("#%1").arg(e.id));
     entityKind_->setText(e.hasRenderable ? "Renderable entity" : "Empty entity");
+    sourceMetadata_->setVisible(!e.metadata.isEmpty());
+    QStringList sourceInfo;
+    const auto meta=e.metadata["meta"].toObject();
+    if (e.metadata.contains("object_key")) sourceInfo<<"Source object: "+e.metadata["object_key"].toString();
+    if (e.metadata["kind"]=="scene") {
+        sourceInfo<<"Imported scene";
+        sourceInfo<<QString("Scene unit: %1 m").arg(e.metadata["coordinates"].toObject()["scene_meters_per_unit"].toDouble(1));
+    }
+    if (meta.contains("collider")) sourceInfo<<"Collider: "+meta["collider"].toObject()["shape"].toString();
+    if (meta.contains("lod")) sourceInfo<<"LOD tier: "+QString::number(meta["lod"].toObject()["tier"].toInt());
+    const auto shader=e.metadata["material"].toObject()["shader"].toString();
+    if (!shader.isEmpty()) sourceInfo<<"Shader remap: "+shader;
+    const auto properties=(e.metadata["kind"]=="scene" ? e.metadata : meta)["custom_properties"].toObject();
+    for (auto it=properties.begin();it!=properties.end();++it) sourceInfo<<it.key()+": "+it.value().toVariant().toString();
+    if (sourceInfo.isEmpty()) sourceInfo<<"Imported asset";
+    sourceMetadata_->setPlainText(sourceInfo.join('\n'));
     updateTransform(e.transform);
     renderSection_->setVisible(e.hasRenderable);
     pbrSection_->setVisible(e.hasRenderable && material != nullptr);

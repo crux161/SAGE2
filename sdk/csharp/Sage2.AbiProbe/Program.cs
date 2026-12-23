@@ -463,5 +463,32 @@ internal static unsafe class Program {
         Emit("offset.Sage2LightingApi.set_rt_enabled", (ulong)((byte*)&vLGA.SetRtEnabled - (byte*)&vLGA));
         Emit("offset.Sage2LightingApi.compare_images_psnr_ssim", (ulong)((byte*)&vLGA.CompareImagesPsnrSsim - (byte*)&vLGA));
         Emit("constant.lighting_version", LightingAbiConstants.AbiVersion);
+        Emit("size.Sage2SceneNode",(ulong)sizeof(Sage2SceneNode)); Emit("align.Sage2SceneNode",Align<Sage2SceneNode>());
+        Sage2SceneNode vSage2SceneNode=default;
+        Emit("offset.Sage2SceneNode.entity",(ulong)((byte*)&vSage2SceneNode.entity-(byte*)&vSage2SceneNode));
+        Emit("offset.Sage2SceneNode.parent",(ulong)((byte*)&vSage2SceneNode.parent-(byte*)&vSage2SceneNode));
+        Emit("offset.Sage2SceneNode.node_index",(ulong)((byte*)&vSage2SceneNode.node_index-(byte*)&vSage2SceneNode));
+        Emit("offset.Sage2SceneNode.primitive_index",(ulong)((byte*)&vSage2SceneNode.primitive_index-(byte*)&vSage2SceneNode));
+        Emit("offset.Sage2SceneNode.local_matrix",(ulong)((byte*)vSage2SceneNode.local_matrix-(byte*)&vSage2SceneNode));
+        Emit("offset.Sage2SceneNode.world_matrix",(ulong)((byte*)vSage2SceneNode.world_matrix-(byte*)&vSage2SceneNode));
+        Emit("size.Sage2SceneApi",(ulong)sizeof(Sage2SceneApi)); Emit("align.Sage2SceneApi",Align<Sage2SceneApi>());
+        Sage2SceneApi vSage2SceneApi=default;
+        Emit("offset.Sage2SceneApi.abi_version",(ulong)((byte*)&vSage2SceneApi.abi_version-(byte*)&vSage2SceneApi));
+        Emit("offset.Sage2SceneApi.struct_size",(ulong)((byte*)&vSage2SceneApi.struct_size-(byte*)&vSage2SceneApi));
+        Emit("offset.Sage2SceneApi.import_gltf",(ulong)((byte*)&vSage2SceneApi.import_gltf-(byte*)&vSage2SceneApi));
+        Emit("offset.Sage2SceneApi.nodes",(ulong)((byte*)&vSage2SceneApi.nodes-(byte*)&vSage2SceneApi));
+        Emit("offset.Sage2SceneApi.parent_set",(ulong)((byte*)&vSage2SceneApi.parent_set-(byte*)&vSage2SceneApi));
+        Emit("offset.Sage2SceneApi.metadata_set",(ulong)((byte*)&vSage2SceneApi.metadata_set-(byte*)&vSage2SceneApi));
+        Emit("offset.Sage2SceneApi.metadata_read",(ulong)((byte*)&vSage2SceneApi.metadata_read-(byte*)&vSage2SceneApi));
+        Emit("offset.Sage2SceneApi.unload",(ulong)((byte*)&vSage2SceneApi.unload-(byte*)&vSage2SceneApi));
+        Emit("constant.scene_version",SceneAbi.Version);
+        Emit("size.Sage2SceneTags",(ulong)sizeof(Sage2SceneTags)); Emit("align.Sage2SceneTags",Align<Sage2SceneTags>());
+        Sage2SceneTags tags=default;
+        Emit("offset.Sage2SceneTags.flags",(ulong)((byte*)&tags.flags-(byte*)&tags));
+        Emit("offset.Sage2SceneTags.collider_shape",(ulong)((byte*)&tags.collider_shape-(byte*)&tags));
+        Emit("offset.Sage2SceneTags.lod_tier",(ulong)((byte*)&tags.lod_tier-(byte*)&tags));
+        Emit("offset.Sage2SceneTags.reserved",(ulong)((byte*)&tags.reserved-(byte*)&tags));
+        Emit("offset.Sage2SceneApi.tags_get",(ulong)((byte*)&vSage2SceneApi.tags_get-(byte*)&vSage2SceneApi));
+        Emit("offset.Sage2SceneApi.tags_set",(ulong)((byte*)&vSage2SceneApi.tags_set-(byte*)&vSage2SceneApi));
     }
 }

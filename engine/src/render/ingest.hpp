@@ -37,6 +37,24 @@ struct LoadedGltfMesh {
     std::string name;
 };
 
+struct LoadedScenePrimitive {
+    std::uint32_t mesh_index{}, primitive_index{}, material_index{UINT32_MAX};
+    BvhMesh bvh;
+};
+struct LoadedSceneNode {
+    std::uint32_t node_index{}, parent_index{UINT32_MAX}, mesh_index{UINT32_MAX};
+    math::Mat4 local;
+    Sage2Transform transform{};
+};
+struct LoadedGltfScene {
+    std::vector<LoadedSceneNode> nodes;
+    std::vector<LoadedScenePrimitive> primitives;
+    std::vector<LoadedMaterial> materials;
+};
+// Static authored scene import: exact local matrices, shared local-space
+// primitives, independent materials. Unsupported deformation is an error.
+[[nodiscard]] std::expected<LoadedGltfScene, std::string> load_gltf_scene(std::string_view path);
+
 struct LoadedHdrImage {
     std::uint32_t width{};
     std::uint32_t height{};

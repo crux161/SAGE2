@@ -482,6 +482,15 @@ to the massive, vertical, multi-biome open-world architecture required by
 
 **Exit:** An author edits a multi-biome *Meiro* slice in SAGE·Lab (prefabs, biome PCG overrides, materials, scripts), cooks incrementally via DDC, and exports a standalone Native AOT player with zero SQLite/Qt/CoreCLR linkage and zero cold-traversal shader stutter.
 
+## Host DCC authoring bridge (bounded M11 precursor)
+
+Saltimbocca's process-isolated Blender asset import and `Sage2SceneApi` preserve
+scene hierarchy, source units and per-primitive PBR material bindings, hydrate
+validated collider/LOD/property metadata, and retain imported bundles through
+scene save/reopen. See [the integration contract](DCC_IMPORT.md) and
+[verification evidence](evidence/DCC-2026-12-23.md). This does not promote M11,
+implement runtime NeDO/DLSS, or assert NVIDIA/Linux/Windows qualification.
+
 ## Evidence and change control
 
 Keep acceptance artifacts under `docs/evidence/` for every milestone gate.

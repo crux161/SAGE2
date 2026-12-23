@@ -30,7 +30,7 @@ namespace sage2 {
 namespace {
 std::mutex loader_mutex;
 constexpr std::uint32_t texture_capacity = 16;
-constexpr std::uint32_t material_texture_capacity = 32;
+
 constexpr std::uint32_t kNoTex = 0xFFFFFFFFu;
 
 // M0.3 Raster Preview vertex & push constants (preserved for M0.3 compatibility).
@@ -421,6 +421,7 @@ struct VulkanState {
         VkImageView view{};
     };
     std::vector<MaterialTexSlot> material_textures;
+    std::uint32_t material_texture_limit{32};
 
     VkImage skybox_image{};
     VmaAllocation skybox_memory{};
@@ -823,6 +824,9 @@ Result<void> Renderer::initialize(const Sage2GraphicsConfig& config) {
             s.i.vkGetPhysicalDeviceFeatures2(physical, &f_probe);
             s.fault_state.supported = (fault_feat.deviceFault == VK_TRUE);
         }
+        s.material_texture_limit=std::min({4096u,properties.limits.maxPerStageDescriptorSampledImages-1u,
+            properties.limits.maxDescriptorSetSampledImages-1u,
+            properties.limits.maxPerStageResources>32u ? properties.limits.maxPerStageResources-32u : 1u});
         s.has_vk_ray_query = has(device_extensions, "VK_KHR_ray_query");
         s.has_vk_accel_struct = has(device_extensions, "VK_KHR_acceleration_structure");
         s.lighting.set_hw_rt_caps(s.has_vk_ray_query, s.has_vk_accel_struct);
@@ -988,7 +992,7 @@ Result<void> Renderer::init_lookdev_resources() {
         {8, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr},
         {9, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr},
         {10, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr},
-        {11, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, material_texture_capacity, VK_SHADER_STAGE_COMPUTE_BIT, nullptr},
+        {11, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, s.material_texture_limit, VK_SHADER_STAGE_COMPUTE_BIT, nullptr},
         {12, VK_DESCRIPTOR_TYPE_SAMPLER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr},
         {13, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr},
     }};
@@ -1006,7 +1010,7 @@ Result<void> Renderer::init_lookdev_resources() {
 
     const std::array<VkDescriptorPoolSize, 5> pt_pool_sizes{{
         {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 2},
-        {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1 + material_texture_capacity},
+        {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1 + s.material_texture_limit},
         {VK_DESCRIPTOR_TYPE_SAMPLER, 2},
         {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 2},
         {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 6},
@@ -1577,8 +1581,13 @@ Result<std::uint32_t> Renderer::upload_material_texture(std::uint32_t width, std
     auto& s = *state_;
     if (!s.device || !width || !height || rgba8.size() < std::size_t{width} * height * 4u)
         return std::unexpected(SAGE2_ERROR_ARGUMENT);
-    if (s.material_textures.size() >= material_texture_capacity)
+    std::size_t free_slot=s.material_textures.size();
+    for (std::size_t i=1;i<s.material_textures.size();++i)
+        if (!s.material_textures[i].image) { free_slot=i; break; }
+    if (free_slot>=s.material_texture_limit) {
+        s.set_diagnostic("Material texture budget exhausted: "+std::to_string(s.material_texture_limit)+" descriptor slots");
         return std::unexpected(SAGE2_ERROR_CAPACITY);
+    }
     if (auto w = idle(); !w) return std::unexpected(w.error());
 
     const VkDeviceSize bytes = static_cast<VkDeviceSize>(width) * height * 4u;
@@ -1632,8 +1641,9 @@ Result<std::uint32_t> Renderer::upload_material_texture(std::uint32_t width, std
     VK_TRY(s.d.vkQueueWaitIdle(s.queue));
     destroy_buffer(s.allocator, staging);
 
-    const std::uint32_t index = static_cast<std::uint32_t>(s.material_textures.size());
-    s.material_textures.push_back(slot);
+    const std::uint32_t index=static_cast<std::uint32_t>(free_slot);
+    if (free_slot==s.material_textures.size()) s.material_textures.push_back(slot);
+    else s.material_textures[free_slot]=slot;
 
     const VkDescriptorImageInfo desc{VK_NULL_HANDLE, slot.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
     VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
@@ -1998,7 +2008,7 @@ Result<void> Renderer::draw_pathtrace(Assets& assets, Scene& scene, std::uint32_
         if (!mesh || !material || !(*mesh)->gpu || (*mesh)->gpu->packed_tri_count == 0) continue;
 
         const auto& gm = *(*mesh)->gpu;
-        const math::Mat4 model = math::mat4_from_trs(transform);
+        const math::Mat4 model = scene.world_matrix(entity);
         const math::Mat4 inv_model = math::mat4_inverse(model);
 
         // Compute tight world-space AABB from local BVH bounds corners for TLAS culling.
@@ -2181,7 +2191,8 @@ Result<void> Renderer::draw_pathtrace(Assets& assets, Scene& scene, std::uint32_
     if (!has_gizmo_pivot && s.viewport_overlay.selected_entity != 0 &&
         s.viewport_overlay.selected_entity != SAGE2_INVALID_ENTITY) {
         if (auto xf_sel = scene.transform(s.viewport_overlay.selected_entity)) {
-            gizmo_pivot = {xf_sel->position.x, xf_sel->position.y, xf_sel->position.z};
+            const auto world=scene.world_matrix(s.viewport_overlay.selected_entity);
+            gizmo_pivot = {world.m[12],world.m[13],world.m[14]};
             has_gizmo_pivot = true;
         }
     }
@@ -3410,6 +3421,124 @@ Result<std::pair<Sage2AssetHandle, Sage2AssetHandle>> Renderer::load_gltf_mesh(
     return std::pair{*mh, *mat_h};
 }
 
+
+Result<Sage2Entity> Renderer::import_gltf_scene(Assets& assets, Scene& scene, Sage2AssetGuid guid,
+                                               std::string_view path, float meters_per_unit) {
+    auto loaded=render::load_gltf_scene(path);
+    if (!loaded) { state_->set_diagnostic(loaded.error()); return std::unexpected(SAGE2_GRAPHICS_ERROR); }
+    if (auto ready=idle(); !ready) return std::unexpected(ready.error());
+    auto& registry=scene.registry();
+    std::vector<Sage2AssetHandle> handles;
+    std::vector<Sage2Entity> entities;
+    std::vector<std::uint32_t> uploaded_textures;
+    auto rollback=[&](Sage2Result error) -> Result<Sage2Entity> {
+        scene.destroy_many(entities);
+        for (auto handle : handles) (void)assets.erase(handle);
+        for (auto index : uploaded_textures) release_material_texture(index);
+        return std::unexpected(error);
+    };
+    std::uint64_t serial=0;
+    if (guid>UINT64_MAX-loaded->materials.size()-loaded->primitives.size()-1)
+        return std::unexpected(SAGE2_ERROR_ARGUMENT);
+    std::vector<Sage2AssetHandle> materials;
+    for (const auto& source : loaded->materials) {
+        auto handle=assets.create(guid+(++serial),SAGE2_ASSET_MATERIAL,{sizeof(GpuMaterial),0x5343454EULL});
+        if (!handle) return rollback(handle.error());
+        handles.push_back(*handle); materials.push_back(*handle);
+        auto material=std::make_shared<GpuMaterial>();
+        material->texture=state_->texture_handle; material->shader=state_->shader_handle;
+        std::copy(std::begin(source.base_color),std::end(source.base_color),material->pbr.base_color);
+        std::copy(std::begin(source.emission),std::end(source.emission),material->pbr.emission);
+        material->pbr.metallic=source.metallic; material->pbr.roughness=source.roughness; material->pbr.ior=source.ior;
+        auto upload=[&](const render::LoadedTexture2D& texture,std::uint32_t& slot) -> Result<void> {
+            if (texture.rgba8.empty()) return {};
+            if (!state_->device) return std::unexpected(SAGE2_GRAPHICS_STATE);
+            auto index=upload_material_texture(texture.width,texture.height,texture.srgb,texture.rgba8);
+            if (!index) return std::unexpected(index.error());
+            slot=*index; uploaded_textures.push_back(*index); return {};
+        };
+        if (auto r=upload(source.base_color_tex,material->base_color_tex);!r) return rollback(r.error());
+        if (auto r=upload(source.metallic_roughness_tex,material->mr_tex);!r) return rollback(r.error());
+        if (auto r=upload(source.normal_tex,material->normal_tex);!r) return rollback(r.error());
+        (*assets.materials.edit(*handle))->gpu=std::move(material);
+    }
+    std::vector<Sage2AssetHandle> meshes;
+    for (auto& primitive : loaded->primitives) {
+        auto handle=assets.create(guid+(++serial),SAGE2_ASSET_MESH,{primitive.bvh.triangles.size()*sizeof(render::GpuTriangle),0x5343454EULL});
+        if (!handle) return rollback(handle.error());
+        handles.push_back(*handle); meshes.push_back(*handle);
+        auto mesh=std::make_shared<GpuMesh>(); mesh->state=state_; mesh->bvh=std::move(primitive.bvh);
+        (*assets.meshes.edit(*handle))->gpu=std::move(mesh);
+    }
+    auto root=scene.create();
+    if (!root) return rollback(root.error());
+    entities.push_back(*root);
+    Transform root_transform=identity_transform;
+    root_transform.scale={meters_per_unit,meters_per_unit,meters_per_unit};
+    (void)scene.set_transform(*root,root_transform);
+    registry.emplace<ImportedNode>(*root,*root,UINT32_MAX,UINT32_MAX);
+    std::vector<Sage2Entity> node_entities;
+    ankerl::unordered_dense::map<std::uint32_t,Sage2Entity> by_index;
+    ankerl::unordered_dense::map<std::uint32_t,std::vector<std::size_t>> mesh_primitives;
+    for (std::size_t p=0;p<loaded->primitives.size();++p) mesh_primitives[loaded->primitives[p].mesh_index].push_back(p);
+    for (const auto& node : loaded->nodes) {
+        auto entity=scene.create();
+        if (!entity) return rollback(entity.error());
+        entities.push_back(*entity); node_entities.push_back(*entity); by_index.emplace(node.node_index,*entity);
+        if (auto r=scene.set_transform(*entity,node.transform);!r) return rollback(r.error());
+        registry.emplace<LocalMatrix>(*entity,node.local);
+        registry.emplace<ImportedNode>(*entity,*root,node.node_index,UINT32_MAX);
+    }
+    for (std::size_t i=0;i<loaded->nodes.size();++i) {
+        const auto& node=loaded->nodes[i];
+        Sage2Entity parent=*root;
+        if (node.parent_index!=UINT32_MAX) parent=by_index.at(node.parent_index);
+        (void)scene.set_parent(node_entities[i],parent);
+        const auto primitives=mesh_primitives.find(node.mesh_index);
+        if (primitives==mesh_primitives.end()) continue;
+        for (auto p : primitives->second) {
+            const auto& primitive=loaded->primitives[p];
+            auto entity=scene.create();
+            if (!entity) return rollback(entity.error());
+            entities.push_back(*entity);
+            (void)scene.set_parent(*entity,node_entities[i]);
+            (void)scene.set_renderable(*entity,{meshes[p],materials[primitive.material_index]});
+            registry.emplace<ImportedNode>(*entity,*root,node.node_index,primitive.primitive_index);
+        }
+    }
+    registry.emplace<ImportAssets>(*root,std::move(handles));
+    ++state_->geometry_revision;
+    reset_accumulation();
+    state_->set_diagnostic("Imported authored glTF scene without normalization");
+    return *root;
+}
+
+void Renderer::release_material_texture(std::uint32_t index) {
+    auto& s=*state_;
+    if (!s.device || index==0 || index>=s.material_textures.size()) return;
+    auto& slot=s.material_textures[index];
+    const VkDescriptorImageInfo image{VK_NULL_HANDLE,s.material_textures[0].view,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+    VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+    write.dstSet=s.pt_descriptor_set; write.dstBinding=11; write.dstArrayElement=index;
+    write.descriptorCount=1; write.descriptorType=VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE; write.pImageInfo=&image;
+    s.d.vkUpdateDescriptorSets(s.device,1,&write,0,nullptr);
+    if (slot.view) s.d.vkDestroyImageView(s.device,slot.view,nullptr);
+    if (slot.image) vmaDestroyImage(s.allocator,slot.image,slot.memory);
+    slot={};
+}
+void Renderer::release_import_textures(const Assets& assets,std::span<const Sage2AssetHandle> handles) {
+    for (auto handle : handles) {
+        if (auto material=assets.materials.get(handle);material && (*material)->gpu) {
+            const auto& gpu=*(*material)->gpu;
+            release_material_texture(gpu.base_color_tex);
+            release_material_texture(gpu.mr_tex);
+            release_material_texture(gpu.normal_tex);
+        }
+    }
+    ++state_->geometry_revision;
+    reset_accumulation();
+}
+
 Result<void> Renderer::load_skybox_hdr(std::string_view path) {
     if (!state_->device) return std::unexpected(SAGE2_GRAPHICS_STATE);
     auto loaded = render::load_hdr_skybox(path);
@@ -3430,14 +3559,9 @@ Result<void> Renderer::load_showcase(Assets& assets, Scene& scene, std::string_v
     for (auto e : s.owned_entities) (void)scene.destroy(e);
     s.owned_entities.clear();
 
-    // Release prior showcase glTF textures (keep slot 0 white fallback).
-    if (s.device && s.material_textures.size() > 1) {
-        for (std::size_t i = 1; i < s.material_textures.size(); ++i) {
-            if (s.material_textures[i].view) s.d.vkDestroyImageView(s.device, s.material_textures[i].view, nullptr);
-            if (s.material_textures[i].image) vmaDestroyImage(s.allocator, s.material_textures[i].image, s.material_textures[i].memory);
-        }
-        s.material_textures.resize(1);
-    }
+    // Release only this showcase's textures. Imported scene materials retain
+    // independent descriptor slots when the look-dev showcase changes.
+    release_import_textures(assets,s.owned_assets);
 
     // Erase any prior showcase assets (GUID range 0x534147454D310000..0x534147454D3100FF)
     constexpr std::uint64_t kBaseGuid = 0x534147454D310000ULL;
@@ -3668,10 +3792,11 @@ math::Vec3 axis_unit(std::uint32_t axis) noexcept {
 bool compute_entity_pivot(const Assets& assets, const Scene& scene, Sage2Entity entity, math::Vec3& out_pivot) noexcept {
     auto xf = scene.transform(entity);
     if (!xf) return false;
-    out_pivot = {xf->position.x, xf->position.y, xf->position.z};
+    const auto world=scene.world_matrix(entity);
+    out_pivot = {world.m[12],world.m[13],world.m[14]};
     if (auto rend = scene.renderable(entity)) {
         if (auto mesh = assets.meshes.get(rend->mesh); mesh && (*mesh)->gpu && !(*mesh)->gpu->bvh.triangles.empty()) {
-            const math::Mat4 model = math::mat4_from_trs(*xf);
+            const math::Mat4 model = scene.world_matrix(entity);
             const math::Vec3 lmin = (*mesh)->gpu->bvh.bounds_min;
             const math::Vec3 lmax = (*mesh)->gpu->bvh.bounds_max;
             math::Vec3 wmin{1e30f, 1e30f, 1e30f}, wmax{-1e30f, -1e30f, -1e30f};
@@ -3792,11 +3917,10 @@ Result<Sage2PickResult> Renderer::pick_ray(const Assets& assets, Scene& scene,
     auto view = scene.registry().view<Transform, Renderable>();
     for (auto entity : view) {
         const auto& binding = view.get<Renderable>(entity);
-        const auto& xf = view.get<Transform>(entity);
         const auto mesh = assets.meshes.get(binding.mesh);
         if (!mesh || !(*mesh)->gpu || (*mesh)->gpu->bvh.triangles.empty()) continue;
 
-        const math::Mat4 model = math::mat4_from_trs(xf);
+        const math::Mat4 model = scene.world_matrix(entity);
         const math::Mat4 inv_model = math::mat4_inverse(model);
         const math::Vec3 local_orig = math::transform_point(inv_model, ray.origin);
         const math::Vec3 local_dir = math::transform_vector(inv_model, ray.dir);
@@ -3844,7 +3968,8 @@ Result<Sage2Transform> Renderer::gizmo_drag(const Scene& scene, Sage2Entity enti
     const auto& s = *state_;
     const CameraRay r0 = make_camera_ray(s.camera, prev_nx, prev_ny, aspect);
     const CameraRay r1 = make_camera_ray(s.camera, cur_nx, cur_ny, aspect);
-    const math::Vec3 pivot{cur->position.x, cur->position.y, cur->position.z};
+    const auto world=scene.world_matrix(entity);
+    const math::Vec3 pivot{world.m[12],world.m[13],world.m[14]};
     const math::Vec3 ax = axis_unit(gizmo_axis);
     const float L = std::max(0.15f, math::length(pivot - r0.origin) * 0.16f * std::clamp(s.viewport_overlay.gizmo_scale, 0.25f, 4.0f));
 
@@ -3854,9 +3979,12 @@ Result<Sage2Transform> Renderer::gizmo_drag(const Scene& scene, Sage2Entity enti
         const float s1 = ray_axis_closest_s(r1, pivot, ax, t1, d1);
         const float ds = std::clamp(s1 - s0, -20.0f, 20.0f);
         if (gizmo_mode == SAGE2_GIZMO_MODE_TRANSLATE) {
-            out.position.x += ax.x * ds;
-            out.position.y += ax.y * ds;
-            out.position.z += ax.z * ds;
+            auto delta=ax*ds;
+            const auto parent=scene.parent(entity);
+            if (parent!=SAGE2_INVALID_ENTITY) delta=math::transform_vector(math::mat4_inverse(scene.world_matrix(parent)),delta);
+            out.position.x += delta.x;
+            out.position.y += delta.y;
+            out.position.z += delta.z;
         } else {
             const float factor = std::clamp(1.0f + ds / std::max(L, 0.25f), 0.1f, 5.0f);
             if (gizmo_axis == SAGE2_GIZMO_AXIS_X) out.scale.x = std::clamp(out.scale.x * factor, 0.05f, 50.0f);

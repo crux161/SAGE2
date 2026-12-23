@@ -1,0 +1,678 @@
+{
+    "bundle": "/Volumes/V93/SAGE2/build/m03/captures/blend-import42/imports/37929121-1101-40a6-8ae2-aa09dc369533/export",
+    "nodes": [
+        {
+            "entity": "369367187467",
+            "local": [
+                0.5,
+                0,
+                0,
+                0,
+                0,
+                0.5,
+                0,
+                0,
+                0,
+                0,
+                0.5,
+                0,
+                0,
+                0,
+                0,
+                1
+            ],
+            "metadata": {
+                "asset_namespace": "7908554215678506343",
+                "bundle": "/Volumes/V93/SAGE2/build/m03/captures/blend-import42/imports/37929121-1101-40a6-8ae2-aa09dc369533/export",
+                "coordinates": {
+                    "gltf": "right-handed Y-up; one Blender coordinate unit per meter",
+                    "scene_meters_per_unit": 0.5,
+                    "volume_matrices": "Blender right-handed Z-up scene units"
+                },
+                "custom_properties": {
+                    "biome": "vertical_city"
+                },
+                "kind": "scene",
+                "scene_meta": {
+                    "custom_properties": {
+                        "biome": "vertical_city"
+                    },
+                    "metadata": "scene.sage_meta.json",
+                    "schema_version": 1
+                },
+                "schema_version": 1
+            },
+            "name": "scene.blend",
+            "node": 4294967295,
+            "parent": "18446744073709551615",
+            "primitive": 4294967295,
+            "world": [
+                0.5,
+                0,
+                0,
+                0,
+                0,
+                0.5,
+                0,
+                0,
+                0,
+                0,
+                0.5,
+                0,
+                0,
+                0,
+                0,
+                1
+            ]
+        },
+        {
+            "entity": "373662154764",
+            "local": [
+                1.8421220779418945,
+                0,
+                -0.7788366079330444,
+                0,
+                0,
+                0.5,
+                0,
+                0,
+                0.3894183039665222,
+                0,
+                0.9210610389709473,
+                0,
+                2,
+                0,
+                -1,
+                1
+            ],
+            "metadata": {
+                "kind": "node",
+                "meta": {
+                },
+                "object_key": "IslandRoot",
+                "source_node": 3
+            },
+            "name": "IslandRoot",
+            "node": 3,
+            "parent": "369367187467",
+            "primitive": 4294967295,
+            "world": [
+                0.9210610389709473,
+                0,
+                -0.3894183039665222,
+                0,
+                0,
+                0.25,
+                0,
+                0,
+                0.1947091519832611,
+                0,
+                0.46053051948547363,
+                0,
+                1,
+                0,
+                -0.5,
+                1
+            ]
+        },
+        {
+            "entity": "377957122061",
+            "local": [
+                1,
+                0,
+                0,
+                0,
+                0,
+                1,
+                0,
+                0,
+                0,
+                0,
+                1,
+                0,
+                -2,
+                0,
+                2,
+                1
+            ],
+            "metadata": {
+                "kind": "node",
+                "meta": {
+                },
+                "object_key": "ProceduralProp",
+                "source_node": 4
+            },
+            "name": "ProceduralProp",
+            "node": 4,
+            "parent": "369367187467",
+            "primitive": 4294967295,
+            "world": [
+                0.5,
+                0,
+                0,
+                0,
+                0,
+                0.5,
+                0,
+                0,
+                0,
+                0,
+                0.5,
+                0,
+                -1,
+                0,
+                1,
+                1
+            ]
+        },
+        {
+            "entity": "382252089358",
+            "local": [
+                0.699999988079071,
+                0,
+                0,
+                0,
+                0,
+                0.800000011920929,
+                0,
+                0,
+                0,
+                0,
+                1.2000000476837158,
+                0,
+                1,
+                0.25,
+                0,
+                1
+            ],
+            "metadata": {
+                "kind": "node",
+                "meta": {
+                    "collider": {
+                        "backend": "jolt",
+                        "shape": "convex_hull"
+                    },
+                    "custom_properties": {
+                        "gameplay_tag": "cloth_rest_asset",
+                        "mass": 4
+                    }
+                },
+                "object_key": "COL_TwoMaterial",
+                "source_node": 1
+            },
+            "name": "COL_TwoMaterial",
+            "node": 1,
+            "parent": "373662154764",
+            "primitive": 4294967295,
+            "tags": {
+                "collider_shape": 1,
+                "flags": 1,
+                "lod_tier": 0
+            },
+            "world": [
+                0.6447427272796631,
+                0,
+                -0.27259281277656555,
+                0,
+                0,
+                0.20000000298023224,
+                0,
+                0,
+                0.23365099728107452,
+                0,
+                0.5526366233825684,
+                0,
+                1.9210610389709473,
+                0.0625,
+                -0.8894183039665222,
+                1
+            ]
+        },
+        {
+            "entity": "386547056655",
+            "local": [
+                0.699999988079071,
+                0,
+                0,
+                0,
+                0,
+                0.800000011920929,
+                0,
+                0,
+                0,
+                0,
+                1.2000000476837158,
+                0,
+                -0.9999998807907104,
+                0,
+                -2,
+                1
+            ],
+            "metadata": {
+                "kind": "node",
+                "meta": {
+                    "custom_properties": {
+                        "gameplay_tag": "cloth_rest_asset",
+                        "mass": 4
+                    },
+                    "lod": {
+                        "tier": 2
+                    }
+                },
+                "object_key": "LOD2_Instance",
+                "source_node": 2
+            },
+            "name": "LOD2_Instance",
+            "node": 2,
+            "parent": "373662154764",
+            "primitive": 4294967295,
+            "tags": {
+                "collider_shape": 0,
+                "flags": 2,
+                "lod_tier": 2
+            },
+            "world": [
+                0.6447427272796631,
+                0,
+                -0.27259281277656555,
+                0,
+                0,
+                0.20000000298023224,
+                0,
+                0,
+                0.23365099728107452,
+                0,
+                0.5526366233825684,
+                0,
+                -0.31047916412353516,
+                0,
+                -1.0316427946090698,
+                1
+            ]
+        },
+        {
+            "entity": "390842023952",
+            "local": [
+                1,
+                0,
+                0,
+                0,
+                0,
+                1,
+                0,
+                0,
+                0,
+                0,
+                1,
+                0,
+                0,
+                2,
+                0,
+                1
+            ],
+            "metadata": {
+                "kind": "node",
+                "meta": {
+                },
+                "object_key": "Marker",
+                "source_node": 0
+            },
+            "name": "Marker",
+            "node": 0,
+            "parent": "382252089358",
+            "primitive": 4294967295,
+            "world": [
+                0.6447427272796631,
+                0,
+                -0.27259281277656555,
+                0,
+                0,
+                0.20000000298023224,
+                0,
+                0,
+                0.23365099728107452,
+                0,
+                0.5526366233825684,
+                0,
+                1.9210610389709473,
+                0.4625000059604645,
+                -0.8894183039665222,
+                1
+            ]
+        },
+        {
+            "base_color": [
+                1,
+                1,
+                1
+            ],
+            "entity": "395136991249",
+            "local": [
+                1,
+                0,
+                0,
+                0,
+                0,
+                1,
+                0,
+                0,
+                0,
+                0,
+                1,
+                0,
+                0,
+                0,
+                0,
+                1
+            ],
+            "material": "216172783472738319",
+            "mesh": "72057595463991305",
+            "metadata": {
+                "kind": "primitive",
+                "material": {
+                    "baked": true,
+                    "source_material": "Procedural"
+                },
+                "meta": {
+                },
+                "object_key": "ProceduralProp",
+                "primitive_index": 0,
+                "source_node": 4
+            },
+            "name": "ProceduralProp / Procedural.001",
+            "node": 4,
+            "parent": "377957122061",
+            "primitive": 0,
+            "world": [
+                0.5,
+                0,
+                0,
+                0,
+                0,
+                0.5,
+                0,
+                0,
+                0,
+                0,
+                0.5,
+                0,
+                -1,
+                0,
+                1,
+                1
+            ]
+        },
+        {
+            "base_color": [
+                0.800000011920929,
+                0.10000000149011612,
+                0.05000000074505806
+            ],
+            "entity": "399431958546",
+            "local": [
+                1,
+                0,
+                0,
+                0,
+                0,
+                1,
+                0,
+                0,
+                0,
+                0,
+                1,
+                0,
+                0,
+                0,
+                0,
+                1
+            ],
+            "material": "216172783439183885",
+            "mesh": "72057595430436871",
+            "metadata": {
+                "kind": "primitive",
+                "material": {
+                },
+                "meta": {
+                    "collider": {
+                        "backend": "jolt",
+                        "shape": "convex_hull"
+                    },
+                    "custom_properties": {
+                        "gameplay_tag": "cloth_rest_asset",
+                        "mass": 4
+                    }
+                },
+                "object_key": "COL_TwoMaterial",
+                "primitive_index": 0,
+                "source_node": 1
+            },
+            "name": "COL_TwoMaterial / Red",
+            "node": 1,
+            "parent": "382252089358",
+            "primitive": 0,
+            "world": [
+                0.6447427272796631,
+                0,
+                -0.27259281277656555,
+                0,
+                0,
+                0.20000000298023224,
+                0,
+                0,
+                0.23365099728107452,
+                0,
+                0.5526366233825684,
+                0,
+                1.9210610389709473,
+                0.0625,
+                -0.8894183039665222,
+                1
+            ]
+        },
+        {
+            "base_color": [
+                0.05000000074505806,
+                0.10000000149011612,
+                0.800000011920929
+            ],
+            "entity": "403726925843",
+            "local": [
+                1,
+                0,
+                0,
+                0,
+                0,
+                1,
+                0,
+                0,
+                0,
+                0,
+                1,
+                0,
+                0,
+                0,
+                0,
+                1
+            ],
+            "material": "216172783455961102",
+            "mesh": "72057595447214088",
+            "metadata": {
+                "kind": "primitive",
+                "material": {
+                },
+                "meta": {
+                    "collider": {
+                        "backend": "jolt",
+                        "shape": "convex_hull"
+                    },
+                    "custom_properties": {
+                        "gameplay_tag": "cloth_rest_asset",
+                        "mass": 4
+                    }
+                },
+                "object_key": "COL_TwoMaterial",
+                "primitive_index": 1,
+                "source_node": 1
+            },
+            "name": "COL_TwoMaterial / Blue",
+            "node": 1,
+            "parent": "382252089358",
+            "primitive": 1,
+            "world": [
+                0.6447427272796631,
+                0,
+                -0.27259281277656555,
+                0,
+                0,
+                0.20000000298023224,
+                0,
+                0,
+                0.23365099728107452,
+                0,
+                0.5526366233825684,
+                0,
+                1.9210610389709473,
+                0.0625,
+                -0.8894183039665222,
+                1
+            ]
+        },
+        {
+            "base_color": [
+                0.800000011920929,
+                0.10000000149011612,
+                0.05000000074505806
+            ],
+            "entity": "408021893140",
+            "local": [
+                1,
+                0,
+                0,
+                0,
+                0,
+                1,
+                0,
+                0,
+                0,
+                0,
+                1,
+                0,
+                0,
+                0,
+                0,
+                1
+            ],
+            "material": "216172783439183885",
+            "mesh": "72057595430436871",
+            "metadata": {
+                "kind": "primitive",
+                "material": {
+                },
+                "meta": {
+                    "custom_properties": {
+                        "gameplay_tag": "cloth_rest_asset",
+                        "mass": 4
+                    },
+                    "lod": {
+                        "tier": 2
+                    }
+                },
+                "object_key": "LOD2_Instance",
+                "primitive_index": 0,
+                "source_node": 2
+            },
+            "name": "LOD2_Instance / Red",
+            "node": 2,
+            "parent": "386547056655",
+            "primitive": 0,
+            "world": [
+                0.6447427272796631,
+                0,
+                -0.27259281277656555,
+                0,
+                0,
+                0.20000000298023224,
+                0,
+                0,
+                0.23365099728107452,
+                0,
+                0.5526366233825684,
+                0,
+                -0.31047916412353516,
+                0,
+                -1.0316427946090698,
+                1
+            ]
+        },
+        {
+            "base_color": [
+                0.05000000074505806,
+                0.10000000149011612,
+                0.800000011920929
+            ],
+            "entity": "412316860437",
+            "local": [
+                1,
+                0,
+                0,
+                0,
+                0,
+                1,
+                0,
+                0,
+                0,
+                0,
+                1,
+                0,
+                0,
+                0,
+                0,
+                1
+            ],
+            "material": "216172783455961102",
+            "mesh": "72057595447214088",
+            "metadata": {
+                "kind": "primitive",
+                "material": {
+                },
+                "meta": {
+                    "custom_properties": {
+                        "gameplay_tag": "cloth_rest_asset",
+                        "mass": 4
+                    },
+                    "lod": {
+                        "tier": 2
+                    }
+                },
+                "object_key": "LOD2_Instance",
+                "primitive_index": 1,
+                "source_node": 2
+            },
+            "name": "LOD2_Instance / Blue",
+            "node": 2,
+            "parent": "386547056655",
+            "primitive": 1,
+            "world": [
+                0.6447427272796631,
+                0,
+                -0.27259281277656555,
+                0,
+                0,
+                0.20000000298023224,
+                0,
+                0,
+                0.23365099728107452,
+                0,
+                0.5526366233825684,
+                0,
+                -0.31047916412353516,
+                0,
+                -1.0316427946090698,
+                1
+            ]
+        }
+    ],
+    "validation_errors": 0,
+    "validation_warnings": 0
+}

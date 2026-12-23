@@ -111,7 +111,7 @@ struct RenderParams {
 [[vk::binding(8, 0)]] StructuredBuffer<GpuTriangle> triangles;
 [[vk::binding(9, 0)]] StructuredBuffer<BvhNode> nodes;
 [[vk::binding(10, 0)]] StructuredBuffer<uint> tri_indices;
-[[vk::binding(11, 0)]] Texture2D<float4> material_textures[32];
+[[vk::binding(11, 0)]] Texture2D<float4> material_textures[];
 [[vk::binding(12, 0)]] SamplerState material_sampler;
 [[vk::binding(13, 0)]] RWTexture2D<float4> gbuf_image;
 

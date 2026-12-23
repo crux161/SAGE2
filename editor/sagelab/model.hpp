@@ -7,6 +7,7 @@
 #include <sage2/sage2_graphics_abi.h>
 #include <sage2/sage2_lookdev_abi.h>
 #include <QString>
+#include <QJsonObject>
 #include <array>
 
 namespace lab {
@@ -16,6 +17,8 @@ struct EntityView {
     Sage2Transform transform{};
     bool hasRenderable{};
     Sage2Renderable renderable{};
+    Sage2Entity parent{SAGE2_INVALID_ENTITY};
+    QJsonObject metadata;
 };
 
 struct AssetView {

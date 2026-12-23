@@ -9,7 +9,7 @@ import subprocess
 import tempfile
 p=argparse.ArgumentParser();p.add_argument('--source',type=Path,required=True);p.add_argument('--build',type=Path,required=True);p.add_argument('--program',type=Path,required=True);a=p.parse_args()
 commands=json.loads((a.build/'compile_commands.json').read_text())
-editor=[x for x in commands if 'sagelab.dir' in x.get('command','')]
+editor=[x for x in commands if any(name in x.get('command','') for name in ('sagelab.dir','sagelab_import.dir'))]
 assert editor,'Missing editor compilation'
 sources=''
 for x in editor:
@@ -28,7 +28,9 @@ if platform.system()=='Darwin':
  modules=set(re.findall(r'/(Qt[A-Za-z0-9]+)\.framework/',imports))
  assert modules=={'QtCore','QtGui','QtWidgets'},modules
  assert '_sage2_get_engine_api' in symbols and '_sage2_get_graphics_api' in symbols
+ assert '_sage2_get_scene_api' in symbols
  assert not re.search(r'__ZN\d*sage2',symbols),'Editor imports private engine C++ symbols'
+ assert not re.search(r'_(?:Py_|PyImport|Py_Initialize)',symbols),'Editor imports Python runtime symbols'
 elif platform.system()=='Linux':
  imports=subprocess.check_output(['ldd',str(a.program)],text=True)
  modules=set(re.findall(r'libQt6([A-Za-z0-9]+)\.so',imports))
@@ -36,6 +38,7 @@ elif platform.system()=='Linux':
 else:
  imports=subprocess.check_output(['dumpbin','/dependents',str(a.program)],text=True)
  modules=set(re.findall(r'Qt6([A-Za-z0-9]+)\.dll',imports));assert modules=={'Core','Gui','Widgets'},modules
+assert not re.search(r'(?i)(?:Blender|libpython|Python\.framework|bpy\.)',imports),'Blender/Python linked into editor'
 # Test the same production CMake guard against static, interface and shared mock targets.
 with tempfile.TemporaryDirectory(prefix='sage2-qt-policy-') as directory:
  root=Path(directory)

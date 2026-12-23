@@ -41,3 +41,14 @@ editor metadata until the M2 asset database.
 
 All original files in this directory are MPL-2.0 unless otherwise identified.
 See [LICENSE](LICENSE) and the [architecture decision](../../docs/decisions/0001-sage2-architecture.md).
+
+## Blender scene assets
+
+**File → Configure Blender Import…** selects the separate Saltimbocca process
+manifest and a compatible local Blender installation. **Import Blender Scene**
+exports a current-frame static model/material snapshot in a QProcess and
+hydrates the hierarchy, scale, per-primitive materials, typed collider/LOD tags
+and whitelisted metadata through `Sage2SceneApi`. No Blender/Python runtime is
+linked into the editor. Imported scene format v2 retains durable bundle
+references and overrides across save/reopen. See [DCC Import](../../docs/DCC_IMPORT.md)
+for configuration, version discovery, supported features and qualification.

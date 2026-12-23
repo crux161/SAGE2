@@ -453,6 +453,209 @@ std::expected<LoadedGltfMesh, std::string> load_gltf_mesh(std::string_view path,
     return result;
 }
 
+
+std::expected<LoadedGltfScene, std::string> load_gltf_scene(std::string_view path) {
+    const std::filesystem::path fs_path{path};
+    auto data = fastgltf::GltfDataBuffer::FromPath(fs_path);
+    if (data.error() != fastgltf::Error::None) return std::unexpected("Cannot read glTF scene");
+    fastgltf::Parser parser{fastgltf::Extensions::KHR_materials_emissive_strength |
+                           fastgltf::Extensions::KHR_materials_ior |
+                           fastgltf::Extensions::KHR_mesh_quantization};
+    auto asset = parser.loadGltf(data.get(), fs_path.parent_path(),
+        fastgltf::Options::LoadExternalBuffers | fastgltf::Options::LoadGLBBuffers);
+    if (asset.error() != fastgltf::Error::None)
+        return std::unexpected(std::string{fastgltf::getErrorMessage(asset.error())});
+    const auto& gltf = asset.get();
+    if (fastgltf::validate(gltf) != fastgltf::Error::None)
+        return std::unexpected("Invalid glTF scene/accessor references");
+    if (!gltf.skins.empty() || !gltf.animations.empty())
+        return std::unexpected("Animated/skinned scenes need the runtime deformation importer; export a static asset snapshot");
+    if (gltf.nodes.size() > 100000 || gltf.meshes.size() > 100000)
+        return std::unexpected("Scene exceeds import limits");
+    LoadedGltfScene result;
+    for (const auto& mat : gltf.materials) {
+        if (mat.emissiveTexture || mat.occlusionTexture || mat.alphaMode != fastgltf::AlphaMode::Opaque)
+            return std::unexpected("Occlusion/emissive textures and alpha materials need renderer support before scene import");
+        LoadedMaterial material;
+        for (int i=0;i<4;++i) material.base_color[i]=mat.pbrData.baseColorFactor[i];
+        for (int i=0;i<3;++i) material.emission[i]=mat.emissiveFactor[i];
+        material.emission[3]=mat.emissiveStrength;
+        material.metallic=mat.pbrData.metallicFactor;
+        material.roughness=mat.pbrData.roughnessFactor;
+        material.ior=mat.ior;
+        auto texture = [&](const auto& info, bool srgb, LoadedTexture2D& output) -> bool {
+            if (!info) return true;
+            if (info->texCoordIndex != 0 || info->transform) return false;
+            output=decode_gltf_image(gltf, fs_path.parent_path(), info->textureIndex, srgb);
+            return !output.rgba8.empty();
+        };
+        if (!texture(mat.pbrData.baseColorTexture,true,material.base_color_tex) ||
+            !texture(mat.pbrData.metallicRoughnessTexture,false,material.metallic_roughness_tex) ||
+            !texture(mat.normalTexture,false,material.normal_tex))
+            return std::unexpected("Missing/unsupported texture or UV mapping");
+        if (mat.normalTexture && mat.normalTexture->scale != 1.0f)
+            return std::unexpected("Normal texture scale is not supported by the current renderer");
+        result.materials.push_back(std::move(material));
+    }
+    // glTF primitives with no material use the glTF default, not an arbitrary
+    // studio preview material.
+    LoadedMaterial default_material;
+    for (auto& c : default_material.base_color) c=1.0f;
+    default_material.metallic=1.0f; default_material.roughness=1.0f;
+    result.materials.push_back(default_material);
+    std::vector<std::uint32_t> parent(gltf.nodes.size(), UINT32_MAX);
+    for (std::size_t i=0;i<gltf.nodes.size();++i) {
+        for (auto child : gltf.nodes[i].children) {
+            if (child >= parent.size() || parent[child] != UINT32_MAX)
+                return std::unexpected("Invalid or multiply parented node");
+            parent[child]=static_cast<std::uint32_t>(i);
+        }
+    }
+    // Iterative traversal avoids recursion/stack overflow on malformed graphs.
+    std::vector<std::pair<std::uint32_t,std::uint32_t>> pending;
+    if (!gltf.scenes.empty()) {
+        const auto index=gltf.defaultScene.value_or(0);
+        if (index >= gltf.scenes.size()) return std::unexpected("Invalid scene index");
+        for (auto root : gltf.scenes[index].nodeIndices) {
+            if (root >= parent.size() || parent[root] != UINT32_MAX)
+                return std::unexpected("Invalid scene root");
+            pending.emplace_back(static_cast<std::uint32_t>(root),UINT32_MAX);
+        }
+    } else {
+        for (std::size_t i=0;i<parent.size();++i)
+            if (parent[i]==UINT32_MAX) pending.emplace_back(static_cast<std::uint32_t>(i),UINT32_MAX);
+    }
+    std::vector<std::uint32_t> depth(gltf.nodes.size(),1);
+    std::vector<bool> visited(gltf.nodes.size());
+    std::vector<bool> used_mesh(gltf.meshes.size());
+    for (std::size_t i=0;i<pending.size();++i) {
+        const auto [index, parent_index]=pending[i];
+        if (visited[index]) return std::unexpected("Cyclic or duplicate scene node");
+        visited[index]=true;
+        const auto& node=gltf.nodes[index];
+        if (node.skinIndex || !node.weights.empty() || !node.instancingAttributes.empty())
+            return std::unexpected("Unsupported skin/morph/GPU instancing node");
+        LoadedSceneNode item;
+        item.node_index=index; item.parent_index=parent_index;
+        item.local=to_mat4(fastgltf::getLocalTransformMatrix(node));
+        for (float value : item.local.m) if (!std::isfinite(value)) return std::unexpected("Nonfinite node transform");
+        if (item.local.m[3]!=0 || item.local.m[7]!=0 || item.local.m[11]!=0 || item.local.m[15]!=1)
+            return std::unexpected("Non-affine node transform");
+        fastgltf::TRS trs;
+        if (const auto* t=std::get_if<fastgltf::TRS>(&node.transform)) trs=*t;
+        else fastgltf::math::decomposeTransformMatrix(std::get<fastgltf::math::nmat4x4>(node.transform),trs.scale,trs.rotation,trs.translation);
+        item.transform={{trs.translation[0],trs.translation[1],trs.translation[2]},
+                        {trs.rotation[0],trs.rotation[1],trs.rotation[2],trs.rotation[3]},
+                        {trs.scale[0],trs.scale[1],trs.scale[2]}};
+        if (node.meshIndex) { item.mesh_index=static_cast<std::uint32_t>(*node.meshIndex); used_mesh[*node.meshIndex]=true; }
+        result.nodes.push_back(item);
+        for (auto child : node.children) {
+            depth[child]=depth[index]+1;
+            if (depth[child]>256) return std::unexpected("Scene hierarchy exceeds 256 levels");
+            pending.emplace_back(static_cast<std::uint32_t>(child),index);
+        }
+    }
+    if (result.nodes.empty()) return std::unexpected("No scene nodes");
+    for (std::size_t mesh_index=0;mesh_index<gltf.meshes.size();++mesh_index) {
+        if (!used_mesh[mesh_index]) continue;
+        const auto& mesh=gltf.meshes[mesh_index];
+        for (std::size_t primitive_index=0;primitive_index<mesh.primitives.size();++primitive_index) {
+            const auto& prim=mesh.primitives[primitive_index];
+            if (prim.type!=fastgltf::PrimitiveType::Triangles || !prim.targets.empty())
+                return std::unexpected("Only static triangle primitives are supported");
+            if (prim.findAttribute("COLOR_0")!=prim.attributes.end())
+                return std::unexpected("Vertex-color materials need renderer support before scene import");
+            std::vector<GpuTriangle> tris;
+            const math::Mat4 world{}, inv_world{};
+            const auto pos_it = prim.findAttribute("POSITION");
+            if (pos_it == prim.attributes.end()) return std::unexpected("Invalid or unsupported triangle data");
+            const auto& pos_acc = gltf.accessors[pos_it->accessorIndex];
+            if (fastgltf::validateAccessorBounds(gltf, pos_acc) != fastgltf::Error::None) return std::unexpected("Invalid or unsupported triangle data");
+
+            std::vector<math::Vec3> positions(pos_acc.count);
+            fastgltf::iterateAccessorWithIndex<fastgltf::math::fvec3>(
+                gltf, pos_acc, [&](fastgltf::math::fvec3 v, std::size_t idx) {
+                    positions[idx] = math::transform_point(world, {v.x(), v.y(), v.z()});
+                });
+
+            std::vector<math::Vec3> normals;
+            const auto norm_it = prim.findAttribute("NORMAL");
+            if (norm_it != prim.attributes.end()) {
+                const auto& norm_acc = gltf.accessors[norm_it->accessorIndex];
+                if (norm_acc.count == pos_acc.count &&
+                    fastgltf::validateAccessorBounds(gltf, norm_acc) == fastgltf::Error::None) {
+                    normals.resize(norm_acc.count);
+                    fastgltf::iterateAccessorWithIndex<fastgltf::math::fvec3>(
+                        gltf, norm_acc, [&](fastgltf::math::fvec3 n, std::size_t idx) {
+                            normals[idx] = transform_normal(inv_world, {n.x(), n.y(), n.z()});
+                        });
+                }
+            }
+
+            std::vector<std::array<float, 2>> uvs;
+            const auto uv_it = prim.findAttribute("TEXCOORD_0");
+            if (uv_it != prim.attributes.end()) {
+                const auto& uv_acc = gltf.accessors[uv_it->accessorIndex];
+                if (uv_acc.count == pos_acc.count &&
+                    fastgltf::validateAccessorBounds(gltf, uv_acc) == fastgltf::Error::None) {
+                    uvs.resize(uv_acc.count);
+                    fastgltf::iterateAccessorWithIndex<fastgltf::math::fvec2>(
+                        gltf, uv_acc, [&](fastgltf::math::fvec2 uv, std::size_t idx) {
+                            uvs[idx] = {uv.x(), uv.y()};
+                        });
+                }
+            }
+
+            std::vector<std::uint32_t> indices;
+            if (prim.indicesAccessor.has_value()) {
+                const auto& idx_acc = gltf.accessors[*prim.indicesAccessor];
+                if (fastgltf::validateAccessorBounds(gltf, idx_acc) != fastgltf::Error::None) return std::unexpected("Invalid or unsupported triangle data");
+                indices.resize(idx_acc.count);
+                fastgltf::copyFromAccessor<std::uint32_t>(gltf, idx_acc, indices.data());
+            } else {
+                indices.resize(pos_acc.count);
+                for (std::size_t i = 0; i < pos_acc.count; ++i) indices[i] = static_cast<std::uint32_t>(i);
+            }
+
+            if (indices.size()%3) return std::unexpected("Invalid triangle index count");
+            for (const auto p : positions) if (!std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z))
+                return std::unexpected("Nonfinite vertex position");
+            for (const auto n : normals) if (!std::isfinite(n.x) || !std::isfinite(n.y) || !std::isfinite(n.z))
+                return std::unexpected("Nonfinite vertex normal");
+            for (const auto uv : uvs) if (!std::isfinite(uv[0]) || !std::isfinite(uv[1]))
+                return std::unexpected("Nonfinite texture coordinate");
+            for (std::size_t i = 0; i + 2 < indices.size(); i += 3) {
+                const std::uint32_t i0 = indices[i];
+                const std::uint32_t i1 = indices[i + 1];
+                const std::uint32_t i2 = indices[i + 2];
+                if (i0 >= positions.size() || i1 >= positions.size() || i2 >= positions.size()) return std::unexpected("Invalid or unsupported triangle data");
+                const math::Vec3 p0 = positions[i0];
+                const math::Vec3 p1 = positions[i1];
+                const math::Vec3 p2 = positions[i2];
+                const math::Vec3 geo_n = math::cross(p1 - p0, p2 - p0);
+                if (math::dot(geo_n, geo_n) <= 1e-16f) continue;
+                const math::Vec3 flat_n = math::normalize(geo_n);
+                const math::Vec3 n0 = normals.empty() ? flat_n : normals[i0];
+                const math::Vec3 n1 = normals.empty() ? flat_n : normals[i1];
+                const math::Vec3 n2 = normals.empty() ? flat_n : normals[i2];
+
+                GpuTriangle t{};
+                t.v0[0] = p0.x; t.v0[1] = p0.y; t.v0[2] = p0.z; t.v0[3] = uvs.empty() ? 0.0f : uvs[i0][0];
+                t.v1[0] = p1.x; t.v1[1] = p1.y; t.v1[2] = p1.z; t.v1[3] = uvs.empty() ? 0.0f : uvs[i1][0];
+                t.v2[0] = p2.x; t.v2[1] = p2.y; t.v2[2] = p2.z; t.v2[3] = uvs.empty() ? 0.0f : uvs[i2][0];
+                t.n0[0] = n0.x; t.n0[1] = n0.y; t.n0[2] = n0.z; t.n0[3] = uvs.empty() ? 0.0f : uvs[i0][1];
+                t.n1[0] = n1.x; t.n1[1] = n1.y; t.n1[2] = n1.z; t.n1[3] = uvs.empty() ? 0.0f : uvs[i1][1];
+                t.n2[0] = n2.x; t.n2[1] = n2.y; t.n2[2] = n2.z; t.n2[3] = uvs.empty() ? 0.0f : uvs[i2][1];
+                tris.push_back(t);
+            }
+            if (tris.empty()) return std::unexpected("Empty/degenerate primitive");
+            result.primitives.push_back({static_cast<std::uint32_t>(mesh_index), static_cast<std::uint32_t>(primitive_index),
+                static_cast<std::uint32_t>(prim.materialIndex.value_or(gltf.materials.size())),build_bvh(std::move(tris))});
+        }
+    }
+    return result;
+}
+
 std::expected<LoadedHdrImage, std::string> load_hdr_skybox(std::string_view path) {
     if (path.empty()) return std::unexpected("HDR skybox path is empty");
     const std::string path_str{path};

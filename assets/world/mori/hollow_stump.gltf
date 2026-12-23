@@ -1,0 +1,650 @@
+{
+  "asset": {
+    "version": "2.0",
+    "generator": "Meiro Mori"
+  },
+  "scene": 0,
+  "scenes": [
+    {
+      "name": "hollow_stump",
+      "nodes": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ]
+    }
+  ],
+  "nodes": [
+    {
+      "mesh": 0,
+      "name": "hollow_stump.sugi"
+    },
+    {
+      "mesh": 1,
+      "name": "hollow_stump.moss"
+    },
+    {
+      "mesh": 2,
+      "name": "hollow_stump.litter"
+    },
+    {
+      "mesh": 3,
+      "name": "hollow_stump.heartwood"
+    },
+    {
+      "mesh": 4,
+      "name": "hollow_stump.tuft"
+    },
+    {
+      "mesh": 5,
+      "name": "hollow_stump.polypore"
+    }
+  ],
+  "meshes": [
+    {
+      "name": "sugi",
+      "primitives": [
+        {
+          "attributes": {
+            "POSITION": 0,
+            "NORMAL": 1,
+            "COLOR_0": 2,
+            "_WEATHER": 3,
+            "TANGENT": 4,
+            "TEXCOORD_0": 5
+          },
+          "indices": 6,
+          "material": 0
+        }
+      ]
+    },
+    {
+      "name": "moss",
+      "primitives": [
+        {
+          "attributes": {
+            "POSITION": 7,
+            "NORMAL": 8,
+            "COLOR_0": 9,
+            "_WEATHER": 10,
+            "TANGENT": 11,
+            "TEXCOORD_0": 12
+          },
+          "indices": 13,
+          "material": 1
+        }
+      ]
+    },
+    {
+      "name": "litter",
+      "primitives": [
+        {
+          "attributes": {
+            "POSITION": 14,
+            "NORMAL": 15,
+            "COLOR_0": 16,
+            "_WEATHER": 17
+          },
+          "indices": 18,
+          "material": 2
+        }
+      ]
+    },
+    {
+      "name": "heartwood",
+      "primitives": [
+        {
+          "attributes": {
+            "POSITION": 19,
+            "NORMAL": 20,
+            "COLOR_0": 21,
+            "_WEATHER": 22
+          },
+          "indices": 23,
+          "material": 3
+        }
+      ]
+    },
+    {
+      "name": "tuft",
+      "primitives": [
+        {
+          "attributes": {
+            "POSITION": 24,
+            "NORMAL": 25,
+            "COLOR_0": 26,
+            "_WEATHER": 27
+          },
+          "indices": 28,
+          "material": 4
+        }
+      ]
+    },
+    {
+      "name": "polypore",
+      "primitives": [
+        {
+          "attributes": {
+            "POSITION": 29,
+            "NORMAL": 30,
+            "COLOR_0": 31,
+            "_WEATHER": 32
+          },
+          "indices": 33,
+          "material": 5
+        }
+      ]
+    }
+  ],
+  "materials": [
+    {
+      "name": "sugi",
+      "pbrMetallicRoughness": {
+        "metallicFactor": 0,
+        "roughnessFactor": 1,
+        "baseColorTexture": {
+          "index": 0
+        },
+        "metallicRoughnessTexture": {
+          "index": 1
+        }
+      },
+      "occlusionTexture": {
+        "index": 1,
+        "strength": 0.48
+      },
+      "normalTexture": {
+        "index": 2,
+        "scale": 0.82
+      }
+    },
+    {
+      "name": "moss",
+      "pbrMetallicRoughness": {
+        "metallicFactor": 0,
+        "roughnessFactor": 1,
+        "baseColorTexture": {
+          "index": 3
+        },
+        "metallicRoughnessTexture": {
+          "index": 4
+        }
+      },
+      "normalTexture": {
+        "index": 5,
+        "scale": 0.71
+      }
+    },
+    {
+      "name": "litter",
+      "pbrMetallicRoughness": {
+        "metallicFactor": 0,
+        "roughnessFactor": 0.87
+      },
+      "doubleSided": true
+    },
+    {
+      "name": "heartwood",
+      "pbrMetallicRoughness": {
+        "metallicFactor": 0,
+        "roughnessFactor": 0.88
+      }
+    },
+    {
+      "name": "tuft",
+      "pbrMetallicRoughness": {
+        "metallicFactor": 0,
+        "roughnessFactor": 0.87
+      },
+      "doubleSided": true
+    },
+    {
+      "name": "polypore",
+      "pbrMetallicRoughness": {
+        "metallicFactor": 0,
+        "roughnessFactor": 0.88
+      }
+    }
+  ],
+  "accessors": [
+    {
+      "bufferView": 0,
+      "byteOffset": 0,
+      "componentType": 5126,
+      "type": "VEC3",
+      "count": 1927,
+      "min": [
+        -2.3263796008345414,
+        -0.7348302122496618,
+        -2.7284279459122165
+      ],
+      "max": [
+        2.7664461393437447,
+        2.346715839119888,
+        2.8084468248881382
+      ]
+    },
+    {
+      "bufferView": 0,
+      "byteOffset": 12,
+      "componentType": 5126,
+      "type": "VEC3",
+      "count": 1927
+    },
+    {
+      "bufferView": 0,
+      "byteOffset": 48,
+      "componentType": 5121,
+      "type": "VEC4",
+      "count": 1927,
+      "normalized": true
+    },
+    {
+      "bufferView": 0,
+      "byteOffset": 52,
+      "componentType": 5121,
+      "type": "VEC4",
+      "count": 1927,
+      "normalized": true
+    },
+    {
+      "bufferView": 0,
+      "byteOffset": 24,
+      "componentType": 5126,
+      "type": "VEC4",
+      "count": 1927
+    },
+    {
+      "bufferView": 0,
+      "byteOffset": 40,
+      "componentType": 5126,
+      "type": "VEC2",
+      "count": 1927
+    },
+    {
+      "bufferView": 1,
+      "byteOffset": 0,
+      "componentType": 5123,
+      "type": "SCALAR",
+      "count": 8454
+    },
+    {
+      "bufferView": 2,
+      "byteOffset": 0,
+      "componentType": 5126,
+      "type": "VEC3",
+      "count": 6278,
+      "min": [
+        -1.8701904330087318,
+        -0.07186267752900771,
+        -2.103354456636935
+      ],
+      "max": [
+        2.1655473444398905,
+        2.4772021741791903,
+        2.3489979700133286
+      ]
+    },
+    {
+      "bufferView": 2,
+      "byteOffset": 12,
+      "componentType": 5126,
+      "type": "VEC3",
+      "count": 6278
+    },
+    {
+      "bufferView": 2,
+      "byteOffset": 48,
+      "componentType": 5121,
+      "type": "VEC4",
+      "count": 6278,
+      "normalized": true
+    },
+    {
+      "bufferView": 2,
+      "byteOffset": 52,
+      "componentType": 5121,
+      "type": "VEC4",
+      "count": 6278,
+      "normalized": true
+    },
+    {
+      "bufferView": 2,
+      "byteOffset": 24,
+      "componentType": 5126,
+      "type": "VEC4",
+      "count": 6278
+    },
+    {
+      "bufferView": 2,
+      "byteOffset": 40,
+      "componentType": 5126,
+      "type": "VEC2",
+      "count": 6278
+    },
+    {
+      "bufferView": 3,
+      "byteOffset": 0,
+      "componentType": 5123,
+      "type": "SCALAR",
+      "count": 30642
+    },
+    {
+      "bufferView": 4,
+      "byteOffset": 0,
+      "componentType": 5126,
+      "type": "VEC3",
+      "count": 336,
+      "min": [
+        -0.46499073114357403,
+        0.035,
+        -0.460608291875691
+      ],
+      "max": [
+        0.47444270968014624,
+        0.18963360316120306,
+        0.47879629650217315
+      ]
+    },
+    {
+      "bufferView": 4,
+      "byteOffset": 12,
+      "componentType": 5126,
+      "type": "VEC3",
+      "count": 336
+    },
+    {
+      "bufferView": 4,
+      "byteOffset": 24,
+      "componentType": 5121,
+      "type": "VEC4",
+      "count": 336,
+      "normalized": true
+    },
+    {
+      "bufferView": 4,
+      "byteOffset": 28,
+      "componentType": 5121,
+      "type": "VEC4",
+      "count": 336,
+      "normalized": true
+    },
+    {
+      "bufferView": 5,
+      "byteOffset": 0,
+      "componentType": 5123,
+      "type": "SCALAR",
+      "count": 336
+    },
+    {
+      "bufferView": 6,
+      "byteOffset": 0,
+      "componentType": 5126,
+      "type": "VEC3",
+      "count": 561,
+      "min": [
+        -2.3263796008345414,
+        -0.20209704890368071,
+        -2.7284279459122165
+      ],
+      "max": [
+        2.7664461393437447,
+        -0.07237427329494589,
+        2.8084468248881382
+      ]
+    },
+    {
+      "bufferView": 6,
+      "byteOffset": 12,
+      "componentType": 5126,
+      "type": "VEC3",
+      "count": 561
+    },
+    {
+      "bufferView": 6,
+      "byteOffset": 24,
+      "componentType": 5121,
+      "type": "VEC4",
+      "count": 561,
+      "normalized": true
+    },
+    {
+      "bufferView": 6,
+      "byteOffset": 28,
+      "componentType": 5121,
+      "type": "VEC4",
+      "count": 561,
+      "normalized": true
+    },
+    {
+      "bufferView": 7,
+      "byteOffset": 0,
+      "componentType": 5123,
+      "type": "SCALAR",
+      "count": 561
+    },
+    {
+      "bufferView": 8,
+      "byteOffset": 0,
+      "componentType": 5126,
+      "type": "VEC3",
+      "count": 4032,
+      "min": [
+        -0.9672800781832692,
+        0.4936226968265713,
+        -0.927029753517274
+      ],
+      "max": [
+        0.9828601057979428,
+        2.577635603649721,
+        1.0022066597428285
+      ]
+    },
+    {
+      "bufferView": 8,
+      "byteOffset": 12,
+      "componentType": 5126,
+      "type": "VEC3",
+      "count": 4032
+    },
+    {
+      "bufferView": 8,
+      "byteOffset": 24,
+      "componentType": 5121,
+      "type": "VEC4",
+      "count": 4032,
+      "normalized": true
+    },
+    {
+      "bufferView": 8,
+      "byteOffset": 28,
+      "componentType": 5121,
+      "type": "VEC4",
+      "count": 4032,
+      "normalized": true
+    },
+    {
+      "bufferView": 9,
+      "byteOffset": 0,
+      "componentType": 5123,
+      "type": "SCALAR",
+      "count": 4032
+    },
+    {
+      "bufferView": 10,
+      "byteOffset": 0,
+      "componentType": 5126,
+      "type": "VEC3",
+      "count": 7140,
+      "min": [
+        0.20402410514179942,
+        0.3174766349334998,
+        0.5394767868089332
+      ],
+      "max": [
+        1.2740301172157098,
+        0.9138438304146969,
+        1.0777849082070143
+      ]
+    },
+    {
+      "bufferView": 10,
+      "byteOffset": 12,
+      "componentType": 5126,
+      "type": "VEC3",
+      "count": 7140
+    },
+    {
+      "bufferView": 10,
+      "byteOffset": 24,
+      "componentType": 5121,
+      "type": "VEC4",
+      "count": 7140,
+      "normalized": true
+    },
+    {
+      "bufferView": 10,
+      "byteOffset": 28,
+      "componentType": 5121,
+      "type": "VEC4",
+      "count": 7140,
+      "normalized": true
+    },
+    {
+      "bufferView": 11,
+      "byteOffset": 0,
+      "componentType": 5123,
+      "type": "SCALAR",
+      "count": 10080
+    }
+  ],
+  "bufferViews": [
+    {
+      "buffer": 0,
+      "byteLength": 107912,
+      "byteOffset": 0,
+      "target": 34962,
+      "byteStride": 56
+    },
+    {
+      "buffer": 0,
+      "byteLength": 16908,
+      "byteOffset": 107912,
+      "target": 34963
+    },
+    {
+      "buffer": 0,
+      "byteLength": 351568,
+      "byteOffset": 124820,
+      "target": 34962,
+      "byteStride": 56
+    },
+    {
+      "buffer": 0,
+      "byteLength": 61284,
+      "byteOffset": 476388,
+      "target": 34963
+    },
+    {
+      "buffer": 0,
+      "byteLength": 10752,
+      "byteOffset": 537672,
+      "target": 34962,
+      "byteStride": 32
+    },
+    {
+      "buffer": 0,
+      "byteLength": 672,
+      "byteOffset": 548424,
+      "target": 34963
+    },
+    {
+      "buffer": 0,
+      "byteLength": 17952,
+      "byteOffset": 549096,
+      "target": 34962,
+      "byteStride": 32
+    },
+    {
+      "buffer": 0,
+      "byteLength": 1122,
+      "byteOffset": 567048,
+      "target": 34963
+    },
+    {
+      "buffer": 0,
+      "byteLength": 129024,
+      "byteOffset": 568172,
+      "target": 34962,
+      "byteStride": 32
+    },
+    {
+      "buffer": 0,
+      "byteLength": 8064,
+      "byteOffset": 697196,
+      "target": 34963
+    },
+    {
+      "buffer": 0,
+      "byteLength": 228480,
+      "byteOffset": 705260,
+      "target": 34962,
+      "byteStride": 32
+    },
+    {
+      "buffer": 0,
+      "byteLength": 20160,
+      "byteOffset": 933740,
+      "target": 34963
+    }
+  ],
+  "buffers": [
+    {
+      "uri": "hollow_stump.bin",
+      "byteLength": 953900
+    }
+  ],
+  "images": [
+    {
+      "uri": "maps/japanese_cedar_bark_diff_1k.jpg"
+    },
+    {
+      "uri": "maps/japanese_cedar_bark_arm_1k.jpg"
+    },
+    {
+      "uri": "maps/japanese_cedar_bark_nor_gl_1k.jpg"
+    },
+    {
+      "uri": "maps/Moss002_1K-JPG_Color.jpg"
+    },
+    {
+      "uri": "maps/Moss002_1K-JPG_Roughness.jpg"
+    },
+    {
+      "uri": "maps/Moss002_1K-JPG_NormalGL.jpg"
+    }
+  ],
+  "textures": [
+    {
+      "source": 0
+    },
+    {
+      "source": 1
+    },
+    {
+      "source": 2
+    },
+    {
+      "source": 3
+    },
+    {
+      "source": 4
+    },
+    {
+      "source": 5
+    }
+  ]
+}

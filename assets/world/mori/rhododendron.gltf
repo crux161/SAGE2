@@ -1,0 +1,344 @@
+{
+  "asset": {
+    "version": "2.0",
+    "generator": "Meiro Mori"
+  },
+  "scene": 0,
+  "scenes": [
+    {
+      "name": "rhododendron",
+      "nodes": [
+        0,
+        1,
+        2
+      ]
+    }
+  ],
+  "nodes": [
+    {
+      "mesh": 0,
+      "name": "rhododendron.kaede"
+    },
+    {
+      "mesh": 1,
+      "name": "rhododendron.heartwood"
+    },
+    {
+      "mesh": 2,
+      "name": "rhododendron.leaf"
+    }
+  ],
+  "meshes": [
+    {
+      "name": "kaede",
+      "primitives": [
+        {
+          "attributes": {
+            "POSITION": 0,
+            "NORMAL": 1,
+            "COLOR_0": 2,
+            "_WEATHER": 3,
+            "TANGENT": 4,
+            "TEXCOORD_0": 5
+          },
+          "indices": 6,
+          "material": 0
+        }
+      ]
+    },
+    {
+      "name": "heartwood",
+      "primitives": [
+        {
+          "attributes": {
+            "POSITION": 7,
+            "NORMAL": 8,
+            "COLOR_0": 9,
+            "_WEATHER": 10
+          },
+          "indices": 11,
+          "material": 1
+        }
+      ]
+    },
+    {
+      "name": "leaf",
+      "primitives": [
+        {
+          "attributes": {
+            "POSITION": 12,
+            "NORMAL": 13,
+            "COLOR_0": 14,
+            "_WEATHER": 15
+          },
+          "indices": 16,
+          "material": 2
+        }
+      ]
+    }
+  ],
+  "materials": [
+    {
+      "name": "kaede",
+      "pbrMetallicRoughness": {
+        "metallicFactor": 0,
+        "roughnessFactor": 1,
+        "baseColorTexture": {
+          "index": 0
+        },
+        "metallicRoughnessTexture": {
+          "index": 1
+        }
+      },
+      "occlusionTexture": {
+        "index": 1,
+        "strength": 0.48
+      },
+      "normalTexture": {
+        "index": 2,
+        "scale": 0.82
+      }
+    },
+    {
+      "name": "heartwood",
+      "pbrMetallicRoughness": {
+        "metallicFactor": 0,
+        "roughnessFactor": 0.88
+      }
+    },
+    {
+      "name": "leaf",
+      "pbrMetallicRoughness": {
+        "metallicFactor": 0,
+        "roughnessFactor": 0.62
+      },
+      "doubleSided": true
+    }
+  ],
+  "accessors": [
+    {
+      "bufferView": 0,
+      "byteOffset": 0,
+      "componentType": 5126,
+      "type": "VEC3",
+      "count": 2220,
+      "min": [
+        -0.6962801606696628,
+        -0.08087737325397835,
+        -0.5416958954980122
+      ],
+      "max": [
+        0.7584183099436902,
+        0.751329816007273,
+        0.6764236688536083
+      ]
+    },
+    {
+      "bufferView": 0,
+      "byteOffset": 12,
+      "componentType": 5126,
+      "type": "VEC3",
+      "count": 2220
+    },
+    {
+      "bufferView": 0,
+      "byteOffset": 48,
+      "componentType": 5121,
+      "type": "VEC4",
+      "count": 2220,
+      "normalized": true
+    },
+    {
+      "bufferView": 0,
+      "byteOffset": 52,
+      "componentType": 5121,
+      "type": "VEC4",
+      "count": 2220,
+      "normalized": true
+    },
+    {
+      "bufferView": 0,
+      "byteOffset": 24,
+      "componentType": 5126,
+      "type": "VEC4",
+      "count": 2220
+    },
+    {
+      "bufferView": 0,
+      "byteOffset": 40,
+      "componentType": 5126,
+      "type": "VEC2",
+      "count": 2220
+    },
+    {
+      "bufferView": 1,
+      "byteOffset": 0,
+      "componentType": 5123,
+      "type": "SCALAR",
+      "count": 8550
+    },
+    {
+      "bufferView": 2,
+      "byteOffset": 0,
+      "componentType": 5126,
+      "type": "VEC3",
+      "count": 1215,
+      "min": [
+        -0.6962801606696628,
+        0.19709180650323915,
+        -0.5416958954980122
+      ],
+      "max": [
+        0.7584183099436902,
+        0.751329816007273,
+        0.6764236688536083
+      ]
+    },
+    {
+      "bufferView": 2,
+      "byteOffset": 12,
+      "componentType": 5126,
+      "type": "VEC3",
+      "count": 1215
+    },
+    {
+      "bufferView": 2,
+      "byteOffset": 24,
+      "componentType": 5121,
+      "type": "VEC4",
+      "count": 1215,
+      "normalized": true
+    },
+    {
+      "bufferView": 2,
+      "byteOffset": 28,
+      "componentType": 5121,
+      "type": "VEC4",
+      "count": 1215,
+      "normalized": true
+    },
+    {
+      "bufferView": 3,
+      "byteOffset": 0,
+      "componentType": 5123,
+      "type": "SCALAR",
+      "count": 1215
+    },
+    {
+      "bufferView": 4,
+      "byteOffset": 0,
+      "componentType": 5126,
+      "type": "VEC3",
+      "count": 48600,
+      "min": [
+        -0.7907438965776441,
+        0.018818793098226337,
+        -0.6260468049959296
+      ],
+      "max": [
+        0.8262890225051492,
+        0.7862489220086563,
+        0.7499365414380206
+      ]
+    },
+    {
+      "bufferView": 4,
+      "byteOffset": 12,
+      "componentType": 5126,
+      "type": "VEC3",
+      "count": 48600
+    },
+    {
+      "bufferView": 4,
+      "byteOffset": 24,
+      "componentType": 5121,
+      "type": "VEC4",
+      "count": 48600,
+      "normalized": true
+    },
+    {
+      "bufferView": 4,
+      "byteOffset": 28,
+      "componentType": 5121,
+      "type": "VEC4",
+      "count": 48600,
+      "normalized": true
+    },
+    {
+      "bufferView": 5,
+      "byteOffset": 0,
+      "componentType": 5123,
+      "type": "SCALAR",
+      "count": 64800
+    }
+  ],
+  "bufferViews": [
+    {
+      "buffer": 0,
+      "byteLength": 124320,
+      "byteOffset": 0,
+      "target": 34962,
+      "byteStride": 56
+    },
+    {
+      "buffer": 0,
+      "byteLength": 17100,
+      "byteOffset": 124320,
+      "target": 34963
+    },
+    {
+      "buffer": 0,
+      "byteLength": 38880,
+      "byteOffset": 141420,
+      "target": 34962,
+      "byteStride": 32
+    },
+    {
+      "buffer": 0,
+      "byteLength": 2430,
+      "byteOffset": 180300,
+      "target": 34963
+    },
+    {
+      "buffer": 0,
+      "byteLength": 1555200,
+      "byteOffset": 182732,
+      "target": 34962,
+      "byteStride": 32
+    },
+    {
+      "buffer": 0,
+      "byteLength": 129600,
+      "byteOffset": 1737932,
+      "target": 34963
+    }
+  ],
+  "buffers": [
+    {
+      "uri": "rhododendron.bin",
+      "byteLength": 1867532
+    }
+  ],
+  "images": [
+    {
+      "uri": "maps/trident_maple_bark_diff_1k.jpg"
+    },
+    {
+      "uri": "maps/trident_maple_bark_arm_1k.jpg"
+    },
+    {
+      "uri": "maps/trident_maple_bark_nor_gl_1k.jpg"
+    }
+  ],
+  "textures": [
+    {
+      "source": 0
+    },
+    {
+      "source": 1
+    },
+    {
+      "source": 2
+    }
+  ]
+}

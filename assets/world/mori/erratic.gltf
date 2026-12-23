@@ -1,0 +1,388 @@
+{
+  "asset": {
+    "version": "2.0",
+    "generator": "Meiro Mori"
+  },
+  "scene": 0,
+  "scenes": [
+    {
+      "name": "erratic",
+      "nodes": [
+        0,
+        1,
+        2
+      ]
+    }
+  ],
+  "nodes": [
+    {
+      "mesh": 0,
+      "name": "erratic.stone"
+    },
+    {
+      "mesh": 1,
+      "name": "erratic.moss"
+    },
+    {
+      "mesh": 2,
+      "name": "erratic.tuft"
+    }
+  ],
+  "meshes": [
+    {
+      "name": "stone",
+      "primitives": [
+        {
+          "attributes": {
+            "POSITION": 0,
+            "NORMAL": 1,
+            "COLOR_0": 2,
+            "_WEATHER": 3,
+            "TANGENT": 4,
+            "TEXCOORD_0": 5
+          },
+          "indices": 6,
+          "material": 0
+        }
+      ]
+    },
+    {
+      "name": "moss",
+      "primitives": [
+        {
+          "attributes": {
+            "POSITION": 7,
+            "NORMAL": 8,
+            "COLOR_0": 9,
+            "_WEATHER": 10,
+            "TANGENT": 11,
+            "TEXCOORD_0": 12
+          },
+          "indices": 13,
+          "material": 1
+        }
+      ]
+    },
+    {
+      "name": "tuft",
+      "primitives": [
+        {
+          "attributes": {
+            "POSITION": 14,
+            "NORMAL": 15,
+            "COLOR_0": 16,
+            "_WEATHER": 17
+          },
+          "indices": 18,
+          "material": 2
+        }
+      ]
+    }
+  ],
+  "materials": [
+    {
+      "name": "stone",
+      "pbrMetallicRoughness": {
+        "metallicFactor": 0,
+        "roughnessFactor": 1,
+        "baseColorTexture": {
+          "index": 0
+        },
+        "metallicRoughnessTexture": {
+          "index": 1
+        }
+      },
+      "occlusionTexture": {
+        "index": 1,
+        "strength": 0.48
+      },
+      "normalTexture": {
+        "index": 2,
+        "scale": 0.82
+      }
+    },
+    {
+      "name": "moss",
+      "pbrMetallicRoughness": {
+        "metallicFactor": 0,
+        "roughnessFactor": 1,
+        "baseColorTexture": {
+          "index": 3
+        },
+        "metallicRoughnessTexture": {
+          "index": 4
+        }
+      },
+      "normalTexture": {
+        "index": 5,
+        "scale": 0.71
+      }
+    },
+    {
+      "name": "tuft",
+      "pbrMetallicRoughness": {
+        "metallicFactor": 0,
+        "roughnessFactor": 0.87
+      },
+      "doubleSided": true
+    }
+  ],
+  "accessors": [
+    {
+      "bufferView": 0,
+      "byteOffset": 0,
+      "componentType": 5126,
+      "type": "VEC3",
+      "count": 1295,
+      "min": [
+        -1.7681837156779425,
+        -1.046128533633027,
+        -1.274834636428871
+      ],
+      "max": [
+        1.8751860131393796,
+        1.8962152686982818,
+        1.305769024484008
+      ]
+    },
+    {
+      "bufferView": 0,
+      "byteOffset": 12,
+      "componentType": 5126,
+      "type": "VEC3",
+      "count": 1295
+    },
+    {
+      "bufferView": 0,
+      "byteOffset": 48,
+      "componentType": 5121,
+      "type": "VEC4",
+      "count": 1295,
+      "normalized": true
+    },
+    {
+      "bufferView": 0,
+      "byteOffset": 52,
+      "componentType": 5121,
+      "type": "VEC4",
+      "count": 1295,
+      "normalized": true
+    },
+    {
+      "bufferView": 0,
+      "byteOffset": 24,
+      "componentType": 5126,
+      "type": "VEC4",
+      "count": 1295
+    },
+    {
+      "bufferView": 0,
+      "byteOffset": 40,
+      "componentType": 5126,
+      "type": "VEC2",
+      "count": 1295
+    },
+    {
+      "bufferView": 1,
+      "byteOffset": 0,
+      "componentType": 5123,
+      "type": "SCALAR",
+      "count": 7155
+    },
+    {
+      "bufferView": 2,
+      "byteOffset": 0,
+      "componentType": 5126,
+      "type": "VEC3",
+      "count": 2900,
+      "min": [
+        -1.5067937934403395,
+        0.5107051869594822,
+        -1.1202923169112413
+      ],
+      "max": [
+        1.5974998850212756,
+        1.9604894104275177,
+        1.1042166680777052
+      ]
+    },
+    {
+      "bufferView": 2,
+      "byteOffset": 12,
+      "componentType": 5126,
+      "type": "VEC3",
+      "count": 2900
+    },
+    {
+      "bufferView": 2,
+      "byteOffset": 48,
+      "componentType": 5121,
+      "type": "VEC4",
+      "count": 2900,
+      "normalized": true
+    },
+    {
+      "bufferView": 2,
+      "byteOffset": 52,
+      "componentType": 5121,
+      "type": "VEC4",
+      "count": 2900,
+      "normalized": true
+    },
+    {
+      "bufferView": 2,
+      "byteOffset": 24,
+      "componentType": 5126,
+      "type": "VEC4",
+      "count": 2900
+    },
+    {
+      "bufferView": 2,
+      "byteOffset": 40,
+      "componentType": 5126,
+      "type": "VEC2",
+      "count": 2900
+    },
+    {
+      "bufferView": 3,
+      "byteOffset": 0,
+      "componentType": 5123,
+      "type": "SCALAR",
+      "count": 14607
+    },
+    {
+      "bufferView": 4,
+      "byteOffset": 0,
+      "componentType": 5126,
+      "type": "VEC3",
+      "count": 2628,
+      "min": [
+        -1.1797666151092852,
+        1.2584902977047825,
+        -0.9133134672977705
+      ],
+      "max": [
+        1.4215548491486116,
+        2.0246016595823644,
+        0.9687447175528351
+      ]
+    },
+    {
+      "bufferView": 4,
+      "byteOffset": 12,
+      "componentType": 5126,
+      "type": "VEC3",
+      "count": 2628
+    },
+    {
+      "bufferView": 4,
+      "byteOffset": 24,
+      "componentType": 5121,
+      "type": "VEC4",
+      "count": 2628,
+      "normalized": true
+    },
+    {
+      "bufferView": 4,
+      "byteOffset": 28,
+      "componentType": 5121,
+      "type": "VEC4",
+      "count": 2628,
+      "normalized": true
+    },
+    {
+      "bufferView": 5,
+      "byteOffset": 0,
+      "componentType": 5123,
+      "type": "SCALAR",
+      "count": 2628
+    }
+  ],
+  "bufferViews": [
+    {
+      "buffer": 0,
+      "byteLength": 72520,
+      "byteOffset": 0,
+      "target": 34962,
+      "byteStride": 56
+    },
+    {
+      "buffer": 0,
+      "byteLength": 14310,
+      "byteOffset": 72520,
+      "target": 34963
+    },
+    {
+      "buffer": 0,
+      "byteLength": 162400,
+      "byteOffset": 86832,
+      "target": 34962,
+      "byteStride": 56
+    },
+    {
+      "buffer": 0,
+      "byteLength": 29214,
+      "byteOffset": 249232,
+      "target": 34963
+    },
+    {
+      "buffer": 0,
+      "byteLength": 84096,
+      "byteOffset": 278448,
+      "target": 34962,
+      "byteStride": 32
+    },
+    {
+      "buffer": 0,
+      "byteLength": 5256,
+      "byteOffset": 362544,
+      "target": 34963
+    }
+  ],
+  "buffers": [
+    {
+      "uri": "erratic.bin",
+      "byteLength": 367800
+    }
+  ],
+  "images": [
+    {
+      "uri": "maps/mossy_rock_diff_1k.jpg"
+    },
+    {
+      "uri": "maps/mossy_rock_arm_1k.jpg"
+    },
+    {
+      "uri": "maps/mossy_rock_nor_gl_1k.jpg"
+    },
+    {
+      "uri": "maps/Moss002_1K-JPG_Color.jpg"
+    },
+    {
+      "uri": "maps/Moss002_1K-JPG_Roughness.jpg"
+    },
+    {
+      "uri": "maps/Moss002_1K-JPG_NormalGL.jpg"
+    }
+  ],
+  "textures": [
+    {
+      "source": 0
+    },
+    {
+      "source": 1
+    },
+    {
+      "source": 2
+    },
+    {
+      "source": 3
+    },
+    {
+      "source": 4
+    },
+    {
+      "source": 5
+    }
+  ]
+}

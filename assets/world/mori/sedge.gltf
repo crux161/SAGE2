@@ -1,0 +1,118 @@
+{
+  "asset": {
+    "version": "2.0",
+    "generator": "Meiro Mori"
+  },
+  "scene": 0,
+  "scenes": [
+    {
+      "name": "sedge",
+      "nodes": [
+        0
+      ]
+    }
+  ],
+  "nodes": [
+    {
+      "mesh": 0,
+      "name": "sedge.leaf"
+    }
+  ],
+  "meshes": [
+    {
+      "name": "leaf",
+      "primitives": [
+        {
+          "attributes": {
+            "POSITION": 0,
+            "NORMAL": 1,
+            "COLOR_0": 2,
+            "_WEATHER": 3
+          },
+          "indices": 4,
+          "material": 0
+        }
+      ]
+    }
+  ],
+  "materials": [
+    {
+      "name": "leaf",
+      "pbrMetallicRoughness": {
+        "metallicFactor": 0,
+        "roughnessFactor": 0.62
+      },
+      "doubleSided": true
+    }
+  ],
+  "accessors": [
+    {
+      "bufferView": 0,
+      "byteOffset": 0,
+      "componentType": 5126,
+      "type": "VEC3",
+      "count": 11544,
+      "min": [
+        -0.6220759176284628,
+        -0.05896767308350013,
+        -0.6172578088355434
+      ],
+      "max": [
+        0.6280705040039521,
+        0.4613571670783218,
+        0.5752169259130082
+      ]
+    },
+    {
+      "bufferView": 0,
+      "byteOffset": 12,
+      "componentType": 5126,
+      "type": "VEC3",
+      "count": 11544
+    },
+    {
+      "bufferView": 0,
+      "byteOffset": 24,
+      "componentType": 5121,
+      "type": "VEC4",
+      "count": 11544,
+      "normalized": true
+    },
+    {
+      "bufferView": 0,
+      "byteOffset": 28,
+      "componentType": 5121,
+      "type": "VEC4",
+      "count": 11544,
+      "normalized": true
+    },
+    {
+      "bufferView": 1,
+      "byteOffset": 0,
+      "componentType": 5123,
+      "type": "SCALAR",
+      "count": 16872
+    }
+  ],
+  "bufferViews": [
+    {
+      "buffer": 0,
+      "byteLength": 369408,
+      "byteOffset": 0,
+      "target": 34962,
+      "byteStride": 32
+    },
+    {
+      "buffer": 0,
+      "byteLength": 33744,
+      "byteOffset": 369408,
+      "target": 34963
+    }
+  ],
+  "buffers": [
+    {
+      "uri": "sedge.bin",
+      "byteLength": 403152
+    }
+  ]
+}

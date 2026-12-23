@@ -1,0 +1,363 @@
+{
+  "asset": {
+    "version": "2.0",
+    "generator": "Meiro Mori"
+  },
+  "scene": 0,
+  "scenes": [
+    {
+      "name": "keyaki_sapling",
+      "nodes": [
+        0,
+        1,
+        2
+      ]
+    }
+  ],
+  "nodes": [
+    {
+      "mesh": 0,
+      "name": "keyaki_sapling.keyaki"
+    },
+    {
+      "mesh": 1,
+      "name": "keyaki_sapling.heartwood"
+    },
+    {
+      "mesh": 2,
+      "name": "keyaki_sapling.spray"
+    }
+  ],
+  "meshes": [
+    {
+      "name": "keyaki",
+      "primitives": [
+        {
+          "attributes": {
+            "POSITION": 0,
+            "NORMAL": 1,
+            "COLOR_0": 2,
+            "_WEATHER": 3,
+            "TANGENT": 4,
+            "TEXCOORD_0": 5
+          },
+          "indices": 6,
+          "material": 0
+        }
+      ]
+    },
+    {
+      "name": "heartwood",
+      "primitives": [
+        {
+          "attributes": {
+            "POSITION": 7,
+            "NORMAL": 8,
+            "COLOR_0": 9,
+            "_WEATHER": 10
+          },
+          "indices": 11,
+          "material": 1
+        }
+      ]
+    },
+    {
+      "name": "spray",
+      "primitives": [
+        {
+          "attributes": {
+            "POSITION": 12,
+            "NORMAL": 13,
+            "COLOR_0": 14,
+            "_WEATHER": 15,
+            "TEXCOORD_0": 16
+          },
+          "indices": 17,
+          "material": 2
+        }
+      ]
+    }
+  ],
+  "materials": [
+    {
+      "name": "keyaki",
+      "pbrMetallicRoughness": {
+        "metallicFactor": 0,
+        "roughnessFactor": 1,
+        "baseColorTexture": {
+          "index": 0
+        },
+        "metallicRoughnessTexture": {
+          "index": 1
+        }
+      },
+      "occlusionTexture": {
+        "index": 1,
+        "strength": 0.48
+      },
+      "normalTexture": {
+        "index": 2,
+        "scale": 0.82
+      }
+    },
+    {
+      "name": "heartwood",
+      "pbrMetallicRoughness": {
+        "metallicFactor": 0,
+        "roughnessFactor": 0.88
+      }
+    },
+    {
+      "name": "spray",
+      "pbrMetallicRoughness": {
+        "metallicFactor": 0,
+        "roughnessFactor": 0.64,
+        "baseColorTexture": {
+          "index": 3
+        }
+      },
+      "alphaMode": "MASK",
+      "alphaCutoff": 0.39,
+      "doubleSided": true
+    }
+  ],
+  "accessors": [
+    {
+      "bufferView": 0,
+      "byteOffset": 0,
+      "componentType": 5126,
+      "type": "VEC3",
+      "count": 4162,
+      "min": [
+        -1.0748865567436268,
+        -0.09119999999999999,
+        -1.5725640009422928
+      ],
+      "max": [
+        2.2088925130772394,
+        4.673034532541577,
+        1.1788411198408786
+      ]
+    },
+    {
+      "bufferView": 0,
+      "byteOffset": 12,
+      "componentType": 5126,
+      "type": "VEC3",
+      "count": 4162
+    },
+    {
+      "bufferView": 0,
+      "byteOffset": 48,
+      "componentType": 5121,
+      "type": "VEC4",
+      "count": 4162,
+      "normalized": true
+    },
+    {
+      "bufferView": 0,
+      "byteOffset": 52,
+      "componentType": 5121,
+      "type": "VEC4",
+      "count": 4162,
+      "normalized": true
+    },
+    {
+      "bufferView": 0,
+      "byteOffset": 24,
+      "componentType": 5126,
+      "type": "VEC4",
+      "count": 4162
+    },
+    {
+      "bufferView": 0,
+      "byteOffset": 40,
+      "componentType": 5126,
+      "type": "VEC2",
+      "count": 4162
+    },
+    {
+      "bufferView": 1,
+      "byteOffset": 0,
+      "componentType": 5123,
+      "type": "SCALAR",
+      "count": 15666
+    },
+    {
+      "bufferView": 2,
+      "byteOffset": 0,
+      "componentType": 5126,
+      "type": "VEC3",
+      "count": 2898,
+      "min": [
+        -1.0748865567436268,
+        -0.025362449201100895,
+        -1.5725640009422928
+      ],
+      "max": [
+        2.2088925130772394,
+        4.673034532541577,
+        1.1788411198408786
+      ]
+    },
+    {
+      "bufferView": 2,
+      "byteOffset": 12,
+      "componentType": 5126,
+      "type": "VEC3",
+      "count": 2898
+    },
+    {
+      "bufferView": 2,
+      "byteOffset": 24,
+      "componentType": 5121,
+      "type": "VEC4",
+      "count": 2898,
+      "normalized": true
+    },
+    {
+      "bufferView": 2,
+      "byteOffset": 28,
+      "componentType": 5121,
+      "type": "VEC4",
+      "count": 2898,
+      "normalized": true
+    },
+    {
+      "bufferView": 3,
+      "byteOffset": 0,
+      "componentType": 5123,
+      "type": "SCALAR",
+      "count": 2898
+    },
+    {
+      "bufferView": 4,
+      "byteOffset": 0,
+      "componentType": 5126,
+      "type": "VEC3",
+      "count": 9072,
+      "min": [
+        -1.5923519800210715,
+        1.109766184102701,
+        -1.9441318492631057
+      ],
+      "max": [
+        2.6629232408200045,
+        5.130233038558935,
+        1.7066469366712125
+      ]
+    },
+    {
+      "bufferView": 4,
+      "byteOffset": 12,
+      "componentType": 5126,
+      "type": "VEC3",
+      "count": 9072
+    },
+    {
+      "bufferView": 4,
+      "byteOffset": 32,
+      "componentType": 5121,
+      "type": "VEC4",
+      "count": 9072,
+      "normalized": true
+    },
+    {
+      "bufferView": 4,
+      "byteOffset": 36,
+      "componentType": 5121,
+      "type": "VEC4",
+      "count": 9072,
+      "normalized": true
+    },
+    {
+      "bufferView": 4,
+      "byteOffset": 24,
+      "componentType": 5126,
+      "type": "VEC2",
+      "count": 9072
+    },
+    {
+      "bufferView": 5,
+      "byteOffset": 0,
+      "componentType": 5123,
+      "type": "SCALAR",
+      "count": 24192
+    }
+  ],
+  "bufferViews": [
+    {
+      "buffer": 0,
+      "byteLength": 233072,
+      "byteOffset": 0,
+      "target": 34962,
+      "byteStride": 56
+    },
+    {
+      "buffer": 0,
+      "byteLength": 31332,
+      "byteOffset": 233072,
+      "target": 34963
+    },
+    {
+      "buffer": 0,
+      "byteLength": 92736,
+      "byteOffset": 264404,
+      "target": 34962,
+      "byteStride": 32
+    },
+    {
+      "buffer": 0,
+      "byteLength": 5796,
+      "byteOffset": 357140,
+      "target": 34963
+    },
+    {
+      "buffer": 0,
+      "byteLength": 362880,
+      "byteOffset": 362936,
+      "target": 34962,
+      "byteStride": 40
+    },
+    {
+      "buffer": 0,
+      "byteLength": 48384,
+      "byteOffset": 725816,
+      "target": 34963
+    }
+  ],
+  "buffers": [
+    {
+      "uri": "keyaki_sapling.bin",
+      "byteLength": 774200
+    }
+  ],
+  "images": [
+    {
+      "uri": "maps/japanese_zelkova_bark_diff_1k.jpg"
+    },
+    {
+      "uri": "maps/japanese_zelkova_bark_arm_1k.jpg"
+    },
+    {
+      "uri": "maps/japanese_zelkova_bark_nor_gl_1k.jpg"
+    },
+    {
+      "uri": "maps/shoots.png"
+    }
+  ],
+  "textures": [
+    {
+      "source": 0
+    },
+    {
+      "source": 1
+    },
+    {
+      "source": 2
+    },
+    {
+      "source": 3
+    }
+  ]
+}

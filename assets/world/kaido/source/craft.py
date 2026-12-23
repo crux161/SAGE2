@@ -88,13 +88,29 @@ class Model:
         for i in range(2, len(ids)):
             indices.extend((ids[0], ids[i-1], ids[i]))
 
-    def write(self):
+    def material(self, mat, texture):
+        slug, _, _, strength = SURFACES[mat]
+        pbr = dict(metallicFactor=0.82 if mat == 'bronze' else 0,
+                   roughnessFactor={'bronze': 0.43, 'tile': 0.57, 'foliage': 0.64}.get(mat, 1))
+        surface = dict(name=mat, pbrMetallicRoughness=pbr)
+        if slug:
+            pbr['baseColorTexture'] = texture(slug, 'diff')
+            pbr['metallicRoughnessTexture'] = texture(slug, 'arm')
+            surface['occlusionTexture'] = dict(**texture(slug, 'arm'), strength=0.5)
+            surface['normalTexture'] = dict(**texture(slug, 'nor_gl'), scale=strength)
+        if mat == 'paper':
+            surface['emissiveFactor'] = [1, 0.51, 0.16]
+        if mat == 'foliage':
+            surface['doubleSided'] = True
+        return surface, bool(slug)
+
+    def write(self, folder=KIT, generator="Meiro Kaido"):
         name = self.name
         data = bytearray()
         views, accessors, materials, textures, images, nodes, meshes = [], [], [], [], [], [], []
 
-        def texture(slug, channel):
-            image = dict(uri=f'maps/{slug}_{channel}_1k.jpg')
+        def texture(slug, channel=None):
+            image = dict(uri=f'maps/{slug}_{channel}_1k.jpg' if channel else f'maps/{slug}')
             if image not in images:
                 textures.append(dict(source=len(images)))
                 images.append(image)
@@ -113,21 +129,10 @@ class Model:
             return len(accessors) - 1
 
         for mat, (verts, idx) in self.groups.items():
-            slug, _, _, strength = SURFACES[mat]
-            pbr = dict(metallicFactor=0.82 if mat == 'bronze' else 0,
-                       roughnessFactor={'bronze': 0.43, 'tile': 0.57, 'foliage': 0.64}.get(mat, 1))
-            surface = dict(name=mat, pbrMetallicRoughness=pbr)
-            if slug:
-                pbr['baseColorTexture'] = texture(slug, 'diff')
-                pbr['metallicRoughnessTexture'] = texture(slug, 'arm')
-                surface['occlusionTexture'] = dict(**texture(slug, 'arm'), strength=0.5)
-                surface['normalTexture'] = dict(**texture(slug, 'nor_gl'), scale=strength)
-            if mat == 'paper':
-                surface['emissiveFactor'] = [1, 0.51, 0.16]
-            if mat == 'foliage':
-                surface['doubleSided'] = True
+            surface, textured = self.material(mat, texture)
             materials.append(surface)
-            vertex = struct.Struct('<12f8B' if slug else '<6f8B')
+            tangents = 'normalTexture' in surface
+            vertex = struct.Struct('<12f8B' if tangents else '<8f8B' if textured else '<6f8B')
             n = len(verts)
             buf = view(b''.join(vertex.pack(*v) for v in verts), 34962, byteStride=vertex.size)
             attr = dict(POSITION=access(buf, n, 'VEC3', min=[min(v[k] for v in verts) for k in range(3)],
@@ -135,8 +140,10 @@ class Model:
                         NORMAL=access(buf, n, 'VEC3', 12),
                         COLOR_0=access(buf, n, 'VEC4', vertex.size-8, 5121, normalized=True),
                         _WEATHER=access(buf, n, 'VEC4', vertex.size-4, 5121, normalized=True))
-            if slug:
-                attr.update(TANGENT=access(buf, n, 'VEC4', 24), TEXCOORD_0=access(buf, n, 'VEC2', 40))
+            if tangents:
+                attr['TANGENT'] = access(buf, n, 'VEC4', 24)
+            if textured:
+                attr['TEXCOORD_0'] = access(buf, n, 'VEC2', 40 if tangents else 24)
             code, component = ('H', 5123) if n < 65536 else ('I', 5125)
             ib = view(struct.pack(f'<{len(idx)}{code}', *idx), 34963)
             prim = dict(attributes=attr, indices=access(ib, len(idx), 'SCALAR', component=component),
@@ -144,14 +151,14 @@ class Model:
             nodes.append(dict(mesh=len(meshes), name=f'{name}.{mat}'))
             meshes.append(dict(name=mat, primitives=[prim]))
         binary = name + '.bin'
-        doc = dict(asset=dict(version='2.0', generator='Meiro Kaido'), scene=0,
+        doc = dict(asset=dict(version='2.0', generator=generator), scene=0,
                    scenes=[dict(name=name, nodes=list(range(len(nodes))))], nodes=nodes,
                    meshes=meshes, materials=materials,
                    accessors=accessors, bufferViews=views, buffers=[dict(uri=binary, byteLength=len(data))])
         if images:
             doc.update(images=images, textures=textures)
-        (KIT / binary).write_bytes(data)
-        (KIT / (name + '.gltf')).write_text(json.dumps(doc, indent=2) + '\n')
+        (folder / binary).write_bytes(data)
+        (folder / (name + '.gltf')).write_text(json.dumps(doc, indent=2) + '\n')
         print(name, sum(len(t)//3 for _, t in self.groups.values()), 'triangles')
 
 

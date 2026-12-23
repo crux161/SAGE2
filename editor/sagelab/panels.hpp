@@ -8,6 +8,7 @@
 #include <sage2/sage2_gameplay_abi.h>
 #include <sage2/sage2_telemetry_abi.h>
 #include <sage2/sage2_visbuf_abi.h>
+#include <sage2/sage2_lighting_abi.h>
 #include <QDateTime>
 #include <QWidget>
 #include <functional>
@@ -180,6 +181,8 @@ public:
     void refreshStats(const Sage2LookDevStats& stats);
     void setVisBufDebugMode(std::uint32_t mode);
     void refreshVisBufStats(const Sage2VisBufStats& stats);
+    void setLightingSettings(const Sage2LightingSettings& s);
+    void refreshLightingStats(const Sage2LightingCaps& caps, const Sage2LightingStats& stats);
     std::function<void(const Sage2RenderSettings&)> settingsChanged;
     std::function<void(const Sage2PostSettings&)> postSettingsChanged;
     std::function<void(const Sage2AtmosphereSettings&)> atmosphereChanged;
@@ -187,7 +190,10 @@ public:
     std::function<void()> resetAccumulation;
     std::function<void()> loadShowcase;
     std::function<void()> loadCourtyardM6;
+    std::function<void()> loadFirelitCourtyardM7;
     std::function<void(std::uint32_t)> visBufDebugChanged;
+    std::function<void(const Sage2LightingSettings&)> lightingSettingsChanged;
+    std::function<void(bool)> lightingRtToggled;
     std::function<void()> importGltf;
     std::function<void()> loadSkybox;
     std::function<void()> reloadShaders;
@@ -197,6 +203,7 @@ private:
     void emitSettings();
     void emitPostSettings();
     void emitAtmosphereSettings();
+    void emitLightingSettings();
     QLabel* statRow(Section* section, const QString& name);
     QComboBox* renderMode_{};
     QComboBox* debugMode_{};
@@ -230,6 +237,14 @@ private:
     // M6 Visibility Buffer & Virtualized Geometry controls (strictly via C11 Sage2VisBufApi)
     QComboBox* visBufDebug_{};
     QLabel *vbVirtualTris_{}, *vbPages_{}, *vbEvicted_{}, *vbRasterSplit_{};
+    // M7 Toggleable Hybrid Lighting, Shadows, Temporal Pipeline & RT GI (strictly via C11 Sage2LightingApi)
+    QCheckBox* rtToggle_{};
+    QComboBox* lightingDebug_{};
+    QDoubleSpinBox* rainWetness_{};
+    QDoubleSpinBox* fireIntensity_{};
+    QCheckBox* acescgToggle_{};
+    QLabel *ltBackend_{}, *ltModeSwitches_{}, *ltLightsProbes_{}, *ltPassTimings_{};
+    Sage2LightingSettings lastLighting_{};
     bool syncing_{};
 };
 

@@ -9,6 +9,7 @@
 #include <sage2/sage2_telemetry_abi.h>
 #include <sage2/sage2_viewport_abi.h>
 #include <sage2/sage2_visbuf_abi.h>
+#include <sage2/sage2_lighting_abi.h>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
@@ -27,6 +28,7 @@ struct Session {
     Sage2OverlayApi overlay{};
     Sage2TelemetryApi telemetry{};
     Sage2VisBufApi visbuf{};
+    Sage2LightingApi lighting{};
     Sage2Engine engine{};
     Session(void (SAGE2_CDECL *callback)(void*, Sage2LogLevel, Sage2StringView) = &log, void* user = nullptr) {
         check(sage2_get_engine_api(SAGE2_ABI_VERSION, sizeof(core), &core), "core API");
@@ -39,7 +41,8 @@ struct Session {
         check(sage2_get_overlay_api(SAGE2_OVERLAY_ABI_VERSION, sizeof(overlay), &overlay), "overlay API");
         check(sage2_get_telemetry_api(SAGE2_TELEMETRY_ABI_VERSION, sizeof(telemetry), &telemetry), "telemetry API");
         check(sage2_get_visbuf_api(SAGE2_VISBUF_ABI_VERSION, sizeof(visbuf), &visbuf), "visbuf API");
-        const Sage2EngineConfig config{SAGE2_ABI_VERSION, sizeof(config), 64, 64, callback, user};
+        check(sage2_get_lighting_api(SAGE2_LIGHTING_ABI_VERSION, sizeof(lighting), &lighting), "lighting API");
+        const Sage2EngineConfig config{SAGE2_ABI_VERSION, sizeof(config), 256, 256, callback, user};
         check(core.create(&config, &engine), "engine create");
     }
     ~Session() { if (engine) (void)core.destroy(engine); }

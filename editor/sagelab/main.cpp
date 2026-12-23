@@ -78,9 +78,9 @@ bool same(const Sage2Transform& a, const Sage2Transform& b) {
 
 class Lab final : public QMainWindow {
 public:
-    Lab(bool test, bool lookdevTest, bool m2Test, bool m3Test, bool m4Test, bool m5Test, bool m6Test, std::filesystem::path captures,
+    Lab(bool test, bool lookdevTest, bool m2Test, bool m3Test, bool m4Test, bool m5Test, bool m6Test, bool m7Test, std::filesystem::path captures,
         std::filesystem::path gltfPath = {}, std::filesystem::path hdrPath = {}, std::filesystem::path fontPath = {})
-        : test_{test}, lookdevTest_{lookdevTest}, m2Test_{m2Test}, m3Test_{m3Test}, m4Test_{m4Test}, m5Test_{m5Test}, m6Test_{m6Test}, captures_{std::move(captures)},
+        : test_{test}, lookdevTest_{lookdevTest}, m2Test_{m2Test}, m3Test_{m3Test}, m4Test_{m4Test}, m5Test_{m5Test}, m6Test_{m6Test}, m7Test_{m7Test}, captures_{std::move(captures)},
           gltfPath_{std::move(gltfPath)}, hdrPath_{std::move(hdrPath)}, fontPath_{std::move(fontPath)},
           loader_{QStringLiteral(SAGE2_VULKAN_LIBRARY)} {
         setWindowTitle(QStringLiteral("SAGE·Lab"));
@@ -105,7 +105,7 @@ public:
         constexpr std::array candidates{"VK_KHR_surface", "VK_EXT_metal_surface", "VK_MVK_macos_surface",
             "VK_KHR_win32_surface", "VK_KHR_xcb_surface", "VK_KHR_xlib_surface", "VK_KHR_wayland_surface"};
         for (auto name : candidates) if (available.contains(name)) extensions.push_back(name);
-        session_->create(reinterpret_cast<std::uint64_t>(proc), extensions, test_ || lookdevTest_ || m2Test_ || m3Test_ || m4Test_ || m5Test_);
+        session_->create(reinterpret_cast<std::uint64_t>(proc), extensions, test_ || lookdevTest_ || m2Test_ || m3Test_ || m4Test_ || m5Test_ || m6Test_ || m7Test_);
         instance_.setFlags(QVulkanInstance::NoDebugOutputRedirect);
         instance_.setVkInstance(reinterpret_cast<VkInstance>(session_->info().instance));
         if (!instance_.create()) throw std::runtime_error("Qt cannot adopt engine VkInstance");
@@ -601,6 +601,29 @@ private:
                 if (session_->lookdev.settings_get(session_->engine, &rs) == SAGE2_OK) renderSettings_->setSettings(rs);
                 console_->append(SAGE2_LOG_INFO, "Loaded M6 20M-Poly Pagoda Courtyard (GPU Visibility Buffer + 64 KiB VRAM Pages)");
             }
+        };
+        renderSettings_->loadFirelitCourtyardM7 = [this] {
+            if (!session_ || !attached_) return;
+            if (session_->lighting.build_firelit_courtyard_showcase(session_->engine, 20u) == SAGE2_OK) {
+                Sage2RenderSettings rs{};
+                if (session_->lookdev.settings_get(session_->engine, &rs) == SAGE2_OK) renderSettings_->setSettings(rs);
+                Sage2LightingSettings ls{};
+                if (session_->lighting.settings_get(session_->engine, &ls) == SAGE2_OK) renderSettings_->setLightingSettings(ls);
+                console_->append(SAGE2_LOG_INFO, "Loaded M7 Firelit Rain-Slicked Courtyard (Toggleable Hybrid RT + SVGF + TAA + Reference PT Oracle)");
+            }
+        };
+        renderSettings_->lightingRtToggled = [this](bool on) {
+            if (!session_ || !attached_) return;
+            if (session_->lighting.set_rt_enabled(session_->engine, on ? 1u : 0u) == SAGE2_OK) {
+                Sage2RenderSettings rs{};
+                if (session_->lookdev.settings_get(session_->engine, &rs) == SAGE2_OK) renderSettings_->setSettings(rs);
+                Sage2LightingSettings ls{};
+                if (session_->lighting.settings_get(session_->engine, &ls) == SAGE2_OK) renderSettings_->setLightingSettings(ls);
+            }
+        };
+        renderSettings_->lightingSettingsChanged = [this](const Sage2LightingSettings& s) {
+            if (!session_ || !attached_) return;
+            (void)session_->lighting.settings_set(session_->engine, &s);
         };
         renderSettings_->visBufDebugChanged = [this](std::uint32_t mode) {
             if (!session_ || !attached_) return;
@@ -1587,15 +1610,25 @@ private:
             if (session_->lookdev.stats_get(session_->engine, &st) == SAGE2_OK) {
                 renderSettings_->refreshStats(st);
                 Sage2RenderSettings rs{};
-                if (session_->lookdev.settings_get(session_->engine, &rs) == SAGE2_OK && rs.render_mode == SAGE2_RENDER_MODE_VISBUF) {
+                if (session_->lookdev.settings_get(session_->engine, &rs) == SAGE2_OK &&
+                    (rs.render_mode == SAGE2_RENDER_MODE_VISBUF || rs.render_mode == SAGE2_RENDER_MODE_HYBRID_RT_ON)) {
                     Sage2VisBufStats vst{};
                     if (session_->visbuf.stats_get(session_->engine, &vst) == SAGE2_OK) {
                         renderSettings_->refreshVisBufStats(vst);
-                        crumb_->setText(QString("<span style='color:#d9dbe1; font-weight:600'>20M Courtyard (M6)</span>"
-                                                "<span style='color:#62666f'>&nbsp;&nbsp;/&nbsp;&nbsp;VisBuf · %1M tris · %2/%3 pages</span>")
-                                            .arg(static_cast<double>(vst.total_virtual_triangles) / 1e6, 0, 'f', 1)
-                                            .arg(vst.resident_pages).arg(vst.total_pages));
                     }
+                    Sage2LightingCaps lcaps{};
+                    Sage2LightingStats lst{};
+                    if (session_->lighting.caps_get(session_->engine, &lcaps) == SAGE2_OK &&
+                        session_->lighting.stats_get(session_->engine, &lst) == SAGE2_OK) {
+                        renderSettings_->refreshLightingStats(lcaps, lst);
+                    }
+                    const bool rtOn = (rs.render_mode == SAGE2_RENDER_MODE_HYBRID_RT_ON) || (lst.rt_active != 0u);
+                    crumb_->setText(QString("<span style='color:#d9dbe1; font-weight:600'>%1</span>"
+                                            "<span style='color:#62666f'>&nbsp;&nbsp;/&nbsp;&nbsp;%2 · %3M tris · %4 lights · %5 realloc</span>")
+                                        .arg(lst.active_lights > 0 ? "Firelit Courtyard (M7)" : "20M Courtyard (M6)")
+                                        .arg(rtOn ? "Hybrid RT ON" : "Hybrid RT OFF")
+                                        .arg(static_cast<double>(vst.total_virtual_triangles) / 1e6, 0, 'f', 1)
+                                        .arg(lst.active_lights).arg(lst.rt_switch_reallocs));
                 } else if (session_->lookdev.settings_get(session_->engine, &rs) == SAGE2_OK && rs.render_mode == SAGE2_RENDER_MODE_PATH_TRACE) {
                     crumb_->setText(QString("<span style='color:#d9dbe1; font-weight:600'>Showcase Scene</span>"
                                             "<span style='color:#62666f'>&nbsp;&nbsp;/&nbsp;&nbsp;Path Trace · %1 spp · %2 ms</span>")
@@ -1666,7 +1699,13 @@ private:
                 snapshots();
                 if (!test_ && !showcaseBooted_) {
                     showcaseBooted_ = true;
-                    if (m6Test_) {
+                    if (m7Test_) {
+                        session_->check(session_->lighting.build_firelit_courtyard_showcase(session_->engine, 20u), "M7 Qt build firelit courtyard");
+                        Sage2RenderSettings rs{};
+                        if (session_->lookdev.settings_get(session_->engine, &rs) == SAGE2_OK) renderSettings_->setSettings(rs);
+                        Sage2LightingSettings ls{};
+                        if (session_->lighting.settings_get(session_->engine, &ls) == SAGE2_OK) renderSettings_->setLightingSettings(ls);
+                    } else if (m6Test_) {
                         session_->check(session_->visbuf.build_courtyard_showcase(session_->engine, 20u), "M6 Qt build 20M courtyard");
                         Sage2VisBufSettings vbs{};
                         session_->check(session_->visbuf.settings_get(session_->engine, &vbs), "M6 Qt settings get");
@@ -1678,6 +1717,56 @@ private:
                         if (session_->lookdev.settings_get(session_->engine, &rs) == SAGE2_OK) renderSettings_->setSettings(rs);
                     } else if (m2Test_ || m3Test_) loadGlassDragonShowcase();
                     else loadShowcaseScene();
+                }
+            }
+            if (m7Test_ && attached_) {
+                if (ticks_ == 14) captureRequested_ = true; // editor_m7_rtoff.ppm
+                if (ticks_ == 16) {
+                    session_->check(session_->lighting.set_rt_enabled(session_->engine, 1u), "M7 Qt enable RT");
+                    Sage2RenderSettings rs{};
+                    if (session_->lookdev.settings_get(session_->engine, &rs) == SAGE2_OK) renderSettings_->setSettings(rs);
+                    Sage2LightingSettings ls{};
+                    if (session_->lighting.settings_get(session_->engine, &ls) == SAGE2_OK) renderSettings_->setLightingSettings(ls);
+                }
+                if (ticks_ == 28) captureRequested_ = true; // editor_m7_rton.ppm
+                if (ticks_ == 30) {
+                    Sage2LightingSettings ls{};
+                    session_->check(session_->lighting.settings_get(session_->engine, &ls), "M7 Qt pbr get");
+                    ls.debug_mode = SAGE2_LIGHTING_DEBUG_PBR_VALIDATOR;
+                    session_->check(session_->lighting.settings_set(session_->engine, &ls), "M7 Qt pbr set");
+                    renderSettings_->setLightingSettings(ls);
+                }
+                if (ticks_ == 34) captureRequested_ = true; // editor_m7_pbr_validator.ppm
+                if (ticks_ >= 37) {
+                    const auto ginfo = session_->info();
+                    Sage2LightingCaps lcaps{};
+                    Sage2LightingStats lst{};
+                    Sage2FramePacingStats pacing{};
+                    session_->check(session_->lighting.caps_get(session_->engine, &lcaps), "M7 Qt caps");
+                    session_->check(session_->lighting.stats_get(session_->engine, &lst), "M7 Qt stats");
+                    session_->check(session_->telemetry.frame_pacing(session_->engine, &pacing), "M7 Qt pacing");
+                    renderSettings_->refreshLightingStats(lcaps, lst);
+                    if (ginfo.validation_errors || ginfo.validation_warnings)
+                        throw std::runtime_error("M7 Qt Vulkan validation errors/warnings");
+                    if (lst.rt_switch_reallocs != 0u || lst.rt_mode_switches < 1u ||
+                        lst.active_lights < 30u || lst.active_probes == 0u)
+                        throw std::runtime_error("M7 Qt Hybrid Lighting assertions failed");
+                    std::filesystem::create_directories(captures_);
+                    if (auto* f = std::fopen((captures_ / "m7_editor_result.json").string().c_str(), "w")) {
+                        std::fprintf(f, "{\"device\":\"%s\",\"frames\":%llu,\"compute_bvh_rt\":%u,\"rt_active\":%u,\"rt_mode_switches\":%u,\"rt_switch_reallocs\":%u,\"active_lights\":%u,\"active_probes\":%u,\"gpu_p50_ms\":%.3f,\"validation_errors\":%llu,\"validation_warnings\":%llu}\n",
+                            ginfo.device_name, static_cast<unsigned long long>(ginfo.frames),
+                            lcaps.compute_bvh_rt_active, lst.rt_active, lst.rt_mode_switches, lst.rt_switch_reallocs,
+                            lst.active_lights, lst.active_probes, pacing.gpu_p50_ms,
+                            static_cast<unsigned long long>(ginfo.validation_errors),
+                            static_cast<unsigned long long>(ginfo.validation_warnings));
+                        std::fclose(f);
+                    }
+                    std::puts("PASS Qt M7 Hybrid Lighting & Live RT Toggle Showcase (strictly via C11 Sage2LightingApi)");
+                    std::fflush(stdout);
+                    timer_.stop();
+                    close();
+                    QApplication::quit();
+                    return;
                 }
             }
             if (m6Test_ && attached_) {
@@ -2091,6 +2180,10 @@ private:
                     fname = (ticks_ < 30) ? "editor_m4_day.ppm" : "editor_m4_sunset.ppm";
                 } else if (m6Test_) {
                     fname = (ticks_ < 20) ? "editor_m6_lit.ppm" : "editor_m6_clusters.ppm";
+                } else if (m7Test_) {
+                    if (ticks_ < 18) fname = "editor_m7_rtoff.ppm";
+                    else if (ticks_ < 31) fname = "editor_m7_rton.ppm";
+                    else fname = "editor_m7_pbr_validator.ppm";
                 }
                 const auto path = captures_ / fname;
                 session_->capture(path, frame);
@@ -2172,7 +2265,7 @@ private:
     }
 
     // State.
-    bool test_{}, lookdevTest_{}, m2Test_{}, m3Test_{}, m4Test_{}, m5Test_{}, m6Test_{}, attached_{}, captureRequested_{}, layoutReady_{}, showcaseBooted_{}, rightMouseHeld_{};
+    bool test_{}, lookdevTest_{}, m2Test_{}, m3Test_{}, m4Test_{}, m5Test_{}, m6Test_{}, m7Test_{}, attached_{}, captureRequested_{}, layoutReady_{}, showcaseBooted_{}, rightMouseHeld_{};
     bool playing_{}, hudEnabled_{};
     int playRevision_{1};
     unsigned scriptReloadCount_{}, m3Picks_{}, splineSpawnCount_{};
@@ -2287,7 +2380,7 @@ int main(int argc, char** argv) {
     theme::apply(app);
     app.setApplicationName("SAGE·Lab");
     app.setOrganizationName("SAGE2");
-    bool test = false, lookdevTest = false, m2Test = false, m3Test = false, m4Test = false, m5Test = false, m6Test = false;
+    bool test = false, lookdevTest = false, m2Test = false, m3Test = false, m4Test = false, m5Test = false, m6Test = false, m7Test = false;
     std::filesystem::path captures = "captures/qt";
     std::filesystem::path gltfPath, hdrPath, fontPath;
     for (int i = 1; i < argc; ++i) {
@@ -2299,13 +2392,14 @@ int main(int argc, char** argv) {
         else if (arg == "--m4-self-test") m4Test = true;
         else if (arg == "--m5-self-test") m5Test = true;
         else if (arg == "--m6-self-test") m6Test = true;
+        else if (arg == "--m7-self-test") m7Test = true;
         else if (arg == "--capture-dir" && i + 1 < argc) captures = argv[++i];
         else if (arg == "--gltf" && i + 1 < argc) gltfPath = argv[++i];
         else if (arg == "--hdr" && i + 1 < argc) hdrPath = argv[++i];
         else if (arg == "--font" && i + 1 < argc) fontPath = argv[++i];
     }
     try {
-        Lab lab(test, lookdevTest, m2Test, m3Test, m4Test, m5Test, m6Test, captures, gltfPath, hdrPath, fontPath);
+        Lab lab(test, lookdevTest, m2Test, m3Test, m4Test, m5Test, m6Test, m7Test, captures, gltfPath, hdrPath, fontPath);
         lab.show();
         return app.exec();
     } catch (const std::exception& e) {

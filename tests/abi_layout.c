@@ -9,6 +9,7 @@
 #include <sage2/sage2_overlay_abi.h>
 #include <sage2/sage2_telemetry_abi.h>
 #include <sage2/sage2_visbuf_abi.h>
+#include <sage2/sage2_lighting_abi.h>
 #include <stdio.h>
 #include <inttypes.h>
 int main(void) {
@@ -384,5 +385,24 @@ int main(void) {
     printf("offset.Sage2VisBufApi.set_streaming_foci\t%zu\n", offsetof(Sage2VisBufApi, set_streaming_foci));
     printf("offset.Sage2VisBufApi.page_snapshot\t%zu\n", offsetof(Sage2VisBufApi, page_snapshot));
     printf("constant.visbuf_version\t%u\n", SAGE2_VISBUF_ABI_VERSION);
+    printf("size.Sage2LightDesc\t%zu\nalign.Sage2LightDesc\t%zu\n", sizeof(Sage2LightDesc), _Alignof(Sage2LightDesc));
+    printf("offset.Sage2LightDesc.intensity\t%zu\n", offsetof(Sage2LightDesc, intensity));
+    printf("offset.Sage2LightDesc.cast_shadow\t%zu\n", offsetof(Sage2LightDesc, cast_shadow));
+    printf("size.Sage2LightingSettings\t%zu\nalign.Sage2LightingSettings\t%zu\n", sizeof(Sage2LightingSettings), _Alignof(Sage2LightingSettings));
+    printf("offset.Sage2LightingSettings.enable_acescg\t%zu\n", offsetof(Sage2LightingSettings, enable_acescg));
+    printf("offset.Sage2LightingSettings.rain_wetness\t%zu\n", offsetof(Sage2LightingSettings, rain_wetness));
+    printf("offset.Sage2LightingSettings.render_scale_min\t%zu\n", offsetof(Sage2LightingSettings, render_scale_min));
+    printf("size.Sage2LightingCaps\t%zu\nalign.Sage2LightingCaps\t%zu\n", sizeof(Sage2LightingCaps), _Alignof(Sage2LightingCaps));
+    printf("offset.Sage2LightingCaps.compute_bvh_rt_active\t%zu\n", offsetof(Sage2LightingCaps, compute_bvh_rt_active));
+    printf("offset.Sage2LightingCaps.max_lights\t%zu\n", offsetof(Sage2LightingCaps, max_lights));
+    printf("size.Sage2LightingStats\t%zu\nalign.Sage2LightingStats\t%zu\n", sizeof(Sage2LightingStats), _Alignof(Sage2LightingStats));
+    printf("offset.Sage2LightingStats.rt_switch_reallocs\t%zu\n", offsetof(Sage2LightingStats, rt_switch_reallocs));
+    printf("offset.Sage2LightingStats.psnr_rton_vs_ref_db\t%zu\n", offsetof(Sage2LightingStats, psnr_rton_vs_ref_db));
+    printf("offset.Sage2LightingStats.temporal_frame_index\t%zu\n", offsetof(Sage2LightingStats, temporal_frame_index));
+    printf("size.Sage2LightingApi\t%zu\nalign.Sage2LightingApi\t%zu\n", sizeof(Sage2LightingApi), _Alignof(Sage2LightingApi));
+    printf("offset.Sage2LightingApi.caps_get\t%zu\n", offsetof(Sage2LightingApi, caps_get));
+    printf("offset.Sage2LightingApi.set_rt_enabled\t%zu\n", offsetof(Sage2LightingApi, set_rt_enabled));
+    printf("offset.Sage2LightingApi.compare_images_psnr_ssim\t%zu\n", offsetof(Sage2LightingApi, compare_images_psnr_ssim));
+    printf("constant.lighting_version\t%u\n", SAGE2_LIGHTING_ABI_VERSION);
     return 0;
 }

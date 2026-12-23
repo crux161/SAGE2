@@ -430,6 +430,68 @@ Sage2Camera VisBufPipeline::build_courtyard_showcase(std::uint32_t target_millio
     return cam;
 }
 
+void VisBufPipeline::build_proxy_bvh(SceneProxyBvh& out_bvh, bool add_fire_emitters) const {
+    out_bvh.clear();
+    // Transform every architectural instance's local mesh bounds into a tight world-space proxy AABB!
+    for (const auto& inst : instances_) {
+        // Locate source mesh by matching global_cluster_first
+        const VisBufMeshRecord* mesh = nullptr;
+        for (const auto& m : meshes_) {
+            if (m.global_cluster_first == inst.cluster_first) { mesh = &m; break; }
+        }
+        if (!mesh) continue;
+        const math::Vec3 lmn = mesh->cooked.bounds_min;
+        const math::Vec3 lmx = mesh->cooked.bounds_max;
+        math::Vec3 wmn{1e30f, 1e30f, 1e30f}, wmx{-1e30f, -1e30f, -1e30f};
+        for (int ix = 0; ix < 2; ++ix) {
+            for (int iy = 0; iy < 2; ++iy) {
+                for (int iz = 0; iz < 2; ++iz) {
+                    const float lx = ix ? lmx.x : lmn.x;
+                    const float ly = iy ? lmx.y : lmn.y;
+                    const float lz = iz ? lmx.z : lmn.z;
+                    const float wx = inst.model_r0[0]*lx + inst.model_r0[1]*ly + inst.model_r0[2]*lz + inst.model_r0[3];
+                    const float wy = inst.model_r1[0]*lx + inst.model_r1[1]*ly + inst.model_r1[2]*lz + inst.model_r1[3];
+                    const float wz = inst.model_r2[0]*lx + inst.model_r2[1]*ly + inst.model_r2[2]*lz + inst.model_r2[3];
+                    wmn.x = std::min(wmn.x, wx); wmn.y = std::min(wmn.y, wy); wmn.z = std::min(wmn.z, wz);
+                    wmx.x = std::max(wmx.x, wx); wmx.y = std::max(wmx.y, wy); wmx.z = std::max(wmx.z, wz);
+                }
+            }
+        }
+        // Keep BVH focused on courtyard & skyline within 95 m for crisp sub-millisecond RT!
+        const math::Vec3 wc = (wmn + wmx) * 0.5f;
+        if (wc.x * wc.x + wc.z * wc.z > 95.0f * 95.0f) continue;
+        out_bvh.add_box(wmn, wmx,
+                        {inst.base_color[0], inst.base_color[1], inst.base_color[2]},
+                        inst.base_color[3], inst.mat_extra[0], inst.mat_extra[2]);
+    }
+
+    if (add_fire_emitters) {
+        // Add glowing ceremonial fire braziers & pagoda lantern flame emitters so RT reflections see bright fire!
+        auto add_flame = [&](float x, float y, float z, float r, float h, math::Vec3 em) {
+            out_bvh.add_box({x - r, y - r * 0.5f, z - r}, {x + r, y + h, z + r},
+                            {1.0f, 0.55f, 0.15f}, 0.2f, 0.0f, 3.0f, em, true);
+        };
+        add_flame(-3.6f, 2.15f, -5.8f, 0.55f, 0.95f, {22.0f, 8.8f, 1.8f});
+        add_flame( 3.6f, 2.15f, -5.8f, 0.55f, 0.95f, {22.0f, 9.2f, 1.9f});
+        add_flame( 0.0f, 2.25f, -12.0f, 0.75f, 1.25f, {26.0f, 9.0f, 1.6f});
+        for (int i = 0; i < 4; ++i) {
+            const float z = 1.0f + static_cast<float>(i) * 3.1f;
+            const float y = 1.90f + ((i == 1 || i == 2) ? 0.85f : 0.15f);
+            add_flame(-2.55f, y, z, 0.28f, 0.45f, {16.0f, 8.2f, 2.4f});
+            add_flame( 2.55f, y, z, 0.28f, 0.45f, {16.0f, 8.2f, 2.4f});
+        }
+        for (int t = 1; t <= 6; ++t) {
+            const float y = 2.0f + static_cast<float>(t) * 3.35f;
+            add_flame(0.0f, y, -12.0f, 0.65f, 0.85f, {18.0f, 7.8f, 1.8f});
+        }
+        for (float sx : {-19.0f, 19.0f}) {
+            add_flame(sx, 2.6f, -10.5f, 0.55f, 0.90f, {19.0f, 7.4f, 1.6f});
+            add_flame(sx, 8.6f, -15.0f, 0.50f, 0.80f, {15.0f, 6.8f, 1.6f});
+        }
+    }
+    out_bvh.build();
+}
+
 #ifdef SAGE2_WITH_GRAPHICS
 
 bool VisBufPipeline::create_buf(GpuBuf& b, VkDeviceSize bytes, VkBufferUsageFlags usage,
@@ -949,7 +1011,9 @@ Sage2Result VisBufPipeline::record_frame(RenderGraph& rg,
                                          VkImageView atmo_sky_view,
                                          VkImageView atmo_aerial_view,
                                          VkSampler linear_sampler,
-                                         std::uint32_t& out_draw_count) {
+                                         std::uint32_t& out_draw_count,
+                                         HybridLightingPipeline* hybrid_lighting,
+                                         float exposure_ev) {
     if (!gpu_ready_) return SAGE2_ERROR_ARGUMENT;
     if (!ensure_screen_targets(width, height)) return SAGE2_ERROR_CAPACITY;
 
@@ -1473,36 +1537,91 @@ Sage2Result VisBufPipeline::record_frame(RenderGraph& rg,
     (void)rg.use(p_sw2, rg_swd, GraphAccess::BufferStorageReadWrite);
     (void)rg.use(p_sw2, rg_swid, GraphAccess::BufferStorageReadWrite);
 
-    // Pass 10: Visibility Buffer Deferred PBR Shading + Triplanar Blending + Clustered Decals + SVT Feedback
-    const auto p_shade = rg.add_pass("VisBufShade", GraphPassKind::Compute, GraphQueueKind::Graphics,
-        [](const GraphPassExecContext& ctx, void* ud) noexcept -> Sage2Result {
-            auto* self = static_cast<VisBufPipeline*>(ud);
-            ctx.d->vkCmdBindPipeline(ctx.cmd, VK_PIPELINE_BIND_POINT_COMPUTE, self->shade_pipe_);
-            ctx.d->vkCmdBindDescriptorSets(ctx.cmd, VK_PIPELINE_BIND_POINT_COMPUTE, self->shade_pl_,
-                                           0u, 1u, &self->shade_set_, 0u, nullptr);
-            ctx.d->vkCmdDispatch(ctx.cmd, (self->target_w_ + 7u) / 8u, (self->target_h_ + 7u) / 8u, 1u);
+    // Pass 10: Either M7 Toggleable Hybrid Lighting (G-Buffer -> RT-OFF/RT-ON -> SVGF -> TAA/ACEScg)
+    //          OR M6 Visibility Buffer Direct Shading (used for M6 debug views & M6 regression compatibility).
+    const bool use_m7 = (hybrid_lighting != nullptr && hybrid_lighting->gpu_ready() &&
+                         settings_.debug_mode == SAGE2_VISBUF_DEBUG_LIT);
+    if (use_m7) {
+        HybridLightingPipeline::ExternalVisBufInputs ext{};
+        ext.visbuf_ubo = ubo_buf_.buffer;
+        ext.instances = instances_buf_.buffer;
+        ext.clusters = clusters_buf_.buffer;
+        ext.vram_page_pool = vram_page_pool_buf_.buffer;
+        ext.hw_visible = hw_visible_buf_.buffer;
+        ext.sw_visible = sw_visible_buf_.buffer;
+        ext.sw_depth = sw_depth_buf_.buffer;
+        ext.sw_vis = sw_vis_buf_.buffer;
+        ext.decal_records = decal_records_buf_.buffer;
+        ext.decal_headers = decal_headers_buf_.buffer;
+        ext.decal_indices = decal_indices_buf_.buffer;
+        ext.svt_feedback = svt_feedback_buf_.buffer;
+        ext.hw_vis_view = hw_vis_view_;
+        ext.hw_depth_view = hw_depth_view_;
+        ext.hiz_cur_view = hiz_full_view_[cur_hiz];
+        ext.atmo_sky_view = atmo_sky_view;
+        ext.atmo_aerial_view = atmo_aerial_view;
+        ext.linear_sampler = linear_sampler;
+        ext.post_hdr_view = post_hdr_view;
+        ext.rg_pool = rg_pool;
+        ext.rg_hwv = rg_hwv;
+        ext.rg_swv = rg_swv;
+        ext.rg_swd = rg_swd;
+        ext.rg_swid = rg_swid;
+        ext.rg_hw_vis = rg_hw_vis;
+        ext.rg_hw_dep = rg_hw_dep;
+        ext.rg_atmo_sky = rg_atmo_sky;
+        ext.rg_atmo_aerial = rg_atmo_aerial;
+        ext.rg_post = rg_post;
 
-            // Make GPU feedback + indirect stats coherent for post-fence host readback.
-            VkMemoryBarrier2 mb{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
-            mb.srcStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
-            mb.srcAccessMask = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
-            mb.dstStageMask = VK_PIPELINE_STAGE_2_HOST_BIT;
-            mb.dstAccessMask = VK_ACCESS_2_HOST_READ_BIT;
-            VkDependencyInfo dep{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
-            dep.memoryBarrierCount = 1u; dep.pMemoryBarriers = &mb;
-            ctx.d->vkCmdPipelineBarrier2(ctx.cmd, &dep);
-            return SAGE2_OK;
-        }, this);
-    (void)rg.use(p_shade, rg_pool, GraphAccess::BufferStorageRead);
-    (void)rg.use(p_shade, rg_hwv, GraphAccess::BufferStorageRead);
-    (void)rg.use(p_shade, rg_swv, GraphAccess::BufferStorageRead);
-    (void)rg.use(p_shade, rg_hw_vis, GraphAccess::ComputeSampledRead);
-    (void)rg.use(p_shade, rg_hw_dep, GraphAccess::DepthSampledComputeRead);
-    (void)rg.use(p_shade, rg_swd, GraphAccess::BufferStorageRead);
-    (void)rg.use(p_shade, rg_swid, GraphAccess::BufferStorageRead);
-    (void)rg.use(p_shade, rg_atmo_sky, GraphAccess::ComputeSampledRead);
-    (void)rg.use(p_shade, rg_atmo_aerial, GraphAccess::ComputeSampledRead);
-    (void)rg.use(p_shade, rg_post, GraphAccess::ComputeStorageWrite);
+        const Sage2Result lr = hybrid_lighting->record_passes(rg, width, height, cam, atmo, exposure_ev, ext);
+        if (lr != SAGE2_OK) return lr;
+
+        // Ensure M6 feedback + indirect stats remain coherent for post-fence host readback.
+        const auto p_fb_sync = rg.add_pass("VisBufFeedbackSync", GraphPassKind::Compute, GraphQueueKind::Graphics,
+            [](const GraphPassExecContext& ctx, void*) noexcept -> Sage2Result {
+                VkMemoryBarrier2 mb{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
+                mb.srcStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+                mb.srcAccessMask = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
+                mb.dstStageMask = VK_PIPELINE_STAGE_2_HOST_BIT;
+                mb.dstAccessMask = VK_ACCESS_2_HOST_READ_BIT;
+                VkDependencyInfo dep{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+                dep.memoryBarrierCount = 1u; dep.pMemoryBarriers = &mb;
+                ctx.d->vkCmdPipelineBarrier2(ctx.cmd, &dep);
+                return SAGE2_OK;
+            }, nullptr);
+        (void)rg.use(p_fb_sync, rg_fb, GraphAccess::BufferStorageRead);
+        (void)rg.use(p_fb_sync, rg_ind, GraphAccess::BufferStorageRead);
+    } else {
+        const auto p_shade = rg.add_pass("VisBufShade", GraphPassKind::Compute, GraphQueueKind::Graphics,
+            [](const GraphPassExecContext& ctx, void* ud) noexcept -> Sage2Result {
+                auto* self = static_cast<VisBufPipeline*>(ud);
+                ctx.d->vkCmdBindPipeline(ctx.cmd, VK_PIPELINE_BIND_POINT_COMPUTE, self->shade_pipe_);
+                ctx.d->vkCmdBindDescriptorSets(ctx.cmd, VK_PIPELINE_BIND_POINT_COMPUTE, self->shade_pl_,
+                                               0u, 1u, &self->shade_set_, 0u, nullptr);
+                ctx.d->vkCmdDispatch(ctx.cmd, (self->target_w_ + 7u) / 8u, (self->target_h_ + 7u) / 8u, 1u);
+
+                // Make GPU feedback + indirect stats coherent for post-fence host readback.
+                VkMemoryBarrier2 mb{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
+                mb.srcStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+                mb.srcAccessMask = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
+                mb.dstStageMask = VK_PIPELINE_STAGE_2_HOST_BIT;
+                mb.dstAccessMask = VK_ACCESS_2_HOST_READ_BIT;
+                VkDependencyInfo dep{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+                dep.memoryBarrierCount = 1u; dep.pMemoryBarriers = &mb;
+                ctx.d->vkCmdPipelineBarrier2(ctx.cmd, &dep);
+                return SAGE2_OK;
+            }, this);
+        (void)rg.use(p_shade, rg_pool, GraphAccess::BufferStorageRead);
+        (void)rg.use(p_shade, rg_hwv, GraphAccess::BufferStorageRead);
+        (void)rg.use(p_shade, rg_swv, GraphAccess::BufferStorageRead);
+        (void)rg.use(p_shade, rg_hw_vis, GraphAccess::ComputeSampledRead);
+        (void)rg.use(p_shade, rg_hw_dep, GraphAccess::DepthSampledComputeRead);
+        (void)rg.use(p_shade, rg_swd, GraphAccess::BufferStorageRead);
+        (void)rg.use(p_shade, rg_swid, GraphAccess::BufferStorageRead);
+        (void)rg.use(p_shade, rg_atmo_sky, GraphAccess::ComputeSampledRead);
+        (void)rg.use(p_shade, rg_atmo_aerial, GraphAccess::ComputeSampledRead);
+        (void)rg.use(p_shade, rg_post, GraphAccess::ComputeStorageWrite);
+    }
 
     hw_vis_init_ = true;
     hw_depth_init_ = true;

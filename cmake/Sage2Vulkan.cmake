@@ -106,6 +106,32 @@ if(SAGE2_SLANGC)
             -entry shade_main -stage compute -fvk-use-entrypoint-name -o "${SAGE2_SHADER_DIR}/visbuf_shade.compute.spv"
         COMMAND "${SAGE2_SPIRV_VAL}" --target-env vulkan1.3 "${SAGE2_SHADER_DIR}/visbuf_shade.compute.spv"
         DEPENDS "${PROJECT_SOURCE_DIR}/shaders/visbuf_shade.slang" VERBATIM)
+    # M7 Toggleable Hybrid Lighting (RT-OFF <-> RT-ON), Lobe-Demodulated SVGF & Halton TAA/ACEScg
+    add_custom_command(OUTPUT "${SAGE2_SHADER_DIR}/lighting_gbuffer.compute.spv"
+        COMMAND "${SAGE2_SLANGC}" "${PROJECT_SOURCE_DIR}/shaders/lighting_gbuffer.slang" -target spirv -profile spirv_1_5
+            -entry gbuffer_main -stage compute -fvk-use-entrypoint-name -o "${SAGE2_SHADER_DIR}/lighting_gbuffer.compute.spv"
+        COMMAND "${SAGE2_SPIRV_VAL}" --target-env vulkan1.3 "${SAGE2_SHADER_DIR}/lighting_gbuffer.compute.spv"
+        DEPENDS "${PROJECT_SOURCE_DIR}/shaders/lighting_gbuffer.slang" VERBATIM)
+    add_custom_command(OUTPUT "${SAGE2_SHADER_DIR}/lighting_eval.compute.spv"
+        COMMAND "${SAGE2_SLANGC}" "${PROJECT_SOURCE_DIR}/shaders/lighting_eval.slang" -target spirv -profile spirv_1_5
+            -entry lighting_eval_main -stage compute -fvk-use-entrypoint-name -o "${SAGE2_SHADER_DIR}/lighting_eval.compute.spv"
+        COMMAND "${SAGE2_SPIRV_VAL}" --target-env vulkan1.3 "${SAGE2_SHADER_DIR}/lighting_eval.compute.spv"
+        DEPENDS "${PROJECT_SOURCE_DIR}/shaders/lighting_eval.slang" VERBATIM)
+    add_custom_command(OUTPUT "${SAGE2_SHADER_DIR}/lighting_svgf_temporal.compute.spv"
+        COMMAND "${SAGE2_SLANGC}" "${PROJECT_SOURCE_DIR}/shaders/lighting_svgf.slang" -target spirv -profile spirv_1_5
+            -entry svgf_temporal_main -stage compute -fvk-use-entrypoint-name -o "${SAGE2_SHADER_DIR}/lighting_svgf_temporal.compute.spv"
+        COMMAND "${SAGE2_SPIRV_VAL}" --target-env vulkan1.3 "${SAGE2_SHADER_DIR}/lighting_svgf_temporal.compute.spv"
+        DEPENDS "${PROJECT_SOURCE_DIR}/shaders/lighting_svgf.slang" VERBATIM)
+    add_custom_command(OUTPUT "${SAGE2_SHADER_DIR}/lighting_svgf_atrous.compute.spv"
+        COMMAND "${SAGE2_SLANGC}" "${PROJECT_SOURCE_DIR}/shaders/lighting_svgf.slang" -DSTAGE_ATROUS -target spirv -profile spirv_1_5
+            -entry svgf_atrous_main -stage compute -fvk-use-entrypoint-name -o "${SAGE2_SHADER_DIR}/lighting_svgf_atrous.compute.spv"
+        COMMAND "${SAGE2_SPIRV_VAL}" --target-env vulkan1.3 "${SAGE2_SHADER_DIR}/lighting_svgf_atrous.compute.spv"
+        DEPENDS "${PROJECT_SOURCE_DIR}/shaders/lighting_svgf.slang" VERBATIM)
+    add_custom_command(OUTPUT "${SAGE2_SHADER_DIR}/lighting_taa.compute.spv"
+        COMMAND "${SAGE2_SLANGC}" "${PROJECT_SOURCE_DIR}/shaders/lighting_taa.slang" -target spirv -profile spirv_1_5
+            -entry taa_resolve_main -stage compute -fvk-use-entrypoint-name -o "${SAGE2_SHADER_DIR}/lighting_taa.compute.spv"
+        COMMAND "${SAGE2_SPIRV_VAL}" --target-env vulkan1.3 "${SAGE2_SHADER_DIR}/lighting_taa.compute.spv"
+        DEPENDS "${PROJECT_SOURCE_DIR}/shaders/lighting_taa.slang" VERBATIM)
 else()
     find_program(SAGE2_GLSLC glslc REQUIRED)
     set(SAGE2_SHADER_COMPILER "${SAGE2_GLSLC}")
@@ -153,6 +179,11 @@ if(SAGE2_SLANGC)
             --extra "visbuf_sw_raster_compute=${SAGE2_SHADER_DIR}/visbuf_sw_raster.compute.spv"
             --extra "visbuf_hiz_compute=${SAGE2_SHADER_DIR}/visbuf_hiz.compute.spv"
             --extra "visbuf_shade_compute=${SAGE2_SHADER_DIR}/visbuf_shade.compute.spv"
+            --extra "lighting_gbuffer_compute=${SAGE2_SHADER_DIR}/lighting_gbuffer.compute.spv"
+            --extra "lighting_eval_compute=${SAGE2_SHADER_DIR}/lighting_eval.compute.spv"
+            --extra "lighting_svgf_temporal_compute=${SAGE2_SHADER_DIR}/lighting_svgf_temporal.compute.spv"
+            --extra "lighting_svgf_atrous_compute=${SAGE2_SHADER_DIR}/lighting_svgf_atrous.compute.spv"
+            --extra "lighting_taa_compute=${SAGE2_SHADER_DIR}/lighting_taa.compute.spv"
             --output "${SAGE2_SHADER_DIR}/sage2_lookdev_spv.hpp"
         DEPENDS "${SAGE2_SHADER_DIR}/pathtrace.compute.spv"
                 "${SAGE2_SHADER_DIR}/postprocess.compute.spv"
@@ -174,6 +205,11 @@ if(SAGE2_SLANGC)
                 "${SAGE2_SHADER_DIR}/visbuf_sw_raster.compute.spv"
                 "${SAGE2_SHADER_DIR}/visbuf_hiz.compute.spv"
                 "${SAGE2_SHADER_DIR}/visbuf_shade.compute.spv"
+                "${SAGE2_SHADER_DIR}/lighting_gbuffer.compute.spv"
+                "${SAGE2_SHADER_DIR}/lighting_eval.compute.spv"
+                "${SAGE2_SHADER_DIR}/lighting_svgf_temporal.compute.spv"
+                "${SAGE2_SHADER_DIR}/lighting_svgf_atrous.compute.spv"
+                "${SAGE2_SHADER_DIR}/lighting_taa.compute.spv"
                 "${PROJECT_SOURCE_DIR}/tools/embed_spirv.py" VERBATIM)
     add_custom_target(sage2_shaders DEPENDS
         "${SAGE2_SHADER_DIR}/sage2_triangle_spv.hpp"

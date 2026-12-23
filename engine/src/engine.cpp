@@ -8,11 +8,13 @@
 #include "render/atmosphere.hpp"
 #include "render/truetype.hpp"
 #include "render/visbuf_pipeline.hpp"
+#include "render/hybrid_lighting.hpp"
 #include <sage2/sage2_atmosphere_abi.h>
 #include <sage2/sage2_overlay_abi.h>
 #include <sage2/sage2_spline_abi.h>
 #include <sage2/sage2_telemetry_abi.h>
 #include <sage2/sage2_visbuf_abi.h>
+#include <sage2/sage2_lighting_abi.h>
 #include <sage2/sage2_gameplay_abi.h>
 #include <sage2/sage2_graphics_abi.h>
 #include <sage2/sage2_lookdev_abi.h>
@@ -47,6 +49,7 @@ struct Engine {
     core::JobSystem jobs;
     core::Profiler profiler;
     render::VisBufPipeline visbuf_cpu;
+    render::HybridLightingPipeline lighting_cpu;
     Assets assets;
     Scene scene;
     PhysicsWorld physics;
@@ -1278,10 +1281,116 @@ Sage2Result SAGE2_CDECL vb_page_snapshot(Sage2Engine token, Sage2ClusterPageInfo
         return snapshot_copy(items, out_pages, capacity, out_required);
     });
 }
+Sage2Result SAGE2_CDECL lt_caps_get(Sage2Engine token, Sage2LightingCaps* out_caps) noexcept {
+    if (!out_caps) return SAGE2_ERROR_ARGUMENT;
+    return access(token, [&](Engine& engine) -> Result<void> {
+#ifdef SAGE2_WITH_GRAPHICS
+        if (engine.renderer) { *out_caps = engine.renderer->lighting_caps(); return {}; }
+#endif
+        *out_caps = engine.lighting_cpu.caps();
+        return {};
+    });
+}
+Sage2Result SAGE2_CDECL lt_settings_get(Sage2Engine token, Sage2LightingSettings* out_settings) noexcept {
+    if (!out_settings) return SAGE2_ERROR_ARGUMENT;
+    return access(token, [&](Engine& engine) -> Result<void> {
+#ifdef SAGE2_WITH_GRAPHICS
+        if (engine.renderer) { *out_settings = engine.renderer->lighting_settings(); return {}; }
+#endif
+        *out_settings = engine.lighting_cpu.settings();
+        return {};
+    });
+}
+Sage2Result SAGE2_CDECL lt_settings_set(Sage2Engine token, const Sage2LightingSettings* settings) noexcept {
+    if (!settings) return SAGE2_ERROR_ARGUMENT;
+    return access(token, [&](Engine& engine) -> Result<void> {
+#ifdef SAGE2_WITH_GRAPHICS
+        if (engine.renderer) return engine.renderer->set_lighting_settings(*settings);
+#endif
+        engine.lighting_cpu.set_settings(*settings);
+        return {};
+    });
+}
+Sage2Result SAGE2_CDECL lt_stats_get(Sage2Engine token, Sage2LightingStats* out_stats) noexcept {
+    if (!out_stats) return SAGE2_ERROR_ARGUMENT;
+    return access(token, [&](Engine& engine) -> Result<void> {
+#ifdef SAGE2_WITH_GRAPHICS
+        if (engine.renderer) { *out_stats = engine.renderer->lighting_stats(); return {}; }
+#endif
+        *out_stats = engine.lighting_cpu.stats();
+        return {};
+    });
+}
+Sage2Result SAGE2_CDECL lt_set_rt_enabled(Sage2Engine token, std::uint32_t enabled) noexcept {
+    return access(token, [&](Engine& engine) -> Result<void> {
+#ifdef SAGE2_WITH_GRAPHICS
+        if (engine.renderer) return engine.renderer->set_lighting_rt_enabled(enabled != 0u);
+#endif
+        engine.lighting_cpu.set_rt_enabled(enabled != 0u);
+        return {};
+    });
+}
+Sage2Result SAGE2_CDECL lt_light_clear(Sage2Engine token) noexcept {
+    return access(token, [&](Engine& engine) -> Result<void> {
+#ifdef SAGE2_WITH_GRAPHICS
+        if (engine.renderer) { engine.renderer->lighting_light_clear(); return {}; }
+#endif
+        engine.lighting_cpu.clear_lights();
+        return {};
+    });
+}
+Sage2Result SAGE2_CDECL lt_light_add(Sage2Engine token, const Sage2LightDesc* light) noexcept {
+    if (!light) return SAGE2_ERROR_ARGUMENT;
+    return access(token, [&](Engine& engine) -> Result<void> {
+#ifdef SAGE2_WITH_GRAPHICS
+        if (engine.renderer) return engine.renderer->lighting_light_add(*light);
+#endif
+        return engine.lighting_cpu.add_light(*light) ? Result<void>{} : std::unexpected(SAGE2_ERROR_CAPACITY);
+    });
+}
+Sage2Result SAGE2_CDECL lt_build_firelit_courtyard(Sage2Engine token, std::uint32_t target_millions) noexcept {
+    return access(token, [&](Engine& engine) -> Result<void> {
+#ifdef SAGE2_WITH_GRAPHICS
+        if (engine.renderer) {
+            return engine.renderer->lighting_build_firelit_courtyard_showcase(engine.assets, engine.scene, target_millions);
+        }
+#endif
+        (void)engine.visbuf_cpu.build_courtyard_showcase(target_millions);
+        engine.lighting_cpu.populate_firelit_courtyard_lights();
+        render::SceneProxyBvh bvh;
+        engine.visbuf_cpu.build_proxy_bvh(bvh, true);
+        engine.lighting_cpu.set_proxy_bvh(std::move(bvh));
+        engine.lighting_cpu.bake_probes_now(math::normalize({0.35f, 0.25f, -0.88f}), 16.0f);
+        return {};
+    });
+}
+Sage2Result SAGE2_CDECL lt_compare_psnr_ssim(const std::uint8_t* rgb_a, const std::uint8_t* rgb_b,
+                                             std::uint32_t width, std::uint32_t height,
+                                             float* out_rmse, float* out_psnr_db, float* out_ssim) noexcept {
+    if (!rgb_a || !rgb_b || width == 0u || height == 0u) return SAGE2_ERROR_ARGUMENT;
+    float rmse = 0.0f, psnr = 0.0f, ssim = 0.0f;
+    if (!render::compute_psnr_ssim_rgb8(rgb_a, rgb_b, width, height, rmse, psnr, ssim)) return SAGE2_ERROR_ARGUMENT;
+    if (out_rmse) *out_rmse = rmse;
+    if (out_psnr_db) *out_psnr_db = psnr;
+    if (out_ssim) *out_ssim = ssim;
+    return SAGE2_OK;
+}
 } // namespace
 } // namespace sage2
 
 extern "C" {
+Sage2Result SAGE2_CDECL sage2_get_lighting_api(uint32_t version, uint32_t size, Sage2LightingApi* output) noexcept {
+    if (!output) return SAGE2_ERROR_ARGUMENT;
+    if (version != SAGE2_LIGHTING_ABI_VERSION) return SAGE2_ERROR_ABI_VERSION;
+    if (size < sizeof(Sage2LightingApi)) return SAGE2_ERROR_BUFFER_SIZE;
+    *output = Sage2LightingApi{
+        SAGE2_LIGHTING_ABI_VERSION, sizeof(Sage2LightingApi),
+        sage2::lt_caps_get, sage2::lt_settings_get, sage2::lt_settings_set, sage2::lt_stats_get,
+        sage2::lt_set_rt_enabled, sage2::lt_light_clear, sage2::lt_light_add,
+        sage2::lt_build_firelit_courtyard, sage2::lt_compare_psnr_ssim,
+    };
+    return SAGE2_OK;
+}
 Sage2Result SAGE2_CDECL sage2_get_visbuf_api(uint32_t version, uint32_t size, Sage2VisBufApi* output) noexcept {
     if (!output) return SAGE2_ERROR_ARGUMENT;
     if (version != SAGE2_VISBUF_ABI_VERSION) return SAGE2_ERROR_ABI_VERSION;

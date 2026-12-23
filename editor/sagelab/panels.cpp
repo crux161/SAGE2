@@ -860,9 +860,9 @@ RenderSettingsPanel::RenderSettingsPanel(QWidget* parent) : QWidget(parent) {
     v->setContentsMargins(0, 0, 0, 0);
     v->setSpacing(0);
 
-    auto pt = new Section("Renderer & Path Tracer (M1 / M6)", Glyph::LookDev, theme::accentHi);
+    auto pt = new Section("Renderer & Path Tracer (M1 / M6 / M7)", Glyph::LookDev, theme::accentHi);
     renderMode_ = new QComboBox;
-    renderMode_->addItems({"Raster Preview (M0.3)", "Reference Path Trace (M1)", "Visibility Buffer (M6)"});
+    renderMode_->addItems({"Raster Preview (M0.3)", "Reference Path Trace (M1)", "Hybrid RT OFF (M6/M7)", "Hybrid RT ON (M7)"});
     pt->addRow("Renderer", renderMode_);
 
     raysPerPixel_ = new QSpinBox;
@@ -1028,7 +1028,8 @@ RenderSettingsPanel::RenderSettingsPanel(QWidget* parent) : QWidget(parent) {
     auto splineRoadBtn = new QPushButton("Spawn Spline Track");
     auto splineTubeBtn = new QPushButton("Spawn Spline Tube");
     auto m6CourtyardBtn = new QPushButton("20M Courtyard (M6)");
-    for (auto b : {showcaseBtn, gltfBtn, hdrBtn, reloadBtn, splineRoadBtn, splineTubeBtn, m6CourtyardBtn}) {
+    auto m7FirelitBtn = new QPushButton("Firelit Courtyard (M7)");
+    for (auto b : {showcaseBtn, gltfBtn, hdrBtn, reloadBtn, splineRoadBtn, splineTubeBtn, m6CourtyardBtn, m7FirelitBtn}) {
         b->setObjectName("ghost");
         b->setCursor(Qt::PointingHandCursor);
     }
@@ -1038,9 +1039,38 @@ RenderSettingsPanel::RenderSettingsPanel(QWidget* parent) : QWidget(parent) {
     bl->addWidget(reloadBtn, 1, 1);
     bl->addWidget(splineRoadBtn, 2, 0);
     bl->addWidget(splineTubeBtn, 2, 1);
-    bl->addWidget(m6CourtyardBtn, 3, 0, 1, 2);
+    bl->addWidget(m6CourtyardBtn, 3, 0);
+    bl->addWidget(m7FirelitBtn, 3, 1);
     actions->body()->addWidget(btnBox);
     v->addWidget(actions);
+
+    auto ltSec = new Section("Hybrid Lighting & RT GI (M7)", Glyph::LookDev, theme::accentHi);
+    rtToggle_ = new QCheckBox("Ray Tracing ON (Shadows · Refl · GI)");
+    ltSec->addRow("Live RT", rtToggle_);
+    lightingDebug_ = new QComboBox;
+    lightingDebug_->addItems({"Lit Hybrid PBR", "Shadows", "GTAO", "Indirect GI", "Reflections",
+                              "Motion Vectors", "PBR Validator", "Light Clusters", "SVGF Variance"});
+    ltSec->addRow("M7 View", lightingDebug_);
+    rainWetness_ = new QDoubleSpinBox;
+    rainWetness_->setRange(0.0, 1.0);
+    rainWetness_->setSingleStep(0.05);
+    rainWetness_->setDecimals(2);
+    rainWetness_->setValue(0.78);
+    ltSec->addRow("Rain Wetness", rainWetness_);
+    fireIntensity_ = new QDoubleSpinBox;
+    fireIntensity_->setRange(0.0, 4.0);
+    fireIntensity_->setSingleStep(0.1);
+    fireIntensity_->setDecimals(2);
+    fireIntensity_->setValue(1.25);
+    ltSec->addRow("Fire Power", fireIntensity_);
+    acescgToggle_ = new QCheckBox("ACEScg (AP1) Working Space");
+    acescgToggle_->setChecked(true);
+    ltSec->addRow("Color Space", acescgToggle_);
+    ltBackend_ = statRow(ltSec, "RT Backend");
+    ltModeSwitches_ = statRow(ltSec, "Switches / Realloc");
+    ltLightsProbes_ = statRow(ltSec, "Lights / DDGI");
+    ltPassTimings_ = statRow(ltSec, "M7 Pass Timings");
+    v->addWidget(ltSec);
 
     auto vbSec = new Section("Visibility Buffer & VRAM Pages (M6)", Glyph::Gpu, theme::accent);
     visBufDebug_ = new QComboBox;
@@ -1096,6 +1126,15 @@ RenderSettingsPanel::RenderSettingsPanel(QWidget* parent) : QWidget(parent) {
     QObject::connect(splineRoadBtn, &QPushButton::clicked, this, [this] { if (spawnSplineTrack) spawnSplineTrack(); });
     QObject::connect(splineTubeBtn, &QPushButton::clicked, this, [this] { if (spawnSplineTube) spawnSplineTube(); });
     QObject::connect(m6CourtyardBtn, &QPushButton::clicked, this, [this] { if (loadCourtyardM6) loadCourtyardM6(); });
+    QObject::connect(m7FirelitBtn, &QPushButton::clicked, this, [this] { if (loadFirelitCourtyardM7) loadFirelitCourtyardM7(); });
+    QObject::connect(rtToggle_, &QCheckBox::toggled, this, [this](bool on) {
+        if (!syncing_ && lightingRtToggled) lightingRtToggled(on);
+    });
+    auto ltChanged = [this] { emitLightingSettings(); };
+    QObject::connect(lightingDebug_, &QComboBox::currentIndexChanged, this, ltChanged);
+    QObject::connect(rainWetness_, &QDoubleSpinBox::valueChanged, this, ltChanged);
+    QObject::connect(fireIntensity_, &QDoubleSpinBox::valueChanged, this, ltChanged);
+    QObject::connect(acescgToggle_, &QCheckBox::toggled, this, ltChanged);
     QObject::connect(visBufDebug_, &QComboBox::currentIndexChanged, this, [this](int idx) {
         if (!syncing_ && visBufDebugChanged) visBufDebugChanged(static_cast<std::uint32_t>(std::max(0, idx)));
     });
@@ -1122,7 +1161,7 @@ QLabel* RenderSettingsPanel::statRow(Section* section, const QString& name) {
 
 void RenderSettingsPanel::setSettings(const Sage2RenderSettings& s) {
     syncing_ = true;
-    renderMode_->setCurrentIndex(static_cast<int>(std::min<std::uint32_t>(s.render_mode, 2)));
+    renderMode_->setCurrentIndex(static_cast<int>(std::min<std::uint32_t>(s.render_mode, 3)));
     debugMode_->setCurrentIndex(static_cast<int>(std::min<std::uint32_t>(s.debug_mode, 6)));
     tonemap_->setCurrentIndex(static_cast<int>(std::min<std::uint32_t>(s.tonemap_mode, 3)));
     raysPerPixel_->setValue(static_cast<int>(std::clamp(s.rays_per_pixel, 1u, 32u)));
@@ -1245,6 +1284,45 @@ void RenderSettingsPanel::refreshVisBufStats(const Sage2VisBufStats& st) {
         : "—");
     vbEvicted_->setText(QString("+%1 / -%2").arg(st.pages_streamed_in).arg(st.pages_evicted));
     vbRasterSplit_->setText(QString("%1 HW / %2 SW").arg(st.hw_raster_clusters).arg(st.sw_raster_clusters));
+}
+
+void RenderSettingsPanel::setLightingSettings(const Sage2LightingSettings& s) {
+    syncing_ = true;
+    lastLighting_ = s;
+    rtToggle_->setChecked(s.rt_enabled != 0u);
+    lightingDebug_->setCurrentIndex(static_cast<int>(std::min<std::uint32_t>(s.debug_mode, 8u)));
+    rainWetness_->setValue(s.rain_wetness);
+    fireIntensity_->setValue(s.fire_intensity_scale);
+    acescgToggle_->setChecked(s.enable_acescg != 0u);
+    syncing_ = false;
+}
+
+void RenderSettingsPanel::emitLightingSettings() {
+    if (syncing_ || !lightingSettingsChanged) return;
+    Sage2LightingSettings s = lastLighting_;
+    if (s.ao_radius_m <= 0.0f) {
+        s.enable_shadows = 1u; s.enable_gtao = 1u; s.enable_ssgi = 1u; s.enable_ssr = 1u;
+        s.enable_ddgi_probes = 1u; s.enable_rt_shadows = 1u; s.enable_rt_reflections = 1u; s.enable_rt_gi = 1u;
+        s.enable_svgf = 1u; s.enable_taa = 1u; s.enable_taau = 1u;
+        s.gi_intensity = 1.15f; s.ao_radius_m = 1.8f; s.taa_blend_factor = 0.12f; s.taa_sharpen = 0.25f;
+        s.svgf_temporal_alpha = 0.15f; s.render_scale_min = 0.65f;
+    }
+    s.rt_enabled = rtToggle_->isChecked() ? 1u : 0u;
+    s.debug_mode = static_cast<std::uint32_t>(std::max(0, lightingDebug_->currentIndex()));
+    s.rain_wetness = static_cast<float>(rainWetness_->value());
+    s.fire_intensity_scale = static_cast<float>(fireIntensity_->value());
+    s.enable_acescg = acescgToggle_->isChecked() ? 1u : 0u;
+    lastLighting_ = s;
+    lightingSettingsChanged(s);
+}
+
+void RenderSettingsPanel::refreshLightingStats(const Sage2LightingCaps& caps, const Sage2LightingStats& st) {
+    ltBackend_->setText(caps.vk_ray_query_supported ? "HW RayQuery RTU" : "Compute SAH BVH");
+    ltModeSwitches_->setText(QString("%1 sw / %2 realloc").arg(st.rt_mode_switches).arg(st.rt_switch_reallocs));
+    ltLightsProbes_->setText(QString("%1 lights · %2/%3 probes").arg(st.active_lights).arg(st.active_probes).arg(st.probe_count));
+    ltPassTimings_->setText(QString("G %1 · L %2 · D %3 · T %4 ms")
+        .arg(st.last_gbuffer_ms, 0, 'f', 2).arg(st.last_lighting_ms, 0, 'f', 2)
+        .arg(st.last_svgf_ms, 0, 'f', 2).arg(st.last_taa_ms, 0, 'f', 2));
 }
 
 // -------------------------------------------------------------------- Sculpt

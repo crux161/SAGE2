@@ -87,11 +87,20 @@ public:
 struct GlobalJoltGuard {
     static std::mutex mutex;
     static int ref_count;
+    static bool allocator_registered;
+
+    GlobalJoltGuard() { acquire(); }
+    ~GlobalJoltGuard() { release(); }
+    GlobalJoltGuard(const GlobalJoltGuard&) = delete;
+    GlobalJoltGuard& operator=(const GlobalJoltGuard&) = delete;
 
     static void acquire() {
         const std::lock_guard lock{mutex};
-        if (ref_count++ == 0) {
+        if (!allocator_registered) {
             JPH::RegisterDefaultAllocator();
+            allocator_registered = true;
+        }
+        if (ref_count++ == 0) {
             JPH::Factory::sInstance = new JPH::Factory();
             JPH::RegisterTypes();
         }
@@ -108,6 +117,7 @@ struct GlobalJoltGuard {
 
 std::mutex GlobalJoltGuard::mutex;
 int GlobalJoltGuard::ref_count = 0;
+bool GlobalJoltGuard::allocator_registered = false;
 
 bool finite_vec3(const Sage2Vec3& v) noexcept {
     return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z);
@@ -196,6 +206,7 @@ private:
 } // namespace
 
 struct PhysicsWorld::Impl final : public JPH::ContactListener {
+    GlobalJoltGuard jolt_guard; // Constructed first, destroyed LAST (after JPH::PhysicsSystem!)
     BroadPhaseLayerInterfaceImpl bp_interface;
     ObjectVsBroadPhaseLayerFilterImpl obj_vs_bp_filter;
     ObjectLayerPairFilterImpl obj_pair_filter;
@@ -212,7 +223,6 @@ struct PhysicsWorld::Impl final : public JPH::ContactListener {
     std::atomic<bool> quiesced{false};
 
     explicit Impl(core::JobSystem* jobs) {
-        GlobalJoltGuard::acquire();
         temp_alloc = std::make_unique<JPH::TempAllocatorImpl>(8 * 1024 * 1024);
         if (jobs && jobs->worker_count() > 0u) {
             job_system = std::make_unique<Sage2JoltJobSystem>(jobs, JPH::cMaxPhysicsJobs, JPH::cMaxPhysicsBarriers);
@@ -234,7 +244,6 @@ struct PhysicsWorld::Impl final : public JPH::ContactListener {
         system.SetContactListener(nullptr);
         job_system.reset();
         temp_alloc.reset();
-        GlobalJoltGuard::release();
     }
 
     void clear_all() noexcept {

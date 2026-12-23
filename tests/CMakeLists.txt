@@ -94,6 +94,11 @@ if(SAGE2_BUILD_GRAPHICS)
         add_test(NAME m6.shader-visbuf-sw-raster COMMAND "${SAGE2_SPIRV_VAL}" --target-env vulkan1.3 "${SAGE2_SHADER_DIR}/visbuf_sw_raster.compute.spv")
         add_test(NAME m6.shader-visbuf-hiz COMMAND "${SAGE2_SPIRV_VAL}" --target-env vulkan1.3 "${SAGE2_SHADER_DIR}/visbuf_hiz.compute.spv")
         add_test(NAME m6.shader-visbuf-shade COMMAND "${SAGE2_SPIRV_VAL}" --target-env vulkan1.3 "${SAGE2_SHADER_DIR}/visbuf_shade.compute.spv")
+        add_test(NAME m7.shader-lighting-gbuffer COMMAND "${SAGE2_SPIRV_VAL}" --target-env vulkan1.3 "${SAGE2_SHADER_DIR}/lighting_gbuffer.compute.spv")
+        add_test(NAME m7.shader-lighting-eval COMMAND "${SAGE2_SPIRV_VAL}" --target-env vulkan1.3 "${SAGE2_SHADER_DIR}/lighting_eval.compute.spv")
+        add_test(NAME m7.shader-lighting-svgf-temporal COMMAND "${SAGE2_SPIRV_VAL}" --target-env vulkan1.3 "${SAGE2_SHADER_DIR}/lighting_svgf_temporal.compute.spv")
+        add_test(NAME m7.shader-lighting-svgf-atrous COMMAND "${SAGE2_SPIRV_VAL}" --target-env vulkan1.3 "${SAGE2_SHADER_DIR}/lighting_svgf_atrous.compute.spv")
+        add_test(NAME m7.shader-lighting-taa COMMAND "${SAGE2_SPIRV_VAL}" --target-env vulkan1.3 "${SAGE2_SHADER_DIR}/lighting_taa.compute.spv")
         set_tests_properties(m1.shader-pathtrace m1.shader-postprocess m1.shader-present-vertex m1.shader-present-fragment PROPERTIES LABELS m1)
         set_tests_properties(m4.shader-atmo-transmittance m4.shader-atmo-sky m4.shader-atmo-aerial
                              m4.shader-overlay-sdf-vert m4.shader-overlay-sdf-frag
@@ -101,6 +106,8 @@ if(SAGE2_BUILD_GRAPHICS)
         set_tests_properties(m6.shader-visbuf-clear m6.shader-visbuf-cull1 m6.shader-visbuf-prep2
                              m6.shader-visbuf-cull2 m6.shader-visbuf-hw-vert m6.shader-visbuf-hw-frag
                              m6.shader-visbuf-sw-raster m6.shader-visbuf-hiz m6.shader-visbuf-shade PROPERTIES LABELS m6)
+        set_tests_properties(m7.shader-lighting-gbuffer m7.shader-lighting-eval m7.shader-lighting-svgf-temporal
+                             m7.shader-lighting-svgf-atrous m7.shader-lighting-taa PROPERTIES LABELS m7)
     endif()
     add_test(NAME m1.lookdev-sdl COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tools/check_lookdev.py"
         --program "$<TARGET_FILE:sage2_player>" --kind sdl --source "${PROJECT_SOURCE_DIR}" --output "${PROJECT_BINARY_DIR}/captures/m1-sdl")
@@ -345,4 +352,40 @@ if(SAGE2_BUILD_GRAPHICS AND SAGE2_BUILD_EDITOR)
             --source "${PROJECT_SOURCE_DIR}"
             --output "${PROJECT_BINARY_DIR}/captures/m6-qt")
     set_tests_properties(m6.editor-visbuf PROPERTIES LABELS m6 ENVIRONMENT "${SAGE2_WINDOW_ENV}" TIMEOUT 120 RUN_SERIAL TRUE)
+endif()
+
+# M7 Toggleable Hybrid Lighting, Shadows, Temporal Pipeline (SVGF + TAA/TAAU) & RT GI tests
+add_executable(hybrid_lighting_test hybrid_lighting_test.cpp "${PROJECT_SOURCE_DIR}/engine/src/render/hybrid_lighting.cpp")
+target_include_directories(hybrid_lighting_test PRIVATE "${PROJECT_SOURCE_DIR}/engine/src" "${PROJECT_SOURCE_DIR}/include")
+target_link_libraries(hybrid_lighting_test PRIVATE SAGE2::Engine Threads::Threads)
+if(MSVC)
+    target_compile_options(hybrid_lighting_test PRIVATE /W4 /WX)
+else()
+    target_compile_options(hybrid_lighting_test PRIVATE -Wall -Wextra -Wpedantic -Werror)
+endif()
+sage2_sanitize(hybrid_lighting_test)
+if(WIN32)
+    add_custom_command(TARGET hybrid_lighting_test POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "$<TARGET_FILE:sage2_engine>" "$<TARGET_FILE_DIR:hybrid_lighting_test>" VERBATIM)
+endif()
+add_test(NAME m7.hybrid-lighting-core COMMAND hybrid_lighting_test)
+set_tests_properties(m7.hybrid-lighting-core PROPERTIES LABELS m7 TIMEOUT 60)
+
+if(SAGE2_BUILD_GRAPHICS)
+    add_test(NAME m7.player-hybrid-rt
+        COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tools/check_m7_player.py"
+            --player "$<TARGET_FILE:sage2_player>"
+            --source "${PROJECT_SOURCE_DIR}"
+            --shader-dir "${SAGE2_SHADER_DIR}"
+            --output "${PROJECT_BINARY_DIR}/captures/m7-sdl")
+    set_tests_properties(m7.player-hybrid-rt PROPERTIES LABELS m7 ENVIRONMENT "${SAGE2_WINDOW_ENV}" TIMEOUT 120 RUN_SERIAL TRUE)
+endif()
+
+if(SAGE2_BUILD_GRAPHICS AND SAGE2_BUILD_EDITOR)
+    add_test(NAME m7.editor-hybrid-rt
+        COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tools/check_m7_editor.py"
+            --program "$<TARGET_FILE:sagelab>"
+            --source "${PROJECT_SOURCE_DIR}"
+            --output "${PROJECT_BINARY_DIR}/captures/m7-qt")
+    set_tests_properties(m7.editor-hybrid-rt PROPERTIES LABELS m7 ENVIRONMENT "${SAGE2_WINDOW_ENV}" TIMEOUT 120 RUN_SERIAL TRUE)
 endif()

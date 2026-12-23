@@ -11,6 +11,7 @@
 #include "pass_scheduler.hpp"
 #include "render_graph.hpp"
 #include "visbuf_pipeline.hpp"
+#include "hybrid_lighting.hpp"
 #include "sage2_triangle_spv.hpp"
 #include "sage2_lookdev_spv.hpp"
 #include <algorithm>
@@ -290,6 +291,10 @@ struct VulkanState {
     render::DeviceFaultState fault_state;
     render::RenderGraph render_graph;
     render::VisBufPipeline visbuf;
+    render::HybridLightingPipeline lighting;
+    bool m7_hybrid_active{};
+    bool has_vk_ray_query{};
+    bool has_vk_accel_struct{};
     std::uint64_t submission_serial{0};
     std::uint64_t completed_serial{0};
     bool has_pending_timestamps{};
@@ -485,6 +490,7 @@ struct VulkanState {
     ~VulkanState() {
         if (device) {
             (void)d.vkDeviceWaitIdle(device);
+            lighting.destroy_gpu();
             visbuf.destroy_gpu();
             destroy_buffer(allocator, camera_ubo);
             destroy_buffer(allocator, render_ubo);
@@ -817,6 +823,9 @@ Result<void> Renderer::initialize(const Sage2GraphicsConfig& config) {
             s.i.vkGetPhysicalDeviceFeatures2(physical, &f_probe);
             s.fault_state.supported = (fault_feat.deviceFault == VK_TRUE);
         }
+        s.has_vk_ray_query = has(device_extensions, "VK_KHR_ray_query");
+        s.has_vk_accel_struct = has(device_extensions, "VK_KHR_acceleration_structure");
+        s.lighting.set_hw_rt_caps(s.has_vk_ray_query, s.has_vk_accel_struct);
         std::snprintf(s.stats.device_name, sizeof(s.stats.device_name), "%s", properties.deviceName);
         return {};
     }
@@ -1266,6 +1275,15 @@ Result<void> Renderer::init_lookdev_resources() {
     };
     if (!s.visbuf.initialize_gpu(s.device, &s.d, s.allocator, s.pipeline_cache, vb_spv)) {
         return s.fail("initialize M6 VisBuf GPU pipeline");
+    }
+
+    // Initialize M7 Toggleable Hybrid Lighting, SVGF & TAA/ACEScg pipelines (zero realloc on RT toggle!)
+    const render::LightingShadersSpv lt_spv{
+        lighting_gbuffer_compute, lighting_eval_compute,
+        lighting_svgf_temporal_compute, lighting_svgf_atrous_compute, lighting_taa_compute
+    };
+    if (!s.lighting.initialize_gpu(s.device, &s.d, s.allocator, s.pipeline_cache, lt_spv)) {
+        return s.fail("initialize M7 Hybrid Lighting GPU pipeline");
     }
 
     s.lookdev_ready = true;
@@ -2679,11 +2697,13 @@ Result<void> Renderer::draw_visbuf(Assets& assets, Scene& scene, std::uint32_t i
     s.atmo_luts_ready = true;
     (void)rg.export_resource(atmo_trans_id, render::GraphAccess::ComputeSampledRead);
 
-    // Record all M6 GPU-Driven Visibility Buffer passes (Two-Pass Hi-Z + Hybrid HW/SW + Shading -> post_id)
+    // Record all M6 Visibility Buffer passes (+ M7 Hybrid Lighting / SVGF / TAA when active!)
     std::uint32_t vb_draws = 1u;
+    render::HybridLightingPipeline* m7_ptr = s.m7_hybrid_active ? &s.lighting : nullptr;
     const Sage2Result vbr = s.visbuf.record_frame(
         rg, s.staging_ring, s.submission_serial + 1u, rw, rh, s.camera, s.atmosphere_settings,
-        post_id, atmo_sky_id, atmo_aerial_id, s.post_view, s.atmo_sky_view, s.atmo_aerial_view, s.atmo_clamp_sampler, vb_draws);
+        post_id, atmo_sky_id, atmo_aerial_id, s.post_view, s.atmo_sky_view, s.atmo_aerial_view,
+        s.atmo_clamp_sampler, vb_draws, m7_ptr, s.render_settings.exposure_ev);
     if (vbr != SAGE2_OK) return std::unexpected(vbr);
 
     // Ensure atmo_sky & atmo_aerial transition cleanly to ComputeSampledRead before Present
@@ -2714,10 +2734,12 @@ Result<void> Renderer::draw_visbuf(Assets& assets, Scene& scene, std::uint32_t i
             ctx.d->vkCmdSetScissor(ctx.cmd, 0, 1, &scissor);
 
             const auto vb_s = st.visbuf.settings();
+            const auto lt_s = st.lighting.settings();
             PresentPush pp{};
             pp.exposure_ev = st.render_settings.exposure_ev;
             pp.tonemap_mode = st.render_settings.tonemap_mode;
-            pp.debug_mode = (vb_s.debug_mode != SAGE2_VISBUF_DEBUG_LIT) ? 1u : 0u;
+            pp.debug_mode = (vb_s.debug_mode != SAGE2_VISBUF_DEBUG_LIT ||
+                             (st.m7_hybrid_active && lt_s.debug_mode >= SAGE2_LIGHTING_DEBUG_MOTION_VECTORS)) ? 1u : 0u;
             pp.apply_srgb = (st.format == VK_FORMAT_B8G8R8A8_SRGB || st.format == VK_FORMAT_R8G8B8A8_SRGB) ? 0u : 1u;
             pp.dither_strength = st.atmosphere_settings.dither_enabled ? st.atmosphere_settings.dither_strength : 0.0f;
             pp.frame_index = static_cast<std::uint32_t>(st.stats.frames);
@@ -2810,7 +2832,15 @@ Result<Sage2GraphicsFrame> Renderer::draw(Assets& assets, Scene& scene, std::uin
         const auto pt = s.render_graph.pass_timings();
         s.last_pass_timings.assign(pt.begin(), pt.end());
         float total_gpu = 0.0f;
-        for (const auto& p : s.last_pass_timings) total_gpu += p.gpu_ms;
+        float gbuf_ms = 0.0f, light_ms = 0.0f, svgf_ms = 0.0f, taa_ms = 0.0f;
+        for (const auto& p : s.last_pass_timings) {
+            total_gpu += p.gpu_ms;
+            if (std::strcmp(p.name, "M7GBufferMotion") == 0) gbuf_ms = p.gpu_ms;
+            else if (std::strncmp(p.name, "M7HybridLighting", 16) == 0) light_ms = p.gpu_ms;
+            else if (std::strncmp(p.name, "M7Svgf", 6) == 0) svgf_ms += p.gpu_ms;
+            else if (std::strcmp(p.name, "M7TaaResolveAcesCg") == 0) taa_ms = p.gpu_ms;
+        }
+        if (s.m7_hybrid_active) s.lighting.update_pass_timings(gbuf_ms, light_ms, svgf_ms, taa_ms);
         s.last_gpu_total_ms = total_gpu;
         s.last_graph_json = s.render_graph.export_json();
         s.has_pending_timestamps = false;
@@ -2832,7 +2862,9 @@ Result<Sage2GraphicsFrame> Renderer::draw(Assets& assets, Scene& scene, std::uin
     VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO}; begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
     VK_TRY(s.d.vkBeginCommandBuffer(s.command, &begin));
 
-    const bool ran_visbuf = (s.render_settings.render_mode == SAGE2_RENDER_MODE_VISBUF && s.visbuf.gpu_ready() && s.present_pipeline);
+    const bool is_hybrid_mode = (s.render_settings.render_mode == SAGE2_RENDER_MODE_VISBUF ||
+                                 s.render_settings.render_mode == SAGE2_RENDER_MODE_HYBRID_RT_ON);
+    const bool ran_visbuf = (is_hybrid_mode && s.visbuf.gpu_ready() && s.present_pipeline);
     const bool ran_pathtrace = (!ran_visbuf && s.render_settings.render_mode == SAGE2_RENDER_MODE_PATH_TRACE && s.pt_pipeline && s.post_pipeline && s.present_pipeline);
     if (ran_visbuf) {
         if (auto r = draw_visbuf(assets, scene, index, capture, frame); !r) return std::unexpected(r.error());
@@ -3035,6 +3067,7 @@ Result<void> Renderer::visbuf_build_courtyard_showcase(std::uint32_t target_mill
     auto& s = *state_;
     if (auto w = idle(); !w) return w;
     s.camera = s.visbuf.build_courtyard_showcase(target_millions_tris);
+    s.m7_hybrid_active = false;
     s.render_settings.render_mode = SAGE2_RENDER_MODE_VISBUF;
     s.render_settings.exposure_ev = -0.35f;
     s.atmosphere_settings.enabled = 1u;
@@ -3049,6 +3082,138 @@ std::vector<Sage2ClusterPageInfo> Renderer::visbuf_page_snapshot() const {
     std::vector<Sage2ClusterPageInfo> out;
     state_->visbuf.page_snapshot(out);
     return out;
+}
+
+// ------------------------------------------------------------------ M7 Toggleable Hybrid Lighting & RT GI API
+Sage2LightingCaps Renderer::lighting_caps() const noexcept { return state_->lighting.caps(); }
+Sage2LightingSettings Renderer::lighting_settings() const noexcept { return state_->lighting.settings(); }
+Result<void> Renderer::set_lighting_settings(const Sage2LightingSettings& ls) {
+    auto& s = *state_;
+    s.lighting.set_settings(ls);
+    s.m7_hybrid_active = true;
+    if (s.render_settings.render_mode == SAGE2_RENDER_MODE_HYBRID_RT_OFF ||
+        s.render_settings.render_mode == SAGE2_RENDER_MODE_HYBRID_RT_ON) {
+        s.render_settings.render_mode = ls.rt_enabled ? SAGE2_RENDER_MODE_HYBRID_RT_ON : SAGE2_RENDER_MODE_HYBRID_RT_OFF;
+    }
+    return {};
+}
+Sage2LightingStats Renderer::lighting_stats() const noexcept { return state_->lighting.stats(); }
+Result<void> Renderer::set_lighting_rt_enabled(bool enabled) {
+    auto& s = *state_;
+    s.lighting.set_rt_enabled(enabled);
+    s.m7_hybrid_active = true;
+    s.render_settings.render_mode = enabled ? SAGE2_RENDER_MODE_HYBRID_RT_ON : SAGE2_RENDER_MODE_HYBRID_RT_OFF;
+    return {};
+}
+void Renderer::lighting_light_clear() noexcept { state_->lighting.clear_lights(); }
+Result<void> Renderer::lighting_light_add(const Sage2LightDesc& light) {
+    return state_->lighting.add_light(light) ? Result<void>{} : std::unexpected(SAGE2_ERROR_CAPACITY);
+}
+Result<void> Renderer::lighting_build_firelit_courtyard_showcase(Assets& assets, Scene& scene, std::uint32_t target_millions_tris) {
+    auto& s = *state_;
+    if (auto w = idle(); !w) return w;
+    // 1. Build 20M+ virtual-polygon Asian Pagoda Courtyard geometry in M6 VisBuf
+    s.camera = s.visbuf.build_courtyard_showcase(target_millions_tris);
+    // 2. Build compact world-space GPU SAH Proxy BVH + glowing fire braziers
+    render::SceneProxyBvh proxy_bvh;
+    s.visbuf.build_proxy_bvh(proxy_bvh, true);
+    s.lighting.set_proxy_bvh(std::move(proxy_bvh));
+    s.lighting.populate_firelit_courtyard_lights();
+
+    // 3. Configure dramatic twilight rain-slicked courtyard atmosphere & lighting (notes/thoughts.md §6!)
+    auto ls = render::HybridLightingPipeline::default_settings();
+    ls.rt_enabled = 0u; // Start in RT-OFF; live toggle switches cleanly to RT-ON with 0 reallocs!
+    ls.rain_wetness = 0.85f;
+    ls.fire_intensity_scale = 1.25f;
+    ls.gi_intensity = 1.35f;
+    ls.enable_acescg = 1u;
+    ls.enable_svgf = 1u;
+    ls.enable_taa = 1u;
+    s.lighting.set_settings(ls);
+    s.m7_hybrid_active = true;
+
+    s.render_settings.render_mode = SAGE2_RENDER_MODE_HYBRID_RT_OFF;
+    s.render_settings.exposure_ev = 0.30f;
+    s.render_settings.tonemap_mode = SAGE2_TONEMAP_AGX;
+    s.render_settings.rays_per_pixel = 4u;
+    s.render_settings.bounces_per_ray = 4u;
+    s.render_settings.accumulate = 1u;
+    s.atmosphere_settings.enabled = 1u;
+    s.atmosphere_settings.sun_elevation_deg = 3.8f;
+    s.atmosphere_settings.sun_azimuth_deg = 36.0f;
+    s.atmosphere_settings.sun_intensity = 14.0f;
+    s.atmosphere_settings.aerial_strength = 0.85f;
+    s.last_atmo_hash = 0;
+    s.last_aerial_hash = 0;
+
+    // 4. Populate matching symmetrical Reference Path Tracer (M1) proxy courtyard in Assets/Scene so live
+    //    HYBRID_RT_OFF <-> HYBRID_RT_ON <-> REFERENCE_PT switching compares the SAME firelit courtyard!
+    release_demo(assets, scene);
+    auto unit_box_res = create_primitive_mesh(assets, 0x4D37000100000001ULL, SAGE2_PRIMITIVE_BOX);
+    if (unit_box_res) {
+        s.owned_assets.push_back(*unit_box_res);
+        // Create 5 representative courtyard PBR materials matching the proxy BVH (stone, roof, vermilion, fire, wet floor)
+        struct MatSpec { std::uint64_t id; Sage2MaterialParams p; };
+        const std::array<MatSpec, 5> mspecs{{
+            {1u, {{0.24f, 0.25f, 0.24f, 1.0f}, {0,0,0,0}, {0,0,0,0}, 0.0f, 0.14f, 1.5f, 0}}, // wet flagstone/stone
+            {2u, {{0.11f, 0.16f, 0.21f, 1.0f}, {0,0,0,0}, {0,0,0,0}, 0.08f, 0.22f, 1.5f, 0}}, // wet roof tile
+            {3u, {{0.48f, 0.11f, 0.08f, 1.0f}, {0,0,0,0}, {0,0,0,0}, 0.02f, 0.28f, 1.5f, 0}}, // vermilion pillar
+            {4u, {{1.00f, 0.55f, 0.15f, 1.0f}, {1.00f, 0.44f, 0.10f, 26.0f}, {0,0,0,0}, 0.0f, 0.20f, 1.5f, 0}}, // fire flame
+            {5u, {{0.36f, 0.35f, 0.33f, 1.0f}, {0,0,0,0}, {0,0,0,0}, 0.0f, 0.48f, 1.5f, 0}}, // granite wall/plinth
+        }};
+        std::array<Sage2AssetHandle, 5> mhandles{};
+        for (std::size_t i = 0; i < mspecs.size(); ++i) {
+            if (auto mh = assets.create(0x4D37000200000000ULL + mspecs[i].id, SAGE2_ASSET_MATERIAL, {sizeof(Sage2MaterialParams), 0})) {
+                mhandles[i] = *mh;
+                s.owned_assets.push_back(*mh);
+                (void)set_material_params(assets, *mh, mspecs[i].p);
+            }
+        }
+        // Sort hero proxy boxes by distance to courtyard focal point (0, 5, -9) (with emitters & central pagoda first!)
+        // so Reference PT renders the complete symmetrical firelit courtyard (central pagoda, both watchtowers, bridge, walls, floor & braziers).
+        std::vector<render::GpuProxyBox> sorted_boxes(s.lighting.proxy_bvh().boxes().begin(),
+                                                      s.lighting.proxy_bvh().boxes().end());
+        auto box_score = [](const render::GpuProxyBox& bx) noexcept {
+            const float cx = 0.5f * (bx.bmin_rough[0] + bx.bmax_metal[0]);
+            const float cy = 0.5f * (bx.bmin_rough[1] + bx.bmax_metal[1]);
+            const float cz = 0.5f * (bx.bmin_rough[2] + bx.bmax_metal[2]);
+            const float dx = cx;
+            const float dy = (cy - 5.0f) * 0.5f;
+            const float dz = cz + 9.0f;
+            float d2 = dx * dx + dy * dy + dz * dz;
+            if (bx.emissive_pad[3] > 0.5f) d2 *= 0.25f; // prioritize glowing fire braziers
+            return d2;
+        };
+        std::sort(sorted_boxes.begin(), sorted_boxes.end(),
+                  [&](const render::GpuProxyBox& a, const render::GpuProxyBox& b) {
+                      return box_score(a) < box_score(b);
+                  });
+
+        std::uint32_t spawned = 0u;
+        for (const auto& bx : sorted_boxes) {
+            if (spawned >= 180u) break;
+            const float cx = 0.5f * (bx.bmin_rough[0] + bx.bmax_metal[0]);
+            const float cy = 0.5f * (bx.bmin_rough[1] + bx.bmax_metal[1]);
+            const float cz = 0.5f * (bx.bmin_rough[2] + bx.bmax_metal[2]);
+            const float sx = std::max(0.05f, bx.bmax_metal[0] - bx.bmin_rough[0]);
+            const float sy = std::max(0.05f, bx.bmax_metal[1] - bx.bmin_rough[1]);
+            const float sz = std::max(0.05f, bx.bmax_metal[2] - bx.bmin_rough[2]);
+            if (cx * cx + cz * cz > 45.0f * 45.0f) continue;
+            auto ent = scene.create();
+            if (!ent) break;
+            s.owned_entities.push_back(*ent);
+            (void)scene.set_transform(*ent, {{cx, cy, cz}, {0, 0, 0, 1}, {sx, sy, sz}});
+            std::size_t mi = 0u;
+            if (bx.emissive_pad[3] > 0.5f) mi = 3u;
+            else if (bx.albedo_style[3] == 1.0f) mi = 1u;
+            else if (bx.albedo_style[3] == 2.0f) mi = 2u;
+            else if (bx.albedo_style[3] == 0.0f || bx.albedo_style[3] == 4.0f) mi = 4u;
+            (void)scene.set_renderable(*ent, {*unit_box_res, mhandles[mi]});
+            ++spawned;
+        }
+    }
+    s.lookdev_stats.accumulated_frames = 0;
+    return {};
 }
 
 void Renderer::release_demo(Assets& assets, Scene& scene) {
@@ -3073,7 +3238,7 @@ const std::vector<std::uint8_t>& Renderer::pixels() const { return state_->pixel
 Sage2RenderSettings Renderer::settings() const noexcept { return state_->render_settings; }
 
 Result<void> Renderer::set_settings(const Sage2RenderSettings& s) {
-    if (s.render_mode > SAGE2_RENDER_MODE_VISBUF || s.debug_mode > SAGE2_DEBUG_DEPTH ||
+    if (s.render_mode > SAGE2_RENDER_MODE_HYBRID_RT_ON || s.debug_mode > SAGE2_DEBUG_DEPTH ||
         s.rays_per_pixel == 0 || s.rays_per_pixel > 32 || s.bounces_per_ray == 0 || s.bounces_per_ray > 16 ||
         s.accumulate > 1 || s.tonemap_mode > SAGE2_TONEMAP_LINEAR || s.reserved != 0 ||
         !std::isfinite(s.exposure_ev) || !std::isfinite(s.sky_intensity) ||
@@ -3081,6 +3246,12 @@ Result<void> Renderer::set_settings(const Sage2RenderSettings& s) {
         return std::unexpected(SAGE2_ERROR_ARGUMENT);
     }
     state_->render_settings = s;
+    if (s.render_mode == SAGE2_RENDER_MODE_HYBRID_RT_ON) {
+        state_->lighting.set_rt_enabled(true);
+        state_->m7_hybrid_active = true;
+    } else if (s.render_mode == SAGE2_RENDER_MODE_HYBRID_RT_OFF && state_->m7_hybrid_active) {
+        state_->lighting.set_rt_enabled(false);
+    }
     state_->lookdev_stats.accumulated_frames = 0;
     return {};
 }

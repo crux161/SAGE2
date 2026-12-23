@@ -11,6 +11,7 @@
 #include <sage2/sage2_telemetry_abi.h>
 #include <sage2/sage2_viewport_abi.h>
 #include <sage2/sage2_visbuf_abi.h>
+#include <sage2/sage2_lighting_abi.h>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -83,6 +84,16 @@ public:
     Result<std::uint32_t> visbuf_cook_mesh(const Assets& assets, Sage2AssetHandle mesh);
     Result<void> visbuf_build_courtyard_showcase(std::uint32_t target_millions_tris);
     std::vector<Sage2ClusterPageInfo> visbuf_page_snapshot() const;
+
+    // M7 Toggleable Hybrid Lighting, Shadows, Temporal Pipeline & RT GI API
+    Sage2LightingCaps lighting_caps() const noexcept;
+    Sage2LightingSettings lighting_settings() const noexcept;
+    Result<void> set_lighting_settings(const Sage2LightingSettings& s);
+    Sage2LightingStats lighting_stats() const noexcept;
+    Result<void> set_lighting_rt_enabled(bool enabled);
+    void lighting_light_clear() noexcept;
+    Result<void> lighting_light_add(const Sage2LightDesc& light);
+    Result<void> lighting_build_firelit_courtyard_showcase(Assets& assets, Scene& scene, std::uint32_t target_millions_tris);
 
     // M3 Viewport Picking, Selection Outline & 3D Transform Gizmo API
     Sage2ViewportOverlay viewport_overlay() const noexcept;

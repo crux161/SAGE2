@@ -439,5 +439,29 @@ internal static unsafe class Program {
         Emit("offset.Sage2VisBufApi.set_streaming_foci", (ulong)((byte*)&vVBA.set_streaming_foci - (byte*)&vVBA));
         Emit("offset.Sage2VisBufApi.page_snapshot", (ulong)((byte*)&vVBA.page_snapshot - (byte*)&vVBA));
         Emit("constant.visbuf_version", VisBufAbi.Version);
+        Emit("size.Sage2LightDesc", (ulong)sizeof(Sage2LightDesc)); Emit("align.Sage2LightDesc", Align<Sage2LightDesc>());
+        Sage2LightDesc vLD = default;
+        Emit("offset.Sage2LightDesc.intensity", (ulong)((byte*)&vLD.Intensity - (byte*)&vLD));
+        Emit("offset.Sage2LightDesc.cast_shadow", (ulong)((byte*)&vLD.CastShadow - (byte*)&vLD));
+        Emit("size.Sage2LightingSettings", (ulong)sizeof(Sage2LightingSettings)); Emit("align.Sage2LightingSettings", Align<Sage2LightingSettings>());
+        Sage2LightingSettings vLS = default;
+        Emit("offset.Sage2LightingSettings.enable_acescg", (ulong)((byte*)&vLS.EnableAcescg - (byte*)&vLS));
+        Emit("offset.Sage2LightingSettings.rain_wetness", (ulong)((byte*)&vLS.RainWetness - (byte*)&vLS));
+        Emit("offset.Sage2LightingSettings.render_scale_min", (ulong)((byte*)&vLS.RenderScaleMin - (byte*)&vLS));
+        Emit("size.Sage2LightingCaps", (ulong)sizeof(Sage2LightingCaps)); Emit("align.Sage2LightingCaps", Align<Sage2LightingCaps>());
+        Sage2LightingCaps vLC = default;
+        Emit("offset.Sage2LightingCaps.compute_bvh_rt_active", (ulong)((byte*)&vLC.ComputeBvhRtActive - (byte*)&vLC));
+        Emit("offset.Sage2LightingCaps.max_lights", (ulong)((byte*)&vLC.MaxLights - (byte*)&vLC));
+        Emit("size.Sage2LightingStats", (ulong)sizeof(Sage2LightingStats)); Emit("align.Sage2LightingStats", Align<Sage2LightingStats>());
+        Sage2LightingStats vLSt = default;
+        Emit("offset.Sage2LightingStats.rt_switch_reallocs", (ulong)((byte*)&vLSt.RtSwitchReallocs - (byte*)&vLSt));
+        Emit("offset.Sage2LightingStats.psnr_rton_vs_ref_db", (ulong)((byte*)&vLSt.PsnrRtOnVsRefDb - (byte*)&vLSt));
+        Emit("offset.Sage2LightingStats.temporal_frame_index", (ulong)((byte*)&vLSt.TemporalFrameIndex - (byte*)&vLSt));
+        Emit("size.Sage2LightingApi", (ulong)sizeof(Sage2LightingApi)); Emit("align.Sage2LightingApi", Align<Sage2LightingApi>());
+        Sage2LightingApi vLGA = default;
+        Emit("offset.Sage2LightingApi.caps_get", (ulong)((byte*)&vLGA.CapsGet - (byte*)&vLGA));
+        Emit("offset.Sage2LightingApi.set_rt_enabled", (ulong)((byte*)&vLGA.SetRtEnabled - (byte*)&vLGA));
+        Emit("offset.Sage2LightingApi.compare_images_psnr_ssim", (ulong)((byte*)&vLGA.CompareImagesPsnrSsim - (byte*)&vLGA));
+        Emit("constant.lighting_version", LightingAbiConstants.AbiVersion);
     }
 }

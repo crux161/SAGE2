@@ -394,21 +394,23 @@ to the massive, vertical, multi-biome open-world architecture required by
 
 ### M7 — Toggleable Hybrid Lighting, Shadows, Temporal Pipeline & RT GI
 
+**Passed on macOS arm64:** see the [M7 report](evidence/M7-2026-12-22.md). Linux/Windows native host runs (including hardware `VK_KHR_ray_query` RTU qualification) remain pending.
+
 **Goal:** Deliver real-time lighting with a live **`RT OFF ↔ RT ON`** toggle ([notes/thoughts.md](../notes/thoughts.md) §6) validated against M1's compute path tracer.
 
 1. **Direct Lighting & Shadows (Shared Baseline):**
-   - **Virtual Shadow Maps (VSM)** (or cached Reverse-Z CSM + local shadow atlas) for crisp directional and local-light shadows across tall vertical silhouettes, plus a **Clustered / Froxel Many-Light Grid** supporting hundreds of dynamic lanterns, torches, and fires.
+   - [x] Stabilized texel-snapped 3-cascade Reverse-Z CSM (`build_csm_cascades`) plus a **`16×9×24` log-Z Clustered Many-Light Grid** supporting up to 256 dynamic lanterns, torches, and flickering fire-area lights.
 2. **Temporal Foundation & Physical Camera:**
-   - Per-object and skinned **2D Motion Vectors**, Halton-jittered **TAA** and **Temporal Upscaling (TAAU / optional permissive FSR)**, dynamic resolution scaling, physical camera DoF, and per-object motion blur.
+   - [x] Per-pixel **2D Motion Vectors**, Halton `(2, 3)` jittered **TAA / TAAU** (exposure-aware YCoCg variance clipping + 5-tap Catmull-Rom history + neighborhood-limited sharpening), dynamic resolution scaling, and optional physical DoF & per-pixel motion blur (`shaders/lighting_taa.slang`).
 3. **RT-OFF Indirect Lighting Tier (`SAGE2_RENDER_MODE_HYBRID_RT_OFF`):**
-   - Ground-Truth Ambient Occlusion (**GTAO**), Screen-Space GI (**SSGI**), Hi-Z **SSR**, and **Cascaded Dynamic Radiance/Irradiance Probes** (DDGI-style surface cache with Chebyshev octahedral visibility against wall light-leaking, relit dynamically by M4's Hillaire sky).
+   - [x] Ground-Truth Ambient Occlusion (**GTAO**), Screen-Space GI (**SSGI**), Hi-Z **SSR**, and **DDGI L1 SH + Chebyshev Octahedral Visibility Probes** (salvaged from legacy SAGE M24, `12×6×12` volume rejecting wall light-leaking).
 4. **RT-ON Hardware/Compute RT Upgrade (`SAGE2_RENDER_MODE_HYBRID_RT_ON`):**
-   - Runtime-toggleable `VK_KHR_acceleration_structure` + `VK_KHR_ray_query` (with compute BVH fallback on non-RTU GPUs) upgrading:
-     - Ray-traced soft fire & area-light shadows;
-     - Ray-traced glossy reflections on rain-slicked architecture, puddles, water, and metallic armor;
-     - Multi-bounce dynamic GI (**ReSTIR GI** + RT-updated DDGI radiance cache) reconstructed via a **lobe-demodulated SVGF temporal denoiser**.
+   - [x] Runtime-toggleable `VK_KHR_acceleration_structure` + `VK_KHR_ray_query` probing with full GPU Compute SAH Proxy BVH ray tracing on all Vulkan 1.3+ GPUs (zero GPU reallocations on live toggle, `rt_switch_reallocs == 0`), upgrading:
+     - [x] Ray-traced soft fire & sun area shadows;
+     - [x] Ray-traced glossy reflections on rain-slicked courtyard flagstones, puddles, and architecture;
+     - [x] Multi-bounce dynamic GI reconstructed via a **lobe-demodulated SVGF spatiotemporal + 3-pass à-trous denoiser** (salvaged from legacy SAGE M8.5/M18).
 5. **Color-Managed Look-Dev & Reference Validation:**
-   - End-to-end **ACEScg** working color space / OCIO calibration, PBR albedo/roughness range validator overlays in SAGE·Lab, and automated PSNR/SSIM regression checks comparing `RT_OFF` and `RT_ON` against `SAGE2_RENDER_MODE_REFERENCE_PT` (M1 compute path tracer).
+   - [x] End-to-end **ACEScg (AP1)** working color space calibration, live **PBR albedo/roughness range validator** overlay in SAGE·Lab (`Sage2LightingApi`), and automated PSNR/SSIM regression oracle comparing `RT_OFF` and `RT_ON` against `SAGE2_RENDER_MODE_REFERENCE_PT` (M1 compute path tracer).
 
 **Exit:** Firelit rain-slicked courtyard showcase switches live between `RT_OFF`, `RT_ON`, and `REFERENCE_PT` with zero reallocations or validation hazards, demonstrating dramatic visual gains on firelight, wet reflections, and indirect bounce when `RT_ON` is enabled while maintaining full playable real-time lighting with `RT_OFF`.
 
@@ -496,6 +498,9 @@ v1 tests as passed. Sanitizer results and performance captures are separate runs
 - [M2 report](evidence/M2-2026-12-15.md): qualified Roslyn SourceGen, editor-only SQLite cooker, Jolt Physics, and MarbleCourse authoring/export loop.
 - [M3 report](evidence/M3-2026-12-15.md): qualified BVH viewport picking, GPU selection outlines, 3D gizmo with undo, and playable Native AOT SDL3 runtime.
 - [M4 report](evidence/M4-2026-12-21.md): qualified Hillaire physical atmosphere LUTs, triangular-PDF dithering, RMF spline extrusion, pure C++23 TrueType GPU vector text & 2D SDF overlays, and live SDL3/Qt6 showcases.
+- [M5 report](evidence/M5-2026-12-22.md): qualified Chase-Lev JobSystem, parallel EnTT phases, Jolt job bridge, Vulkan 1.3+ Sync2 RenderGraph with VMA transient aliasing, hardware GPU timestamps, Chrome Trace profiler & C11 Telemetry ABI.
+- [M6 report](evidence/M6-2026-12-22.md): qualified 20M-poly GPU-driven Visibility Buffer, Cluster-DAG 64 KiB streaming pages with active cold/LRU VRAM eviction, Two-Pass Reverse-Z Hi-Z culling, HW/SW rasterization with adaptive compute micro-displacement, and clustered PBR decals.
+- [M7 report](evidence/M7-2026-12-22.md): qualified toggleable Hybrid Lighting (`RT_OFF ↔ RT_ON ↔ REFERENCE_PT` with 0 GPU reallocations), 16×9×24 clustered firelights, 3-cascade CSM, DDGI Chebyshev probes, GPU SAH Proxy BVH RT shadows/reflections/GI, lobe-demodulated SVGF, Halton TAA/ACEScg, PBR validator, and PSNR/SSIM oracle.
 
 No Linux/Windows cross-platform pass is asserted until M5 records actual runs on those hosts.
 The frozen v1 backlog in `legacy/sage/` remains available as algorithm and numerical-test reference; it never creates automatic dependencies or delivery promises for SAGE2.

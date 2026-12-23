@@ -6,6 +6,7 @@
 
 #include "cluster_dag.hpp"
 #include "vram_streamer.hpp"
+#include "hybrid_lighting.hpp"
 #include <sage2/sage2_atmosphere_abi.h>
 #include <sage2/sage2_lookdev_abi.h>
 #include <sage2/sage2_visbuf_abi.h>
@@ -97,6 +98,10 @@ public:
     // Returns recommended showcase camera pose.
     Sage2Camera build_courtyard_showcase(std::uint32_t target_millions_tris = 20u);
 
+    // Populates a compact GPU SAH BVH of world-space architectural & fire-brazier proxy boxes
+    // for M7 toggleable RT-ON shadows, glossy rain reflections & multi-bounce GI.
+    void build_proxy_bvh(SceneProxyBvh& out_bvh, bool add_fire_emitters = true) const;
+
     [[nodiscard]] std::uint64_t total_virtual_triangles() const noexcept { return total_virtual_tris_; }
     [[nodiscard]] std::uint32_t instance_count() const noexcept { return static_cast<std::uint32_t>(instances_.size()); }
 
@@ -126,7 +131,9 @@ public:
                              VkImageView atmo_sky_view,
                              VkImageView atmo_aerial_view,
                              VkSampler linear_sampler,
-                             std::uint32_t& out_draw_count);
+                             std::uint32_t& out_draw_count,
+                             HybridLightingPipeline* hybrid_lighting = nullptr,
+                             float exposure_ev = 0.0f);
 #endif
 
 private:

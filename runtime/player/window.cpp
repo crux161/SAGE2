@@ -13,7 +13,7 @@
 using sage2::window::Session;
 
 int run_window(int argc, char** argv) {
-    bool test = false, lookdevTest = false, showcase = false, playMode = false, playSelfTest = false, m4SelfTest = false, m5SelfTest = false, m6SelfTest = false;
+    bool test = false, lookdevTest = false, showcase = false, playMode = false, playSelfTest = false, m4SelfTest = false, m5SelfTest = false, m6SelfTest = false, m7SelfTest = false;
     std::filesystem::path captures = "captures/sdl";
     std::string gltfPath, hdrPath, aotLibPath, manifestPath, fontPath;
     for (int i = 1; i < argc; ++i) {
@@ -26,6 +26,7 @@ int run_window(int argc, char** argv) {
         else if (arg == "--m4-self-test") { m4SelfTest = true; showcase = true; }
         else if (arg == "--m5-self-test") { m5SelfTest = true; showcase = true; }
         else if (arg == "--m6-self-test") { m6SelfTest = true; }
+        else if (arg == "--m7-self-test") { m7SelfTest = true; }
         else if (arg == "--aot-lib" && i + 1 < argc) aotLibPath = argv[++i];
         else if (arg == "--manifest" && i + 1 < argc) manifestPath = argv[++i];
         else if (arg == "--font" && i + 1 < argc) fontPath = argv[++i];
@@ -35,7 +36,8 @@ int run_window(int argc, char** argv) {
     }
     if (!SDL_Init(SDL_INIT_VIDEO)) throw std::runtime_error(SDL_GetError());
     if (!SDL_Vulkan_LoadLibrary(SAGE2_VULKAN_LIBRARY)) throw std::runtime_error(SDL_GetError());
-    const char* title = m6SelfTest ? "SAGE2 · M6 GPU-Driven 20M-Poly Visibility Buffer & Pagoda Courtyard (SDL3)"
+    const char* title = m7SelfTest ? "SAGE2 · M7 Toggleable Hybrid Lighting, Rain Puddles & RT GI (SDL3)"
+                      : m6SelfTest ? "SAGE2 · M6 GPU-Driven 20M-Poly Visibility Buffer & Pagoda Courtyard (SDL3)"
                       : m4SelfTest ? "SAGE2 · M4 Physical Atmosphere, RMF Splines & GPU Vector HUD (SDL3)"
                       : playMode ? "SAGE2 · Playable MarbleCourse (Native AOT + Jolt + Vulkan Path Tracer)"
                       : showcase ? "SAGE2 · Look-Dev Path Tracer (SDL3)"
@@ -66,7 +68,7 @@ int run_window(int argc, char** argv) {
             auto extensions = SDL_Vulkan_GetInstanceExtensions(&count);
             if (!extensions) throw std::runtime_error(SDL_GetError());
             session.create(reinterpret_cast<std::uint64_t>(SDL_Vulkan_GetVkGetInstanceProcAddr()),
-                           std::vector<const char*>(extensions, extensions + count), test || lookdevTest || playSelfTest || m4SelfTest || m5SelfTest || m6SelfTest);
+                           std::vector<const char*>(extensions, extensions + count), test || lookdevTest || playSelfTest || m4SelfTest || m5SelfTest || m6SelfTest || m7SelfTest);
             const auto instance = reinterpret_cast<VkInstance>(session.info().instance);
             auto attach = [&] {
                 if (!SDL_Vulkan_CreateSurface(window, instance, nullptr, &surface)) throw std::runtime_error(SDL_GetError());
@@ -96,6 +98,23 @@ int run_window(int argc, char** argv) {
                 vbs.max_uploads_per_frame = 12u;
                 vbs.lod_error_threshold_px = 1.25f;
                 session.check(session.visbuf.settings_set(session.engine, &vbs), "m6 settings set");
+            }
+            std::vector<std::uint8_t> m7RtOffRgb, m7RtOnRgb, m7RefRgb;
+            std::uint32_t m7CapW = 0, m7CapH = 0;
+            float m7RtOffGpuMs = 0.0f, m7RtOnGpuMs = 0.0f;
+            auto capture_rgb_copy = [&](std::vector<std::uint8_t>& outRgb, const Sage2GraphicsFrame& f) {
+                std::uint32_t cnt = 0;
+                session.check(session.graphics.read_pixels(session.engine, nullptr, 0, &cnt), "m7 read size");
+                std::vector<std::uint8_t> rgba(cnt);
+                session.check(session.graphics.read_pixels(session.engine, rgba.data(), cnt, &cnt), "m7 read pixels");
+                outRgb.resize(static_cast<std::size_t>(f.width) * f.height * 3u);
+                for (std::size_t p = 0, q = 0; p + 3 < rgba.size() && q + 2 < outRgb.size(); p += 4, q += 3) {
+                    outRgb[q] = rgba[p]; outRgb[q + 1] = rgba[p + 1]; outRgb[q + 2] = rgba[p + 2];
+                }
+                m7CapW = f.width; m7CapH = f.height;
+            };
+            if (m7SelfTest) {
+                session.check(session.lighting.build_firelit_courtyard_showcase(session.engine, 20u), "m7 build firelit courtyard");
             }
             Sage2FontId hudFont = SAGE2_INVALID_FONT;
             Sage2SplineId m4Spline = SAGE2_INVALID_SPLINE;
@@ -448,6 +467,47 @@ int run_window(int argc, char** argv) {
                     else if (tick == 50) { vbs.debug_mode = SAGE2_VISBUF_DEBUG_PAGE_RESIDENCY; session.check(session.visbuf.settings_set(session.engine, &vbs), "m6 dbg residency"); }
                     else if (tick == 53) { vbs.debug_mode = SAGE2_VISBUF_DEBUG_LIT; session.check(session.visbuf.settings_set(session.engine, &vbs), "m6 dbg lit"); }
                 }
+                if (m7SelfTest) {
+                    if (tick == 17) {
+                        // Live toggle RT_OFF -> RT_ON (zero GPU reallocations!)
+                        session.check(session.lighting.set_rt_enabled(session.engine, 1u), "m7 enable rt");
+                    } else if (tick == 33) {
+                        Sage2LightingSettings ls{};
+                        session.check(session.lighting.settings_get(session.engine, &ls), "m7 ls refl");
+                        ls.debug_mode = SAGE2_LIGHTING_DEBUG_REFLECTIONS;
+                        session.check(session.lighting.settings_set(session.engine, &ls), "m7 set refl");
+                    } else if (tick == 36) {
+                        Sage2LightingSettings ls{};
+                        session.check(session.lighting.settings_get(session.engine, &ls), "m7 ls gi");
+                        ls.debug_mode = SAGE2_LIGHTING_DEBUG_INDIRECT_GI;
+                        session.check(session.lighting.settings_set(session.engine, &ls), "m7 set gi");
+                    } else if (tick == 39) {
+                        Sage2LightingSettings ls{};
+                        session.check(session.lighting.settings_get(session.engine, &ls), "m7 ls pbr");
+                        ls.debug_mode = SAGE2_LIGHTING_DEBUG_PBR_VALIDATOR;
+                        session.check(session.lighting.settings_set(session.engine, &ls), "m7 set pbr");
+                    } else if (tick == 42) {
+                        // Restore LIT debug and switch live to REFERENCE_PT oracle!
+                        Sage2LightingSettings ls{};
+                        session.check(session.lighting.settings_get(session.engine, &ls), "m7 ls lit");
+                        ls.debug_mode = SAGE2_LIGHTING_DEBUG_LIT;
+                        session.check(session.lighting.settings_set(session.engine, &ls), "m7 set lit");
+                        Sage2RenderSettings rs{};
+                        session.check(session.lookdev.settings_get(session.engine, &rs), "m7 rs refpt");
+                        rs.render_mode = SAGE2_RENDER_MODE_REFERENCE_PT;
+                        rs.rays_per_pixel = 2u;
+                        rs.bounces_per_ray = 5u;
+                        rs.accumulate = 1u;
+                        rs.exposure_ev = 0.15f;
+                        session.check(session.lookdev.settings_set(session.engine, &rs), "m7 set refpt");
+                    } else if (tick == 61) {
+                        // Live switch REFERENCE_PT -> HYBRID_RT_OFF (zero reallocs!)
+                        session.check(session.lighting.set_rt_enabled(session.engine, 0u), "m7 switch to rtoff");
+                    } else if (tick == 63) {
+                        // Live switch HYBRID_RT_OFF -> HYBRID_RT_ON (zero reallocs!)
+                        session.check(session.lighting.set_rt_enabled(session.engine, 1u), "m7 switch back to rton");
+                    }
+                }
                 int width{}, height{};
                 SDL_GetWindowSizeInPixels(window, &width, &height);
                 if ((SDL_GetWindowFlags(window) & SDL_WINDOW_MINIMIZED) || (test && tick >= 60 && tick < 67)) width = height = 0;
@@ -456,7 +516,8 @@ int run_window(int argc, char** argv) {
                                                       tick == 46 || tick == 58 || tick == 70)) ||
                                      (playSelfTest && (tick == 24 || tick == 66)) ||
                                      (m4SelfTest && (tick == 18 || tick == 36 || tick == 42)) ||
-                                     (m6SelfTest && (tick == 14 || tick == 45 || tick == 48 || tick == 51));
+                                     (m6SelfTest && (tick == 14 || tick == 45 || tick == 48 || tick == 51)) ||
+                                     (m7SelfTest && (tick == 16 || tick == 32 || tick == 35 || tick == 38 || tick == 41 || tick == 60));
                 Sage2GraphicsFrame frame{};
                 auto status = session.graphics.draw(session.engine, static_cast<std::uint32_t>(width),
                                                     static_cast<std::uint32_t>(height), capture ? 1 : 0, &frame);
@@ -488,8 +549,95 @@ int run_window(int argc, char** argv) {
                         else if (tick == 45) fname = "m6_courtyard_clusters.ppm";
                         else if (tick == 48) fname = "m6_courtyard_raster.ppm";
                         else fname = "m6_courtyard_residency.ppm";
+                    } else if (m7SelfTest) {
+                        if (tick == 16) {
+                            fname = "m7_rtoff_lit.ppm";
+                            capture_rgb_copy(m7RtOffRgb, frame);
+                            Sage2FramePacingStats p{};
+                            if (session.telemetry.frame_pacing(session.engine, &p) == SAGE2_OK) m7RtOffGpuMs = p.gpu_p50_ms;
+                        } else if (tick == 32) {
+                            fname = "m7_rton_lit.ppm";
+                            capture_rgb_copy(m7RtOnRgb, frame);
+                            Sage2FramePacingStats p{};
+                            if (session.telemetry.frame_pacing(session.engine, &p) == SAGE2_OK) m7RtOnGpuMs = p.gpu_p50_ms;
+                        } else if (tick == 35) fname = "m7_rton_reflections.ppm";
+                        else if (tick == 38) fname = "m7_rton_gi.ppm";
+                        else if (tick == 41) fname = "m7_pbr_validator.ppm";
+                        else {
+                            fname = "m7_reference_pt.ppm";
+                            capture_rgb_copy(m7RefRgb, frame);
+                        }
                     }
                     session.capture(captures / fname, frame);
+                }
+                if (m7SelfTest && tick >= 66) {
+                    const auto ginfo = session.info();
+                    Sage2LightingCaps lcaps{};
+                    Sage2LightingStats lst{};
+                    Sage2RenderGraphStats rg{};
+                    Sage2FramePacingStats pacing{};
+                    session.check(session.lighting.caps_get(session.engine, &lcaps), "m7 caps");
+                    session.check(session.lighting.stats_get(session.engine, &lst), "m7 stats");
+                    session.check(session.telemetry.render_graph_stats(session.engine, &rg), "m7 rg");
+                    session.check(session.telemetry.frame_pacing(session.engine, &pacing), "m7 pacing");
+
+                    float rtoffRmse = 0.0f, rtoffPsnr = 0.0f, rtoffSsim = 0.0f;
+                    float rtonRmse = 0.0f, rtonPsnr = 0.0f, rtonSsim = 0.0f;
+                    float deltaRmse = 0.0f, deltaPsnr = 0.0f, deltaSsim = 0.0f;
+                    if (!m7RtOffRgb.empty() && !m7RefRgb.empty() && m7RtOffRgb.size() == m7RefRgb.size()) {
+                        session.check(session.lighting.compare_images_psnr_ssim(
+                            m7RtOffRgb.data(), m7RefRgb.data(), m7CapW, m7CapH, &rtoffRmse, &rtoffPsnr, &rtoffSsim), "m7 psnr rtoff");
+                    }
+                    if (!m7RtOnRgb.empty() && !m7RefRgb.empty() && m7RtOnRgb.size() == m7RefRgb.size()) {
+                        session.check(session.lighting.compare_images_psnr_ssim(
+                            m7RtOnRgb.data(), m7RefRgb.data(), m7CapW, m7CapH, &rtonRmse, &rtonPsnr, &rtonSsim), "m7 psnr rton");
+                    }
+                    if (!m7RtOffRgb.empty() && !m7RtOnRgb.empty() && m7RtOffRgb.size() == m7RtOnRgb.size()) {
+                        session.check(session.lighting.compare_images_psnr_ssim(
+                            m7RtOffRgb.data(), m7RtOnRgb.data(), m7CapW, m7CapH, &deltaRmse, &deltaPsnr, &deltaSsim), "m7 delta");
+                    }
+
+                    std::uint32_t gJsonLen = 0;
+                    session.check(session.telemetry.export_graph_json(session.engine, nullptr, 0, &gJsonLen), "m7 gjson len");
+                    std::string gJson(gJsonLen, '\0');
+                    session.check(session.telemetry.export_graph_json(session.engine, gJson.data(), gJsonLen, &gJsonLen), "m7 gjson");
+
+                    std::uint32_t passCount = 0;
+                    session.check(session.telemetry.pass_timings(session.engine, nullptr, 0, &passCount), "m7 pass count");
+                    std::vector<Sage2GpuPassTiming> passes(passCount);
+                    if (passCount > 0) session.check(session.telemetry.pass_timings(session.engine, passes.data(), passCount, &passCount), "m7 passes");
+
+                    if (ginfo.validation_errors || ginfo.validation_warnings)
+                        throw std::runtime_error("SDL M7 Hybrid Lighting Vulkan validation errors/warnings");
+                    if (lst.rt_switch_reallocs != 0u || lst.rt_mode_switches < 2u ||
+                        lst.active_lights < 30u || lst.active_probes == 0u || deltaRmse < 0.005f) {
+                        std::fprintf(stderr, "M7 assertions: reallocs=%u switches=%u lights=%u probes=%u delta_rmse=%.5f\n",
+                            lst.rt_switch_reallocs, lst.rt_mode_switches, lst.active_lights, lst.active_probes, deltaRmse);
+                        throw std::runtime_error("SDL M7 Hybrid Lighting assertions failed");
+                    }
+
+                    std::filesystem::create_directories(captures);
+                    if (auto* fg = std::fopen((captures / "m7_player_graph.json").string().c_str(), "w")) {
+                        std::fwrite(gJson.c_str(), 1, std::strlen(gJson.c_str()), fg);
+                        std::fclose(fg);
+                    }
+                    if (auto* f = std::fopen((captures / "m7_player_result.json").string().c_str(), "w")) {
+                        std::fprintf(f, "{\"device\":\"%s\",\"frames\":%llu,\"vk_ray_query\":%u,\"vk_accel_struct\":%u,\"compute_bvh_rt\":%u,\"rt_active\":%u,\"rt_mode_switches\":%u,\"rt_switch_reallocs\":%u,\"active_lights\":%u,\"shadow_lights\":%u,\"probe_count\":%u,\"active_probes\":%u,\"rt_rays_k\":%u,\"rtoff_gpu_ms\":%.3f,\"rton_gpu_ms\":%.3f,\"gbuf_ms\":%.3f,\"light_ms\":%.3f,\"svgf_ms\":%.3f,\"taa_ms\":%.3f,\"psnr_rtoff_vs_ref_db\":%.3f,\"ssim_rtoff_vs_ref\":%.4f,\"psnr_rton_vs_ref_db\":%.3f,\"ssim_rton_vs_ref\":%.4f,\"rt_delta_rmse\":%.5f,\"rt_delta_psnr_db\":%.3f,\"rt_delta_ssim\":%.4f,\"rg_passes\":%u,\"rg_barriers\":%u,\"cpu_p50_ms\":%.3f,\"gpu_p50_ms\":%.3f,\"validation_errors\":%llu,\"validation_warnings\":%llu}\n",
+                            ginfo.device_name, static_cast<unsigned long long>(ginfo.frames),
+                            lcaps.vk_ray_query_supported, lcaps.vk_accel_struct_supported, lcaps.compute_bvh_rt_active,
+                            lst.rt_active, lst.rt_mode_switches, lst.rt_switch_reallocs,
+                            lst.active_lights, lst.shadow_casting_lights, lst.probe_count, lst.active_probes, lst.rt_rays_traced_k,
+                            m7RtOffGpuMs, m7RtOnGpuMs,
+                            lst.last_gbuffer_ms, lst.last_lighting_ms, lst.last_svgf_ms, lst.last_taa_ms,
+                            rtoffPsnr, rtoffSsim, rtonPsnr, rtonSsim, deltaRmse, deltaPsnr, deltaSsim,
+                            rg.pass_count, rg.barrier_count, pacing.cpu_p50_ms, pacing.gpu_p50_ms,
+                            static_cast<unsigned long long>(ginfo.validation_errors),
+                            static_cast<unsigned long long>(ginfo.validation_warnings));
+                        std::fclose(f);
+                    }
+                    std::printf("PASS SDL3 M7 Hybrid Lighting (RT_OFF->RT_ON->REF_PT->RT_ON, reallocs=%u, delta_rmse=%.4f, PSNR_OFF=%.2fdB, PSNR_ON=%.2fdB)\n",
+                        lst.rt_switch_reallocs, deltaRmse, rtoffPsnr, rtonPsnr);
+                    running = false;
                 }
                 if (m6SelfTest && tick >= 55) {
                     const auto ginfo = session.info();

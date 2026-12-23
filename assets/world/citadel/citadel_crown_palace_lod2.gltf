@@ -1,0 +1,511 @@
+{
+  "asset": {
+    "version": "2.0",
+    "generator": "Meiro Citadel Architectural Kit"
+  },
+  "scene": 0,
+  "scenes": [
+    {
+      "name": "citadel_crown_palace_lod2",
+      "nodes": [
+        4,
+        5,
+        6
+      ]
+    }
+  ],
+  "nodes": [
+    {
+      "name": "citadel_crown_palace.Base.citadel_white",
+      "mesh": 0
+    },
+    {
+      "name": "citadel_crown_palace.Middle.citadel_crimson",
+      "mesh": 1
+    },
+    {
+      "name": "citadel_crown_palace.Middle.citadel_white",
+      "mesh": 2
+    },
+    {
+      "name": "citadel_crown_palace.Roof.accent_gold",
+      "mesh": 3
+    },
+    {
+      "name": "citadel_crown_palace.Base",
+      "children": [
+        0
+      ]
+    },
+    {
+      "name": "citadel_crown_palace.Middle",
+      "children": [
+        1,
+        2
+      ]
+    },
+    {
+      "name": "citadel_crown_palace.Roof",
+      "children": [
+        3
+      ]
+    }
+  ],
+  "meshes": [
+    {
+      "name": "citadel_crown_palace_Base_citadel_white",
+      "primitives": [
+        {
+          "attributes": {
+            "POSITION": 0,
+            "NORMAL": 1,
+            "TANGENT": 2,
+            "TEXCOORD_0": 3,
+            "COLOR_0": 4,
+            "_WEATHER": 5
+          },
+          "indices": 6,
+          "material": 0
+        }
+      ]
+    },
+    {
+      "name": "citadel_crown_palace_Middle_citadel_crimson",
+      "primitives": [
+        {
+          "attributes": {
+            "POSITION": 7,
+            "NORMAL": 8,
+            "TANGENT": 9,
+            "TEXCOORD_0": 10,
+            "COLOR_0": 11,
+            "_WEATHER": 12
+          },
+          "indices": 13,
+          "material": 1
+        }
+      ]
+    },
+    {
+      "name": "citadel_crown_palace_Middle_citadel_white",
+      "primitives": [
+        {
+          "attributes": {
+            "POSITION": 14,
+            "NORMAL": 15,
+            "TANGENT": 16,
+            "TEXCOORD_0": 17,
+            "COLOR_0": 18,
+            "_WEATHER": 19
+          },
+          "indices": 20,
+          "material": 0
+        }
+      ]
+    },
+    {
+      "name": "citadel_crown_palace_Roof_accent_gold",
+      "primitives": [
+        {
+          "attributes": {
+            "POSITION": 21,
+            "NORMAL": 22,
+            "COLOR_0": 23,
+            "_WEATHER": 24
+          },
+          "indices": 25,
+          "material": 2
+        }
+      ]
+    }
+  ],
+  "materials": [
+    {
+      "name": "citadel_white",
+      "pbrMetallicRoughness": {
+        "baseColorTexture": {
+          "index": 0
+        },
+        "metallicRoughnessTexture": {
+          "index": 1
+        },
+        "metallicFactor": 1.0,
+        "roughnessFactor": 1.0
+      },
+      "occlusionTexture": {
+        "index": 1,
+        "strength": 0.62
+      },
+      "normalTexture": {
+        "index": 2,
+        "scale": 1.0
+      }
+    },
+    {
+      "name": "citadel_crimson",
+      "pbrMetallicRoughness": {
+        "baseColorTexture": {
+          "index": 3
+        },
+        "metallicRoughnessTexture": {
+          "index": 4
+        },
+        "metallicFactor": 1.0,
+        "roughnessFactor": 1.0
+      },
+      "occlusionTexture": {
+        "index": 4,
+        "strength": 0.62
+      },
+      "normalTexture": {
+        "index": 5,
+        "scale": 1.0
+      }
+    },
+    {
+      "name": "accent_gold",
+      "pbrMetallicRoughness": {
+        "baseColorFactor": [
+          0.76,
+          0.56,
+          0.2,
+          1.0
+        ],
+        "metallicFactor": 0.86,
+        "roughnessFactor": 0.3
+      }
+    }
+  ],
+  "accessors": [
+    {
+      "bufferView": 0,
+      "byteOffset": 0,
+      "componentType": 5126,
+      "type": "VEC3",
+      "count": 120,
+      "min": [
+        0.0,
+        -6.0,
+        -32.0
+      ],
+      "max": [
+        32.0,
+        10.0,
+        -0.0
+      ]
+    },
+    {
+      "bufferView": 0,
+      "byteOffset": 12,
+      "componentType": 5126,
+      "type": "VEC3",
+      "count": 120
+    },
+    {
+      "bufferView": 0,
+      "byteOffset": 24,
+      "componentType": 5126,
+      "type": "VEC4",
+      "count": 120
+    },
+    {
+      "bufferView": 0,
+      "byteOffset": 40,
+      "componentType": 5126,
+      "type": "VEC2",
+      "count": 120
+    },
+    {
+      "bufferView": 0,
+      "byteOffset": 48,
+      "componentType": 5121,
+      "type": "VEC4",
+      "count": 120,
+      "normalized": true
+    },
+    {
+      "bufferView": 0,
+      "byteOffset": 52,
+      "componentType": 5121,
+      "type": "VEC4",
+      "count": 120,
+      "normalized": true
+    },
+    {
+      "bufferView": 1,
+      "byteOffset": 0,
+      "componentType": 5123,
+      "type": "SCALAR",
+      "count": 180
+    },
+    {
+      "bufferView": 2,
+      "byteOffset": 0,
+      "componentType": 5126,
+      "type": "VEC3",
+      "count": 168,
+      "min": [
+        3.5,
+        10.0,
+        -28.5
+      ],
+      "max": [
+        28.5,
+        28.0,
+        -3.5
+      ]
+    },
+    {
+      "bufferView": 2,
+      "byteOffset": 12,
+      "componentType": 5126,
+      "type": "VEC3",
+      "count": 168
+    },
+    {
+      "bufferView": 2,
+      "byteOffset": 24,
+      "componentType": 5126,
+      "type": "VEC4",
+      "count": 168
+    },
+    {
+      "bufferView": 2,
+      "byteOffset": 40,
+      "componentType": 5126,
+      "type": "VEC2",
+      "count": 168
+    },
+    {
+      "bufferView": 2,
+      "byteOffset": 48,
+      "componentType": 5121,
+      "type": "VEC4",
+      "count": 168,
+      "normalized": true
+    },
+    {
+      "bufferView": 2,
+      "byteOffset": 52,
+      "componentType": 5121,
+      "type": "VEC4",
+      "count": 168,
+      "normalized": true
+    },
+    {
+      "bufferView": 3,
+      "byteOffset": 0,
+      "componentType": 5123,
+      "type": "SCALAR",
+      "count": 252
+    },
+    {
+      "bufferView": 4,
+      "byteOffset": 0,
+      "componentType": 5126,
+      "type": "VEC3",
+      "count": 104,
+      "min": [
+        8.5,
+        28.0,
+        -23.5
+      ],
+      "max": [
+        23.5,
+        38.0,
+        -8.5
+      ]
+    },
+    {
+      "bufferView": 4,
+      "byteOffset": 12,
+      "componentType": 5126,
+      "type": "VEC3",
+      "count": 104
+    },
+    {
+      "bufferView": 4,
+      "byteOffset": 24,
+      "componentType": 5126,
+      "type": "VEC4",
+      "count": 104
+    },
+    {
+      "bufferView": 4,
+      "byteOffset": 40,
+      "componentType": 5126,
+      "type": "VEC2",
+      "count": 104
+    },
+    {
+      "bufferView": 4,
+      "byteOffset": 48,
+      "componentType": 5121,
+      "type": "VEC4",
+      "count": 104,
+      "normalized": true
+    },
+    {
+      "bufferView": 4,
+      "byteOffset": 52,
+      "componentType": 5121,
+      "type": "VEC4",
+      "count": 104,
+      "normalized": true
+    },
+    {
+      "bufferView": 5,
+      "byteOffset": 0,
+      "componentType": 5123,
+      "type": "SCALAR",
+      "count": 156
+    },
+    {
+      "bufferView": 6,
+      "byteOffset": 0,
+      "componentType": 5126,
+      "type": "VEC3",
+      "count": 60,
+      "min": [
+        6.400000000000002,
+        37.75,
+        -25.599999999999998
+      ],
+      "max": [
+        25.599999999999998,
+        44.650000000000006,
+        -6.400000000000002
+      ]
+    },
+    {
+      "bufferView": 6,
+      "byteOffset": 12,
+      "componentType": 5126,
+      "type": "VEC3",
+      "count": 60
+    },
+    {
+      "bufferView": 6,
+      "byteOffset": 24,
+      "componentType": 5121,
+      "type": "VEC4",
+      "count": 60,
+      "normalized": true
+    },
+    {
+      "bufferView": 6,
+      "byteOffset": 28,
+      "componentType": 5121,
+      "type": "VEC4",
+      "count": 60,
+      "normalized": true
+    },
+    {
+      "bufferView": 7,
+      "byteOffset": 0,
+      "componentType": 5123,
+      "type": "SCALAR",
+      "count": 90
+    }
+  ],
+  "bufferViews": [
+    {
+      "buffer": 0,
+      "byteLength": 6720,
+      "byteOffset": 0,
+      "target": 34962,
+      "byteStride": 56
+    },
+    {
+      "buffer": 0,
+      "byteLength": 360,
+      "byteOffset": 6720,
+      "target": 34963
+    },
+    {
+      "buffer": 0,
+      "byteLength": 9408,
+      "byteOffset": 7080,
+      "target": 34962,
+      "byteStride": 56
+    },
+    {
+      "buffer": 0,
+      "byteLength": 504,
+      "byteOffset": 16488,
+      "target": 34963
+    },
+    {
+      "buffer": 0,
+      "byteLength": 5824,
+      "byteOffset": 16992,
+      "target": 34962,
+      "byteStride": 56
+    },
+    {
+      "buffer": 0,
+      "byteLength": 312,
+      "byteOffset": 22816,
+      "target": 34963
+    },
+    {
+      "buffer": 0,
+      "byteLength": 1920,
+      "byteOffset": 23128,
+      "target": 34962,
+      "byteStride": 32
+    },
+    {
+      "buffer": 0,
+      "byteLength": 180,
+      "byteOffset": 25048,
+      "target": 34963
+    }
+  ],
+  "buffers": [
+    {
+      "uri": "citadel_crown_palace_lod2.bin",
+      "byteLength": 25228
+    }
+  ],
+  "images": [
+    {
+      "uri": "maps/citadel_white_diff_2k.jpg"
+    },
+    {
+      "uri": "maps/citadel_white_arm_2k.jpg"
+    },
+    {
+      "uri": "maps/citadel_white_nor_gl_2k.jpg"
+    },
+    {
+      "uri": "maps/citadel_crimson_diff_2k.jpg"
+    },
+    {
+      "uri": "maps/citadel_crimson_arm_2k.jpg"
+    },
+    {
+      "uri": "maps/citadel_crimson_nor_gl_2k.jpg"
+    }
+  ],
+  "textures": [
+    {
+      "source": 0
+    },
+    {
+      "source": 1
+    },
+    {
+      "source": 2
+    },
+    {
+      "source": 3
+    },
+    {
+      "source": 4
+    },
+    {
+      "source": 5
+    }
+  ]
+}

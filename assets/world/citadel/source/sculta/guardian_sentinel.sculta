@@ -1,0 +1,49 @@
+# Colossal Guardian Sentinel Statue (flanking the Grand Harbor Staircase from sketch 3).
+# Metres, Z-up, center-base at (0,0,0), facing -Y toward arriving vessels/pilgrims.
+# Stylized monolithic East Asian stone sentinel in layered lamellar armor holding a ceremonial polearm.
+def blk(x,y,z,w,d,h,b) = box(w,d,h,at=(x,y,z)) | bevel(all,b)
+
+# Stepped monumental granite plinth pedestal (Z: 0.0..2.4 m).
+plinth_bot = blk(0,0,0.45,2.60,2.60,0.90,0.06) | mat("stone") | flat()
+plinth_mid = blk(0,0,1.45,2.15,2.15,1.15,0.05) | mat("stone") | flat()
+plinth_cap = blk(0,0,2.22,2.40,2.40,0.40,0.05) | mat("stone") | flat()
+
+# Heavy armored stance legs & lamellar tasset skirt (Z: 2.4..4.6 m).
+skirt = loft([
+  (2.40,[(-0.82,-0.55),(0.82,-0.55),(0.82,0.55),(-0.82,0.55)]),
+  (3.60,[(-0.74,-0.50),(0.74,-0.50),(0.74,0.50),(-0.74,0.50)]),
+  (4.40,[(-0.62,-0.44),(0.62,-0.44),(0.62,0.44),(-0.62,0.44)])
+]) | mat("stone") | flat()
+
+# Broad armored torso breastplate & layered pauldrons (Z: 4.4..6.5 m).
+torso = loft([
+  (4.35,[(-0.64,-0.46),(0.64,-0.46),(0.64,0.46),(-0.64,0.46)]),
+  (5.60,[(-0.86,-0.52),(0.86,-0.52),(0.86,0.52),(-0.86,0.52)]),
+  (6.30,[(-0.78,-0.46),(0.78,-0.46),(0.78,0.46),(-0.78,0.46)])
+]) | mat("stone") | flat()
+
+pauldrons = [box(0.56,0.96,0.72) | bevel(all,0.06) | rot(0,-14,0) | move(-0.98,0.0,5.95),
+             box(0.56,0.96,0.72) | bevel(all,0.06) | rot(0,14,0) | move(0.98,0.0,5.95)] | mat("stone") | flat()
+
+# Sculpted forearms: left resting on hip/belt, right gripping tall vertical halberd/staff.
+arm_l = [box(0.42,0.44,1.05) | bevel(all,0.05) | rot(10,12,0) | move(-1.05,-0.12,5.10),
+         blk(-0.82,-0.46,4.65,0.54,0.38,0.36,0.04)] | mat("stone") | flat()
+arm_r = [box(0.42,0.44,1.05) | bevel(all,0.05) | rot(-12,-10,0) | move(1.08,-0.15,5.15),
+         blk(1.12,-0.55,4.95,0.42,0.68,0.38,0.04)] | mat("stone") | flat()
+
+# Ceremonial bronze-bound polearm / halberd planted upright beside right foot.
+staff = cylinder(0.065,5.60,segs=10) | move(1.22,-0.78,5.20) | mat("bronze") | flat()
+blade = loft([
+  (7.80,[(1.18,-0.92),(1.26,-0.92),(1.26,-0.64),(1.18,-0.64)]),
+  (8.45,[(1.19,-1.06),(1.25,-1.06),(1.25,-0.62),(1.19,-0.62)]),
+  (9.10,[(1.21,-0.82),(1.23,-0.82),(1.23,-0.74),(1.21,-0.74)])
+]) | mat("bronze") | flat()
+
+# Stern helmeted head + swept kabuto-style neck guard & tall crest (Z: 6.3..7.9 m).
+head = loft([
+  (6.25,[(-0.34,-0.34),(0.34,-0.34),(0.34,0.34),(-0.34,0.34)]),
+  (7.05,[(-0.38,-0.38),(0.38,-0.38),(0.38,0.38),(-0.38,0.38)]),
+  (7.45,[(-0.28,-0.28),(0.28,-0.28),(0.28,0.28),(-0.28,0.28)])
+]) | mat("stone") | flat()
+helm_brim = blk(0,0.06,7.12,1.12,0.92,0.22,0.04) | mat("stone") | flat()
+crest = blk(0,-0.36,7.62,0.14,0.18,0.58,0.02) | mat("bronze") | flat()

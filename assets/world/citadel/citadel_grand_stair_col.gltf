@@ -1,0 +1,187 @@
+{
+  "asset": {
+    "version": "2.0",
+    "generator": "Meiro Citadel Jolt Collision Hulls"
+  },
+  "scene": 0,
+  "scenes": [
+    {
+      "name": "citadel_grand_stair_col",
+      "nodes": [
+        0,
+        1,
+        2
+      ]
+    }
+  ],
+  "nodes": [
+    {
+      "name": "COL_citadel_grand_stair_StairRamp",
+      "mesh": 0
+    },
+    {
+      "name": "COL_citadel_grand_stair_Plinth_1",
+      "mesh": 1
+    },
+    {
+      "name": "COL_citadel_grand_stair_Plinth_14",
+      "mesh": 2
+    }
+  ],
+  "meshes": [
+    {
+      "name": "COL_citadel_grand_stair_StairRamp",
+      "primitives": [
+        {
+          "attributes": {
+            "POSITION": 0
+          },
+          "indices": 1
+        }
+      ]
+    },
+    {
+      "name": "COL_citadel_grand_stair_Plinth_1",
+      "primitives": [
+        {
+          "attributes": {
+            "POSITION": 2
+          },
+          "indices": 3
+        }
+      ]
+    },
+    {
+      "name": "COL_citadel_grand_stair_Plinth_14",
+      "primitives": [
+        {
+          "attributes": {
+            "POSITION": 4
+          },
+          "indices": 5
+        }
+      ]
+    }
+  ],
+  "accessors": [
+    {
+      "bufferView": 0,
+      "byteOffset": 0,
+      "componentType": 5126,
+      "type": "VEC3",
+      "count": 8,
+      "min": [
+        2.4,
+        -6.0,
+        -40.0
+      ],
+      "max": [
+        13.6,
+        16.0,
+        -0.0
+      ]
+    },
+    {
+      "bufferView": 1,
+      "byteOffset": 0,
+      "componentType": 5123,
+      "type": "SCALAR",
+      "count": 36
+    },
+    {
+      "bufferView": 2,
+      "byteOffset": 0,
+      "componentType": 5126,
+      "type": "VEC3",
+      "count": 8,
+      "min": [
+        -1.4000000000000001,
+        -6.0,
+        -18.6
+      ],
+      "max": [
+        3.8,
+        8.2,
+        -13.4
+      ]
+    },
+    {
+      "bufferView": 3,
+      "byteOffset": 0,
+      "componentType": 5123,
+      "type": "SCALAR",
+      "count": 36
+    },
+    {
+      "bufferView": 4,
+      "byteOffset": 0,
+      "componentType": 5126,
+      "type": "VEC3",
+      "count": 8,
+      "min": [
+        12.200000000000001,
+        -6.0,
+        -18.6
+      ],
+      "max": [
+        17.400000000000002,
+        8.2,
+        -13.4
+      ]
+    },
+    {
+      "bufferView": 5,
+      "byteOffset": 0,
+      "componentType": 5123,
+      "type": "SCALAR",
+      "count": 36
+    }
+  ],
+  "bufferViews": [
+    {
+      "buffer": 0,
+      "byteLength": 96,
+      "byteOffset": 0,
+      "target": 34962,
+      "byteStride": 12
+    },
+    {
+      "buffer": 0,
+      "byteLength": 72,
+      "byteOffset": 96,
+      "target": 34963
+    },
+    {
+      "buffer": 0,
+      "byteLength": 96,
+      "byteOffset": 168,
+      "target": 34962,
+      "byteStride": 12
+    },
+    {
+      "buffer": 0,
+      "byteLength": 72,
+      "byteOffset": 264,
+      "target": 34963
+    },
+    {
+      "buffer": 0,
+      "byteLength": 96,
+      "byteOffset": 336,
+      "target": 34962,
+      "byteStride": 12
+    },
+    {
+      "buffer": 0,
+      "byteLength": 72,
+      "byteOffset": 432,
+      "target": 34963
+    }
+  ],
+  "buffers": [
+    {
+      "uri": "citadel_grand_stair_col.bin",
+      "byteLength": 504
+    }
+  ]
+}

@@ -1,0 +1,23 @@
+# Monumental Vaulted Sea-Cavern Portal ("underground ocean" entrance under the East Curtain Wall).
+# Metres, Z-up, 18.0 m wide x 14.0 m tall, opening faces +X toward the eastern strait.
+def blk(x,y,z,w,d,h,b) = box(w,d,h,at=(x,y,z)) | bevel(all,b)
+
+# Massive stepped stone portal piers framing a 10.0 m clear tidal ship archway.
+piers = [
+  blk(0,-7.0,6.5,5.2,4.2,13.0,0.12),
+  blk(0, 7.0,6.5,5.2,4.2,13.0,0.12)
+] | mat("stone") | flat()
+
+# Stepped corbelled vault architrave + monolithic keystone over the tidal channel.
+_arch = [
+  (-9.2,0.0),(-9.2,14.2),(9.2,14.2),(9.2,0.0),
+  (5.0,0.0),(5.0,7.2),(4.1,9.5),(2.2,11.0),(0.0,11.6),
+  (-2.2,11.0),(-4.1,9.5),(-5.0,7.2),(-5.0,0.0)
+]
+vault_face = extrude2d(_arch,-2.8,2.8) | rot(90,0,90) | mat("stone") | flat()
+keystone = blk(0,0,12.2,6.0,1.9,2.6,0.08) | mat("stone") | flat()
+
+# Crimson penma frieze & bronze chain-portcullis beam above the sea-vault.
+frieze = blk(0,0,14.6,5.8,19.2,1.2,0.06) | mat("crimson") | flat()
+portcullis = [blk(2.1,y,10.0,0.32,0.28,3.6,0.02) for y in [-3.6,-1.8,0.0,1.8,3.6]] + [
+              blk(2.1,0,11.2,0.38,9.6,0.34,0.02)] | mat("bronze") | flat()

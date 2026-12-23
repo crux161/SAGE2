@@ -1,0 +1,240 @@
+{
+  "asset": {
+    "version": "2.0",
+    "generator": "Meiro Citadel Jolt Collision Hulls"
+  },
+  "scene": 0,
+  "scenes": [
+    {
+      "name": "citadel_corner_bastion_col",
+      "nodes": [
+        0,
+        1,
+        2,
+        3
+      ]
+    }
+  ],
+  "nodes": [
+    {
+      "name": "COL_citadel_corner_bastion_Skirt",
+      "mesh": 0
+    },
+    {
+      "name": "COL_citadel_corner_bastion_LowerTower",
+      "mesh": 1
+    },
+    {
+      "name": "COL_citadel_corner_bastion_UpperHall",
+      "mesh": 2
+    },
+    {
+      "name": "COL_citadel_corner_bastion_Roof",
+      "mesh": 3
+    }
+  ],
+  "meshes": [
+    {
+      "name": "COL_citadel_corner_bastion_Skirt",
+      "primitives": [
+        {
+          "attributes": {
+            "POSITION": 0
+          },
+          "indices": 1
+        }
+      ]
+    },
+    {
+      "name": "COL_citadel_corner_bastion_LowerTower",
+      "primitives": [
+        {
+          "attributes": {
+            "POSITION": 2
+          },
+          "indices": 3
+        }
+      ]
+    },
+    {
+      "name": "COL_citadel_corner_bastion_UpperHall",
+      "primitives": [
+        {
+          "attributes": {
+            "POSITION": 4
+          },
+          "indices": 5
+        }
+      ]
+    },
+    {
+      "name": "COL_citadel_corner_bastion_Roof",
+      "primitives": [
+        {
+          "attributes": {
+            "POSITION": 6
+          },
+          "indices": 7
+        }
+      ]
+    }
+  ],
+  "accessors": [
+    {
+      "bufferView": 0,
+      "byteOffset": 0,
+      "componentType": 5126,
+      "type": "VEC3",
+      "count": 8,
+      "min": [
+        0.0,
+        -8.0,
+        -24.0
+      ],
+      "max": [
+        24.0,
+        4.0,
+        -0.0
+      ]
+    },
+    {
+      "bufferView": 1,
+      "byteOffset": 0,
+      "componentType": 5123,
+      "type": "SCALAR",
+      "count": 36
+    },
+    {
+      "bufferView": 2,
+      "byteOffset": 0,
+      "componentType": 5126,
+      "type": "VEC3",
+      "count": 8,
+      "min": [
+        0.8,
+        4.0,
+        -23.2
+      ],
+      "max": [
+        23.2,
+        22.0,
+        -0.8
+      ]
+    },
+    {
+      "bufferView": 3,
+      "byteOffset": 0,
+      "componentType": 5123,
+      "type": "SCALAR",
+      "count": 36
+    },
+    {
+      "bufferView": 4,
+      "byteOffset": 0,
+      "componentType": 5126,
+      "type": "VEC3",
+      "count": 8,
+      "min": [
+        4.5,
+        22.0,
+        -19.5
+      ],
+      "max": [
+        19.5,
+        29.0,
+        -4.5
+      ]
+    },
+    {
+      "bufferView": 5,
+      "byteOffset": 0,
+      "componentType": 5123,
+      "type": "SCALAR",
+      "count": 36
+    },
+    {
+      "bufferView": 6,
+      "byteOffset": 0,
+      "componentType": 5126,
+      "type": "VEC3",
+      "count": 8,
+      "min": [
+        3.0,
+        29.0,
+        -21.0
+      ],
+      "max": [
+        21.0,
+        33.6,
+        -3.0
+      ]
+    },
+    {
+      "bufferView": 7,
+      "byteOffset": 0,
+      "componentType": 5123,
+      "type": "SCALAR",
+      "count": 36
+    }
+  ],
+  "bufferViews": [
+    {
+      "buffer": 0,
+      "byteLength": 96,
+      "byteOffset": 0,
+      "target": 34962,
+      "byteStride": 12
+    },
+    {
+      "buffer": 0,
+      "byteLength": 72,
+      "byteOffset": 96,
+      "target": 34963
+    },
+    {
+      "buffer": 0,
+      "byteLength": 96,
+      "byteOffset": 168,
+      "target": 34962,
+      "byteStride": 12
+    },
+    {
+      "buffer": 0,
+      "byteLength": 72,
+      "byteOffset": 264,
+      "target": 34963
+    },
+    {
+      "buffer": 0,
+      "byteLength": 96,
+      "byteOffset": 336,
+      "target": 34962,
+      "byteStride": 12
+    },
+    {
+      "buffer": 0,
+      "byteLength": 72,
+      "byteOffset": 432,
+      "target": 34963
+    },
+    {
+      "buffer": 0,
+      "byteLength": 96,
+      "byteOffset": 504,
+      "target": 34962,
+      "byteStride": 12
+    },
+    {
+      "buffer": 0,
+      "byteLength": 72,
+      "byteOffset": 600,
+      "target": 34963
+    }
+  ],
+  "buffers": [
+    {
+      "uri": "citadel_corner_bastion_col.bin",
+      "byteLength": 672
+    }
+  ]
+}

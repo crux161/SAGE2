@@ -1,0 +1,24 @@
+# Fractured Megalithic Breach Core & Collapsed Parapet Fragment (strictly for Zone 05 — sole damaged wing).
+# Metres, Z-up, 8.0 m wide x 6.0 m tall shattered stone wall section with ragged collapse profile.
+def blk(x,y,z,w,d,h,b) = box(w,d,h,at=(x,y,z)) | bevel(all,b)
+
+_wall = blk(0,0,3.0,8.0,2.2,6.0,0.08)
+# Carve asymmetric diagonal breach gap through upper right crown.
+_c1 = icosphere(2.8,subdiv=1) | scale(1.2,1.6,1.1) | move(1.6,0,5.6)
+_c2 = icosphere(1.9,subdiv=1) | scale(1.1,1.6,0.9) | move(-1.8,0,6.2)
+_c3 = icosphere(1.4,subdiv=1) | scale(1.2,1.6,1.2) | move(3.4,0,3.2)
+breach = _wall | cut(_c1) | cut(_c2) | cut(_c3) | mat("damaged_stone") | flat()
+
+# Fallen rubble blocks & splintered roof beams spilled forward at the toe (Y < 0).
+rubble = [
+  blk(-1.8,-1.8,0.55,1.6,1.3,1.1,0.08) | rot(8,12,24),
+  blk(0.4,-2.4,0.45,1.9,1.5,0.9,0.08) | rot(-14,-8,-18),
+  blk(2.1,-1.6,0.65,1.5,1.4,1.3,0.08) | rot(16,-14,35),
+  blk(-0.6,-1.2,1.15,1.2,1.1,0.9,0.07) | rot(-10,18,12),
+  blk(1.3,-3.2,0.35,1.4,1.1,0.7,0.06) | rot(6,10,-42)
+] | mat("damaged_stone") | flat()
+
+splinters = [
+  box(0.28,3.8,0.28) | bevel(all,0.02) | rot(-32,12,18) | move(-0.9,-1.4,2.8),
+  box(0.24,3.4,0.24) | bevel(all,0.02) | rot(-44,-16,-14) | move(1.4,-1.8,2.2)
+] | mat("bronze") | flat()

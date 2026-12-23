@@ -1,0 +1,12 @@
+# Gilded Bronze Summit Finial (Ganjira / Sorin) crowning the Central Red Crown Palace & Bastions.
+# Metres, Z-up, center-base at (0,0,0), 4.2 m tall.
+def blk(x,y,z,w,d,h,b) = box(w,d,h,at=(x,y,z)) | bevel(all,b)
+
+pedestal = blk(0,0,0.30,1.15,1.15,0.60,0.04) | mat("bronze") | flat()
+lotus_base = revolve([(0,0.58),(0.68,0.58),(0.74,0.72),(0.58,0.92),(0.42,1.08),(0,1.08)],segs=16) | mat("gold") | smooth(45)
+rings = revolve([
+  (0,1.06),(0.34,1.06),(0.38,1.25),(0.26,1.35),(0.34,1.52),(0.24,1.62),
+  (0.30,1.78),(0.21,1.88),(0.26,2.05),(0.18,2.15),(0.22,2.32),(0.14,2.44),
+  (0.28,2.62),(0.32,2.85),(0.24,3.12),(0.11,3.38),(0.05,3.78),(0.02,4.18),(0,4.22)
+],segs=18) | mat("gold") | smooth(45)
+wings = [box(0.55,0.12,0.38) | bevel(all,0.02) | rot(0,s*22,0) | move(s*0.42,0,2.72) for s in [-1,1]] | mat("gold") | flat()

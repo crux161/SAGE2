@@ -1,0 +1,36 @@
+# Twin-Spired Watchtower Crown (exact iconic silhouette from left side of sketch 3!).
+# Metres, Z-up, sits atop an 8x8 m battered watchtower shaft at Z=0.
+# Features a sweeping upturned East Asian pavilion roof pierced by twin soaring vertical spires!
+def blk(x,y,z,w,d,h,b) = box(w,d,h,at=(x,y,z)) | bevel(all,b)
+
+# Open-galleries timber lantern story (Z: 0.0..3.6 m).
+base_deck = blk(0,0,0.25,8.4,8.4,0.50,0.04) | mat("crimson") | flat()
+posts = [blk(-3.2,sy*3.2,2.0,0.44,0.44,3.4,0.02) for sy in [-1,1]] + [
+         blk(3.2,sy*3.2,2.0,0.44,0.44,3.4,0.02) for sy in [-1,1]] + [
+         blk(0,sy*3.2,2.0,0.38,0.38,3.4,0.02) for sy in [-1,1]] + [
+         blk(sx*3.2,0,2.0,0.38,0.38,3.4,0.02) for sx in [-1,1]] | mat("crimson") | flat()
+core = blk(0,0,2.0,5.2,5.2,3.3,0.03) | mat("plaster") | flat()
+lintels = [blk(0,sy*3.2,3.45,7.2,0.48,0.42,0.02) for sy in [-1,1]] + [
+           blk(sx*3.2,0,3.45,0.48,7.2,0.42,0.02) for sx in [-1,1]] | mat("crimson") | flat()
+
+# Sweeping concave upturned hip-gable pavilion roof (Z: 3.6..6.2 m).
+_r_rows = [(5.40,3.55,0.52),(4.85,3.90,0.36),(3.95,4.45,0.20),(2.85,5.15,0.08),(1.65,5.80,0.0)]
+_p = sheet([[(r*k/6,-r,z+u*k*k/36) for k in range(-6,7)] for (r,z,u) in _r_rows], t=0.22)
+roof = [_p | rot(0,0,90*i) for i in range(4)] | mat("gold") | flat()
+cap = blk(0,0,5.76,3.6,3.6,0.34,0.04) | mat("gold") | flat()
+ridge = blk(0,0,6.08,3.6,0.55,0.52,0.04) | mat("gold") | flat()
+
+# THE SIGNATURE TWIN SOARING VERTICAL SPIRES / HORNS rising 9.5 m above the pavilion!
+def spire(sx) = (
+  loft([
+    (3.50, [(sx-0.68,-0.68),(sx+0.68,-0.68),(sx+0.68,0.68),(sx-0.68,0.68)]),
+    (6.20, [(sx-0.55,-0.55),(sx+0.55,-0.55),(sx+0.55,0.55),(sx-0.55,0.55)]),
+    (9.40, [(sx-0.36,-0.36),(sx+0.36,-0.36),(sx+0.36,0.36),(sx-0.36,0.36)]),
+    (12.20,[(sx-0.18,-0.18),(sx+0.18,-0.18),(sx+0.18,0.18),(sx-0.18,0.18)]),
+    (13.60,[(sx-0.06,-0.06),(sx+0.06,-0.06),(sx+0.06,0.06),(sx-0.06,0.06)])
+  ])
+)
+spires = [spire(-2.35), spire(2.35)] | mat("bronze") | flat()
+# Decorative bronze collars ringing both soaring spires.
+collars = [blk(-2.35,0,z,w,w,0.28,0.03) for (z,w) in [(7.2,1.12),(9.6,0.88),(11.6,0.56)]] + [
+           blk(2.35,0,z,w,w,0.28,0.03) for (z,w) in [(7.2,1.12),(9.6,0.88),(11.6,0.56)]] | mat("gold") | flat()

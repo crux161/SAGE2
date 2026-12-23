@@ -1,0 +1,16 @@
+# Ceremonial Overlook Banner Mast & Stepped Stone Plinth (foreground promontory from Images 1 & 3).
+# Metres, Z-up, center-base at (0,0,0), 9.6 m tall.
+def blk(x,y,z,w,d,h,b) = box(w,d,h,at=(x,y,z)) | bevel(all,b)
+
+base = blk(0,0,0.55,1.85,1.85,1.10,0.06) | mat("stone") | flat()
+socket = blk(0,0,1.35,0.92,0.92,0.65,0.04) | mat("bronze") | flat()
+mast = cylinder(0.11,8.20,segs=10) | move(0,0,5.20) | mat("bronze") | flat()
+crossbar = blk(0.65,0,8.45,1.55,0.14,0.14,0.015) | mat("bronze") | flat()
+cap = revolve([(0,9.25),(0.24,9.25),(0.28,9.45),(0.14,9.72),(0,9.95)],segs=12) | mat("gold") | smooth(45)
+# Flowing ceremonial crimson cloth banner (static rest mesh ready for M9 XPBD cloth).
+banner = loft([
+  (8.35, [(0.15,-0.04),(1.28,-0.04),(1.28,0.04),(0.15,0.04)]),
+  (6.50, [(0.18,-0.12),(1.32,-0.06),(1.32,0.02),(0.18,-0.04)]),
+  (4.60, [(0.22,-0.02),(1.35,0.08),(1.35,0.16),(0.22,0.06)]),
+  (2.85, [(0.26,-0.08),(1.30,-0.04),(1.30,0.04),(0.26,0.00)])
+]) | mat("crimson") | flat()

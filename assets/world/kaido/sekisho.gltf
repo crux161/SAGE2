@@ -1,0 +1,508 @@
+{
+  "asset": {
+    "version": "2.0",
+    "generator": "Meiro Kaido"
+  },
+  "scene": 0,
+  "scenes": [
+    {
+      "name": "sekisho",
+      "nodes": [
+        0,
+        1,
+        2,
+        3
+      ]
+    }
+  ],
+  "nodes": [
+    {
+      "mesh": 0,
+      "name": "sekisho.bronze"
+    },
+    {
+      "mesh": 1,
+      "name": "sekisho.timber"
+    },
+    {
+      "mesh": 2,
+      "name": "sekisho.tile"
+    },
+    {
+      "mesh": 3,
+      "name": "sekisho.stone"
+    }
+  ],
+  "meshes": [
+    {
+      "name": "bronze",
+      "primitives": [
+        {
+          "attributes": {
+            "POSITION": 0,
+            "NORMAL": 1,
+            "COLOR_0": 2,
+            "_WEATHER": 3
+          },
+          "indices": 4,
+          "material": 0
+        }
+      ]
+    },
+    {
+      "name": "timber",
+      "primitives": [
+        {
+          "attributes": {
+            "POSITION": 5,
+            "NORMAL": 6,
+            "COLOR_0": 7,
+            "_WEATHER": 8,
+            "TANGENT": 9,
+            "TEXCOORD_0": 10
+          },
+          "indices": 11,
+          "material": 1
+        }
+      ]
+    },
+    {
+      "name": "tile",
+      "primitives": [
+        {
+          "attributes": {
+            "POSITION": 12,
+            "NORMAL": 13,
+            "COLOR_0": 14,
+            "_WEATHER": 15,
+            "TANGENT": 16,
+            "TEXCOORD_0": 17
+          },
+          "indices": 18,
+          "material": 2
+        }
+      ]
+    },
+    {
+      "name": "stone",
+      "primitives": [
+        {
+          "attributes": {
+            "POSITION": 19,
+            "NORMAL": 20,
+            "COLOR_0": 21,
+            "_WEATHER": 22,
+            "TANGENT": 23,
+            "TEXCOORD_0": 24
+          },
+          "indices": 25,
+          "material": 3
+        }
+      ]
+    }
+  ],
+  "materials": [
+    {
+      "name": "bronze",
+      "pbrMetallicRoughness": {
+        "metallicFactor": 0.82,
+        "roughnessFactor": 0.43
+      }
+    },
+    {
+      "name": "timber",
+      "pbrMetallicRoughness": {
+        "metallicFactor": 0,
+        "roughnessFactor": 1,
+        "baseColorTexture": {
+          "index": 0
+        },
+        "metallicRoughnessTexture": {
+          "index": 1
+        }
+      },
+      "occlusionTexture": {
+        "index": 1,
+        "strength": 0.5
+      },
+      "normalTexture": {
+        "index": 2,
+        "scale": 0.56
+      }
+    },
+    {
+      "name": "tile",
+      "pbrMetallicRoughness": {
+        "metallicFactor": 0,
+        "roughnessFactor": 0.57,
+        "baseColorTexture": {
+          "index": 3
+        },
+        "metallicRoughnessTexture": {
+          "index": 4
+        }
+      },
+      "occlusionTexture": {
+        "index": 4,
+        "strength": 0.5
+      },
+      "normalTexture": {
+        "index": 5,
+        "scale": 0.12
+      }
+    },
+    {
+      "name": "stone",
+      "pbrMetallicRoughness": {
+        "metallicFactor": 0,
+        "roughnessFactor": 1,
+        "baseColorTexture": {
+          "index": 3
+        },
+        "metallicRoughnessTexture": {
+          "index": 4
+        }
+      },
+      "occlusionTexture": {
+        "index": 4,
+        "strength": 0.5
+      },
+      "normalTexture": {
+        "index": 5,
+        "scale": 0.48
+      }
+    }
+  ],
+  "accessors": [
+    {
+      "bufferView": 0,
+      "byteOffset": 0,
+      "componentType": 5126,
+      "type": "VEC3",
+      "count": 9504,
+      "min": [
+        -0.2800000011920929,
+        0.18549999594688416,
+        -3.180000066757202
+      ],
+      "max": [
+        2.7699999809265137,
+        3.434999942779541,
+        3.180000066757202
+      ]
+    },
+    {
+      "bufferView": 0,
+      "byteOffset": 12,
+      "componentType": 5126,
+      "type": "VEC3",
+      "count": 9504
+    },
+    {
+      "bufferView": 0,
+      "byteOffset": 24,
+      "componentType": 5121,
+      "type": "VEC4",
+      "count": 9504,
+      "normalized": true
+    },
+    {
+      "bufferView": 0,
+      "byteOffset": 28,
+      "componentType": 5121,
+      "type": "VEC4",
+      "count": 9504,
+      "normalized": true
+    },
+    {
+      "bufferView": 1,
+      "byteOffset": 0,
+      "componentType": 5123,
+      "type": "SCALAR",
+      "count": 19536
+    },
+    {
+      "bufferView": 2,
+      "byteOffset": 0,
+      "componentType": 5126,
+      "type": "VEC3",
+      "count": 14599,
+      "min": [
+        -1.3285000324249268,
+        0.08699999749660492,
+        -8.352999687194824
+      ],
+      "max": [
+        3.259999990463257,
+        5.636000156402588,
+        8.352999687194824
+      ]
+    },
+    {
+      "bufferView": 2,
+      "byteOffset": 12,
+      "componentType": 5126,
+      "type": "VEC3",
+      "count": 14599
+    },
+    {
+      "bufferView": 2,
+      "byteOffset": 48,
+      "componentType": 5121,
+      "type": "VEC4",
+      "count": 14599,
+      "normalized": true
+    },
+    {
+      "bufferView": 2,
+      "byteOffset": 52,
+      "componentType": 5121,
+      "type": "VEC4",
+      "count": 14599,
+      "normalized": true
+    },
+    {
+      "bufferView": 2,
+      "byteOffset": 24,
+      "componentType": 5126,
+      "type": "VEC4",
+      "count": 14599
+    },
+    {
+      "bufferView": 2,
+      "byteOffset": 40,
+      "componentType": 5126,
+      "type": "VEC2",
+      "count": 14599
+    },
+    {
+      "bufferView": 3,
+      "byteOffset": 0,
+      "componentType": 5123,
+      "type": "SCALAR",
+      "count": 26928
+    },
+    {
+      "bufferView": 4,
+      "byteOffset": 0,
+      "componentType": 5126,
+      "type": "VEC3",
+      "count": 15482,
+      "min": [
+        -1.3420000076293945,
+        3.9600000381469727,
+        -4.145500183105469
+      ],
+      "max": [
+        3.1535000801086426,
+        6.072000026702881,
+        4.145500183105469
+      ]
+    },
+    {
+      "bufferView": 4,
+      "byteOffset": 12,
+      "componentType": 5126,
+      "type": "VEC3",
+      "count": 15482
+    },
+    {
+      "bufferView": 4,
+      "byteOffset": 48,
+      "componentType": 5121,
+      "type": "VEC4",
+      "count": 15482,
+      "normalized": true
+    },
+    {
+      "bufferView": 4,
+      "byteOffset": 52,
+      "componentType": 5121,
+      "type": "VEC4",
+      "count": 15482,
+      "normalized": true
+    },
+    {
+      "bufferView": 4,
+      "byteOffset": 24,
+      "componentType": 5126,
+      "type": "VEC4",
+      "count": 15482
+    },
+    {
+      "bufferView": 4,
+      "byteOffset": 40,
+      "componentType": 5126,
+      "type": "VEC2",
+      "count": 15482
+    },
+    {
+      "bufferView": 5,
+      "byteOffset": 0,
+      "componentType": 5123,
+      "type": "SCALAR",
+      "count": 47424
+    },
+    {
+      "bufferView": 6,
+      "byteOffset": 0,
+      "componentType": 5126,
+      "type": "VEC3",
+      "count": 576,
+      "min": [
+        -0.45500001311302185,
+        -0.41999998688697815,
+        -8.318499565124512
+      ],
+      "max": [
+        2.932499885559082,
+        0.24899999797344208,
+        8.318499565124512
+      ]
+    },
+    {
+      "bufferView": 6,
+      "byteOffset": 12,
+      "componentType": 5126,
+      "type": "VEC3",
+      "count": 576
+    },
+    {
+      "bufferView": 6,
+      "byteOffset": 48,
+      "componentType": 5121,
+      "type": "VEC4",
+      "count": 576,
+      "normalized": true
+    },
+    {
+      "bufferView": 6,
+      "byteOffset": 52,
+      "componentType": 5121,
+      "type": "VEC4",
+      "count": 576,
+      "normalized": true
+    },
+    {
+      "bufferView": 6,
+      "byteOffset": 24,
+      "componentType": 5126,
+      "type": "VEC4",
+      "count": 576
+    },
+    {
+      "bufferView": 6,
+      "byteOffset": 40,
+      "componentType": 5126,
+      "type": "VEC2",
+      "count": 576
+    },
+    {
+      "bufferView": 7,
+      "byteOffset": 0,
+      "componentType": 5123,
+      "type": "SCALAR",
+      "count": 792
+    }
+  ],
+  "bufferViews": [
+    {
+      "buffer": 0,
+      "byteLength": 304128,
+      "byteOffset": 0,
+      "target": 34962,
+      "byteStride": 32
+    },
+    {
+      "buffer": 0,
+      "byteLength": 39072,
+      "byteOffset": 304128,
+      "target": 34963
+    },
+    {
+      "buffer": 0,
+      "byteLength": 817544,
+      "byteOffset": 343200,
+      "target": 34962,
+      "byteStride": 56
+    },
+    {
+      "buffer": 0,
+      "byteLength": 53856,
+      "byteOffset": 1160744,
+      "target": 34963
+    },
+    {
+      "buffer": 0,
+      "byteLength": 866992,
+      "byteOffset": 1214600,
+      "target": 34962,
+      "byteStride": 56
+    },
+    {
+      "buffer": 0,
+      "byteLength": 94848,
+      "byteOffset": 2081592,
+      "target": 34963
+    },
+    {
+      "buffer": 0,
+      "byteLength": 32256,
+      "byteOffset": 2176440,
+      "target": 34962,
+      "byteStride": 56
+    },
+    {
+      "buffer": 0,
+      "byteLength": 1584,
+      "byteOffset": 2208696,
+      "target": 34963
+    }
+  ],
+  "buffers": [
+    {
+      "uri": "sekisho.bin",
+      "byteLength": 2210280
+    }
+  ],
+  "images": [
+    {
+      "uri": "maps/rough_wood_diff_1k.jpg"
+    },
+    {
+      "uri": "maps/rough_wood_arm_1k.jpg"
+    },
+    {
+      "uri": "maps/rough_wood_nor_gl_1k.jpg"
+    },
+    {
+      "uri": "maps/rock_surface_diff_1k.jpg"
+    },
+    {
+      "uri": "maps/rock_surface_arm_1k.jpg"
+    },
+    {
+      "uri": "maps/rock_surface_nor_gl_1k.jpg"
+    }
+  ],
+  "textures": [
+    {
+      "source": 0
+    },
+    {
+      "source": 1
+    },
+    {
+      "source": 2
+    },
+    {
+      "source": 3
+    },
+    {
+      "source": 4
+    },
+    {
+      "source": 5
+    }
+  ]
+}

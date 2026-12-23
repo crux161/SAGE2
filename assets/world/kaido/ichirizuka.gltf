@@ -1,0 +1,392 @@
+{
+  "asset": {
+    "version": "2.0",
+    "generator": "Meiro Kaido"
+  },
+  "scene": 0,
+  "scenes": [
+    {
+      "name": "ichirizuka",
+      "nodes": [
+        0,
+        1,
+        2
+      ]
+    }
+  ],
+  "nodes": [
+    {
+      "mesh": 0,
+      "name": "ichirizuka.turf"
+    },
+    {
+      "mesh": 1,
+      "name": "ichirizuka.foliage"
+    },
+    {
+      "mesh": 2,
+      "name": "ichirizuka.bark"
+    }
+  ],
+  "meshes": [
+    {
+      "name": "turf",
+      "primitives": [
+        {
+          "attributes": {
+            "POSITION": 0,
+            "NORMAL": 1,
+            "COLOR_0": 2,
+            "_WEATHER": 3,
+            "TANGENT": 4,
+            "TEXCOORD_0": 5
+          },
+          "indices": 6,
+          "material": 0
+        }
+      ]
+    },
+    {
+      "name": "foliage",
+      "primitives": [
+        {
+          "attributes": {
+            "POSITION": 7,
+            "NORMAL": 8,
+            "COLOR_0": 9,
+            "_WEATHER": 10
+          },
+          "indices": 11,
+          "material": 1
+        }
+      ]
+    },
+    {
+      "name": "bark",
+      "primitives": [
+        {
+          "attributes": {
+            "POSITION": 12,
+            "NORMAL": 13,
+            "COLOR_0": 14,
+            "_WEATHER": 15,
+            "TANGENT": 16,
+            "TEXCOORD_0": 17
+          },
+          "indices": 18,
+          "material": 2
+        }
+      ]
+    }
+  ],
+  "materials": [
+    {
+      "name": "turf",
+      "pbrMetallicRoughness": {
+        "metallicFactor": 0,
+        "roughnessFactor": 1,
+        "baseColorTexture": {
+          "index": 0
+        },
+        "metallicRoughnessTexture": {
+          "index": 1
+        }
+      },
+      "occlusionTexture": {
+        "index": 1,
+        "strength": 0.5
+      },
+      "normalTexture": {
+        "index": 2,
+        "scale": 0.86
+      }
+    },
+    {
+      "name": "foliage",
+      "pbrMetallicRoughness": {
+        "metallicFactor": 0,
+        "roughnessFactor": 0.64
+      },
+      "doubleSided": true
+    },
+    {
+      "name": "bark",
+      "pbrMetallicRoughness": {
+        "metallicFactor": 0,
+        "roughnessFactor": 1,
+        "baseColorTexture": {
+          "index": 3
+        },
+        "metallicRoughnessTexture": {
+          "index": 4
+        }
+      },
+      "occlusionTexture": {
+        "index": 4,
+        "strength": 0.5
+      },
+      "normalTexture": {
+        "index": 5,
+        "scale": 0.88
+      }
+    }
+  ],
+  "accessors": [
+    {
+      "bufferView": 0,
+      "byteOffset": 0,
+      "componentType": 5126,
+      "type": "VEC3",
+      "count": 1760,
+      "min": [
+        -4.55,
+        -0.42684041787930294,
+        -4.55
+      ],
+      "max": [
+        4.55,
+        1.5530770148754087,
+        4.55
+      ]
+    },
+    {
+      "bufferView": 0,
+      "byteOffset": 12,
+      "componentType": 5126,
+      "type": "VEC3",
+      "count": 1760
+    },
+    {
+      "bufferView": 0,
+      "byteOffset": 48,
+      "componentType": 5121,
+      "type": "VEC4",
+      "count": 1760,
+      "normalized": true
+    },
+    {
+      "bufferView": 0,
+      "byteOffset": 52,
+      "componentType": 5121,
+      "type": "VEC4",
+      "count": 1760,
+      "normalized": true
+    },
+    {
+      "bufferView": 0,
+      "byteOffset": 24,
+      "componentType": 5126,
+      "type": "VEC4",
+      "count": 1760
+    },
+    {
+      "bufferView": 0,
+      "byteOffset": 40,
+      "componentType": 5126,
+      "type": "VEC2",
+      "count": 1760
+    },
+    {
+      "bufferView": 1,
+      "byteOffset": 0,
+      "componentType": 5123,
+      "type": "SCALAR",
+      "count": 9840
+    },
+    {
+      "bufferView": 2,
+      "byteOffset": 0,
+      "componentType": 5126,
+      "type": "VEC3",
+      "count": 169290,
+      "min": [
+        -4.312576892757939,
+        -0.14713286543680723,
+        -4.259871852773551
+      ],
+      "max": [
+        4.27038990656134,
+        9.156062089575796,
+        4.322283437214542
+      ]
+    },
+    {
+      "bufferView": 2,
+      "byteOffset": 12,
+      "componentType": 5126,
+      "type": "VEC3",
+      "count": 169290
+    },
+    {
+      "bufferView": 2,
+      "byteOffset": 24,
+      "componentType": 5121,
+      "type": "VEC4",
+      "count": 169290,
+      "normalized": true
+    },
+    {
+      "bufferView": 2,
+      "byteOffset": 28,
+      "componentType": 5121,
+      "type": "VEC4",
+      "count": 169290,
+      "normalized": true
+    },
+    {
+      "bufferView": 3,
+      "byteOffset": 0,
+      "componentType": 5125,
+      "type": "SCALAR",
+      "count": 327240
+    },
+    {
+      "bufferView": 4,
+      "byteOffset": 0,
+      "componentType": 5126,
+      "type": "VEC3",
+      "count": 43569,
+      "min": [
+        -4.300962931691127,
+        0.8852523574217949,
+        -3.625252527435608
+      ],
+      "max": [
+        3.651605243854223,
+        9.14007586194127,
+        3.5684351783174497
+      ]
+    },
+    {
+      "bufferView": 4,
+      "byteOffset": 12,
+      "componentType": 5126,
+      "type": "VEC3",
+      "count": 43569
+    },
+    {
+      "bufferView": 4,
+      "byteOffset": 48,
+      "componentType": 5121,
+      "type": "VEC4",
+      "count": 43569,
+      "normalized": true
+    },
+    {
+      "bufferView": 4,
+      "byteOffset": 52,
+      "componentType": 5121,
+      "type": "VEC4",
+      "count": 43569,
+      "normalized": true
+    },
+    {
+      "bufferView": 4,
+      "byteOffset": 24,
+      "componentType": 5126,
+      "type": "VEC4",
+      "count": 43569
+    },
+    {
+      "bufferView": 4,
+      "byteOffset": 40,
+      "componentType": 5126,
+      "type": "VEC2",
+      "count": 43569
+    },
+    {
+      "bufferView": 5,
+      "byteOffset": 0,
+      "componentType": 5123,
+      "type": "SCALAR",
+      "count": 82887
+    }
+  ],
+  "bufferViews": [
+    {
+      "buffer": 0,
+      "byteLength": 98560,
+      "byteOffset": 0,
+      "target": 34962,
+      "byteStride": 56
+    },
+    {
+      "buffer": 0,
+      "byteLength": 19680,
+      "byteOffset": 98560,
+      "target": 34963
+    },
+    {
+      "buffer": 0,
+      "byteLength": 5417280,
+      "byteOffset": 118240,
+      "target": 34962,
+      "byteStride": 32
+    },
+    {
+      "buffer": 0,
+      "byteLength": 1308960,
+      "byteOffset": 5535520,
+      "target": 34963
+    },
+    {
+      "buffer": 0,
+      "byteLength": 2439864,
+      "byteOffset": 6844480,
+      "target": 34962,
+      "byteStride": 56
+    },
+    {
+      "buffer": 0,
+      "byteLength": 165774,
+      "byteOffset": 9284344,
+      "target": 34963
+    }
+  ],
+  "buffers": [
+    {
+      "uri": "ichirizuka.bin",
+      "byteLength": 9450118
+    }
+  ],
+  "images": [
+    {
+      "uri": "maps/leafy_grass_diff_1k.jpg"
+    },
+    {
+      "uri": "maps/leafy_grass_arm_1k.jpg"
+    },
+    {
+      "uri": "maps/leafy_grass_nor_gl_1k.jpg"
+    },
+    {
+      "uri": "maps/japanese_hackberry_bark_diff_1k.jpg"
+    },
+    {
+      "uri": "maps/japanese_hackberry_bark_arm_1k.jpg"
+    },
+    {
+      "uri": "maps/japanese_hackberry_bark_nor_gl_1k.jpg"
+    }
+  ],
+  "textures": [
+    {
+      "source": 0
+    },
+    {
+      "source": 1
+    },
+    {
+      "source": 2
+    },
+    {
+      "source": 3
+    },
+    {
+      "source": 4
+    },
+    {
+      "source": 5
+    }
+  ]
+}

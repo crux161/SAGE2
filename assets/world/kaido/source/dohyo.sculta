@@ -1,0 +1,14 @@
+# Junction stone. Front -Y and flank +X. Metres, z=0 at verge.
+# Clipped shoulders, two courses of roughly squared foundation stones.
+def block(x,y,z,w,d,h,c) = box(w,d,h,at=(x,y,z)) | bevel(all,c)
+sole = block(0,0,-0.040,1.02,0.94,0.34,0.048) | mat("stone") | flat()
+seat = [block(-0.196,-0.018,0.222,0.418,0.754,0.20,0.023),block(0.211,0.006,0.218,0.388,0.72,0.20,0.030)] | mat("stone") | flat()
+# Asymmetric pits and flake loss on the arrises.
+_core = block(0,0,1.09,0.464,0.436,1.62,0.018)
+_s = _core | bisect(normal=(0.51,0,0.86), offset=1.635, clear_inner=false) | bisect(normal=(-0.51,0,0.86), offset=1.635, clear_inner=false)
+def scar(x,y,z,r) = icosphere(r,subdiv=1) | scale(1,1,1.75) | move(x,y,z)
+_worn = _s | cut(scar(-0.25,-0.232,0.59,0.064)) | cut(scar(0.24,-0.23,1.14,0.045)) | cut(scar(0.235,0.221,1.68,0.052)) | cut(scar(-0.225,-0.22,1.776,0.056))
+# Two deeply incised directional marks. Leave the inscription fields blank.
+_outline = [(-0.145,-0.017),(0.034,-0.017),(0.004,-0.076),(0.155,0),(0.004,0.076),(0.034,0.017),(-0.145,0.017)]
+_arrow = extrude2d(_outline,0.198,0.25) | rot(90,0,0) | move(0,0,1.585)
+post = _worn | cut(_arrow) | cut(_arrow | rot(0,180,0) | move(0,0,3.17) | rot(0,0,90)) | mat("stone") | flat()

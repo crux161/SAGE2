@@ -1,0 +1,55 @@
+# Koraimon checkpoint. Approach from -X, open leaves shelter under two return roofs.
+# Main post centres 5.8 m apart. Short stockade wings close off the shoulders.
+def beam(x,y,z,w,d,h) = box(w,d,h,at=(x,y,z)) | bevel(all,0.012)
+def pair(part) = [part | move(0,s*2.9,0) for s in [-1,1]]
+def wings(part) = [part | move(0,s*5.7,0) for s in [-1,1]]
+def doors(part) = [part | move(0,s*2.558,0) for s in [-1,1]]
+footings = pair([beam(0,0,-0.09,0.91,0.94,0.66),beam(2.58,0,-0.106,0.705,0.727,0.61)]) | mat("stone")
+standards = pair([beam(0,0,2.50,0.53,0.53,4.56),beam(2.58,0,1.942,0.356,0.356,3.51)]) | mat("timber")
+shoes = pair([beam(0,0,0.413,0.56,0.56,0.36),beam(2.58,0,0.332,0.38,0.38,0.293)]) | mat("bronze")
+lintel = beam(0,0,4.337,0.466,7.249,0.504) | mat("timber")
+header = beam(0,0,4.766,0.574,7.352,0.245) | mat("timber")
+ties = pair([beam(1.43,0,3.65,3.66,0.238,0.291),beam(1.33,0,0.825,3.41,0.162,0.144)]) | mat("timber")
+keys = pair([beam(-0.033,k*0.45,4.34,0.57,0.111,0.582) for k in [-1,1]]) | mat("timber")
+# Doors in the open position, iron strap hinges, bosses and a drop ring on each leaf.
+boards = doors([beam(0.043+i*0.307,0,1.842,0.308,0.12,3.433) for i in range(9)]) | mat("timber")
+stiles = doors([beam(x,0,1.842,0.155,0.198,3.51) for x in [-0.106,2.59]]) | mat("timber")
+rails = doors([beam(1.25,0,z,2.82,0.193,0.174) for z in [0.293,1.221,2.453,3.381]]) | mat("timber")
+straps = doors([box(1.395,0.211,0.108,at=(0.48,0,z)) for z in [0.293,1.221,2.453,3.381]]) | mat("bronze")
+def stud(x,y,z,r) = revolve([(0,0),(r,0),(r,0.014),(r*0.72,0.031),(0,0.037)],segs=10) | rot(90,0,0) | move(x,y,z)
+def studs(z) = [stud(-0.116+0.285*k,-0.10,z,0.034) for k in range(5)]
+_heads = studs(0.293)+studs(1.221)+studs(2.453)+studs(3.381)
+rivets = doors(_heads) | mat("bronze")
+backstuds = doors(_heads | rot(180,0,0) | move(0,0,3.674)) | mat("bronze")
+guards = doors([stud(2.37,-0.06,1.611,0.105),stud(2.37,-0.06,1.611,0.105) | rot(180,0,0) | move(0,0,3.222)]) | mat("bronze")
+_ring = sweep([(0.015*cos(i*pi/4),0.015*sin(i*pi/4)) for i in range(8)],[(0.092*sin(j*pi/10),0,0.092*cos(j*pi/10)) for j in range(1,20)])
+pulls = doors([_ring | move(2.37,s*0.099,1.535) for s in [-1,1]]) | mat("bronze")
+# Each roof has its own ridge plate, expressed rafters and scalloped clay cover tiles.
+_slope = [(-1.314,0.0),(-0.98,0.09),(-0.64,0.199),(-0.305,0.34),(0,0.49),(0.305,0.34),(0.64,0.199),(0.98,0.09),(1.314,0.0)]
+def strip(h,span) = extrude2d(_slope+[(x,z+h) for (x,z) in [(-a,b) for (a,b) in _slope]],-span,span) | rot(90,0,0)
+def cornice(span) = [beam(s*1.28,0,-0.009,0.097,span*2,0.17) for s in [-1,1]]
+def crown(span) = [beam(0,0,0.686,0.373,span*2,0.132),beam(0,0,0.794,0.314,span*2+0.072,0.066),beam(0,0,0.88,0.234,span*2+0.131,0.106)]
+def row(span,n,part) = [part | move(0,-span+i*2*span/n,0) for i in range(n+1)]
+_rib = sweep([(0.076*cos(i*pi/6),0.076*sin(i*pi/6)) for i in range(12)],[(x,0,z+0.171) for (x,z) in _slope])
+_rounds = [stud(0,0,0,0.089) | rot(0,0,s*90) | move(s*1.305,0,0.166) for s in [-1,1]]
+def lower(part) = pair(part | scale(0.48,1,0.67) | rot(0,0,90) | move(1.38,0,3.96))
+def upper(part) = part | move(0,0,5.139)
+ridge = upper(crown(4.08)) | mat("tile")
+tiles = upper(strip(0.19,4.06)) | mat("tile")
+covers = upper(row(4,28,_rib)) | mat("tile") | smooth(46)
+ends = upper(row(4,28,union(_rounds))) | mat("tile")
+frame = upper(cornice(4.06)+row(3.99,20,strip(0.14,0.054) | move(0,0,-0.137))) | mat("timber")
+gable = upper([strip(0.17,0.072) | move(0,s*4.035,-0.163) for s in [-1,1]]) | mat("timber")
+purlins = upper([beam(x,0,-0.097,0.208,8.196,0.253) for x in [-0.746,0.746]]) | mat("timber")
+brackets = pair([beam(0,0,4.814,2.012,0.276,0.233),beam(0,0,4.653,1.426,0.298,0.157),beam(0,0,4.993,0.449,0.41,0.242)]) | mat("timber")
+saddles = pair([beam(x,0,3.919,0.228,0.844,0.259) for x in [0.195,2.58]]) | mat("timber")
+
+returnRoof = lower([strip(0.19,1.7)]+crown(1.708)) | mat("tile")
+returnRibs = lower(row(1.643,12,_rib)) | mat("tile") | smooth(46)
+returnEaves = lower(cornice(1.697)+row(1.64,8,strip(0.166,0.052) | move(0,0,-0.162))) | mat("timber")
+# Low plank boundary returns; rough stone foot and rain cap.
+curb = wings(beam(0,0,-0.025,0.415,5.237,0.548)) | mat("stone")
+pales = wings([box(0.102,0.212,2.233,at=(0,-2.42+0.22*i,1.343)) | bevel(vertical,0.006) for i in range(23)]) | mat("timber")
+fence = wings([beam(0,y,1.36,0.234,0.234,2.289) for y in [-2.487,0,2.487]]) | mat("timber")
+girts = wings([beam(0.081,0,z,0.107,5.223,0.152) for z in [0.555,1.213,2.051]]) | mat("timber")
+coping = wings([beam(0,0,2.452,0.29,5.277,0.134),beam(0,0,2.553,0.338,5.306,0.07)]) | mat("timber")

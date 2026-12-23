@@ -56,9 +56,11 @@ struct CpuRayHit {
 // (depth capped to guarantee GPU stack[64] never overflows).
 [[nodiscard]] BvhMesh build_bvh(std::vector<GpuTriangle> triangles);
 
+// A rejected candidate must not hide farther triangles in the same primitive.
+using CpuHitFilter = bool (*)(const GpuTriangle&, float u, float v, void*) noexcept;
 // CPU reference traversal (mirrors shaders/pathtrace.slang) for unit tests.
 [[nodiscard]] CpuRayHit trace_bvh_cpu(const BvhMesh& mesh, math::Vec3 origin, math::Vec3 dir,
-                                      float t_max = 1e30f) noexcept;
+                                      float t_max = 1e30f, CpuHitFilter filter = nullptr, void* context = nullptr) noexcept;
 
 // Procedural geometry builders for the M1 look-dev showcase (unit-tested, zero asset deps).
 [[nodiscard]] std::vector<GpuTriangle> make_uv_sphere(float radius, std::uint32_t stacks = 24,

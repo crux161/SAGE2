@@ -58,6 +58,9 @@ if(BUILD_TESTING)
     endif()
     add_test(NAME dcc.scene-import COMMAND scene_import_test)
     set_tests_properties(dcc.scene-import PROPERTIES LABELS dcc ENVIRONMENT "${SAGE2_WINDOW_ENV}" TIMEOUT 60)
+    add_test(NAME dcc.material-visibility COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tools/check_import_materials.py"
+        --program "$<TARGET_FILE:sagelab>" --output "${PROJECT_BINARY_DIR}/captures/material-visibility")
+    set_tests_properties(dcc.material-visibility PROPERTIES LABELS dcc ENVIRONMENT "${SAGE2_WINDOW_ENV}" TIMEOUT 180 RUN_SERIAL TRUE)
     find_program(SAGE2_TEST_BLENDER NAMES blender Blender HINTS "/Applications/Blender.app/Contents/MacOS")
     if(SAGE2_TEST_BLENDER AND EXISTS "${SAGE2_SALTIMBOCCA_MANIFEST}")
         add_test(NAME dcc.blend-editor COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tools/check_blend_import.py"

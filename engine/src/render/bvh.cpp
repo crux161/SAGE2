@@ -228,7 +228,7 @@ BvhMesh build_bvh(std::vector<GpuTriangle> triangles) {
     return out;
 }
 
-CpuRayHit trace_bvh_cpu(const BvhMesh& mesh, math::Vec3 origin, math::Vec3 dir, float t_max) noexcept {
+CpuRayHit trace_bvh_cpu(const BvhMesh& mesh, math::Vec3 origin, math::Vec3 dir, float t_max, CpuHitFilter filter, void* context) noexcept {
     CpuRayHit best{};
     best.t = t_max;
     if (mesh.nodes.empty() || mesh.triangles.empty()) return best;
@@ -259,7 +259,8 @@ CpuRayHit trace_bvh_cpu(const BvhMesh& mesh, math::Vec3 origin, math::Vec3 dir, 
                 const math::Vec3 e2 = v2 - v0;
                 const math::Vec3 pvec = math::cross(dir, e2);
                 const float det = math::dot(e1, pvec);
-                if (std::abs(det) < 1e-7f) continue;
+                const double determinant_scale=std::sqrt(double(math::dot(e1,e1))*math::dot(e2,e2)*math::dot(dir,dir));
+                if (std::abs(det) <= determinant_scale*1e-7) continue;
                 const float inv_det = 1.0f / det;
                 const math::Vec3 tvec = origin - v0;
                 const float u = math::dot(tvec, pvec) * inv_det;
@@ -269,6 +270,7 @@ CpuRayHit trace_bvh_cpu(const BvhMesh& mesh, math::Vec3 origin, math::Vec3 dir, 
                 if (v < 0.0f || u + v > 1.0f) continue;
                 const float t = math::dot(e2, qvec) * inv_det;
                 if (t > 1e-5f && t < best.t) {
+                    if (filter && !filter(tri,u,v,context)) continue;
                     const float w = 1.0f - u - v;
                     const math::Vec3 n0{tri.n0[0], tri.n0[1], tri.n0[2]};
                     const math::Vec3 n1{tri.n1[0], tri.n1[1], tri.n1[2]};

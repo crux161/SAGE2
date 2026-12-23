@@ -69,13 +69,16 @@ struct alignas(16) GpuPbrMaterial {
     float metallic{0.0f};
     float roughness{0.45f};
     float ior{1.5f};
-    float pad0{0.0f};
+    float alpha_cutoff{0.5f};
     std::uint32_t base_color_tex{kNoTex};
     std::uint32_t mr_tex{kNoTex};
     std::uint32_t normal_tex{kNoTex};
     std::uint32_t flags{0};
+    std::uint32_t emissive_tex{kNoTex}, occlusion_tex{kNoTex}, transmission_tex{kNoTex}, alpha_mode{};
+    float normal_scale{1.0f}, occlusion_strength{1.0f}, transmission{};
+    std::uint32_t double_sided{1};
 };
-static_assert(sizeof(GpuPbrMaterial) == 80);
+static_assert(sizeof(GpuPbrMaterial) == 112);
 
 struct alignas(16) GpuCameraParams {
     float right[4]{};
@@ -86,8 +89,9 @@ struct alignas(16) GpuCameraParams {
     float aperture_radius{0.0f};
     float focus_distance{3.5f};
     float aspect{1.333f};
+    float near_plane{0.01f}, far_plane{10000.0f}, pad[2]{};
 };
-static_assert(sizeof(GpuCameraParams) == 80);
+static_assert(sizeof(GpuCameraParams) == 96);
 
 struct alignas(16) GpuRenderParams {
     std::uint32_t rays_per_pixel{2};
@@ -419,6 +423,8 @@ struct VulkanState {
         VkImage image{};
         VmaAllocation memory{};
         VkImageView view{};
+        std::uint32_t width{},height{};
+        std::vector<std::uint8_t> alpha; // retained only for nonopaque picking
     };
     std::vector<MaterialTexSlot> material_textures;
     std::uint32_t material_texture_limit{32};
@@ -617,6 +623,9 @@ struct GpuMaterial {
     std::uint32_t base_color_tex{kNoTex};
     std::uint32_t mr_tex{kNoTex};
     std::uint32_t normal_tex{kNoTex};
+    std::uint32_t emissive_tex{kNoTex}, occlusion_tex{kNoTex}, transmission_tex{kNoTex}, alpha_mode{};
+    float alpha_cutoff{0.5f}, normal_scale{1.0f}, occlusion_strength{1.0f}, transmission{};
+    std::uint32_t double_sided{1};
 };
 
 struct GpuShader {
@@ -1641,11 +1650,18 @@ Result<std::uint32_t> Renderer::upload_material_texture(std::uint32_t width, std
     VK_TRY(s.d.vkQueueWaitIdle(s.queue));
     destroy_buffer(s.allocator, staging);
 
+    slot.width=width; slot.height=height;
+    for (std::size_t i=3;i<rgba8.size();i+=4) if (rgba8[i]!=255) {
+        slot.alpha.resize(std::size_t{width}*height);
+        for (std::size_t j=0;j<slot.alpha.size();++j) slot.alpha[j]=rgba8[j*4+3];
+        break;
+    }
     const std::uint32_t index=static_cast<std::uint32_t>(free_slot);
-    if (free_slot==s.material_textures.size()) s.material_textures.push_back(slot);
-    else s.material_textures[free_slot]=slot;
+    const auto view=slot.view;
+    if (free_slot==s.material_textures.size()) s.material_textures.push_back(std::move(slot));
+    else s.material_textures[free_slot]=std::move(slot);
 
-    const VkDescriptorImageInfo desc{VK_NULL_HANDLE, slot.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+    const VkDescriptorImageInfo desc{VK_NULL_HANDLE, view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
     VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
     write.dstSet = s.pt_descriptor_set;
     write.dstBinding = 11;
@@ -2066,6 +2082,11 @@ Result<void> Renderer::draw_pathtrace(Assets& assets, Scene& scene, std::uint32_
             mat.mr_tex = gm_mat.mr_tex;
             mat.normal_tex = gm_mat.normal_tex;
             mat.flags = p.flags;
+            mat.emissive_tex=gm_mat.emissive_tex; mat.occlusion_tex=gm_mat.occlusion_tex;
+            mat.transmission_tex=gm_mat.transmission_tex; mat.alpha_mode=gm_mat.alpha_mode;
+            mat.alpha_cutoff=gm_mat.alpha_cutoff; mat.normal_scale=gm_mat.normal_scale;
+            mat.occlusion_strength=gm_mat.occlusion_strength; mat.transmission=gm_mat.transmission;
+            mat.double_sided=gm_mat.double_sided;
         }
         gpu_materials.push_back(mat);
     }
@@ -2124,6 +2145,8 @@ Result<void> Renderer::draw_pathtrace(Assets& assets, Scene& scene, std::uint32_
     cam_ubo.aperture_radius = aperture_radius;
     cam_ubo.focus_distance = std::max(s.camera.focus_distance_m, 0.1f);
     cam_ubo.aspect = static_cast<float>(rw) / static_cast<float>(rh);
+    cam_ubo.near_plane=std::max(s.camera.near_plane,0.0f);
+    cam_ubo.far_plane=std::max(s.camera.far_plane,cam_ubo.near_plane+0.001f);
     std::memcpy(s.camera_ubo.mapped, &cam_ubo, sizeof(cam_ubo));
     VK_TRY(vmaFlushAllocation(s.allocator, s.camera_ubo.allocation, 0, VK_WHOLE_SIZE));
 
@@ -3450,6 +3473,9 @@ Result<Sage2Entity> Renderer::import_gltf_scene(Assets& assets, Scene& scene, Sa
         std::copy(std::begin(source.base_color),std::end(source.base_color),material->pbr.base_color);
         std::copy(std::begin(source.emission),std::end(source.emission),material->pbr.emission);
         material->pbr.metallic=source.metallic; material->pbr.roughness=source.roughness; material->pbr.ior=source.ior;
+        material->alpha_mode=source.alpha_mode; material->alpha_cutoff=source.alpha_cutoff;
+        material->double_sided=source.double_sided; material->normal_scale=source.normal_scale;
+        material->occlusion_strength=source.occlusion_strength; material->transmission=source.transmission;
         auto upload=[&](const render::LoadedTexture2D& texture,std::uint32_t& slot) -> Result<void> {
             if (texture.rgba8.empty()) return {};
             if (!state_->device) return std::unexpected(SAGE2_GRAPHICS_STATE);
@@ -3460,8 +3486,12 @@ Result<Sage2Entity> Renderer::import_gltf_scene(Assets& assets, Scene& scene, Sa
         if (auto r=upload(source.base_color_tex,material->base_color_tex);!r) return rollback(r.error());
         if (auto r=upload(source.metallic_roughness_tex,material->mr_tex);!r) return rollback(r.error());
         if (auto r=upload(source.normal_tex,material->normal_tex);!r) return rollback(r.error());
+        if (auto r=upload(source.emissive_tex,material->emissive_tex);!r) return rollback(r.error());
+        if (auto r=upload(source.occlusion_tex,material->occlusion_tex);!r) return rollback(r.error());
+        if (auto r=upload(source.transmission_tex,material->transmission_tex);!r) return rollback(r.error());
         (*assets.materials.edit(*handle))->gpu=std::move(material);
     }
+    const auto empty=std::count_if(loaded->primitives.begin(),loaded->primitives.end(),[](const auto& primitive){return primitive.bvh.triangles.empty();});
     std::vector<Sage2AssetHandle> meshes;
     for (auto& primitive : loaded->primitives) {
         auto handle=assets.create(guid+(++serial),SAGE2_ASSET_MESH,{primitive.bvh.triangles.size()*sizeof(render::GpuTriangle),0x5343454EULL});
@@ -3509,7 +3539,7 @@ Result<Sage2Entity> Renderer::import_gltf_scene(Assets& assets, Scene& scene, Sa
     registry.emplace<ImportAssets>(*root,std::move(handles));
     ++state_->geometry_revision;
     reset_accumulation();
-    state_->set_diagnostic("Imported authored glTF scene without normalization");
+    state_->set_diagnostic("Imported authored glTF scene without normalization; "+std::to_string(empty)+" empty primitives retained");
     return *root;
 }
 
@@ -3533,6 +3563,9 @@ void Renderer::release_import_textures(const Assets& assets,std::span<const Sage
             release_material_texture(gpu.base_color_tex);
             release_material_texture(gpu.mr_tex);
             release_material_texture(gpu.normal_tex);
+            release_material_texture(gpu.emissive_tex);
+            release_material_texture(gpu.occlusion_tex);
+            release_material_texture(gpu.transmission_tex);
         }
     }
     ++state_->geometry_revision;
@@ -3913,6 +3946,45 @@ Result<Sage2PickResult> Renderer::pick_ray(const Assets& assets, Scene& scene,
         }
     }
 
+    const auto cameraTransform=math::camera_transform({},s.camera.yaw_deg,s.camera.pitch_deg);
+    const math::Vec3 forward{-cameraTransform.m[8],-cameraTransform.m[9],-cameraTransform.m[10]};
+    const float cosine=std::max(math::dot(ray.dir,forward),1e-4f);
+    const float nearDistance=std::max(s.camera.near_plane,0.0f)/cosine;
+    const float farDistance=std::max(s.camera.far_plane,s.camera.near_plane+0.001f)/cosine;
+    const auto clippedOrigin=ray.origin+ray.dir*nearDistance;
+    struct PickFilter {
+        const GpuMaterial* material{};
+        const VulkanState::MaterialTexSlot* texture{};
+        math::Vec3 direction{};
+    };
+    auto visible=[](const render::GpuTriangle& tri,float u,float v,void* pointer) noexcept {
+        const auto& f=*static_cast<PickFilter*>(pointer);
+        if (!f.material) return true;
+        const auto& m=*f.material;
+        if (!m.double_sided) {
+            const math::Vec3 a{tri.v1[0]-tri.v0[0],tri.v1[1]-tri.v0[1],tri.v1[2]-tri.v0[2]};
+            const math::Vec3 b{tri.v2[0]-tri.v0[0],tri.v2[1]-tri.v0[1],tri.v2[2]-tri.v0[2]};
+            if (math::dot(math::cross(a,b),f.direction)>=0) return false;
+        }
+        if (!m.alpha_mode) return true;
+        float alpha=m.pbr.base_color[3];
+        if (f.texture && !f.texture->alpha.empty()) {
+            const auto& t=*f.texture; const float w=1-u-v;
+            const float x=(tri.v0[3]*w+tri.v1[3]*u+tri.v2[3]*v)*t.width-0.5f;
+            const float y=(tri.n0[3]*w+tri.n1[3]*u+tri.n2[3]*v)*t.height-0.5f;
+            const int ix=static_cast<int>(std::floor(x)),iy=static_cast<int>(std::floor(y));
+            const float fx=x-std::floor(x),fy=y-std::floor(y);
+            auto at=[&](int a,int b) {
+                a=(a%static_cast<int>(t.width)+static_cast<int>(t.width))%static_cast<int>(t.width);
+                b=(b%static_cast<int>(t.height)+static_cast<int>(t.height))%static_cast<int>(t.height);
+                return t.alpha[static_cast<std::size_t>(b)*t.width+a]/255.0f;
+            };
+            alpha*=std::lerp(std::lerp(at(ix,iy),at(ix+1,iy),fx),std::lerp(at(ix,iy+1),at(ix+1,iy+1),fx),fy);
+        }
+        // Blend picking is deterministic: select coverage >=10%; mask uses
+        // the authored cutoff. It must never randomly flicker with the render.
+        return alpha >= (m.alpha_mode==1 ? m.alpha_cutoff : 0.1f);
+    };
     // 2. Exact SAH BVH raycast across all EnTT <Transform, Renderable> entities.
     auto view = scene.registry().view<Transform, Renderable>();
     for (auto entity : view) {
@@ -3922,10 +3994,17 @@ Result<Sage2PickResult> Renderer::pick_ray(const Assets& assets, Scene& scene,
 
         const math::Mat4 model = scene.world_matrix(entity);
         const math::Mat4 inv_model = math::mat4_inverse(model);
-        const math::Vec3 local_orig = math::transform_point(inv_model, ray.origin);
+        const math::Vec3 local_orig = math::transform_point(inv_model, clippedOrigin);
         const math::Vec3 local_dir = math::transform_vector(inv_model, ray.dir);
 
-        const auto hit = render::trace_bvh_cpu((*mesh)->gpu->bvh, local_orig, local_dir);
+        PickFilter filter{}; filter.direction=local_dir;
+        if (const auto material=assets.materials.get(binding.material);material && (*material)->gpu) {
+            filter.material=(*material)->gpu.get();
+            const auto texture=filter.material->base_color_tex;
+            if (texture<s.material_textures.size()) filter.texture=&s.material_textures[texture];
+        }
+        const auto hit = render::trace_bvh_cpu((*mesh)->gpu->bvh, local_orig, local_dir,
+            std::min(result.distance,farDistance)-nearDistance,visible,&filter);
         if (!hit.hit) continue;
 
         const math::Vec3 hit_local = local_orig + local_dir * hit.t;

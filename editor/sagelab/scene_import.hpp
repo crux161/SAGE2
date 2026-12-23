@@ -14,6 +14,8 @@ struct ImportedBundle {
     QHash<Sage2Entity,QJsonObject> metadata;
     std::vector<Sage2SceneNode> nodes;
     QStringList warnings;
+    Sage2Camera previewCamera{};
+    bool hasPreviewCamera{};
 };
 bool importBundle(const Sage2SceneApi&,Sage2Engine,const QString& directory,
                   Sage2AssetGuid assetNamespace,ImportedBundle&,QString& error);

@@ -29,6 +29,10 @@ struct LoadedMaterial {
     LoadedTexture2D base_color_tex;
     LoadedTexture2D metallic_roughness_tex;
     LoadedTexture2D normal_tex;
+    LoadedTexture2D emissive_tex, occlusion_tex, transmission_tex;
+    std::uint32_t alpha_mode{}; // glTF OPAQUE=0, MASK=1, BLEND=2
+    bool double_sided{true};
+    float alpha_cutoff{0.5f}, normal_scale{1.0f}, occlusion_strength{1.0f}, transmission{};
 };
 
 struct LoadedGltfMesh {

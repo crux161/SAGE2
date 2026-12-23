@@ -15,7 +15,7 @@ runtime skeletal animation or a deformable solver.
 
 ## Use in SAGE·Lab
 
-1. Build SAGE·Lab normally. Keep a Saltimbocca 0.2.0 checkout installed as a
+1. Build SAGE·Lab normally. Keep a Saltimbocca 0.3.0 checkout installed as a
    separate host tool. Blender 4.2+ must be installed locally.
 2. **File → Configure Blender Import…** selects the Saltimbocca `bridge/plugin.json`
    and an optional exact Blender executable. **Detect / Check Blender** displays
@@ -112,14 +112,40 @@ maps rather than repeatedly scanning the entire scene. Current limits include
 65,536 editor entities, 16,384 assets per type, 100,000 source nodes/meshes, and
 256 hierarchy levels; resource limits fail explicitly rather than dropping data.
 
-The initial renderer path supports static opaque metallic/roughness triangle
-assets with UV0 PBR textures. The scene path rejects unsupported extensions,
-skinning/animation/morph channels, vertex-color materials, alpha materials,
-emissive/AO textures, texture transforms/other UV sets and normal-map strengths
-other than 1. The worker's static snapshot mode handles ordinary object animation
-by exporting the selected frame. More complete renderer/material/deformation
-support is independent of process loading; unsupported features are reported.
-The reference Cycles baker also has its own documented surface-closure limits.
+The path-traced import preview supports UV0 metallic/roughness triangles,
+MASK and stochastic BLEND coverage, double-sided materials, normal scale,
+emissive textures/strength, AO modulation and KHR_materials_transmission through
+the existing dielectric path. AO is an artistic albedo modulation here; arbitrary
+layered Cycles closures and full volumetric glTF transmission are not reproduced.
+Alpha rejection happens per triangle during BVH traversal, retaining farther
+layers within the same primitive. Picking uses the same alpha texture and face
+culling, with deterministic >=10% coverage for BLEND and the authored MASK cutoff.
+These import fixes apply to the path-traced preview; hybrid/raster material
+parity remains separate work. Source world shaders, light rigs and compositor
+exposure nodes are not hydrated by this model-import path. Render brightness
+and lighting use the engine environment, not the authoring renderer.
+
+The worker uses a disposable evaluated scene and per-material atlases. It bakes
+procedural groups/mixes, emission, alpha and normals while preserving effective
+object-linked material assignments. It realizes collection/particle/Geometry
+Nodes instances at the current frame, preserving separate exported object nodes.
+The bundle records material approximations and unsupported geometry omissions.
+Embedded file Python remains disabled. Toon lighting, missing legacy shader
+groups and Python-driven rigs can therefore need source preparation; a successful
+export does not imply an exact authoring-render match.
+
+The scene path still rejects unsupported extensions, skinning/animation/morph
+channels, unbaked vertex colors, texture transforms and non-UV0 maps. The static
+snapshot handles ordinary object animation by exporting the selected frame.
+The public C11 material/scene ABI layouts remain unchanged.
+
+On import the preview uses a valid unrolled perspective source camera, including
+its meter-scaled position/FOV and primary-ray near/far planes. Lone Monk places
+a wall 0.56 m from the camera and uses a 1.12 m near plane to see past it; honoring
+that plane is essential. Rolled/orthographic cameras fall back to transformed
+accessor bounds. Framing moves only the camera, never normalizes scene geometry.
+Camera clipping also applies to CPU picking; subsequent path bounces can still
+interact with geometry outside the camera frustum.
 
 Scene saves use atomic file replacement. Imported groups can restore saved
 deletions and bindings to their own imported assets; assigning unrelated engine
@@ -171,3 +197,21 @@ registered when local Blender and the separate manifest exist; set the
 an original `.blend`, launches the real Qt editor and real worker, checks exact
 matrix composition and material associations after save/reopen, stresses GPU
 texture reclamation, and captures a validation-enabled frame.
+
+For local corpus verification, export the sample files with Saltimbocca's
+`tools/check_samples.py`, then run:
+
+```sh
+python3 tools/check_import_bundles.py --program /path/to/sagelab \
+  --bundle-root /path/to/export-results --output /path/to/editor-results
+```
+
+This uses `--import-bundle` to read existing glTF/JSON interchange files, checks
+world matrices, hierarchy, primitive counts, save/reopen and Vulkan validation,
+and captures each scene. Configure the Vulkan ICD as for the normal test suite.
+`SAGE2_IMPORT_DEBUG=4` captures albedo for report-mode diagnostics;
+`SAGE2_IMPORT_STRESS=0` disables duplicate import/unload stress for large private
+corpora. Normal DCC tests retain two stress cycles. `dcc.material-visibility`
+generates its own tiny PNG/glTF fixtures and verifies actual GPU pixels and CPU
+picking for MASK/BLEND layers in one primitive, mirrored winding, >32 texture
+descriptors and camera near clipping. No Blender library is involved in that test.

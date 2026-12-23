@@ -59,11 +59,14 @@ struct PbrMaterial {
     float metallic;
     float roughness;
     float ior;
-    float pad0;
+    float alpha_cutoff;
     uint base_color_tex;
     uint mr_tex;
     uint normal_tex;
     uint flags;
+    uint emissive_tex, occlusion_tex, transmission_tex, alpha_mode;
+    float normal_scale, occlusion_strength, transmission;
+    uint double_sided;
 };
 
 static const uint kMatFlagDefault   = 0u;
@@ -79,6 +82,8 @@ struct CameraParams {
     float aperture_radius;
     float focus_distance;
     float aspect;
+    float near_plane, far_plane;
+    float2 clip_pad;
 };
 
 struct RenderParams {
@@ -295,7 +300,7 @@ struct HitInfo {
 };
 
 void traverse_bvh(float3 origin, float3 dir, EntityEntry ent, inout HitInfo local_hit,
-                  inout uint aabb_hits, inout uint tri_hits) {
+                  inout uint aabb_hits, inout uint tri_hits, inout uint state) {
     if (ent.node_count == 0 || ent.tri_count == 0) return;
 
     float3 inv_dir = float3(
@@ -328,7 +333,8 @@ void traverse_bvh(float3 origin, float3 dir, EntityEntry ent, inout HitInfo loca
                 float3 e2 = tri.v2.xyz - tri.v0.xyz;
                 float3 pvec = cross(dir, e2);
                 float det = dot(e1, pvec);
-                if (abs(det) < 1e-7) continue;
+                float determinant_scale = length(e1) * length(e2) * length(dir);
+                if (abs(det) <= determinant_scale * 1e-7) continue;
                 float inv_det = 1.0 / det;
                 float3 tvec = origin - tri.v0.xyz;
                 float u = dot(tvec, pvec) * inv_det;
@@ -339,6 +345,15 @@ void traverse_bvh(float3 origin, float3 dir, EntityEntry ent, inout HitInfo loca
                 float t = dot(e2, qvec) * inv_det;
                 if (t > 1e-5 && t < local_hit.t) {
                     float w = 1.0 - u - v;
+                    PbrMaterial material = materials[ent.material_idx];
+                    if (material.double_sided == 0u && det < 0.0) continue;
+                    float2 hit_uv = float2(tri.v0.w, tri.n0.w) * w + float2(tri.v1.w, tri.n1.w) * u + float2(tri.v2.w, tri.n2.w) * v;
+                    if (material.alpha_mode != 0u) {
+                        float alpha = material.base_color.a;
+                        if (material.base_color_tex != kNoTex)
+                            alpha *= material_textures[NonUniformResourceIndex(material.base_color_tex)].SampleLevel(material_sampler, hit_uv, 0.0).a;
+                        if (material.alpha_mode == 1u ? alpha < material.alpha_cutoff : rand01(state) >= saturate(alpha)) continue;
+                    }
                     local_hit.t = t;
                     local_hit.normal = normalize(tri.n0.xyz * w + tri.n1.xyz * u + tri.n2.xyz * v);
                     float2 uv0 = float2(tri.v0.w, tri.n0.w);
@@ -381,9 +396,9 @@ void traverse_bvh(float3 origin, float3 dir, EntityEntry ent, inout HitInfo loca
     }
 }
 
-HitInfo trace_scene(float3 ray_origin, float3 ray_dir, inout uint aabb_hits, inout uint tri_hits) {
+HitInfo trace_scene(float3 ray_origin, float3 ray_dir, inout uint aabb_hits, inout uint tri_hits, inout uint state, float maximum) {
     HitInfo best;
-    best.t = kInfT;
+    best.t = maximum;
     best.normal = float3(0.0, 1.0, 0.0);
     best.tangent = float3(1.0, 0.0, 0.0);
     best.uv = float2(0.0, 0.0);
@@ -417,7 +432,9 @@ HitInfo trace_scene(float3 ray_origin, float3 ray_dir, inout uint aabb_hits, ino
         local_hit.is_backface = 0u;
         local_hit.entity_idx = i;
 
-        traverse_bvh(local_origin, local_dir, ent, local_hit, aabb_hits, tri_hits);
+        // glTF reverses face winding for negative model determinants. Testing
+        // in local space already applies that convention, including mirrors.
+        traverse_bvh(local_origin, local_dir, ent, local_hit, aabb_hits, tri_hits, state);
 
         if (local_hit.t < kInfT) {
             float3 hit_local = local_origin + local_dir * local_hit.t;
@@ -442,6 +459,7 @@ HitInfo trace_scene(float3 ray_origin, float3 ray_dir, inout uint aabb_hits, ino
             }
         }
     }
+    if (best.entity_idx == 0xFFFFFFFFu) best.t = kInfT;
     return best;
 }
 
@@ -453,6 +471,7 @@ struct EvaluatedSurface {
     float roughness;
     float ior;
     uint flags;
+    float transmission;
 };
 
 EvaluatedSurface eval_surface(HitInfo hit, float3 hit_pos, PbrMaterial mat) {
@@ -464,6 +483,9 @@ EvaluatedSurface eval_surface(HitInfo hit, float3 hit_pos, PbrMaterial mat) {
     s.normal = hit.normal;
     s.ior = max(mat.ior, 1.0);
     s.flags = mat.flags;
+    s.transmission = saturate(mat.transmission);
+    if (mat.transmission_tex != kNoTex) s.transmission *= material_textures[NonUniformResourceIndex(mat.transmission_tex)].SampleLevel(material_sampler, hit.uv, 0.0).r;
+    if (mat.emissive_tex != kNoTex) s.emission *= material_textures[NonUniformResourceIndex(mat.emissive_tex)].SampleLevel(material_sampler, hit.uv, 0.0).rgb;
 
     if (mat.flags == kMatFlagCheckered) {
         // Triplanar procedural checkerboard (adapted from reference/Ray-Tracing RayCommon.hlsl).
@@ -479,24 +501,29 @@ EvaluatedSurface eval_surface(HitInfo hit, float3 hit_pos, PbrMaterial mat) {
         s.albedo = (abs(parity.x - parity.y) < 0.5) ? s.albedo : alt_col;
     }
 
-    if (mat.base_color_tex != kNoTex && mat.base_color_tex < 32u) {
+    if (mat.base_color_tex != kNoTex) {
         float4 tex = material_textures[NonUniformResourceIndex(mat.base_color_tex)].SampleLevel(material_sampler, hit.uv, 0.0);
         s.albedo *= tex.rgb;
     }
-    if (mat.mr_tex != kNoTex && mat.mr_tex < 32u) {
+    if (mat.mr_tex != kNoTex) {
         float4 mr = material_textures[NonUniformResourceIndex(mat.mr_tex)].SampleLevel(material_sampler, hit.uv, 0.0);
         // glTF 2.0 metallicRoughnessTexture: G = roughness, B = metallic
         s.roughness = clamp(s.roughness * mr.g, 0.04, 1.0);
         s.metallic = saturate(s.metallic * mr.b);
     }
-    if (mat.normal_tex != kNoTex && mat.normal_tex < 32u) {
+    if (mat.normal_tex != kNoTex) {
         float3 n_ts = material_textures[NonUniformResourceIndex(mat.normal_tex)].SampleLevel(material_sampler, hit.uv, 0.0).xyz * 2.0 - 1.0;
+        n_ts.xy *= mat.normal_scale;
         float3 t = hit.tangent;
         float3 b = cross(hit.normal, t);
         if (dot(b, b) > 1e-6) {
             float3 perturbed = normalize(t * n_ts.x + normalize(b) * n_ts.y + hit.normal * max(n_ts.z, 0.1));
             if (dot(perturbed, hit.normal) > 0.0) s.normal = perturbed;
         }
+    }
+    if (mat.occlusion_tex != kNoTex) {
+        float ao = material_textures[NonUniformResourceIndex(mat.occlusion_tex)].SampleLevel(material_sampler, hit.uv, 0.0).r;
+        s.albedo *= lerp(1.0, ao, mat.occlusion_strength);
     }
     return s;
 }
@@ -508,9 +535,14 @@ float3 trace_path(float3 origin, float3 dir, inout uint state, inout uint aabb_h
     float3 primary_origin = origin;
     float3 primary_dir = dir;
     float primary_dist = kInfT;
+    // Camera clip planes affect primary visibility only. Later bounces still
+    // see geometry outside the camera frustum, as in the authoring renderer.
+    float clip_cos = max(dot(dir, cam.forward.xyz), 1e-4);
+    float primary_start = cam.near_plane / clip_cos;
+    origin += dir * primary_start;
 
     for (uint bounce = 0; bounce < params.bounces_per_ray; ++bounce) {
-        HitInfo hit = trace_scene(origin, dir, aabb_hits, tri_hits);
+        HitInfo hit = trace_scene(origin, dir, aabb_hits, tri_hits, state, bounce == 0u ? (cam.far_plane-cam.near_plane)/clip_cos : kInfT);
         if (hit.t >= kInfT) {
             radiance += throughput * sample_skybox(dir);
             break;
@@ -520,9 +552,10 @@ float3 trace_path(float3 origin, float3 dir, inout uint state, inout uint aabb_h
         PbrMaterial mat = materials[hit.material_idx];
         EvaluatedSurface surf = eval_surface(hit, hit_pos, mat);
         if (bounce == 0u) {
-            primary_dist = hit.t;
+            primary_dist = hit.t + primary_start;
             if (capture_gbuf) {
-                float enc_depth = (hit.entity_idx == params.selected_entity_idx) ? -hit.t : hit.t;
+                float depth = hit.t + primary_start;
+                float enc_depth = (hit.entity_idx == params.selected_entity_idx) ? -depth : depth;
                 primary_gbuf = float4(surf.normal, enc_depth);
             }
         }
@@ -530,7 +563,7 @@ float3 trace_path(float3 origin, float3 dir, inout uint state, inout uint aabb_h
         radiance += throughput * surf.emission;
         float3 n = surf.normal;
 
-        if (surf.flags == kMatFlagGlass) {
+        if (surf.flags == kMatFlagGlass || (surf.transmission > 0.0 && rand01(state) < surf.transmission)) {
             // Dielectric Glass with Beer-Lambert volumetric interior absorption + exact Fresnel + frosted scatter.
             if (hit.is_backface != 0u) {
                 float3 absorb = max(mat.absorption.rgb, float3(0.0, 0.0, 0.0)) * max(mat.absorption.w, 0.0);
@@ -620,11 +653,15 @@ void compute_main(uint3 tid : SV_DispatchThreadID) {
         float ndc_x = ((float(tid.x) + 0.5) / float(params.width)) * 2.0 - 1.0;
         float ndc_y = 1.0 - ((float(tid.y) + 0.5) / float(params.height)) * 2.0;
         float3 dir = normalize(cam.right.xyz * (ndc_x * cam.aspect) + cam.up.xyz * ndc_y + cam.forward.xyz * cam.focal_length);
-        HitInfo hit = trace_scene(cam.origin.xyz, dir, aabb_hits, tri_hits);
+        uint alpha_state = init_rng(tid.xy, params.frame_seed, 0u);
+        float clip_cos = max(dot(dir, cam.forward.xyz), 1e-4);
+        float primary_start = cam.near_plane / clip_cos;
+        HitInfo hit = trace_scene(cam.origin.xyz + dir * primary_start, dir, aabb_hits, tri_hits, alpha_state, (cam.far_plane-cam.near_plane)/clip_cos);
         if (hit.t < kInfT) {
-            float3 hit_pos = cam.origin.xyz + dir * hit.t;
+            float3 hit_pos = cam.origin.xyz + dir * (hit.t+primary_start);
             EvaluatedSurface surf = eval_surface(hit, hit_pos, materials[hit.material_idx]);
-            float enc_depth = (hit.entity_idx == params.selected_entity_idx) ? -hit.t : hit.t;
+            float depth = hit.t + primary_start;
+            float enc_depth = (hit.entity_idx == params.selected_entity_idx) ? -depth : depth;
             primary_gbuf = float4(surf.normal, enc_depth);
             if (params.debug_mode == 3u) pixel_color = surf.normal * 0.5 + 0.5;
             else if (params.debug_mode == 4u) pixel_color = surf.albedo;

@@ -11,6 +11,8 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <array>
+#include <limits>
 
 namespace lab {
 namespace {
@@ -78,7 +80,7 @@ bool importBundle(const Sage2SceneApi& api,Sage2Engine engine,const QString& dir
     }
     // The current renderer has UV0 core PBR, IOR and emissive strength. It must
     // not silently ignore unsupported optional glTF extensions.
-    const QStringList supported{"KHR_materials_ior","KHR_materials_emissive_strength","KHR_mesh_quantization"};
+    const QStringList supported{"KHR_materials_ior","KHR_materials_emissive_strength","KHR_mesh_quantization","KHR_materials_transmission"};
     for (const auto& extension : gltf["extensionsUsed"].toArray()) if (!supported.contains(extension.toString())) {
         error="Unsupported scene extension: "+extension.toString(); return false;
     }
@@ -88,6 +90,9 @@ bool importBundle(const Sage2SceneApi& api,Sage2Engine engine,const QString& dir
     QHash<int,QJsonObject> objectMetadata;
     QSet<QString> objectKeys;
     ImportedBundle result; result.directory=root;
+    for (const auto& warning : sidecar["source_warnings"].toArray()) {
+        if (warning.isString() && warning.toString().size()<4096) result.warnings<<warning.toString();
+    }
     for (const auto& value : sidecar["objects"].toArray()) {
         if (!value.isObject()) { error="Invalid object record"; return false; }
         const auto record=value.toObject();
@@ -171,6 +176,73 @@ bool importBundle(const Sage2SceneApi& api,Sage2Engine engine,const QString& dir
             if (tags.flags && api.tags_set(engine,node.entity,&tags)!=SAGE2_OK) return fail("Could not hydrate collider/LOD tags");
         }
         result.names.insert(node.entity,name); result.metadata.insert(node.entity,metadata);
+    }
+    // Framing changes the camera, never the authored geometry or import scale.
+    // Accessor bounds are transformed by the engine's exact world matrices.
+    std::array<double,3> low{INFINITY,INFINITY,INFINITY}, high{-INFINITY,-INFINITY,-INFINITY};
+    const auto accessors=gltf["accessors"].toArray();
+    for (const auto& node : result.nodes) {
+        if (node.primitive_index==UINT32_MAX) continue;
+        const auto meshIndex=gltfNodes[static_cast<int>(node.node_index)].toObject()["mesh"].toInt(-1);
+        const auto primitive=gltfMeshes[meshIndex].toObject()["primitives"].toArray()[static_cast<int>(node.primitive_index)].toObject();
+        const auto position=primitive["attributes"].toObject()["POSITION"].toInt(-1);
+        if (position<0 || position>=accessors.size()) continue;
+        const auto accessor=accessors[position].toObject();
+        const auto a=accessor["min"].toArray(), b=accessor["max"].toArray();
+        if (a.size()!=3 || b.size()!=3) continue;
+        for (int corner=0;corner<8;++corner) for (int row=0;row<3;++row) {
+            double v=node.world_matrix[12+row];
+            for (int k=0;k<3;++k) v+=node.world_matrix[k*4+row]*((corner&(1<<k)) ? b[k].toDouble() : a[k].toDouble());
+            if (std::isfinite(v)) { low[row]=std::min(low[row],v); high[row]=std::max(high[row],v); }
+        }
+    }
+    auto& camera=result.previewCamera;
+    camera.fov_y_deg=50; camera.aperture_fstop=0;
+    std::array<double,3> forward{};
+    auto vector=[](const QJsonValue& value,std::array<double,3>& out) {
+        const auto a=value.toArray(); if (a.size()!=3) return false;
+        for (int i=0;i<3;++i) { out[i]=a[i].toDouble(NAN); if (!std::isfinite(out[i])) return false; }
+        return true;
+    };
+    const auto sourceCamera=sidecar["source_camera"].toObject();
+    std::array<double,3> position{},up{};
+    const auto fov=sourceCamera["fov_y_degrees"].toDouble(NAN);
+    bool authored=sourceCamera["type"]=="PERSP" && vector(sourceCamera["position_meters"],position) &&
+        vector(sourceCamera["forward_y_up"],forward) && vector(sourceCamera["up_y_up"],up) && fov>=5 && fov<=150;
+    if (authored) {
+        const double length=std::hypot(forward[0],forward[1],forward[2]);
+        authored=std::abs(length-1)<0.01 && std::abs(forward[1])<0.999;
+        // Current viewport cameras support yaw/pitch; rolled/orthographic
+        // author cameras remain metadata and use the bounds preview instead.
+        const double horizontal=std::hypot(forward[0],forward[2]);
+        const std::array<double,3> expected{-forward[0]*forward[1]/horizontal,horizontal,-forward[2]*forward[1]/horizontal};
+        double dot=0; for (int i=0;i<3;++i) dot+=expected[i]*up[i];
+        authored=authored && dot>0.999;
+    }
+    double radius=0;
+    for (int i=0;i<3;++i) radius+=std::pow(high[i]-low[i],2);
+    radius=std::sqrt(radius)*0.5;
+    if (authored) {
+        camera.position={static_cast<float>(position[0]),static_cast<float>(position[1]),static_cast<float>(position[2])};
+        camera.fov_y_deg=static_cast<float>(fov);
+        camera.near_plane=static_cast<float>(sourceCamera["near_meters"].toDouble(0.01));
+        camera.far_plane=static_cast<float>(sourceCamera["far_meters"].toDouble(10000));
+        result.hasPreviewCamera=true;
+    } else if (std::isfinite(radius) && radius>0) {
+        radius=std::max(radius,0.001);
+        const double distance=radius/std::sin(25.0*3.141592653589793/180.0)*1.15;
+        forward={-0.539163866,-0.342020143,-0.769751131};
+        camera.position={static_cast<float>((low[0]+high[0])*0.5-forward[0]*distance),
+            static_cast<float>((low[1]+high[1])*0.5-forward[1]*distance),
+            static_cast<float>((low[2]+high[2])*0.5-forward[2]*distance)};
+        camera.near_plane=static_cast<float>(radius*0.001); camera.far_plane=static_cast<float>(distance+radius*4);
+        result.hasPreviewCamera=true;
+        if (!sourceCamera.isEmpty()) result.warnings<<"Author camera is orthographic, rolled or unsupported; preview framed from model bounds";
+    }
+    if (result.hasPreviewCamera) {
+        camera.yaw_deg=static_cast<float>(std::atan2(forward[0],-forward[2])*180.0/3.141592653589793);
+        camera.pitch_deg=static_cast<float>(std::asin(std::clamp(forward[1],-1.0,1.0))*180.0/3.141592653589793);
+        camera.focus_distance_m=static_cast<float>(std::isfinite(radius) ? std::max(radius,0.01) : 10.0);
     }
     output=std::move(result); return true;
 }

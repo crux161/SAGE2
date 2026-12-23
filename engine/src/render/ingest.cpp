@@ -460,6 +460,7 @@ std::expected<LoadedGltfScene, std::string> load_gltf_scene(std::string_view pat
     if (data.error() != fastgltf::Error::None) return std::unexpected("Cannot read glTF scene");
     fastgltf::Parser parser{fastgltf::Extensions::KHR_materials_emissive_strength |
                            fastgltf::Extensions::KHR_materials_ior |
+                           fastgltf::Extensions::KHR_materials_transmission |
                            fastgltf::Extensions::KHR_mesh_quantization};
     auto asset = parser.loadGltf(data.get(), fs_path.parent_path(),
         fastgltf::Options::LoadExternalBuffers | fastgltf::Options::LoadGLBBuffers);
@@ -474,8 +475,6 @@ std::expected<LoadedGltfScene, std::string> load_gltf_scene(std::string_view pat
         return std::unexpected("Scene exceeds import limits");
     LoadedGltfScene result;
     for (const auto& mat : gltf.materials) {
-        if (mat.emissiveTexture || mat.occlusionTexture || mat.alphaMode != fastgltf::AlphaMode::Opaque)
-            return std::unexpected("Occlusion/emissive textures and alpha materials need renderer support before scene import");
         LoadedMaterial material;
         for (int i=0;i<4;++i) material.base_color[i]=mat.pbrData.baseColorFactor[i];
         for (int i=0;i<3;++i) material.emission[i]=mat.emissiveFactor[i];
@@ -483,6 +482,11 @@ std::expected<LoadedGltfScene, std::string> load_gltf_scene(std::string_view pat
         material.metallic=mat.pbrData.metallicFactor;
         material.roughness=mat.pbrData.roughnessFactor;
         material.ior=mat.ior;
+        material.alpha_mode=mat.alphaMode==fastgltf::AlphaMode::Mask ? 1u : mat.alphaMode==fastgltf::AlphaMode::Blend ? 2u : 0u;
+        material.alpha_cutoff=mat.alphaCutoff; material.double_sided=mat.doubleSided;
+        if (mat.normalTexture) material.normal_scale=mat.normalTexture->scale;
+        if (mat.occlusionTexture) material.occlusion_strength=mat.occlusionTexture->strength;
+        if (mat.transmission) material.transmission=mat.transmission->transmissionFactor;
         auto texture = [&](const auto& info, bool srgb, LoadedTexture2D& output) -> bool {
             if (!info) return true;
             if (info->texCoordIndex != 0 || info->transform) return false;
@@ -491,10 +495,11 @@ std::expected<LoadedGltfScene, std::string> load_gltf_scene(std::string_view pat
         };
         if (!texture(mat.pbrData.baseColorTexture,true,material.base_color_tex) ||
             !texture(mat.pbrData.metallicRoughnessTexture,false,material.metallic_roughness_tex) ||
-            !texture(mat.normalTexture,false,material.normal_tex))
+            !texture(mat.normalTexture,false,material.normal_tex) ||
+            !texture(mat.emissiveTexture,true,material.emissive_tex) ||
+            !texture(mat.occlusionTexture,false,material.occlusion_tex) ||
+            (mat.transmission && !texture(mat.transmission->transmissionTexture,false,material.transmission_tex)))
             return std::unexpected("Missing/unsupported texture or UV mapping");
-        if (mat.normalTexture && mat.normalTexture->scale != 1.0f)
-            return std::unexpected("Normal texture scale is not supported by the current renderer");
         result.materials.push_back(std::move(material));
     }
     // glTF primitives with no material use the glTF default, not an arbitrary
@@ -632,9 +637,14 @@ std::expected<LoadedGltfScene, std::string> load_gltf_scene(std::string_view pat
                 const math::Vec3 p0 = positions[i0];
                 const math::Vec3 p1 = positions[i1];
                 const math::Vec3 p2 = positions[i2];
-                const math::Vec3 geo_n = math::cross(p1 - p0, p2 - p0);
-                if (math::dot(geo_n, geo_n) <= 1e-16f) continue;
-                const math::Vec3 flat_n = math::normalize(geo_n);
+                // Local mesh coordinates can be tiny while a parent scales
+                // them up. An absolute area cutoff discards valid geometry.
+                const double ax=double(p1.x)-p0.x, ay=double(p1.y)-p0.y, az=double(p1.z)-p0.z;
+                const double bx=double(p2.x)-p0.x, by=double(p2.y)-p0.y, bz=double(p2.z)-p0.z;
+                const double nx=ay*bz-az*by, ny=az*bx-ax*bz, nz=ax*by-ay*bx;
+                const double length=std::hypot(nx,ny,nz);
+                if (length==0) continue;
+                const math::Vec3 flat_n{static_cast<float>(nx/length),static_cast<float>(ny/length),static_cast<float>(nz/length)};
                 const math::Vec3 n0 = normals.empty() ? flat_n : normals[i0];
                 const math::Vec3 n1 = normals.empty() ? flat_n : normals[i1];
                 const math::Vec3 n2 = normals.empty() ? flat_n : normals[i2];
@@ -648,7 +658,9 @@ std::expected<LoadedGltfScene, std::string> load_gltf_scene(std::string_view pat
                 t.n2[0] = n2.x; t.n2[1] = n2.y; t.n2[2] = n2.z; t.n2[3] = uvs.empty() ? 0.0f : uvs[i2][1];
                 tris.push_back(t);
             }
-            if (tris.empty()) return std::unexpected("Empty/degenerate primitive");
+            // Keep an empty mesh asset/primitive entity for authored helpers.
+            // Rendering and picking already skip empty BVHs; hierarchy and
+            // primitive associations must survive save/reopen.
             result.primitives.push_back({static_cast<std::uint32_t>(mesh_index), static_cast<std::uint32_t>(primitive_index),
                 static_cast<std::uint32_t>(prim.materialIndex.value_or(gltf.materials.size())),build_bvh(std::move(tris))});
         }

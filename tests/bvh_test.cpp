@@ -123,6 +123,17 @@ int main() {
         REQUIRE(lo.x > 0.1f && lo.x < hi.x && hi.x <= 1.0f);
     }
 
+    {
+        GpuTriangle tiny{};
+        tiny.v0[0]=-1e-5f; tiny.v0[1]=-1e-5f;
+        tiny.v1[0]=1e-5f; tiny.v1[1]=-1e-5f;
+        tiny.v2[1]=1e-5f;
+        tiny.n0[2]=tiny.n1[2]=tiny.n2[2]=1;
+        const auto bvh=build_bvh({tiny});
+        const auto hit=trace_bvh_cpu(bvh,{0,0,1},{0,0,-1});
+        REQUIRE(hit.hit && std::abs(hit.t-1)<1e-5f);
+    }
+
     std::puts("PASS M1 SAH 32-byte Linear BVH and salvaged PBR/AgX/lens math");
     return 0;
 }

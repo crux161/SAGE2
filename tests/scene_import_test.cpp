@@ -77,6 +77,9 @@ int main(int argc,char** argv) {
     auto sidecar=fixture(directory.path());
     lab::ImportedBundle bundle; QString error;
     CHECK(lab::importBundle(scene,engine,directory.path(),0x123400,bundle,error));
+    CHECK(bundle.hasPreviewCamera && bundle.previewCamera.fov_y_deg==50);
+    CHECK(std::abs(bundle.previewCamera.position.x)<2 && std::abs(bundle.previewCamera.position.y)<2 &&
+          std::abs(bundle.previewCamera.position.z)<2); // bounds and source scale apply once
     CHECK(bundle.nodes.size()==8); // import root + 3 source nodes + 4 primitives
     Sage2Entity parent{},child{};
     QSet<quint64> materials;
@@ -160,7 +163,22 @@ int main(int argc,char** argv) {
     CHECK(!lab::importBundle(scene,tiny,directory.path(),0x323400,rejected,error));
     CHECK(graphics.scene_items(tiny,nullptr,0,&count)==SAGE2_OK && count==0);
     CHECK(graphics.asset_items(tiny,nullptr,0,&count)==SAGE2_OK && count==0);
-    CHECK(core.destroy(tiny)==SAGE2_OK); CHECK(core.destroy(engine)==SAGE2_OK);
+    CHECK(core.destroy(tiny)==SAGE2_OK);
+    // Microscopic local triangles and genuinely empty helper primitives both
+    // retain their node/material associations. Neither normalizes geometry.
+    for (const float extent : {1e-5f,0.0f}) {
+        fixture(directory.path());
+        const float positions[]={0,0,0,extent,0,0,0,extent,0};
+        write(directory.path()+"/scene.bin",QByteArray(reinterpret_cast<const char*>(positions),sizeof(positions)));
+        CHECK(lab::importBundle(scene,engine,directory.path(),0x723400,reopened,error));
+        CHECK(reopened.nodes.size()==8);
+        if (extent==0) {
+            Sage2GraphicsInfo info{}; CHECK(graphics.info(engine,&info)==SAGE2_OK);
+            CHECK(QString::fromUtf8(info.diagnostic).contains("2 empty primitives retained"));
+        }
+        CHECK(scene.unload(engine,reopened.root)==SAGE2_OK);
+    }
+    CHECK(core.destroy(engine)==SAGE2_OK);
 
 #ifndef Q_OS_WIN
     // Exercise actual QProcess delivery, including partial lines and native

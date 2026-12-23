@@ -138,9 +138,12 @@ public:
     }
     ~Lab() override { shutdown(); }
 
-    void requestBlendImport(QString path,QString report={}) {
+    void requestBlendImport(QString path,QString report={},bool bundle=false) {
         importReport_=std::move(report);
-        QTimer::singleShot(1000,this,[this,path]{startBlendImport(path);});
+        QTimer::singleShot(1000,this,[this,path,bundle]{
+            if (bundle) { clearImportTestScene(); completeBundleImport(path); }
+            else startBlendImport(path);
+        });
     }
 
 
@@ -1670,54 +1673,63 @@ private:
         const auto blender=importer_.findBlender(qEnvironmentVariable("SAGE2_BLENDER",settings.value("import/blender").toString()),error);
         if (!blender) { importFailure(error); return; }
         console_->append(SAGE2_LOG_INFO,"Using Blender "+blender->version.toString()+" at "+blender->executable);
+        clearImportTestScene();
+        const auto storage=qEnvironmentVariable("SAGE2_IMPORT_ROOT",QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation)+"/imports");
+        const auto job=storage+"/"+QUuid::createUuid().toString(QUuid::WithoutBraces);
+        importer_.diagnostic=[this](const QString& text){console_->append(SAGE2_LOG_INFO,text);};
+        importer_.finished=[this,job](bool success,const QString& staging,const QString& processError) {
+            if (!success) { QDir(job).removeRecursively(); importFailure(processError); return; }
+            completeBundleImport(staging,job);
+        };
+        if (!importer_.start(path,job+"/export",*blender,error,settings.value("import/projectPlugins",false).toBool())) {
+            QDir(job).removeRecursively(); importFailure(error);
+        }
+    }
+
+    void clearImportTestScene() {
         if (!importReport_.isEmpty()) {
             std::uint32_t count{};
             session_->check(session_->graphics.scene_items(session_->engine,nullptr,0,&count),"import test scene count");
             std::vector<Sage2SceneItem> items(count);
             session_->check(session_->graphics.scene_items(session_->engine,items.data(),count,&count),"import test scene");
             for (const auto& item : items) (void)session_->core.entity_destroy(session_->engine,item.entity);
-            Sage2Camera camera{};
-            session_->check(session_->lookdev.camera_get(session_->engine,&camera),"import test camera");
-            camera.position={7,5,8}; camera.yaw_deg=-40; camera.pitch_deg=-25; camera.fov_y_deg=50;
-            (void)session_->lookdev.camera_set(session_->engine,&camera);
         }
-        const auto storage=qEnvironmentVariable("SAGE2_IMPORT_ROOT",QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation)+"/imports");
-        const auto job=storage+"/"+QUuid::createUuid().toString(QUuid::WithoutBraces);
-        importer_.diagnostic=[this](const QString& text){console_->append(SAGE2_LOG_INFO,text);};
-        importer_.finished=[this,job](bool success,const QString& staging,const QString& processError) {
-            if (!success) { QDir(job).removeRecursively(); importFailure(processError); return; }
-            ImportedBundle bundle; QString hydrationError;
-            // Keep handles session-local; the persisted source bundle carries
-            // stable node/primitive associations rather than EnTT entity IDs.
-            const auto guid=QRandomGenerator::global()->generate64() & UINT64_C(0x7FFFFFFFFFFFFFFF);
-            if (!importBundle(session_->scene,session_->engine,staging,guid ? guid : 1,bundle,hydrationError)) {
-                const auto diagnostic=QString::fromUtf8(session_->info().diagnostic);
-                QDir(job).removeRecursively(); importFailure(hydrationError+"\n"+diagnostic); return;
-            }
-            for (auto it=bundle.names.cbegin();it!=bundle.names.cend();++it) names_[it.key()]=it.value();
-            imports_.insert(bundle.root,staging);
-            if (!importReport_.isEmpty()) {
-                for (unsigned i=0;i<2;++i) {
-                    ImportedBundle temporary; QString stressError;
-                    if (!importBundle(session_->scene,session_->engine,staging,guid+1000*(i+1),temporary,stressError)) {
-                        importFailure(stressError); return;
-                    }
-                    session_->check(session_->scene.unload(session_->engine,temporary.root),"import/unload stress");
+    }
+
+    void completeBundleImport(const QString& staging,const QString& job={}) {
+        ImportedBundle bundle; QString hydrationError;
+        // Keep handles session-local; the persisted source bundle carries
+        // stable node/primitive associations rather than EnTT entity IDs.
+        const auto guid=QRandomGenerator::global()->generate64() & UINT64_C(0x7FFFFFFFFFFFFFFF);
+        if (!importBundle(session_->scene,session_->engine,staging,guid ? guid : 1,bundle,hydrationError)) {
+            const auto diagnostic=QString::fromUtf8(session_->info().diagnostic);
+            if (!job.isEmpty()) QDir(job).removeRecursively();
+            importFailure(hydrationError+"\n"+diagnostic); return;
+        }
+        for (auto it=bundle.names.cbegin();it!=bundle.names.cend();++it) names_[it.key()]=it.value();
+        imports_.insert(bundle.root,staging);
+        if (!importReport_.isEmpty()) {
+            const unsigned stress=qEnvironmentVariableIsSet("SAGE2_IMPORT_STRESS") ?
+                static_cast<unsigned>(std::clamp(qEnvironmentVariableIntValue("SAGE2_IMPORT_STRESS"),0,10)) : 2u;
+            for (unsigned i=0;i<stress;++i) {
+                ImportedBundle temporary; QString stressError;
+                if (!importBundle(session_->scene,session_->engine,staging,guid+1000000*(i+1),temporary,stressError)) {
+                    importFailure(stressError); return;
                 }
+                session_->check(session_->scene.unload(session_->engine,temporary.root),"import/unload stress");
             }
-            snapshots(); select(bundle.root);
-            for (const auto& warning : bundle.warnings) console_->append(SAGE2_LOG_WARNING,warning);
-            console_->append(SAGE2_LOG_INFO,QString("Imported %1 scene entities with authored hierarchy and materials").arg(bundle.nodes.size()));
-            Sage2RenderSettings rendering{};
-            if (session_->lookdev.settings_get(session_->engine,&rendering)==SAGE2_OK) {
-                rendering.render_mode=SAGE2_RENDER_MODE_PATH_TRACE; rendering.rays_per_pixel=importReport_.isEmpty() ? 1u : 4u;
-                (void)session_->lookdev.settings_set(session_->engine,&rendering);
-            }
-            if (!importReport_.isEmpty()) QTimer::singleShot(700,this,[this,root=bundle.root]{writeImportReport(root);});
-        };
-        if (!importer_.start(path,job+"/export",*blender,error,settings.value("import/projectPlugins",false).toBool())) {
-            QDir(job).removeRecursively(); importFailure(error);
         }
+        snapshots(); select(bundle.root);
+        if (bundle.hasPreviewCamera) (void)session_->lookdev.camera_set(session_->engine,&bundle.previewCamera);
+        for (const auto& warning : bundle.warnings) console_->append(SAGE2_LOG_WARNING,warning);
+        console_->append(SAGE2_LOG_INFO,QString("Imported %1 scene entities with authored hierarchy and materials").arg(bundle.nodes.size()));
+        Sage2RenderSettings rendering{};
+        if (session_->lookdev.settings_get(session_->engine,&rendering)==SAGE2_OK) {
+            rendering.render_mode=SAGE2_RENDER_MODE_PATH_TRACE; rendering.rays_per_pixel=importReport_.isEmpty() ? 1u : 4u;
+            if (!importReport_.isEmpty()) rendering.debug_mode=static_cast<std::uint32_t>(qEnvironmentVariableIntValue("SAGE2_IMPORT_DEBUG"));
+            (void)session_->lookdev.settings_set(session_->engine,&rendering);
+        }
+        if (!importReport_.isEmpty()) QTimer::singleShot(700,this,[this,root=bundle.root]{writeImportReport(root);});
     }
 
     void writeImportReport(Sage2Entity root) {
@@ -1759,7 +1771,15 @@ private:
         const auto reportPath=std::filesystem::path(importReport_.toStdString());
         session_->capture(reportPath.parent_path()/"import_scene.ppm",frame);
         const auto info=session_->info();
-        QJsonObject report{{"nodes",records},{"bundle",imports_.value(root)},
+        Sage2Camera camera{};
+        session_->check(session_->lookdev.camera_get(session_->engine,&camera),"import report camera");
+        Sage2PickResult pick{};
+        session_->check(session_->viewport.pick_ray(session_->engine,0.5f,0.5f,
+            static_cast<float>(size.width())/size.height(),&pick),"import report center pick");
+        QJsonObject report{{"center_pick",QJsonObject{{"distance",pick.distance},{"entity",QString::number(pick.entity)}}},
+            {"nodes",records},{"bundle",imports_.value(root)},
+            {"camera",QJsonObject{{"position",QJsonArray{camera.position.x,camera.position.y,camera.position.z}},
+                {"yaw",camera.yaw_deg},{"pitch",camera.pitch_deg},{"fov_y",camera.fov_y_deg}}},
             {"validation_errors",static_cast<double>(info.validation_errors)},
             {"validation_warnings",static_cast<double>(info.validation_warnings)}};
         QFile file(importReport_);
@@ -2632,7 +2652,7 @@ int main(int argc, char** argv) {
     bool test = false, lookdevTest = false, m2Test = false, m3Test = false, m4Test = false, m5Test = false, m6Test = false, m7Test = false;
     std::filesystem::path captures = "captures/qt";
     std::filesystem::path gltfPath, hdrPath, fontPath;
-    QString importBlend,importReport;
+    QString importBlend,importReport,importBundlePath;
     for (int i = 1; i < argc; ++i) {
         const std::string arg{argv[i]};
         if (arg == "--self-test") test = true;
@@ -2648,6 +2668,7 @@ int main(int argc, char** argv) {
         else if (arg == "--hdr" && i + 1 < argc) hdrPath = argv[++i];
         else if (arg == "--font" && i + 1 < argc) fontPath = argv[++i];
         else if (arg == "--import-blend" && i+1<argc) importBlend=QString::fromUtf8(argv[++i]);
+        else if (arg == "--import-bundle" && i+1<argc) importBundlePath=QString::fromUtf8(argv[++i]);
         else if (arg == "--import-report" && i+1<argc) importReport=QString::fromUtf8(argv[++i]);
     }
     if (!importReport.isEmpty()) {
@@ -2657,7 +2678,8 @@ int main(int argc, char** argv) {
     try {
         Lab lab(test, lookdevTest, m2Test, m3Test, m4Test, m5Test, m6Test, m7Test, captures, gltfPath, hdrPath, fontPath);
         lab.show();
-        if (!importBlend.isEmpty()) lab.requestBlendImport(importBlend,importReport);
+        if (!importBundlePath.isEmpty()) lab.requestBlendImport(importBundlePath,importReport,true);
+        else if (!importBlend.isEmpty()) lab.requestBlendImport(importBlend,importReport);
         return app.exec();
     } catch (const std::exception& e) {
         std::fprintf(stderr, "SAGE Lab: %s\n", e.what());

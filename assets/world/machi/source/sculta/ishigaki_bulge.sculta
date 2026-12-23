@@ -1,0 +1,71 @@
+# Modular battered ishigaki retaining wall panel with subtle 2.5 deg earth-pressure bulge.
+# Metres, Z-up, 4.0 m wide (X: 0..4), 4.0 m tall (Z: 0..4), toe at Y=0, face toward -Y.
+# Includes recessed weeping mortarless joints, drainage weep-holes, and mineral crust ridges.
+def blk(x,y,z,w,d,h,b) = box(w,d,h,at=(x,y,z)) | bevel(all,b)
+
+# Continuous dark rubble hearting backing the dry-laid courses (follows batter + bulge).
+_back = loft([
+  (0.0,  [(0.0,0.18),(4.0,0.18),(4.0,1.65),(0.0,1.65)]),
+  (1.0,  [(0.0,0.28),(4.0,0.28),(4.0,1.65),(0.0,1.65)]),
+  (2.0,  [(0.0,0.48),(4.0,0.48),(4.0,1.65),(0.0,1.65)]),
+  (3.0,  [(0.0,0.76),(4.0,0.76),(4.0,1.65),(0.0,1.65)]),
+  (3.96, [(0.0,1.08),(4.0,1.08),(4.0,1.65),(0.0,1.65)])
+])
+hearting = _back | mat("hearting") | flat()
+
+# Course 0 (Z: 0.0..0.72) — massive wet toe boulders seated deeply at grade.
+c0 = [
+  blk(0.54,0.28,0.35,1.05,0.68,0.70,0.048),
+  blk(1.58,0.26,0.36,0.98,0.70,0.71,0.052),
+  blk(2.58,0.27,0.35,0.96,0.68,0.70,0.046),
+  blk(3.52,0.29,0.36,0.93,0.66,0.71,0.050)
+] | mat("fieldstone") | flat()
+
+# Course 1 (Z: 0.72..1.42) — subtle outward bulge (~0.11 m forward in centre: earth pressing out).
+c1 = [
+  blk(0.42,0.38,1.06,0.82,0.64,0.68,0.044),
+  blk(1.36,0.31,1.07,1.02,0.68,0.69,0.048) | rot(-2.6,0,0),
+  blk(2.42,0.30,1.06,1.04,0.68,0.68,0.050) | rot(-2.8,0,0),
+  blk(3.46,0.39,1.07,1.04,0.64,0.69,0.044)
+] | mat("fieldstone") | flat()
+
+# Course 2 (Z: 1.42..2.08) — peak bulge zone with weeping iron-lined square drainage scuppers.
+c2 = [
+  blk(0.56,0.52,1.74,1.08,0.64,0.64,0.042),
+  blk(1.56,0.44,1.75,0.88,0.68,0.65,0.046) | rot(-2.4,0,0),
+  blk(2.44,0.44,1.74,0.84,0.68,0.64,0.046) | rot(-2.5,0,0),
+  blk(3.42,0.53,1.75,1.12,0.64,0.65,0.042)
+] | mat("fieldstone") | flat()
+
+# Course 3 (Z: 2.08..2.72) — tapering back into Himeji curve.
+c3 = [
+  blk(0.44,0.72,2.40,0.85,0.62,0.62,0.038),
+  blk(1.38,0.67,2.40,0.98,0.64,0.62,0.042) | rot(-1.5,0,0),
+  blk(2.44,0.68,2.40,1.08,0.64,0.62,0.042) | rot(-1.4,0,0),
+  blk(3.48,0.73,2.40,0.99,0.62,0.62,0.038)
+] | mat("fieldstone") | flat()
+
+# Course 4 (Z: 2.72..3.36) — tighter dressed upper blocks.
+c4 = [
+  blk(0.54,0.92,3.04,1.04,0.60,0.62,0.034),
+  blk(1.60,0.90,3.04,1.02,0.60,0.62,0.034),
+  blk(2.60,0.91,3.04,0.92,0.60,0.62,0.034),
+  blk(3.52,0.93,3.04,0.92,0.60,0.62,0.034)
+] | mat("fieldstone") | flat()
+
+# Course 5 (Z: 3.36..4.00) — coping course seated level at Z=4.0 for modular timber sills.
+c5 = [
+  blk(0.50,1.14,3.68,0.98,0.66,0.64,0.024),
+  blk(1.50,1.14,3.68,0.98,0.66,0.64,0.024),
+  blk(2.50,1.14,3.68,0.98,0.66,0.64,0.024),
+  blk(3.50,1.14,3.68,0.98,0.66,0.64,0.024)
+] | mat("stone") | flat()
+
+# Rusted iron drainage weep-spouts protruding through the bulging middle course.
+_spout = box(0.14,0.34,0.12,at=(0,0,0)) | bevel(all,0.008)
+spouts = [_spout | move(1.06,0.24,1.46), _spout | move(2.94,0.24,1.46)] | mat("iron") | flat()
+
+# Calcified mineral seepage crust ledges dripping under the weep-spouts.
+_crust = [blk(1.06,0.16,1.24,0.22,0.08,0.32,0.02),
+          blk(2.94,0.16,1.24,0.22,0.08,0.32,0.02)]
+crusts = _crust | mat("efflorescence") | flat()

@@ -1,0 +1,575 @@
+{
+  "asset": {
+    "version": "2.0",
+    "generator": "Meiro Machi Architectural Kit"
+  },
+  "scene": 0,
+  "scenes": [
+    {
+      "name": "water_tower_cistern_lod1",
+      "nodes": [
+        5,
+        6,
+        7
+      ]
+    }
+  ],
+  "nodes": [
+    {
+      "name": "water_tower_cistern.Base.trim_charred",
+      "mesh": 0
+    },
+    {
+      "name": "water_tower_cistern.Base.lantern_jade",
+      "mesh": 1
+    },
+    {
+      "name": "water_tower_cistern.Middle.trim_charred",
+      "mesh": 2
+    },
+    {
+      "name": "water_tower_cistern.Middle.lantern_sodium",
+      "mesh": 3
+    },
+    {
+      "name": "water_tower_cistern.Roof.trim_charred",
+      "mesh": 4
+    },
+    {
+      "name": "water_tower_cistern.Base",
+      "children": [
+        0,
+        1
+      ]
+    },
+    {
+      "name": "water_tower_cistern.Middle",
+      "children": [
+        2,
+        3
+      ]
+    },
+    {
+      "name": "water_tower_cistern.Roof",
+      "children": [
+        4
+      ]
+    }
+  ],
+  "meshes": [
+    {
+      "name": "water_tower_cistern_Base_trim_charred",
+      "primitives": [
+        {
+          "attributes": {
+            "POSITION": 0,
+            "NORMAL": 1,
+            "TANGENT": 2,
+            "TEXCOORD_0": 3,
+            "COLOR_0": 4,
+            "_WEATHER": 5
+          },
+          "indices": 6,
+          "material": 0
+        }
+      ]
+    },
+    {
+      "name": "water_tower_cistern_Base_lantern_jade",
+      "primitives": [
+        {
+          "attributes": {
+            "POSITION": 7,
+            "NORMAL": 8,
+            "COLOR_0": 9,
+            "_WEATHER": 10
+          },
+          "indices": 11,
+          "material": 1
+        }
+      ]
+    },
+    {
+      "name": "water_tower_cistern_Middle_trim_charred",
+      "primitives": [
+        {
+          "attributes": {
+            "POSITION": 12,
+            "NORMAL": 13,
+            "TANGENT": 14,
+            "TEXCOORD_0": 15,
+            "COLOR_0": 16,
+            "_WEATHER": 17
+          },
+          "indices": 18,
+          "material": 0
+        }
+      ]
+    },
+    {
+      "name": "water_tower_cistern_Middle_lantern_sodium",
+      "primitives": [
+        {
+          "attributes": {
+            "POSITION": 19,
+            "NORMAL": 20,
+            "COLOR_0": 21,
+            "_WEATHER": 22
+          },
+          "indices": 23,
+          "material": 2
+        }
+      ]
+    },
+    {
+      "name": "water_tower_cistern_Roof_trim_charred",
+      "primitives": [
+        {
+          "attributes": {
+            "POSITION": 24,
+            "NORMAL": 25,
+            "TANGENT": 26,
+            "TEXCOORD_0": 27,
+            "COLOR_0": 28,
+            "_WEATHER": 29
+          },
+          "indices": 30,
+          "material": 0
+        }
+      ]
+    }
+  ],
+  "materials": [
+    {
+      "name": "trim_charred",
+      "pbrMetallicRoughness": {
+        "baseColorTexture": {
+          "index": 0
+        },
+        "metallicRoughnessTexture": {
+          "index": 1
+        },
+        "metallicFactor": 1.0,
+        "roughnessFactor": 1.0
+      },
+      "occlusionTexture": {
+        "index": 1,
+        "strength": 0.65
+      },
+      "normalTexture": {
+        "index": 2,
+        "scale": 1.0
+      }
+    },
+    {
+      "name": "lantern_jade",
+      "pbrMetallicRoughness": {
+        "baseColorFactor": [
+          0.16,
+          0.44,
+          0.38,
+          1.0
+        ],
+        "metallicFactor": 0.0,
+        "roughnessFactor": 0.35
+      },
+      "emissiveFactor": [
+        0.22,
+        0.85,
+        0.66
+      ]
+    },
+    {
+      "name": "lantern_sodium",
+      "pbrMetallicRoughness": {
+        "baseColorFactor": [
+          0.42,
+          0.36,
+          0.16,
+          1.0
+        ],
+        "metallicFactor": 0.0,
+        "roughnessFactor": 0.42
+      },
+      "emissiveFactor": [
+        0.84,
+        0.66,
+        0.22
+      ]
+    }
+  ],
+  "accessors": [
+    {
+      "bufferView": 0,
+      "byteOffset": 0,
+      "componentType": 5126,
+      "type": "VEC3",
+      "count": 1324,
+      "min": [
+        -0.65,
+        -5.0,
+        -8.65
+      ],
+      "max": [
+        8.65,
+        6.8,
+        0.85
+      ]
+    },
+    {
+      "bufferView": 0,
+      "byteOffset": 12,
+      "componentType": 5126,
+      "type": "VEC3",
+      "count": 1324
+    },
+    {
+      "bufferView": 0,
+      "byteOffset": 24,
+      "componentType": 5126,
+      "type": "VEC4",
+      "count": 1324
+    },
+    {
+      "bufferView": 0,
+      "byteOffset": 40,
+      "componentType": 5126,
+      "type": "VEC2",
+      "count": 1324
+    },
+    {
+      "bufferView": 0,
+      "byteOffset": 48,
+      "componentType": 5121,
+      "type": "VEC4",
+      "count": 1324,
+      "normalized": true
+    },
+    {
+      "bufferView": 0,
+      "byteOffset": 52,
+      "componentType": 5121,
+      "type": "VEC4",
+      "count": 1324,
+      "normalized": true
+    },
+    {
+      "bufferView": 1,
+      "byteOffset": 0,
+      "componentType": 5123,
+      "type": "SCALAR",
+      "count": 1968
+    },
+    {
+      "bufferView": 2,
+      "byteOffset": 0,
+      "componentType": 5126,
+      "type": "VEC3",
+      "count": 24,
+      "min": [
+        3.4720000118017196,
+        0.4040000006556511,
+        0.17299999475479116
+      ],
+      "max": [
+        4.52799998819828,
+        1.4159999370574952,
+        0.23899999737739558
+      ]
+    },
+    {
+      "bufferView": 2,
+      "byteOffset": 12,
+      "componentType": 5126,
+      "type": "VEC3",
+      "count": 24
+    },
+    {
+      "bufferView": 2,
+      "byteOffset": 24,
+      "componentType": 5121,
+      "type": "VEC4",
+      "count": 24,
+      "normalized": true
+    },
+    {
+      "bufferView": 2,
+      "byteOffset": 28,
+      "componentType": 5121,
+      "type": "VEC4",
+      "count": 24,
+      "normalized": true
+    },
+    {
+      "bufferView": 3,
+      "byteOffset": 0,
+      "componentType": 5123,
+      "type": "SCALAR",
+      "count": 36
+    },
+    {
+      "bufferView": 4,
+      "byteOffset": 0,
+      "componentType": 5126,
+      "type": "VEC3",
+      "count": 1008,
+      "min": [
+        0.3,
+        3.2,
+        -9.2
+      ],
+      "max": [
+        7.7,
+        9.8,
+        0.35
+      ]
+    },
+    {
+      "bufferView": 4,
+      "byteOffset": 12,
+      "componentType": 5126,
+      "type": "VEC3",
+      "count": 1008
+    },
+    {
+      "bufferView": 4,
+      "byteOffset": 24,
+      "componentType": 5126,
+      "type": "VEC4",
+      "count": 1008
+    },
+    {
+      "bufferView": 4,
+      "byteOffset": 40,
+      "componentType": 5126,
+      "type": "VEC2",
+      "count": 1008
+    },
+    {
+      "bufferView": 4,
+      "byteOffset": 48,
+      "componentType": 5121,
+      "type": "VEC4",
+      "count": 1008,
+      "normalized": true
+    },
+    {
+      "bufferView": 4,
+      "byteOffset": 52,
+      "componentType": 5121,
+      "type": "VEC4",
+      "count": 1008,
+      "normalized": true
+    },
+    {
+      "bufferView": 5,
+      "byteOffset": 0,
+      "componentType": 5123,
+      "type": "SCALAR",
+      "count": 1728
+    },
+    {
+      "bufferView": 6,
+      "byteOffset": 0,
+      "componentType": 5126,
+      "type": "VEC3",
+      "count": 24,
+      "min": [
+        3.82,
+        5.35,
+        -0.98
+      ],
+      "max": [
+        4.18,
+        5.75,
+        -0.62
+      ]
+    },
+    {
+      "bufferView": 6,
+      "byteOffset": 12,
+      "componentType": 5126,
+      "type": "VEC3",
+      "count": 24
+    },
+    {
+      "bufferView": 6,
+      "byteOffset": 24,
+      "componentType": 5121,
+      "type": "VEC4",
+      "count": 24,
+      "normalized": true
+    },
+    {
+      "bufferView": 6,
+      "byteOffset": 28,
+      "componentType": 5121,
+      "type": "VEC4",
+      "count": 24,
+      "normalized": true
+    },
+    {
+      "bufferView": 7,
+      "byteOffset": 0,
+      "componentType": 5123,
+      "type": "SCALAR",
+      "count": 36
+    },
+    {
+      "bufferView": 8,
+      "byteOffset": 0,
+      "componentType": 5126,
+      "type": "VEC3",
+      "count": 124,
+      "min": [
+        -0.25,
+        9.8,
+        -8.25
+      ],
+      "max": [
+        8.25,
+        13.28,
+        0.25
+      ]
+    },
+    {
+      "bufferView": 8,
+      "byteOffset": 12,
+      "componentType": 5126,
+      "type": "VEC3",
+      "count": 124
+    },
+    {
+      "bufferView": 8,
+      "byteOffset": 24,
+      "componentType": 5126,
+      "type": "VEC4",
+      "count": 124
+    },
+    {
+      "bufferView": 8,
+      "byteOffset": 40,
+      "componentType": 5126,
+      "type": "VEC2",
+      "count": 124
+    },
+    {
+      "bufferView": 8,
+      "byteOffset": 48,
+      "componentType": 5121,
+      "type": "VEC4",
+      "count": 124,
+      "normalized": true
+    },
+    {
+      "bufferView": 8,
+      "byteOffset": 52,
+      "componentType": 5121,
+      "type": "VEC4",
+      "count": 124,
+      "normalized": true
+    },
+    {
+      "bufferView": 9,
+      "byteOffset": 0,
+      "componentType": 5123,
+      "type": "SCALAR",
+      "count": 180
+    }
+  ],
+  "bufferViews": [
+    {
+      "buffer": 0,
+      "byteLength": 74144,
+      "byteOffset": 0,
+      "target": 34962,
+      "byteStride": 56
+    },
+    {
+      "buffer": 0,
+      "byteLength": 3936,
+      "byteOffset": 74144,
+      "target": 34963
+    },
+    {
+      "buffer": 0,
+      "byteLength": 768,
+      "byteOffset": 78080,
+      "target": 34962,
+      "byteStride": 32
+    },
+    {
+      "buffer": 0,
+      "byteLength": 72,
+      "byteOffset": 78848,
+      "target": 34963
+    },
+    {
+      "buffer": 0,
+      "byteLength": 56448,
+      "byteOffset": 78920,
+      "target": 34962,
+      "byteStride": 56
+    },
+    {
+      "buffer": 0,
+      "byteLength": 3456,
+      "byteOffset": 135368,
+      "target": 34963
+    },
+    {
+      "buffer": 0,
+      "byteLength": 768,
+      "byteOffset": 138824,
+      "target": 34962,
+      "byteStride": 32
+    },
+    {
+      "buffer": 0,
+      "byteLength": 72,
+      "byteOffset": 139592,
+      "target": 34963
+    },
+    {
+      "buffer": 0,
+      "byteLength": 6944,
+      "byteOffset": 139664,
+      "target": 34962,
+      "byteStride": 56
+    },
+    {
+      "buffer": 0,
+      "byteLength": 360,
+      "byteOffset": 146608,
+      "target": 34963
+    }
+  ],
+  "buffers": [
+    {
+      "uri": "water_tower_cistern_lod1.bin",
+      "byteLength": 146968
+    }
+  ],
+  "images": [
+    {
+      "uri": "maps/trim_charred_diff_2k.jpg"
+    },
+    {
+      "uri": "maps/trim_charred_arm_2k.jpg"
+    },
+    {
+      "uri": "maps/trim_charred_nor_gl_2k.jpg"
+    }
+  ],
+  "textures": [
+    {
+      "source": 0
+    },
+    {
+      "source": 1
+    },
+    {
+      "source": 2
+    }
+  ]
+}

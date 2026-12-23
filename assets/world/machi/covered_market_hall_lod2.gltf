@@ -1,0 +1,379 @@
+{
+  "asset": {
+    "version": "2.0",
+    "generator": "Meiro Machi Architectural Kit"
+  },
+  "scene": 0,
+  "scenes": [
+    {
+      "name": "covered_market_hall_lod2",
+      "nodes": [
+        3,
+        4,
+        5
+      ]
+    }
+  ],
+  "nodes": [
+    {
+      "name": "covered_market_hall.Base.trim_bleached",
+      "mesh": 0
+    },
+    {
+      "name": "covered_market_hall.Middle.trim_bleached",
+      "mesh": 1
+    },
+    {
+      "name": "covered_market_hall.Roof.trim_bleached",
+      "mesh": 2
+    },
+    {
+      "name": "covered_market_hall.Base",
+      "children": [
+        0
+      ]
+    },
+    {
+      "name": "covered_market_hall.Middle",
+      "children": [
+        1
+      ]
+    },
+    {
+      "name": "covered_market_hall.Roof",
+      "children": [
+        2
+      ]
+    }
+  ],
+  "meshes": [
+    {
+      "name": "covered_market_hall_Base_trim_bleached",
+      "primitives": [
+        {
+          "attributes": {
+            "POSITION": 0,
+            "NORMAL": 1,
+            "TANGENT": 2,
+            "TEXCOORD_0": 3,
+            "COLOR_0": 4,
+            "_WEATHER": 5
+          },
+          "indices": 6,
+          "material": 0
+        }
+      ]
+    },
+    {
+      "name": "covered_market_hall_Middle_trim_bleached",
+      "primitives": [
+        {
+          "attributes": {
+            "POSITION": 7,
+            "NORMAL": 8,
+            "TANGENT": 9,
+            "TEXCOORD_0": 10,
+            "COLOR_0": 11,
+            "_WEATHER": 12
+          },
+          "indices": 13,
+          "material": 0
+        }
+      ]
+    },
+    {
+      "name": "covered_market_hall_Roof_trim_bleached",
+      "primitives": [
+        {
+          "attributes": {
+            "POSITION": 14,
+            "NORMAL": 15,
+            "TANGENT": 16,
+            "TEXCOORD_0": 17,
+            "COLOR_0": 18,
+            "_WEATHER": 19
+          },
+          "indices": 20,
+          "material": 0
+        }
+      ]
+    }
+  ],
+  "materials": [
+    {
+      "name": "trim_bleached",
+      "pbrMetallicRoughness": {
+        "baseColorTexture": {
+          "index": 0
+        },
+        "metallicRoughnessTexture": {
+          "index": 1
+        },
+        "metallicFactor": 1.0,
+        "roughnessFactor": 1.0
+      },
+      "occlusionTexture": {
+        "index": 1,
+        "strength": 0.65
+      },
+      "normalTexture": {
+        "index": 2,
+        "scale": 1.0
+      }
+    }
+  ],
+  "accessors": [
+    {
+      "bufferView": 0,
+      "byteOffset": 0,
+      "componentType": 5126,
+      "type": "VEC3",
+      "count": 104,
+      "min": [
+        -0.28,
+        -2.0,
+        -8.35
+      ],
+      "max": [
+        12.28,
+        0.3999999999999999,
+        0.35
+      ]
+    },
+    {
+      "bufferView": 0,
+      "byteOffset": 12,
+      "componentType": 5126,
+      "type": "VEC3",
+      "count": 104
+    },
+    {
+      "bufferView": 0,
+      "byteOffset": 24,
+      "componentType": 5126,
+      "type": "VEC4",
+      "count": 104
+    },
+    {
+      "bufferView": 0,
+      "byteOffset": 40,
+      "componentType": 5126,
+      "type": "VEC2",
+      "count": 104
+    },
+    {
+      "bufferView": 0,
+      "byteOffset": 48,
+      "componentType": 5121,
+      "type": "VEC4",
+      "count": 104,
+      "normalized": true
+    },
+    {
+      "bufferView": 0,
+      "byteOffset": 52,
+      "componentType": 5121,
+      "type": "VEC4",
+      "count": 104,
+      "normalized": true
+    },
+    {
+      "bufferView": 1,
+      "byteOffset": 0,
+      "componentType": 5123,
+      "type": "SCALAR",
+      "count": 156
+    },
+    {
+      "bufferView": 2,
+      "byteOffset": 0,
+      "componentType": 5126,
+      "type": "VEC3",
+      "count": 576,
+      "min": [
+        0.2,
+        0.4,
+        -7.78
+      ],
+      "max": [
+        11.8,
+        3.9,
+        -0.21999999999999997
+      ]
+    },
+    {
+      "bufferView": 2,
+      "byteOffset": 12,
+      "componentType": 5126,
+      "type": "VEC3",
+      "count": 576
+    },
+    {
+      "bufferView": 2,
+      "byteOffset": 24,
+      "componentType": 5126,
+      "type": "VEC4",
+      "count": 576
+    },
+    {
+      "bufferView": 2,
+      "byteOffset": 40,
+      "componentType": 5126,
+      "type": "VEC2",
+      "count": 576
+    },
+    {
+      "bufferView": 2,
+      "byteOffset": 48,
+      "componentType": 5121,
+      "type": "VEC4",
+      "count": 576,
+      "normalized": true
+    },
+    {
+      "bufferView": 2,
+      "byteOffset": 52,
+      "componentType": 5121,
+      "type": "VEC4",
+      "count": 576,
+      "normalized": true
+    },
+    {
+      "bufferView": 3,
+      "byteOffset": 0,
+      "componentType": 5123,
+      "type": "SCALAR",
+      "count": 864
+    },
+    {
+      "bufferView": 4,
+      "byteOffset": 0,
+      "componentType": 5126,
+      "type": "VEC3",
+      "count": 156,
+      "min": [
+        -0.7,
+        3.8,
+        -8.9
+      ],
+      "max": [
+        12.700000000000001,
+        7.06,
+        0.9000000000000004
+      ]
+    },
+    {
+      "bufferView": 4,
+      "byteOffset": 12,
+      "componentType": 5126,
+      "type": "VEC3",
+      "count": 156
+    },
+    {
+      "bufferView": 4,
+      "byteOffset": 24,
+      "componentType": 5126,
+      "type": "VEC4",
+      "count": 156
+    },
+    {
+      "bufferView": 4,
+      "byteOffset": 40,
+      "componentType": 5126,
+      "type": "VEC2",
+      "count": 156
+    },
+    {
+      "bufferView": 4,
+      "byteOffset": 48,
+      "componentType": 5121,
+      "type": "VEC4",
+      "count": 156,
+      "normalized": true
+    },
+    {
+      "bufferView": 4,
+      "byteOffset": 52,
+      "componentType": 5121,
+      "type": "VEC4",
+      "count": 156,
+      "normalized": true
+    },
+    {
+      "bufferView": 5,
+      "byteOffset": 0,
+      "componentType": 5123,
+      "type": "SCALAR",
+      "count": 240
+    }
+  ],
+  "bufferViews": [
+    {
+      "buffer": 0,
+      "byteLength": 5824,
+      "byteOffset": 0,
+      "target": 34962,
+      "byteStride": 56
+    },
+    {
+      "buffer": 0,
+      "byteLength": 312,
+      "byteOffset": 5824,
+      "target": 34963
+    },
+    {
+      "buffer": 0,
+      "byteLength": 32256,
+      "byteOffset": 6136,
+      "target": 34962,
+      "byteStride": 56
+    },
+    {
+      "buffer": 0,
+      "byteLength": 1728,
+      "byteOffset": 38392,
+      "target": 34963
+    },
+    {
+      "buffer": 0,
+      "byteLength": 8736,
+      "byteOffset": 40120,
+      "target": 34962,
+      "byteStride": 56
+    },
+    {
+      "buffer": 0,
+      "byteLength": 480,
+      "byteOffset": 48856,
+      "target": 34963
+    }
+  ],
+  "buffers": [
+    {
+      "uri": "covered_market_hall_lod2.bin",
+      "byteLength": 49336
+    }
+  ],
+  "images": [
+    {
+      "uri": "maps/trim_bleached_diff_2k.jpg"
+    },
+    {
+      "uri": "maps/trim_bleached_arm_2k.jpg"
+    },
+    {
+      "uri": "maps/trim_bleached_nor_gl_2k.jpg"
+    }
+  ],
+  "textures": [
+    {
+      "source": 0
+    },
+    {
+      "source": 1
+    },
+    {
+      "source": 2
+    }
+  ]
+}

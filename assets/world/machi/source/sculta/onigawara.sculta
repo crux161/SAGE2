@@ -1,0 +1,32 @@
+# Carved onigawara ridge-end tile cap (hero silhouette piece).
+# Metres, Z-up, centre-base at origin, facing -Y along the gable end.
+def blk(x,y,z,w,d,h,b) = box(w,d,h,at=(x,y,z)) | bevel(all,b)
+
+# Base saddle wrapping the main ridge tile beam.
+_saddle_prof = [(-0.26,0.0),(-0.22,0.14),(-0.14,0.22),(0.0,0.25),(0.14,0.22),(0.22,0.14),(0.26,0.0),
+                (0.21,-0.02),(0.14,0.12),(0.0,0.16),(-0.14,0.12),(-0.21,-0.02)]
+saddle = extrude2d(_saddle_prof,-0.24,0.24) | rot(90,0,0) | mat("tile") | flat()
+
+# Escutcheon shield plate with stepped side fins (hire) and chipped top crest.
+_shield_prof = [(-0.25,0.08),(-0.27,0.34),(-0.22,0.56),(-0.10,0.68),(0.0,0.72),
+                (0.10,0.68),(0.22,0.56),(0.27,0.34),(0.25,0.08)]
+_plate = extrude2d(_shield_prof,-0.055,0.055) | rot(90,0,0) | move(0,-0.16,0)
+_scar = icosphere(0.055,subdiv=1) | scale(1.2,1.6,0.9) | move(0.19,-0.17,0.56)
+shield = _plate | cut(_scar) | mat("tile") | flat()
+
+# Raised inner wave-crest rim and central weathered boss (mon).
+_rim = [box(0.055,0.05,0.42) | bevel(all,0.01) | rot(0,s*12,0) | move(s*0.21,-0.22,0.34) for s in [-1,1]]
+_brow = blk(0,-0.225,0.58,0.34,0.058,0.075,0.014)
+_cheek = [blk(s*0.14,-0.225,0.24,0.09,0.055,0.11,0.012) for s in [-1,1]]
+_boss = revolve([(0,0),(0.095,0),(0.095,0.022),(0.072,0.048),(0.036,0.062),(0,0.068)],segs=16) | rot(90,0,0) | move(0,-0.215,0.38)
+ornament = _rim + [_brow] + _cheek + [_boss] | mat("tile") | smooth(38)
+
+# Sweeping twin horns / crest fins rising behind the shield.
+_horn_r = [box(0.075,0.09,0.22) | bevel(all,0.012) | rot(-10,18,0) | move(0.15,-0.11,0.72),
+           box(0.075,0.09,0.22) | bevel(all,0.012) | rot(-10,-18,0) | move(-0.15,-0.11,0.72),
+           blk(0,-0.09,0.76,0.09,0.11,0.16,0.014)]
+horns = _horn_r | mat("tile") | flat()
+
+# Heavy rear ridge collar locking onto the main roof spine.
+collar = [blk(0,0.06,0.28,0.32,0.36,0.24,0.018),
+          blk(0,0.08,0.44,0.24,0.34,0.14,0.014)] | mat("tile") | flat()

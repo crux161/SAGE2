@@ -1,0 +1,187 @@
+{
+  "asset": {
+    "version": "2.0",
+    "generator": "Meiro Machi Jolt Collision Hulls"
+  },
+  "scene": 0,
+  "scenes": [
+    {
+      "name": "water_tower_cistern_col",
+      "nodes": [
+        0,
+        1,
+        2
+      ]
+    }
+  ],
+  "nodes": [
+    {
+      "name": "COL_water_tower_cistern_Skirt",
+      "mesh": 0
+    },
+    {
+      "name": "COL_water_tower_cistern_Trestle",
+      "mesh": 1
+    },
+    {
+      "name": "COL_water_tower_cistern_Roof",
+      "mesh": 2
+    }
+  ],
+  "meshes": [
+    {
+      "name": "COL_water_tower_cistern_Skirt",
+      "primitives": [
+        {
+          "attributes": {
+            "POSITION": 0
+          },
+          "indices": 1
+        }
+      ]
+    },
+    {
+      "name": "COL_water_tower_cistern_Trestle",
+      "primitives": [
+        {
+          "attributes": {
+            "POSITION": 2
+          },
+          "indices": 3
+        }
+      ]
+    },
+    {
+      "name": "COL_water_tower_cistern_Roof",
+      "primitives": [
+        {
+          "attributes": {
+            "POSITION": 4
+          },
+          "indices": 5
+        }
+      ]
+    }
+  ],
+  "accessors": [
+    {
+      "bufferView": 0,
+      "byteOffset": 0,
+      "componentType": 5126,
+      "type": "VEC3",
+      "count": 8,
+      "min": [
+        -0.42250000000000004,
+        -5.0,
+        -8.4225
+      ],
+      "max": [
+        8.4225,
+        3.2,
+        0.42250000000000004
+      ]
+    },
+    {
+      "bufferView": 1,
+      "byteOffset": 0,
+      "componentType": 5123,
+      "type": "SCALAR",
+      "count": 36
+    },
+    {
+      "bufferView": 2,
+      "byteOffset": 0,
+      "componentType": 5126,
+      "type": "VEC3",
+      "count": 8,
+      "min": [
+        0.3,
+        3.2,
+        -7.7
+      ],
+      "max": [
+        7.7,
+        9.8,
+        -0.3
+      ]
+    },
+    {
+      "bufferView": 3,
+      "byteOffset": 0,
+      "componentType": 5123,
+      "type": "SCALAR",
+      "count": 36
+    },
+    {
+      "bufferView": 4,
+      "byteOffset": 0,
+      "componentType": 5126,
+      "type": "VEC3",
+      "count": 8,
+      "min": [
+        -0.25,
+        9.8,
+        -8.25
+      ],
+      "max": [
+        8.25,
+        12.5,
+        0.25
+      ]
+    },
+    {
+      "bufferView": 5,
+      "byteOffset": 0,
+      "componentType": 5123,
+      "type": "SCALAR",
+      "count": 36
+    }
+  ],
+  "bufferViews": [
+    {
+      "buffer": 0,
+      "byteLength": 96,
+      "byteOffset": 0,
+      "target": 34962,
+      "byteStride": 12
+    },
+    {
+      "buffer": 0,
+      "byteLength": 72,
+      "byteOffset": 96,
+      "target": 34963
+    },
+    {
+      "buffer": 0,
+      "byteLength": 96,
+      "byteOffset": 168,
+      "target": 34962,
+      "byteStride": 12
+    },
+    {
+      "buffer": 0,
+      "byteLength": 72,
+      "byteOffset": 264,
+      "target": 34963
+    },
+    {
+      "buffer": 0,
+      "byteLength": 96,
+      "byteOffset": 336,
+      "target": 34962,
+      "byteStride": 12
+    },
+    {
+      "buffer": 0,
+      "byteLength": 72,
+      "byteOffset": 432,
+      "target": 34963
+    }
+  ],
+  "buffers": [
+    {
+      "uri": "water_tower_cistern_col.bin",
+      "byteLength": 504
+    }
+  ]
+}

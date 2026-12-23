@@ -1,0 +1,20 @@
+# Heavy cliffside hoist crane / timber jib assembly for Transit Depot & Warehouse.
+# Metres, Z-up, mast seated at (0,0,0), boom projects 2.8 m forward along -Y.
+def blk(x,y,z,w,d,h,b) = box(w,d,h,at=(x,y,z)) | bevel(all,b)
+
+# Massive timber king-post and iron pivot shoe.
+mast = blk(0,0,1.50,0.32,0.32,3.00,0.016) | mat("timber_char") | flat()
+shoe = blk(0,0,0.18,0.40,0.40,0.36,0.012) | mat("iron") | flat()
+
+# Projecting cantilevered timber boom and heavy diagonal compression strut.
+boom = blk(0,-1.40,2.68,0.24,3.10,0.26,0.014) | mat("timber_char") | flat()
+strut = box(0.20,2.24,0.22) | bevel(all,0.014) | rot(-46,0,0) | move(0,-0.88,1.70) | mat("timber_char") | flat()
+
+# Rusted iron collar straps, pulley sheave wheel, hanging hook & counterweight winch drum.
+collars = [blk(0,0,2.68,0.38,0.38,0.32,0.008),
+           blk(0,-2.72,2.68,0.30,0.30,0.32,0.008),
+           blk(0,0,0.65,0.38,0.38,0.24,0.008)] | mat("iron") | flat()
+sheave = cylinder(0.22,0.10,segs=16) | rot(0,90,0) | move(0,-2.72,2.42) | mat("iron") | smooth(45)
+rope = cylinder(0.028,2.04,segs=8) | move(0,-2.72,1.40) | mat("iron") | flat()
+hook_block = blk(0,-2.72,0.36,0.18,0.18,0.26,0.012) | mat("iron") | flat()
+drum = cylinder(0.18,0.52,segs=14) | rot(0,90,0) | move(0,0.28,0.92) | mat("iron") | smooth(45)

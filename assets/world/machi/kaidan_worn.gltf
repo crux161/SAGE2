@@ -1,0 +1,175 @@
+{
+  "asset": {
+    "version": "2.0",
+    "generator": "Meiro Machi Architectural Kit"
+  },
+  "scene": 0,
+  "scenes": [
+    {
+      "name": "kaidan_worn",
+      "nodes": [
+        1
+      ]
+    }
+  ],
+  "nodes": [
+    {
+      "name": "kaidan_worn.Hero.trim_charred",
+      "mesh": 0
+    },
+    {
+      "name": "kaidan_worn.Hero",
+      "children": [
+        0
+      ]
+    }
+  ],
+  "meshes": [
+    {
+      "name": "kaidan_worn_Hero_trim_charred",
+      "primitives": [
+        {
+          "attributes": {
+            "POSITION": 0,
+            "NORMAL": 1,
+            "TANGENT": 2,
+            "TEXCOORD_0": 3,
+            "COLOR_0": 4,
+            "_WEATHER": 5
+          },
+          "indices": 6,
+          "material": 0
+        }
+      ]
+    }
+  ],
+  "materials": [
+    {
+      "name": "trim_charred",
+      "pbrMetallicRoughness": {
+        "baseColorTexture": {
+          "index": 0
+        },
+        "metallicRoughnessTexture": {
+          "index": 1
+        },
+        "metallicFactor": 1.0,
+        "roughnessFactor": 1.0
+      },
+      "occlusionTexture": {
+        "index": 1,
+        "strength": 0.65
+      },
+      "normalTexture": {
+        "index": 2,
+        "scale": 1.0
+      }
+    }
+  ],
+  "accessors": [
+    {
+      "bufferView": 0,
+      "byteOffset": 0,
+      "componentType": 5126,
+      "type": "VEC3",
+      "count": 5748,
+      "min": [
+        -1.4199999570846558,
+        -0.6000000238418579,
+        -2.4049999713897705
+      ],
+      "max": [
+        1.4199999570846558,
+        1.7300000190734863,
+        0.004999999888241291
+      ]
+    },
+    {
+      "bufferView": 0,
+      "byteOffset": 12,
+      "componentType": 5126,
+      "type": "VEC3",
+      "count": 5748
+    },
+    {
+      "bufferView": 0,
+      "byteOffset": 24,
+      "componentType": 5126,
+      "type": "VEC4",
+      "count": 5748
+    },
+    {
+      "bufferView": 0,
+      "byteOffset": 40,
+      "componentType": 5126,
+      "type": "VEC2",
+      "count": 5748
+    },
+    {
+      "bufferView": 0,
+      "byteOffset": 48,
+      "componentType": 5121,
+      "type": "VEC4",
+      "count": 5748,
+      "normalized": true
+    },
+    {
+      "bufferView": 0,
+      "byteOffset": 52,
+      "componentType": 5121,
+      "type": "VEC4",
+      "count": 5748,
+      "normalized": true
+    },
+    {
+      "bufferView": 1,
+      "byteOffset": 0,
+      "componentType": 5123,
+      "type": "SCALAR",
+      "count": 8028
+    }
+  ],
+  "bufferViews": [
+    {
+      "buffer": 0,
+      "byteLength": 321888,
+      "byteOffset": 0,
+      "target": 34962,
+      "byteStride": 56
+    },
+    {
+      "buffer": 0,
+      "byteLength": 16056,
+      "byteOffset": 321888,
+      "target": 34963
+    }
+  ],
+  "buffers": [
+    {
+      "uri": "kaidan_worn.bin",
+      "byteLength": 337944
+    }
+  ],
+  "images": [
+    {
+      "uri": "maps/trim_charred_diff_2k.jpg"
+    },
+    {
+      "uri": "maps/trim_charred_arm_2k.jpg"
+    },
+    {
+      "uri": "maps/trim_charred_nor_gl_2k.jpg"
+    }
+  ],
+  "textures": [
+    {
+      "source": 0
+    },
+    {
+      "source": 1
+    },
+    {
+      "source": 2
+    }
+  ]
+}

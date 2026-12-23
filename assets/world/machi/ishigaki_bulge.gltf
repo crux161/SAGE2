@@ -1,0 +1,175 @@
+{
+  "asset": {
+    "version": "2.0",
+    "generator": "Meiro Machi Architectural Kit"
+  },
+  "scene": 0,
+  "scenes": [
+    {
+      "name": "ishigaki_bulge",
+      "nodes": [
+        1
+      ]
+    }
+  ],
+  "nodes": [
+    {
+      "name": "ishigaki_bulge.Hero.trim_charred",
+      "mesh": 0
+    },
+    {
+      "name": "ishigaki_bulge.Hero",
+      "children": [
+        0
+      ]
+    }
+  ],
+  "meshes": [
+    {
+      "name": "ishigaki_bulge_Hero_trim_charred",
+      "primitives": [
+        {
+          "attributes": {
+            "POSITION": 0,
+            "NORMAL": 1,
+            "TANGENT": 2,
+            "TEXCOORD_0": 3,
+            "COLOR_0": 4,
+            "_WEATHER": 5
+          },
+          "indices": 6,
+          "material": 0
+        }
+      ]
+    }
+  ],
+  "materials": [
+    {
+      "name": "trim_charred",
+      "pbrMetallicRoughness": {
+        "baseColorTexture": {
+          "index": 0
+        },
+        "metallicRoughnessTexture": {
+          "index": 1
+        },
+        "metallicFactor": 1.0,
+        "roughnessFactor": 1.0
+      },
+      "occlusionTexture": {
+        "index": 1,
+        "strength": 0.65
+      },
+      "normalTexture": {
+        "index": 2,
+        "scale": 1.0
+      }
+    }
+  ],
+  "accessors": [
+    {
+      "bufferView": 0,
+      "byteOffset": 0,
+      "componentType": 5126,
+      "type": "VEC3",
+      "count": 2923,
+      "min": [
+        0.0,
+        0.0,
+        -1.649999976158142
+      ],
+      "max": [
+        4.0,
+        4.0,
+        0.09000000357627869
+      ]
+    },
+    {
+      "bufferView": 0,
+      "byteOffset": 12,
+      "componentType": 5126,
+      "type": "VEC3",
+      "count": 2923
+    },
+    {
+      "bufferView": 0,
+      "byteOffset": 24,
+      "componentType": 5126,
+      "type": "VEC4",
+      "count": 2923
+    },
+    {
+      "bufferView": 0,
+      "byteOffset": 40,
+      "componentType": 5126,
+      "type": "VEC2",
+      "count": 2923
+    },
+    {
+      "bufferView": 0,
+      "byteOffset": 48,
+      "componentType": 5121,
+      "type": "VEC4",
+      "count": 2923,
+      "normalized": true
+    },
+    {
+      "bufferView": 0,
+      "byteOffset": 52,
+      "componentType": 5121,
+      "type": "VEC4",
+      "count": 2923,
+      "normalized": true
+    },
+    {
+      "bufferView": 1,
+      "byteOffset": 0,
+      "componentType": 5123,
+      "type": "SCALAR",
+      "count": 3924
+    }
+  ],
+  "bufferViews": [
+    {
+      "buffer": 0,
+      "byteLength": 163688,
+      "byteOffset": 0,
+      "target": 34962,
+      "byteStride": 56
+    },
+    {
+      "buffer": 0,
+      "byteLength": 7848,
+      "byteOffset": 163688,
+      "target": 34963
+    }
+  ],
+  "buffers": [
+    {
+      "uri": "ishigaki_bulge.bin",
+      "byteLength": 171536
+    }
+  ],
+  "images": [
+    {
+      "uri": "maps/trim_charred_diff_2k.jpg"
+    },
+    {
+      "uri": "maps/trim_charred_arm_2k.jpg"
+    },
+    {
+      "uri": "maps/trim_charred_nor_gl_2k.jpg"
+    }
+  ],
+  "textures": [
+    {
+      "source": 0
+    },
+    {
+      "source": 1
+    },
+    {
+      "source": 2
+    }
+  ]
+}

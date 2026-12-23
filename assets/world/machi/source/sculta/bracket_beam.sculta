@@ -1,0 +1,29 @@
+# Warped structural cantilever timber beam + bolted rusted iron strap bracket.
+# Metres, Z-up, mounts against wall at Y=0 extending toward -Y (cantilever reach 1.15 m).
+def blk(x,y,z,w,d,h,b) = box(w,d,h,at=(x,y,z)) | bevel(all,b)
+
+# Heavy wall post shoe bolted into masonry.
+post = blk(0,-0.09,0.0,0.22,0.18,1.10,0.014) | mat("timber_char") | flat()
+
+# Warped projecting cantilever corbel beam (slight downward creep under centuries of load).
+_beam = loft([
+  (0.0,  [(-0.10,-0.12),(0.10,-0.12),(0.10,0.14),(-0.10,0.14)]),
+  (0.45, [(-0.095,-0.12),(0.095,-0.12),(0.095,0.13),(-0.095,0.13)]),
+  (0.90, [(-0.088,-0.11),(0.088,-0.11),(0.088,0.115),(-0.088,0.115)]),
+  (1.18, [(-0.080,-0.08),(0.080,-0.08),(0.080,0.10),(-0.080,0.10)])
+]) | rot(90,0,0) | move(0,0,0.42)
+beam = _beam | mat("timber_char") | flat()
+
+# Diagonal knee brace wedged under the cantilever beam.
+brace = box(0.15,0.92,0.16) | bevel(all,0.012) | rot(-44,0,0) | move(0,-0.42,0.08) | mat("timber_char") | flat()
+
+# Rusted wrought-iron L-strap bracket, anchor collar, and bolt studs.
+straps = [
+  blk(0,-0.16,0.42,0.235,0.34,0.09,0.006),
+  blk(0,-0.04,-0.32,0.238,0.11,0.18,0.006),
+  blk(0,-0.82,0.42,0.205,0.12,0.27,0.006)
+] | mat("iron") | flat()
+
+_bolt = cylinder(0.018,0.26,segs=8) | rot(0,90,0)
+bolts = [_bolt | move(0,-0.10,0.42), _bolt | move(0,-0.24,0.42),
+         _bolt | move(0,-0.08,-0.32), _bolt | move(0,-0.82,0.42)] | mat("iron") | flat()

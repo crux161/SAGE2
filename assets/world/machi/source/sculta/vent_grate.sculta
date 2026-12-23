@@ -1,0 +1,20 @@
+# Heavy iron-barred undercroft cellar vent / sluice grate for deep ishigaki skirts.
+# Metres, Z-up, 1.4 m wide x 1.2 m tall, front face at Y=0, embeds into retaining wall along +Y.
+def blk(x,y,z,w,d,h,b) = box(w,d,h,at=(x,y,z)) | bevel(all,b)
+
+# Dressed stone voussoir surround + protruding damp sill apron.
+jambs = [blk(-0.62,0.22,0.60,0.24,0.52,1.18,0.022),
+         blk(0.62,0.22,0.60,0.24,0.52,1.18,0.022)] | mat("stone") | flat()
+lintel = blk(0,0.20,1.22,1.56,0.58,0.28,0.024) | mat("stone") | flat()
+sill = blk(0,0.16,0.04,1.52,0.62,0.18,0.022) | mat("stone") | flat()
+
+# Heavy iron frame + thick vertical prison-like drainage bars + horizontal tie bar.
+frame = [blk(0,0.14,0.15,1.04,0.07,0.05,0.005),
+         blk(0,0.14,1.06,1.04,0.07,0.05,0.005),
+         blk(-0.48,0.14,0.60,0.05,0.07,0.92,0.005),
+         blk(0.48,0.14,0.60,0.05,0.07,0.92,0.005),
+         blk(0,0.14,0.60,1.00,0.06,0.045,0.005)] | mat("iron") | flat()
+bars = [cylinder(0.020,0.92,segs=8) | move(-0.36+i*0.144,0.14,0.60) for i in range(6)] | mat("iron") | flat()
+
+# Dim recessed phosphor/jade undercroft glow backing deep inside the grated opening.
+glow = box(0.96,0.06,0.92,at=(0,0.34,0.60)) | mat("lantern_jade") | flat()

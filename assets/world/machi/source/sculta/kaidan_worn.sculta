@@ -1,0 +1,28 @@
+# Chipped stone stair flight (Kaidan) with deep concave foot-wear troughs and wet side drains.
+# Metres, Z-up, 2.0 m clear width (2.8 m overall with drainage cheeks), rises 1.6 m over 2.4 m run.
+# Snaps cleanly to 2.0 m vertical city grid (two flights = 3.2 m single story height!).
+def blk(x,y,z,w,d,h,b) = box(w,d,h,at=(x,y,z)) | bevel(all,b)
+
+# Continuous sloped rubble bedding below treads so stairs embed cleanly into 15-35 deg slopes.
+_bed_prof = [(0.0,-0.60),(2.40,1.00),(2.40,1.56),(0.0,-0.04)]
+bedding = extrude2d(_bed_prof,-1.38,1.38) | rot(90,0,90) | mat("hearting") | flat()
+
+# 8 massive dressed stone treads (0.30 m deep x 0.20 m rise = 1.60 m total rise).
+# Each tread has a carved concave wear trough down the center line where centuries of feet walked.
+def tread(i) = (
+  blk(0, 0.15 + i*0.30, 0.08 + i*0.20, 2.02, 0.31, 0.24, 0.018)
+  | cut(cylinder(0.56, 0.42, segs=12) | rot(90,0,0) | scale(1.0, 1.0, 0.18) | move(0, 0.15 + i*0.30, 0.255 + i*0.20))
+)
+treads = [tread(i) for i in range(8)] | mat("stone") | flat()
+
+# Stepped flanking drainage rills (deep wet channels carrying dark oil-sheen runoff).
+def drain_side(s) = [
+  blk(s*1.09, 0.15 + i*0.30, 0.06 + i*0.20, 0.16, 0.31, 0.28, 0.015) for i in range(8)
+] + [
+  blk(s*1.32, 0.15 + i*0.30, 0.14 + i*0.20, 0.20, 0.31, 0.38, 0.018) for i in range(8)
+]
+cheeks = drain_side(-1) + drain_side(1) | mat("fieldstone") | flat()
+
+# Iron storm drain grates set across the drainage rills at bottom and top landings.
+grates = [blk(s*1.20, 0.16, 0.16, 0.22, 0.28, 0.025, 0.004) for s in [-1,1]] + [
+          blk(s*1.20, 2.24, 1.56, 0.22, 0.28, 0.025, 0.004) for s in [-1,1]] | mat("iron") | flat()

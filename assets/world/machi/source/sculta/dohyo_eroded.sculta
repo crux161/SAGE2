@@ -1,0 +1,21 @@
+# Eroded Dohyo wayfinding stele — coastal/vertical city district marker.
+# Metres, Z-up, center-base at (0,0,0). Blank inscription faces per OPEN_WORLD_LOOK.md.
+def blk(x,y,z,w,d,h,b) = box(w,d,h,at=(x,y,z)) | bevel(all,b)
+
+# Deep stepped stone base with chipped edges.
+foot = blk(0,0,-0.06,1.08,1.02,0.38,0.052) | mat("fieldstone") | flat()
+seat = [blk(-0.22,-0.02,0.24,0.44,0.80,0.24,0.028),
+        blk(0.22,0.02,0.23,0.42,0.78,0.23,0.032)] | mat("stone") | flat()
+
+# Tapered monolithic pillar slightly tilted (1.8 deg) from decades of slope creep.
+_core = loft([(0.34,[(-0.24,-0.22),(0.24,-0.22),(0.24,0.22),(-0.24,0.22)]),
+              (1.88,[(-0.20,-0.19),(0.20,-0.19),(0.20,0.19),(-0.20,0.19)])])
+_gable = _core | bisect(normal=(0.48,0,0.88),offset=1.72,clear_inner=false) | bisect(normal=(-0.48,0,0.88),offset=1.72,clear_inner=false)
+def scar(x,y,z,r) = icosphere(r,subdiv=1) | scale(1.0,1.2,1.9) | move(x,y,z)
+_eroded = _gable | cut(scar(-0.23,-0.20,0.68,0.072)) | cut(scar(0.22,-0.19,1.26,0.058)) | cut(scar(0.21,0.20,1.62,0.066)) | cut(scar(-0.20,-0.19,1.76,0.060))
+# Incised directional arrow notches only (no unreadable/unverified text).
+_arr = extrude2d([(-0.13,-0.018),(0.03,-0.018),(0.005,-0.072),(0.145,0.0),(0.005,0.072),(0.03,0.018),(-0.13,0.018)],0.175,0.24) | rot(90,0,0) | move(0,0,1.52)
+stele = _eroded | cut(_arr) | cut(_arr | rot(0,0,90)) | rot(0,1.8,0) | mat("stone") | flat()
+
+# Rusted iron clamp collar wrapped around cracked lower waist.
+collar = blk(0,0,0.52,0.485,0.455,0.065,0.008) | rot(0,1.8,0) | mat("iron") | flat()

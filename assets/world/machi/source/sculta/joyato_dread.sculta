@@ -1,0 +1,36 @@
+# Weathered coastal stone lantern (Joyato) — Lovecraft x Big Trouble dread variant.
+# Metres, Z-up, center-base at (0,0,0). Cold jade/phosphor screen behind soot-grated iron bars.
+def square(r,c) = [(-r+c,-r),(r-c,-r),(r,-r+c),(r,r-c),(r-c,r),(-r+c,r),(-r,r-c),(-r,-r+c)]
+def tier(rows) = loft([(z,square(r,c)) for (z,r,c) in rows]) | mat("stone") | flat()
+
+# Heavy battered footing sunk 0.30 m below grade for slope seating.
+foot = tier([(-0.30,0.64,0.08),(0.10,0.62,0.07),(0.16,0.56,0.06)])
+plinth = tier([(0.15,0.48,0.04),(0.32,0.44,0.04),(0.38,0.36,0.03)])
+
+# Eroded octagonal-chamfered shaft with slight coastal lean and pitted arris.
+_shaft = loft([(0.37,square(0.24,0.04)),(0.75,square(0.20,0.035)),(1.14,square(0.17,0.03))])
+_pit = icosphere(0.065,subdiv=1) | scale(1.1,1.1,1.8) | move(0.19,-0.17,0.78)
+shaft = _shaft | cut(_pit) | mat("stone") | flat()
+
+# Middle platform (chudai) with deep rain-drip undercut.
+chudai = tier([(1.12,0.24,0.025),(1.20,0.38,0.035),(1.28,0.44,0.035),(1.34,0.40,0.03)])
+
+# Iron-barred fire chamber (hibukuro) — rusted iron cage + soot-streaked cold phosphor core.
+def bar(x,y,z,w,d,h) = box(w,d,h,at=(x,y,z)) | bevel(all,0.004)
+def four(part) = [part | rot(0,0,90*i) for i in range(4)]
+posts = four(bar(0.25,0.25,1.59,0.075,0.075,0.50)) | mat("stone") | flat()
+grate = four([bar(k*0.095,-0.255,1.59,0.018,0.022,0.46) for k in [-1,0,1]] +
+             [bar(0,-0.255,1.59+k*0.14,0.44,0.024,0.020) for k in [-1,1]]) | mat("iron") | flat()
+# Cold jade/phosphor practical emitter core inside soot-streaked glass/mica.
+emitter = box(0.42,0.42,0.44,at=(0,0,1.59)) | mat("lantern_jade") | flat()
+
+# Heavy chipped stone umbrella roof (kasa) with upturned eaves and missing corner chip.
+_kasa_rows = [(0.58,1.84,0.055),(0.55,1.89,0.048),(0.45,1.93,0.036),(0.33,2.00,0.020),(0.21,2.10,0.008),(0.14,2.18,0.0)]
+_panel = sheet([[(r*k/6,-r,z+u*k*k/36) for k in range(-6,7)] for (r,z,u) in _kasa_rows], t=0.068)
+_chip = icosphere(0.11,subdiv=1) | move(0.55,-0.55,1.87)
+hood = four(_panel) | cut(_chip) | mat("stone") | flat()
+
+# Finial jewel (hoju) eroded and flat-crowned.
+pad = tier([(2.15,0.17,0.022),(2.24,0.16,0.022)])
+finial = revolve([(0,2.23),(0.13,2.23),(0.14,2.26),(0.095,2.30),(0.065,2.32),(0.095,2.39),
+                  (0.085,2.47),(0.045,2.54),(0.015,2.58),(0,2.59)],segs=16) | mat("stone") | smooth(44)

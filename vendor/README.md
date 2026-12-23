@@ -23,6 +23,20 @@ linked by the compiler-free bootstrap build.
 | `simdjson/` | [simdjson/simdjson](https://github.com/simdjson/simdjson) | `v5.3.0` | `34f8a72e512a` | Apache-2.0 OR MIT | M1 |
 | `simdutf/` | [simdutf/simdutf](https://github.com/simdutf/simdutf) | `v9.3.3` | `59589cd3df68` | Apache-2.0 OR MIT | M1 |
 
+## Git submodules
+
+These are not snapshots: Git pins their commit, `manifest.json` and
+`tools/vendor.py` do not cover them, and they carry no local patches. A clone
+without `--recurse-submodules` still builds; features that need one are left out.
+
+| Directory | Upstream | Commit | License | Used by |
+| --- | --- | --- | --- | --- |
+| `reshade/` | [crosire/reshade](https://github.com/crosire/reshade) | `5810f2f2d7d5` | BSD-3-Clause | ReShade FX compiler only (`source/effect_*.cpp`), see [docs/RESHADE_FX.md](../docs/RESHADE_FX.md) |
+| `Effekseer/` | [effekseer/Effekseer](https://github.com/effekseer/Effekseer) | `b5700082b49b` | MIT | Nothing yet |
+| `Terrain3D/` | [TokisanGames/Terrain3D](https://github.com/TokisanGames/Terrain3D) | `ea9067bfcecf` | MIT | Nothing yet |
+| `godot_voxel/` | [Zylann/godot_voxel](https://github.com/Zylann/godot_voxel) | `5c13111d4589` | MIT | Nothing yet |
+| `recastnavigation/` | [recastnavigation/recastnavigation](https://github.com/recastnavigation/recastnavigation) | `9f4ce64458df` | Zlib | Nothing yet |
+
 ## Pin choices
 
 - EnTT stays on **v3.16.0** to retain the v3 `basic_registry<std::uint64_t>`

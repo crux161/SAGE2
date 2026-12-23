@@ -13,3 +13,6 @@
 [submodule "vendor/recastnavigation"]
 	path = vendor/recastnavigation
 	url = https://github.com/recastnavigation/recastnavigation
+[submodule "vendor/reshade"]
+	path = vendor/reshade
+	url = https://github.com/crosire/reshade.git

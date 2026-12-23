@@ -435,6 +435,10 @@ to the massive, vertical, multi-biome open-world architecture required by
    - [ ] Per-biome asset libraries (today: 13 sculpted props shared by all biomes).
 5. **ReShade FX** (added during M8, see [RESHADE_FX.md](RESHADE_FX.md)):
    - [x] ReShade `.fx` effects compiled in the engine and run as render-graph passes, with presets, hot reload and an editor panel.
+6. **Open-world look** (added after the exit gate, see [OPEN_WORLD_LOOK.md](OPEN_WORLD_LOOK.md)):
+   - [ ] Phase 1: low sun and height fog, props and roads that meet the ground, secular road furniture, stone foundations.
+   - [ ] Phase 2: erosion maps and four-stratum growth at cook time.
+   - [ ] Phase 3: retaining-wall kits, per-biome rock sets and the city rebuild. Phase 4 is M9.
 
 **Exit:** Continuous 10 km multi-biome traversal spanning rocky coastline → dense forest → snowy mountain → vertical city → floating island with zero floating-point jitter, streaming main-thread cost ≤ 1 ms, bounded VRAM residency, and verified multi-focus streaming. *(Passed on macOS arm64, 2026-12-23.)*
 

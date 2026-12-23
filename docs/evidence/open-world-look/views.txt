@@ -1,0 +1,11 @@
+# name  x  height(+ = metres above ground)  z  yaw  pitch  [rt]
+coast 330 +11 75 112 -7
+forest 2780 +14 -40 75 -5
+mountain 5200 +12 0 75 3
+city 7450 +30 330 30 5
+islands 9080 470 -130 92 3
+road_forest 3000 +2.2 -30 80 -6
+road_coast 620 +2.2 60 80 -8
+road_city 7300 +2.4 -40 80 0
+rocks 5600 +2.0 40 40 -12
+citybase 7600 +14 60 150 -4

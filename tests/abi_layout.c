@@ -8,6 +8,7 @@
 #include <sage2/sage2_spline_abi.h>
 #include <sage2/sage2_overlay_abi.h>
 #include <sage2/sage2_telemetry_abi.h>
+#include <sage2/sage2_visbuf_abi.h>
 #include <stdio.h>
 #include <inttypes.h>
 int main(void) {
@@ -365,5 +366,23 @@ int main(void) {
     printf("offset.Sage2TelemetryApi.pass_timings\t%zu\n", offsetof(Sage2TelemetryApi, pass_timings));
     printf("offset.Sage2TelemetryApi.reset_pacing\t%zu\n", offsetof(Sage2TelemetryApi, reset_pacing));
     printf("constant.telemetry_version\t%u\n", SAGE2_TELEMETRY_ABI_VERSION);
+    printf("size.Sage2VisBufSettings\t%zu\nalign.Sage2VisBufSettings\t%zu\n", sizeof(Sage2VisBufSettings), _Alignof(Sage2VisBufSettings));
+    printf("offset.Sage2VisBufSettings.lod_error_threshold_px\t%zu\n", offsetof(Sage2VisBufSettings, lod_error_threshold_px));
+    printf("offset.Sage2VisBufSettings.vram_page_budget_bytes\t%zu\n", offsetof(Sage2VisBufSettings, vram_page_budget_bytes));
+    printf("size.Sage2VisBufStats\t%zu\nalign.Sage2VisBufStats\t%zu\n", sizeof(Sage2VisBufStats), _Alignof(Sage2VisBufStats));
+    printf("offset.Sage2VisBufStats.pages_evicted\t%zu\n", offsetof(Sage2VisBufStats, pages_evicted));
+    printf("offset.Sage2VisBufStats.hw_raster_clusters\t%zu\n", offsetof(Sage2VisBufStats, hw_raster_clusters));
+    printf("offset.Sage2VisBufStats.hiz_mip_count\t%zu\n", offsetof(Sage2VisBufStats, hiz_mip_count));
+    printf("size.Sage2DecalDesc\t%zu\nalign.Sage2DecalDesc\t%zu\n", sizeof(Sage2DecalDesc), _Alignof(Sage2DecalDesc));
+    printf("offset.Sage2DecalDesc.half_extents\t%zu\n", offsetof(Sage2DecalDesc, half_extents));
+    printf("offset.Sage2DecalDesc.priority\t%zu\n", offsetof(Sage2DecalDesc, priority));
+    printf("size.Sage2ClusterPageInfo\t%zu\nalign.Sage2ClusterPageInfo\t%zu\n", sizeof(Sage2ClusterPageInfo), _Alignof(Sage2ClusterPageInfo));
+    printf("offset.Sage2ClusterPageInfo.resident\t%zu\n", offsetof(Sage2ClusterPageInfo, resident));
+    printf("offset.Sage2ClusterPageInfo.last_used_frame\t%zu\n", offsetof(Sage2ClusterPageInfo, last_used_frame));
+    printf("size.Sage2VisBufApi\t%zu\nalign.Sage2VisBufApi\t%zu\n", sizeof(Sage2VisBufApi), _Alignof(Sage2VisBufApi));
+    printf("offset.Sage2VisBufApi.settings_get\t%zu\n", offsetof(Sage2VisBufApi, settings_get));
+    printf("offset.Sage2VisBufApi.set_streaming_foci\t%zu\n", offsetof(Sage2VisBufApi, set_streaming_foci));
+    printf("offset.Sage2VisBufApi.page_snapshot\t%zu\n", offsetof(Sage2VisBufApi, page_snapshot));
+    printf("constant.visbuf_version\t%u\n", SAGE2_VISBUF_ABI_VERSION);
     return 0;
 }

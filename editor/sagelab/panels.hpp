@@ -7,6 +7,7 @@
 #include <sage2/sage2_atmosphere_abi.h>
 #include <sage2/sage2_gameplay_abi.h>
 #include <sage2/sage2_telemetry_abi.h>
+#include <sage2/sage2_visbuf_abi.h>
 #include <QDateTime>
 #include <QWidget>
 #include <functional>
@@ -177,12 +178,16 @@ public:
     void setAtmosphereSettings(const Sage2AtmosphereSettings& a);
     void setHudEnabled(bool enabled);
     void refreshStats(const Sage2LookDevStats& stats);
+    void setVisBufDebugMode(std::uint32_t mode);
+    void refreshVisBufStats(const Sage2VisBufStats& stats);
     std::function<void(const Sage2RenderSettings&)> settingsChanged;
     std::function<void(const Sage2PostSettings&)> postSettingsChanged;
     std::function<void(const Sage2AtmosphereSettings&)> atmosphereChanged;
     std::function<void(bool)> hudToggled;
     std::function<void()> resetAccumulation;
     std::function<void()> loadShowcase;
+    std::function<void()> loadCourtyardM6;
+    std::function<void(std::uint32_t)> visBufDebugChanged;
     std::function<void()> importGltf;
     std::function<void()> loadSkybox;
     std::function<void()> reloadShaders;
@@ -222,6 +227,9 @@ private:
     QDoubleSpinBox* mieAnisotropy_{};
     QDoubleSpinBox* aerialStrength_{};
     QLabel *samples_{}, *tris_{}, *bvhNodes_{}, *instances_{}, *skybox_{}, *reloads_{}, *renderExtent_{};
+    // M6 Visibility Buffer & Virtualized Geometry controls (strictly via C11 Sage2VisBufApi)
+    QComboBox* visBufDebug_{};
+    QLabel *vbVirtualTris_{}, *vbPages_{}, *vbEvicted_{}, *vbRasterSplit_{};
     bool syncing_{};
 };
 

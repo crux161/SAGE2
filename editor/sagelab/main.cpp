@@ -78,9 +78,9 @@ bool same(const Sage2Transform& a, const Sage2Transform& b) {
 
 class Lab final : public QMainWindow {
 public:
-    Lab(bool test, bool lookdevTest, bool m2Test, bool m3Test, bool m4Test, bool m5Test, std::filesystem::path captures,
+    Lab(bool test, bool lookdevTest, bool m2Test, bool m3Test, bool m4Test, bool m5Test, bool m6Test, std::filesystem::path captures,
         std::filesystem::path gltfPath = {}, std::filesystem::path hdrPath = {}, std::filesystem::path fontPath = {})
-        : test_{test}, lookdevTest_{lookdevTest}, m2Test_{m2Test}, m3Test_{m3Test}, m4Test_{m4Test}, m5Test_{m5Test}, captures_{std::move(captures)},
+        : test_{test}, lookdevTest_{lookdevTest}, m2Test_{m2Test}, m3Test_{m3Test}, m4Test_{m4Test}, m5Test_{m5Test}, m6Test_{m6Test}, captures_{std::move(captures)},
           gltfPath_{std::move(gltfPath)}, hdrPath_{std::move(hdrPath)}, fontPath_{std::move(fontPath)},
           loader_{QStringLiteral(SAGE2_VULKAN_LIBRARY)} {
         setWindowTitle(QStringLiteral("SAGE·Lab"));
@@ -594,6 +594,22 @@ private:
         };
         renderSettings_->spawnSplineTrack = [this] { spawnSplineMesh(SAGE2_SPLINE_EXTRUDE_ROAD); };
         renderSettings_->spawnSplineTube = [this] { spawnSplineMesh(SAGE2_SPLINE_EXTRUDE_TUBE); };
+        renderSettings_->loadCourtyardM6 = [this] {
+            if (!session_ || !attached_) return;
+            if (session_->visbuf.build_courtyard_showcase(session_->engine, 20u) == SAGE2_OK) {
+                Sage2RenderSettings rs{};
+                if (session_->lookdev.settings_get(session_->engine, &rs) == SAGE2_OK) renderSettings_->setSettings(rs);
+                console_->append(SAGE2_LOG_INFO, "Loaded M6 20M-Poly Pagoda Courtyard (GPU Visibility Buffer + 64 KiB VRAM Pages)");
+            }
+        };
+        renderSettings_->visBufDebugChanged = [this](std::uint32_t mode) {
+            if (!session_ || !attached_) return;
+            Sage2VisBufSettings vbs{};
+            if (session_->visbuf.settings_get(session_->engine, &vbs) == SAGE2_OK) {
+                vbs.debug_mode = mode;
+                (void)session_->visbuf.settings_set(session_->engine, &vbs);
+            }
+        };
         renderSettings_->resetAccumulation = [this] {
             if (attached_) (void)session_->lookdev.reset_accumulation(session_->engine);
         };
@@ -1571,7 +1587,16 @@ private:
             if (session_->lookdev.stats_get(session_->engine, &st) == SAGE2_OK) {
                 renderSettings_->refreshStats(st);
                 Sage2RenderSettings rs{};
-                if (session_->lookdev.settings_get(session_->engine, &rs) == SAGE2_OK && rs.render_mode == SAGE2_RENDER_MODE_PATH_TRACE) {
+                if (session_->lookdev.settings_get(session_->engine, &rs) == SAGE2_OK && rs.render_mode == SAGE2_RENDER_MODE_VISBUF) {
+                    Sage2VisBufStats vst{};
+                    if (session_->visbuf.stats_get(session_->engine, &vst) == SAGE2_OK) {
+                        renderSettings_->refreshVisBufStats(vst);
+                        crumb_->setText(QString("<span style='color:#d9dbe1; font-weight:600'>20M Courtyard (M6)</span>"
+                                                "<span style='color:#62666f'>&nbsp;&nbsp;/&nbsp;&nbsp;VisBuf · %1M tris · %2/%3 pages</span>")
+                                            .arg(static_cast<double>(vst.total_virtual_triangles) / 1e6, 0, 'f', 1)
+                                            .arg(vst.resident_pages).arg(vst.total_pages));
+                    }
+                } else if (session_->lookdev.settings_get(session_->engine, &rs) == SAGE2_OK && rs.render_mode == SAGE2_RENDER_MODE_PATH_TRACE) {
                     crumb_->setText(QString("<span style='color:#d9dbe1; font-weight:600'>Showcase Scene</span>"
                                             "<span style='color:#62666f'>&nbsp;&nbsp;/&nbsp;&nbsp;Path Trace · %1 spp · %2 ms</span>")
                                         .arg(st.accumulated_frames).arg(st.last_frame_ms, 0, 'f', 1));
@@ -1641,8 +1666,85 @@ private:
                 snapshots();
                 if (!test_ && !showcaseBooted_) {
                     showcaseBooted_ = true;
-                    if (m2Test_ || m3Test_) loadGlassDragonShowcase();
+                    if (m6Test_) {
+                        session_->check(session_->visbuf.build_courtyard_showcase(session_->engine, 20u), "M6 Qt build 20M courtyard");
+                        Sage2VisBufSettings vbs{};
+                        session_->check(session_->visbuf.settings_get(session_->engine, &vbs), "M6 Qt settings get");
+                        vbs.vram_page_budget_bytes = 4u * 1024u * 1024u;
+                        vbs.eviction_grace_frames = 3u;
+                        vbs.max_uploads_per_frame = 12u;
+                        session_->check(session_->visbuf.settings_set(session_->engine, &vbs), "M6 Qt settings set");
+                        Sage2RenderSettings rs{};
+                        if (session_->lookdev.settings_get(session_->engine, &rs) == SAGE2_OK) renderSettings_->setSettings(rs);
+                    } else if (m2Test_ || m3Test_) loadGlassDragonShowcase();
                     else loadShowcaseScene();
+                }
+            }
+            if (m6Test_ && attached_) {
+                if (ticks_ == 14) captureRequested_ = true; // editor_m6_lit.ppm
+                if (ticks_ == 18) {
+                    Sage2VisBufSettings vbs{};
+                    session_->check(session_->visbuf.settings_get(session_->engine, &vbs), "M6 Qt tighten get");
+                    vbs.vram_page_budget_bytes = 1536u * 1024u;
+                    session_->check(session_->visbuf.settings_set(session_->engine, &vbs), "M6 Qt tighten set");
+                    Sage2Camera cam{};
+                    session_->check(session_->lookdev.camera_get(session_->engine, &cam), "M6 Qt cam away");
+                    cam.position = {0.0f, 14.0f, 42.0f};
+                    cam.yaw_deg = 180.0f;
+                    cam.pitch_deg = 15.0f;
+                    session_->check(session_->lookdev.camera_set(session_->engine, &cam), "M6 Qt cam away set");
+                }
+                if (ticks_ == 25) {
+                    Sage2Camera cam{};
+                    session_->check(session_->lookdev.camera_get(session_->engine, &cam), "M6 Qt cam back");
+                    cam.position = {0.0f, 5.2f, 18.5f};
+                    cam.yaw_deg = 0.0f;
+                    cam.pitch_deg = 9.0f;
+                    session_->check(session_->lookdev.camera_set(session_->engine, &cam), "M6 Qt cam back set");
+                    Sage2VisBufSettings vbs{};
+                    session_->check(session_->visbuf.settings_get(session_->engine, &vbs), "M6 Qt dbg get");
+                    vbs.vram_page_budget_bytes = 4u * 1024u * 1024u;
+                    vbs.debug_mode = SAGE2_VISBUF_DEBUG_CLUSTERS;
+                    session_->check(session_->visbuf.settings_set(session_->engine, &vbs), "M6 Qt dbg clusters");
+                    renderSettings_->setVisBufDebugMode(SAGE2_VISBUF_DEBUG_CLUSTERS);
+                }
+                if (ticks_ == 31) captureRequested_ = true; // editor_m6_clusters.ppm
+                if (ticks_ >= 34) {
+                    const auto ginfo = session_->info();
+                    Sage2VisBufStats vst{};
+                    Sage2RenderGraphStats rg{};
+                    Sage2FramePacingStats pacing{};
+                    session_->check(session_->visbuf.stats_get(session_->engine, &vst), "M6 Qt stats");
+                    session_->check(session_->telemetry.render_graph_stats(session_->engine, &rg), "M6 Qt rg");
+                    session_->check(session_->telemetry.frame_pacing(session_->engine, &pacing), "M6 Qt pacing");
+                    renderSettings_->refreshVisBufStats(vst);
+                    if (ginfo.validation_errors || ginfo.validation_warnings)
+                        throw std::runtime_error("M6 Qt Vulkan validation errors/warnings");
+                    if (vst.total_virtual_triangles < 20000000ULL || vst.pages_evicted == 0u ||
+                        vst.pass1_visible_clusters == 0u || vst.vram_resident_bytes > vst.vram_page_pool_bytes ||
+                        rg.load_continuations == 0u)
+                        throw std::runtime_error("M6 Qt VisBuf assertions failed");
+                    std::filesystem::create_directories(captures_);
+                    if (auto* f = std::fopen((captures_ / "m6_editor_result.json").string().c_str(), "w")) {
+                        std::fprintf(f, "{\"device\":\"%s\",\"frames\":%llu,\"virtual_tris\":%llu,\"instances\":%u,\"total_pages\":%u,\"resident_pages\":%u,\"streamed_in\":%llu,\"evicted\":%llu,\"pass1_vis\":%u,\"hw_clusters\":%u,\"sw_clusters\":%u,\"decals\":%u,\"hiz_mips\":%u,\"load_continuations\":%u,\"gpu_p50_ms\":%.3f,\"validation_errors\":%llu,\"validation_warnings\":%llu}\n",
+                            ginfo.device_name, static_cast<unsigned long long>(ginfo.frames),
+                            static_cast<unsigned long long>(vst.total_virtual_triangles),
+                            vst.total_instances, vst.total_pages, vst.resident_pages,
+                            static_cast<unsigned long long>(vst.pages_streamed_in),
+                            static_cast<unsigned long long>(vst.pages_evicted),
+                            vst.pass1_visible_clusters, vst.hw_raster_clusters, vst.sw_raster_clusters,
+                            vst.active_decals, vst.hiz_mip_count, rg.load_continuations,
+                            pacing.gpu_p50_ms,
+                            static_cast<unsigned long long>(ginfo.validation_errors),
+                            static_cast<unsigned long long>(ginfo.validation_warnings));
+                        std::fclose(f);
+                    }
+                    std::puts("PASS Qt M6 20M-Poly Visibility Buffer Showcase (strictly via C11 Sage2VisBufApi)");
+                    std::fflush(stdout);
+                    timer_.stop();
+                    close();
+                    QApplication::quit();
+                    return;
                 }
             }
             if (m5Test_ && attached_) {
@@ -1987,6 +2089,8 @@ private:
                     else fname = "gizmo_scale.ppm";
                 } else if (m4Test_) {
                     fname = (ticks_ < 30) ? "editor_m4_day.ppm" : "editor_m4_sunset.ppm";
+                } else if (m6Test_) {
+                    fname = (ticks_ < 20) ? "editor_m6_lit.ppm" : "editor_m6_clusters.ppm";
                 }
                 const auto path = captures_ / fname;
                 session_->capture(path, frame);
@@ -2068,7 +2172,7 @@ private:
     }
 
     // State.
-    bool test_{}, lookdevTest_{}, m2Test_{}, m3Test_{}, m4Test_{}, m5Test_{}, attached_{}, captureRequested_{}, layoutReady_{}, showcaseBooted_{}, rightMouseHeld_{};
+    bool test_{}, lookdevTest_{}, m2Test_{}, m3Test_{}, m4Test_{}, m5Test_{}, m6Test_{}, attached_{}, captureRequested_{}, layoutReady_{}, showcaseBooted_{}, rightMouseHeld_{};
     bool playing_{}, hudEnabled_{};
     int playRevision_{1};
     unsigned scriptReloadCount_{}, m3Picks_{}, splineSpawnCount_{};
@@ -2183,7 +2287,7 @@ int main(int argc, char** argv) {
     theme::apply(app);
     app.setApplicationName("SAGE·Lab");
     app.setOrganizationName("SAGE2");
-    bool test = false, lookdevTest = false, m2Test = false, m3Test = false, m4Test = false, m5Test = false;
+    bool test = false, lookdevTest = false, m2Test = false, m3Test = false, m4Test = false, m5Test = false, m6Test = false;
     std::filesystem::path captures = "captures/qt";
     std::filesystem::path gltfPath, hdrPath, fontPath;
     for (int i = 1; i < argc; ++i) {
@@ -2194,13 +2298,14 @@ int main(int argc, char** argv) {
         else if (arg == "--m3-self-test") m3Test = true;
         else if (arg == "--m4-self-test") m4Test = true;
         else if (arg == "--m5-self-test") m5Test = true;
+        else if (arg == "--m6-self-test") m6Test = true;
         else if (arg == "--capture-dir" && i + 1 < argc) captures = argv[++i];
         else if (arg == "--gltf" && i + 1 < argc) gltfPath = argv[++i];
         else if (arg == "--hdr" && i + 1 < argc) hdrPath = argv[++i];
         else if (arg == "--font" && i + 1 < argc) fontPath = argv[++i];
     }
     try {
-        Lab lab(test, lookdevTest, m2Test, m3Test, m4Test, m5Test, captures, gltfPath, hdrPath, fontPath);
+        Lab lab(test, lookdevTest, m2Test, m3Test, m4Test, m5Test, m6Test, captures, gltfPath, hdrPath, fontPath);
         lab.show();
         return app.exec();
     } catch (const std::exception& e) {

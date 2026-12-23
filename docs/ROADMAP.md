@@ -376,17 +376,19 @@ to the massive, vertical, multi-biome open-world architecture required by
 
 **Goal:** Fulfill *Meiro*'s polygon-density, vertical architecture, and VRAM vertex-eviction goals ([notes/thoughts.md](../notes/thoughts.md) §2 & §5) without fixed-function `TCS`/`TES` tessellation bottlenecks.
 
-1. **Offline Cluster-DAG & 64 KiB Page Cooker (`editor/assetdb/`):**
-   - Integrate `meshoptimizer` to partition meshes into meshlets (≤ 64 verts / ≤ 124 tris), build monotonic screen-space-error simplification DAGs with backface cones, pack clusters into fixed 64 KiB streaming pages, and bake km-range landmark HLODs.
-2. **Two-Pass GPU-Driven Hi-Z Culling & Visibility Buffer:**
-   - Maintain a persistent GPU scene/instance table via Vulkan Buffer Device Address (BDA) and bindless descriptors.
-   - Pass 1 compute frustum/cone/previous-Hi-Z culling → draw visible clusters → Reverse-Z Hi-Z pyramid downsample → Pass 2 disoccluded cluster culling (zero occlusion pop-in).
-   - 64-bit `VisibilityBuffer` (`depth | instance_id | cluster_id | tri_id`) combining hardware rasterization (large triangles / optional mesh shaders) with a **compute software rasterizer** for sub-pixel micro-triangles, followed by material-binned deferred PBR shading.
-3. **GPU Residency Feedback & Active VRAM Eviction ("Deleting Vertices"):**
-   - GPU shaders record requested cluster pages into a compact feedback buffer; a bounded VRAM geometry page pool **evicts cold/occluded high-detail pages** (retaining only coarse root clusters/HLODs) and streams demanded pages back asynchronously over M5's DMA transfer queue.
-   - Companion **Virtual Texture (SVT/RVT)** page-table feedback and LRU tile cache for high-resolution terrain and architectural surface detail.
+**Passed on macOS arm64 (62/62 `m03` CTests + 14/14 ASan/UBSan + 14/14 ThreadSanitizer):** see [M6 evidence](evidence/M6-2026-12-22.md) and [captured courtyard renders](evidence/m6-media/m6_courtyard_lit.png). Delivered pure C++23 `-fno-exceptions -fno-rtti` Cluster-DAG meshlet cooker (`<= 64v / <= 124t`, QEM monotonic DAG, deterministic 64 KiB pages + `.sage2dag`), 9 Vulkan 1.3+ Slang shaders (zero `TCS`/`TES`), Two-Pass Reverse-Z Hi-Z culling + `LOAD_OP_LOAD` continuation, Hybrid HW Dynamic Rendering + lock-free 32-bit atomic Compute SW micro-triangle rasterizer with adaptive micro-displacement, bounded 64 KiB VRAM page pool with active cold/LRU eviction ("deleting vertices") + multi-source co-op streaming foci, companion SVT LRU tile cache, salvaged legacy SAGE M25 `16×9×24` clustered projected PBR decals, and strict C11 `Sage2VisBufApi` / C# parity across SDL3 Player (`10.45 ms` GPU p50) and Qt6 SAGE·Lab (`5.87 ms` GPU p50) on a 20,011,488-triangle vertical Asian pagoda courtyard showcase (0 Vulkan validation errors/warnings; Linux/Windows native host runs pending).
+
+1. **Offline Cluster-DAG & 64 KiB Page Cooker (`engine/src/render/cluster_dag.*`):**
+   - [x] Partition meshes into meshlets (≤ 64 verts / ≤ 124 tris), build monotonic screen-space-error QEM simplification DAGs with backface cones, pack clusters into fixed 64 KiB streaming pages, and bake landmark Root HLODs (pure C++23 with zero external vendor churn).
+2. **Two-Pass GPU-Driven Hi-Z Culling & Visibility Buffer (`shaders/visbuf_*.slang`, `engine/src/render/visbuf_pipeline.*`):**
+   - [x] Maintain persistent GPU scene/instance/cluster tables and bindless descriptors inside the M5 Sync2 `RenderGraph`.
+   - [x] Pass 1 compute frustum/cone/previous-Hi-Z culling → draw visible clusters → 10-mip Reverse-Z Hi-Z pyramid downsample → Pass 2 disoccluded cluster culling with `LOAD_OP_LOAD` continuation (zero occlusion pop-in).
+   - [x] 64-bit `(depth, vis_id)` arbitration combining hardware Dynamic Rendering (`vkCmdDrawIndirect`) with a lock-free **compute software rasterizer** for sub-pixel micro-triangles, followed by deferred PBR shading.
+3. **GPU Residency Feedback & Active VRAM Eviction ("Deleting Vertices") (`engine/src/render/vram_streamer.hpp`):**
+   - [x] GPU shaders record requested cluster pages into a compact feedback buffer; a bounded VRAM geometry page pool **evicts cold/occluded high-detail pages** (retaining only pinned Root HLODs) and streams demanded pages back via M5's `StagingRingBuffer`, preserving multi-source streaming foci (`set_streaming_foci`).
+   - [x] Companion **Virtual Texture (SVT)** page-table feedback and LRU tile cache.
 4. **Adaptive Compute Micro-Displacement & Surface Detail:**
-   - Screen-space adaptive compute micro-displacement on close-range visible clusters (masonry, cliffs, terrain), layered triplanar/vertex material blending, and single-pass **clustered projected PBR decals** (weathering, moss, overgrowth, battle marks).
+   - [x] Screen-space adaptive compute micro-displacement on close-range visible clusters (zero `TCS`/`TES`), layered triplanar/vertex material blending, and single-pass **clustered projected PBR decals** (salvaged from legacy SAGE M25).
 
 **Exit:** A 20M+ polygon vertical Asian-inspired courtyard/tower showcase renders at ≥ 60 FPS on desktop Vulkan 1.3+ within a fixed VRAM geometry/texture page budget, proving active page eviction/re-streaming during camera traversal, zero occlusion pop-in, and zero fixed-function tessellation shaders in the core pipeline.
 

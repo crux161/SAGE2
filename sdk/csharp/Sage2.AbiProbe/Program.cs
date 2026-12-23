@@ -416,5 +416,28 @@ internal static unsafe class Program {
         Emit("offset.Sage2TelemetryApi.pass_timings", (ulong)((byte*)&vTA.pass_timings - (byte*)&vTA));
         Emit("offset.Sage2TelemetryApi.reset_pacing", (ulong)((byte*)&vTA.reset_pacing - (byte*)&vTA));
         Emit("constant.telemetry_version", TelemetryAbi.Version);
+        Emit("size.Sage2VisBufSettings", (ulong)sizeof(Sage2VisBufSettings)); Emit("align.Sage2VisBufSettings", Align<Sage2VisBufSettings>());
+        Sage2VisBufSettings vVBS = default;
+        Emit("offset.Sage2VisBufSettings.lod_error_threshold_px", (ulong)((byte*)&vVBS.lod_error_threshold_px - (byte*)&vVBS));
+        Emit("offset.Sage2VisBufSettings.vram_page_budget_bytes", (ulong)((byte*)&vVBS.vram_page_budget_bytes - (byte*)&vVBS));
+        Emit("size.Sage2VisBufStats", (ulong)sizeof(Sage2VisBufStats)); Emit("align.Sage2VisBufStats", Align<Sage2VisBufStats>());
+        Sage2VisBufStats vVBSt = default;
+        Emit("offset.Sage2VisBufStats.pages_evicted", (ulong)((byte*)&vVBSt.pages_evicted - (byte*)&vVBSt));
+        Emit("offset.Sage2VisBufStats.hw_raster_clusters", (ulong)((byte*)&vVBSt.hw_raster_clusters - (byte*)&vVBSt));
+        Emit("offset.Sage2VisBufStats.hiz_mip_count", (ulong)((byte*)&vVBSt.hiz_mip_count - (byte*)&vVBSt));
+        Emit("size.Sage2DecalDesc", (ulong)sizeof(Sage2DecalDesc)); Emit("align.Sage2DecalDesc", Align<Sage2DecalDesc>());
+        Sage2DecalDesc vDD = default;
+        Emit("offset.Sage2DecalDesc.half_extents", (ulong)((byte*)&vDD.half_extents - (byte*)&vDD));
+        Emit("offset.Sage2DecalDesc.priority", (ulong)((byte*)&vDD.priority - (byte*)&vDD));
+        Emit("size.Sage2ClusterPageInfo", (ulong)sizeof(Sage2ClusterPageInfo)); Emit("align.Sage2ClusterPageInfo", Align<Sage2ClusterPageInfo>());
+        Sage2ClusterPageInfo vCPI = default;
+        Emit("offset.Sage2ClusterPageInfo.resident", (ulong)((byte*)&vCPI.resident - (byte*)&vCPI));
+        Emit("offset.Sage2ClusterPageInfo.last_used_frame", (ulong)((byte*)&vCPI.last_used_frame - (byte*)&vCPI));
+        Emit("size.Sage2VisBufApi", (ulong)sizeof(Sage2VisBufApi)); Emit("align.Sage2VisBufApi", Align<Sage2VisBufApi>());
+        Sage2VisBufApi vVBA = default;
+        Emit("offset.Sage2VisBufApi.settings_get", (ulong)((byte*)&vVBA.settings_get - (byte*)&vVBA));
+        Emit("offset.Sage2VisBufApi.set_streaming_foci", (ulong)((byte*)&vVBA.set_streaming_foci - (byte*)&vVBA));
+        Emit("offset.Sage2VisBufApi.page_snapshot", (ulong)((byte*)&vVBA.page_snapshot - (byte*)&vVBA));
+        Emit("constant.visbuf_version", VisBufAbi.Version);
     }
 }

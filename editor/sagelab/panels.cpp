@@ -860,9 +860,9 @@ RenderSettingsPanel::RenderSettingsPanel(QWidget* parent) : QWidget(parent) {
     v->setContentsMargins(0, 0, 0, 0);
     v->setSpacing(0);
 
-    auto pt = new Section("Path Tracer (Laura M1)", Glyph::LookDev, theme::accentHi);
+    auto pt = new Section("Renderer & Path Tracer (M1 / M6)", Glyph::LookDev, theme::accentHi);
     renderMode_ = new QComboBox;
-    renderMode_->addItems({"Raster Preview (M0.3)", "Path Trace (M1 Compute)"});
+    renderMode_->addItems({"Raster Preview (M0.3)", "Reference Path Trace (M1)", "Visibility Buffer (M6)"});
     pt->addRow("Renderer", renderMode_);
 
     raysPerPixel_ = new QSpinBox;
@@ -1027,7 +1027,8 @@ RenderSettingsPanel::RenderSettingsPanel(QWidget* parent) : QWidget(parent) {
     auto reloadBtn = new QPushButton("Reload Shaders");
     auto splineRoadBtn = new QPushButton("Spawn Spline Track");
     auto splineTubeBtn = new QPushButton("Spawn Spline Tube");
-    for (auto b : {showcaseBtn, gltfBtn, hdrBtn, reloadBtn, splineRoadBtn, splineTubeBtn}) {
+    auto m6CourtyardBtn = new QPushButton("20M Courtyard (M6)");
+    for (auto b : {showcaseBtn, gltfBtn, hdrBtn, reloadBtn, splineRoadBtn, splineTubeBtn, m6CourtyardBtn}) {
         b->setObjectName("ghost");
         b->setCursor(Qt::PointingHandCursor);
     }
@@ -1037,8 +1038,20 @@ RenderSettingsPanel::RenderSettingsPanel(QWidget* parent) : QWidget(parent) {
     bl->addWidget(reloadBtn, 1, 1);
     bl->addWidget(splineRoadBtn, 2, 0);
     bl->addWidget(splineTubeBtn, 2, 1);
+    bl->addWidget(m6CourtyardBtn, 3, 0, 1, 2);
     actions->body()->addWidget(btnBox);
     v->addWidget(actions);
+
+    auto vbSec = new Section("Visibility Buffer & VRAM Pages (M6)", Glyph::Gpu, theme::accent);
+    visBufDebug_ = new QComboBox;
+    visBufDebug_->addItems({"Lit PBR + Decals", "Meshlet Clusters", "Triangles", "DAG LOD Level",
+                            "VRAM Page Residency", "HW vs SW Raster", "Micro-Displacement", "Clustered Decals"});
+    vbSec->addRow("M6 View", visBufDebug_);
+    vbVirtualTris_ = statRow(vbSec, "Virtual Tris");
+    vbPages_ = statRow(vbSec, "VRAM Pages");
+    vbEvicted_ = statRow(vbSec, "Stream / Evict");
+    vbRasterSplit_ = statRow(vbSec, "HW / SW Clust");
+    v->addWidget(vbSec);
 
     auto statsSec = new Section("Path Trace Telemetry", Glyph::Gpu, theme::ok);
     samples_ = statRow(statsSec, "Accumulated");
@@ -1082,6 +1095,10 @@ RenderSettingsPanel::RenderSettingsPanel(QWidget* parent) : QWidget(parent) {
     QObject::connect(reloadBtn, &QPushButton::clicked, this, [this] { if (reloadShaders) reloadShaders(); });
     QObject::connect(splineRoadBtn, &QPushButton::clicked, this, [this] { if (spawnSplineTrack) spawnSplineTrack(); });
     QObject::connect(splineTubeBtn, &QPushButton::clicked, this, [this] { if (spawnSplineTube) spawnSplineTube(); });
+    QObject::connect(m6CourtyardBtn, &QPushButton::clicked, this, [this] { if (loadCourtyardM6) loadCourtyardM6(); });
+    QObject::connect(visBufDebug_, &QComboBox::currentIndexChanged, this, [this](int idx) {
+        if (!syncing_ && visBufDebugChanged) visBufDebugChanged(static_cast<std::uint32_t>(std::max(0, idx)));
+    });
     auto atmoChanged = [this] { emitAtmosphereSettings(); };
     QObject::connect(physicalSky_, &QCheckBox::toggled, this, atmoChanged);
     QObject::connect(ditherEnabled_, &QCheckBox::toggled, this, atmoChanged);
@@ -1105,7 +1122,7 @@ QLabel* RenderSettingsPanel::statRow(Section* section, const QString& name) {
 
 void RenderSettingsPanel::setSettings(const Sage2RenderSettings& s) {
     syncing_ = true;
-    renderMode_->setCurrentIndex(static_cast<int>(std::min<std::uint32_t>(s.render_mode, 1)));
+    renderMode_->setCurrentIndex(static_cast<int>(std::min<std::uint32_t>(s.render_mode, 2)));
     debugMode_->setCurrentIndex(static_cast<int>(std::min<std::uint32_t>(s.debug_mode, 6)));
     tonemap_->setCurrentIndex(static_cast<int>(std::min<std::uint32_t>(s.tonemap_mode, 3)));
     raysPerPixel_->setValue(static_cast<int>(std::clamp(s.rays_per_pixel, 1u, 32u)));
@@ -1211,6 +1228,23 @@ void RenderSettingsPanel::refreshStats(const Sage2LookDevStats& st) {
     instances_->setText(QString::number(st.active_instances));
     skybox_->setText(st.skybox_width ? QString("%1 × %2 HDR").arg(st.skybox_width).arg(st.skybox_height) : "Procedural");
     reloads_->setText(QString::number(st.shader_reloads));
+}
+
+void RenderSettingsPanel::setVisBufDebugMode(std::uint32_t mode) {
+    syncing_ = true;
+    visBufDebug_->setCurrentIndex(static_cast<int>(std::min<std::uint32_t>(mode, 7u)));
+    syncing_ = false;
+}
+
+void RenderSettingsPanel::refreshVisBufStats(const Sage2VisBufStats& st) {
+    vbVirtualTris_->setText(st.total_virtual_triangles
+        ? QString("%1M (%2 inst)").arg(static_cast<double>(st.total_virtual_triangles) / 1e6, 0, 'f', 2).arg(st.total_instances)
+        : "—");
+    vbPages_->setText(st.total_pages
+        ? QString("%1 / %2 (%3 KiB)").arg(st.resident_pages).arg(st.total_pages).arg(st.vram_resident_bytes / 1024u)
+        : "—");
+    vbEvicted_->setText(QString("+%1 / -%2").arg(st.pages_streamed_in).arg(st.pages_evicted));
+    vbRasterSplit_->setText(QString("%1 HW / %2 SW").arg(st.hw_raster_clusters).arg(st.sw_raster_clusters));
 }
 
 // -------------------------------------------------------------------- Sculpt

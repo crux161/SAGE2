@@ -7,10 +7,12 @@
 #include "geom/spline.hpp"
 #include "render/atmosphere.hpp"
 #include "render/truetype.hpp"
+#include "render/visbuf_pipeline.hpp"
 #include <sage2/sage2_atmosphere_abi.h>
 #include <sage2/sage2_overlay_abi.h>
 #include <sage2/sage2_spline_abi.h>
 #include <sage2/sage2_telemetry_abi.h>
+#include <sage2/sage2_visbuf_abi.h>
 #include <sage2/sage2_gameplay_abi.h>
 #include <sage2/sage2_graphics_abi.h>
 #include <sage2/sage2_lookdev_abi.h>
@@ -44,6 +46,7 @@ struct Engine {
     const Sage2EngineConfig config;
     core::JobSystem jobs;
     core::Profiler profiler;
+    render::VisBufPipeline visbuf_cpu;
     Assets assets;
     Scene scene;
     PhysicsWorld physics;
@@ -1176,10 +1179,121 @@ Sage2Result SAGE2_CDECL tel_reset_pacing(Sage2Engine token) noexcept {
         return {};
     });
 }
+
+// ------------------------------------------------------------------ M6 Visibility Buffer C11 API
+Sage2Result SAGE2_CDECL vb_settings_get(Sage2Engine token, Sage2VisBufSettings* out) noexcept {
+    if (!out) return SAGE2_ERROR_ARGUMENT;
+    return access(token, [&](Engine& engine) -> Result<void> {
+#ifdef SAGE2_WITH_GRAPHICS
+        if (engine.renderer) { *out = engine.renderer->visbuf_settings(); return {}; }
+#endif
+        *out = engine.visbuf_cpu.settings();
+        return {};
+    });
+}
+Sage2Result SAGE2_CDECL vb_settings_set(Sage2Engine token, const Sage2VisBufSettings* s) noexcept {
+    if (!s) return SAGE2_ERROR_ARGUMENT;
+    return access(token, [&](Engine& engine) -> Result<void> {
+#ifdef SAGE2_WITH_GRAPHICS
+        if (engine.renderer) return engine.renderer->set_visbuf_settings(*s);
+#endif
+        engine.visbuf_cpu.set_settings(*s);
+        return {};
+    });
+}
+Sage2Result SAGE2_CDECL vb_stats_get(Sage2Engine token, Sage2VisBufStats* out) noexcept {
+    if (!out) return SAGE2_ERROR_ARGUMENT;
+    return access(token, [&](Engine& engine) -> Result<void> {
+#ifdef SAGE2_WITH_GRAPHICS
+        if (engine.renderer) { *out = engine.renderer->visbuf_stats(); return {}; }
+#endif
+        *out = engine.visbuf_cpu.stats();
+        return {};
+    });
+}
+Sage2Result SAGE2_CDECL vb_set_streaming_foci(Sage2Engine token, const Sage2Vec3* foci, std::uint32_t count) noexcept {
+    if (!foci && count > 0u) return SAGE2_ERROR_ARGUMENT;
+    return access(token, [&](Engine& engine) -> Result<void> {
+        const std::span<const Sage2Vec3> sp{foci, count};
+#ifdef SAGE2_WITH_GRAPHICS
+        if (engine.renderer) return engine.renderer->set_visbuf_streaming_foci(sp);
+#endif
+        engine.visbuf_cpu.set_streaming_foci(sp);
+        return {};
+    });
+}
+Sage2Result SAGE2_CDECL vb_decal_clear(Sage2Engine token) noexcept {
+    return access(token, [&](Engine& engine) -> Result<void> {
+#ifdef SAGE2_WITH_GRAPHICS
+        if (engine.renderer) { engine.renderer->visbuf_decal_clear(); return {}; }
+#endif
+        engine.visbuf_cpu.clear_decals();
+        return {};
+    });
+}
+Sage2Result SAGE2_CDECL vb_decal_add(Sage2Engine token, const Sage2DecalDesc* decal) noexcept {
+    if (!decal) return SAGE2_ERROR_ARGUMENT;
+    return access(token, [&](Engine& engine) -> Result<void> {
+#ifdef SAGE2_WITH_GRAPHICS
+        if (engine.renderer) return engine.renderer->visbuf_decal_add(*decal);
+#endif
+        return engine.visbuf_cpu.add_decal(*decal) ? Result<void>{} : std::unexpected(SAGE2_ERROR_CAPACITY);
+    });
+}
+Sage2Result SAGE2_CDECL vb_cook_mesh(Sage2Engine token, Sage2AssetHandle mesh, std::uint32_t* out_pages) noexcept {
+    if (!out_pages) return SAGE2_ERROR_ARGUMENT;
+    return access(token, [&](Engine& engine) -> Result<void> {
+#ifdef SAGE2_WITH_GRAPHICS
+        if (engine.renderer) {
+            auto r = engine.renderer->visbuf_cook_mesh(engine.assets, mesh);
+            if (!r) return std::unexpected(r.error());
+            *out_pages = *r;
+            return {};
+        }
+#else
+        (void)engine; (void)mesh;
+#endif
+        return std::unexpected(SAGE2_ERROR_NOT_FOUND);
+    });
+}
+Sage2Result SAGE2_CDECL vb_build_courtyard(Sage2Engine token, std::uint32_t target_millions) noexcept {
+    return access(token, [&](Engine& engine) -> Result<void> {
+#ifdef SAGE2_WITH_GRAPHICS
+        if (engine.renderer) return engine.renderer->visbuf_build_courtyard_showcase(target_millions);
+#endif
+        (void)engine.visbuf_cpu.build_courtyard_showcase(target_millions);
+        return {};
+    });
+}
+Sage2Result SAGE2_CDECL vb_page_snapshot(Sage2Engine token, Sage2ClusterPageInfo* out_pages,
+                                         std::uint32_t capacity, std::uint32_t* out_required) noexcept {
+    if (!out_required || (!out_pages && capacity)) return SAGE2_ERROR_ARGUMENT;
+    return access(token, [&](Engine& engine) -> Result<void> {
+        std::vector<Sage2ClusterPageInfo> items;
+#ifdef SAGE2_WITH_GRAPHICS
+        if (engine.renderer) items = engine.renderer->visbuf_page_snapshot();
+        else
+#endif
+            engine.visbuf_cpu.page_snapshot(items);
+        return snapshot_copy(items, out_pages, capacity, out_required);
+    });
+}
 } // namespace
 } // namespace sage2
 
 extern "C" {
+Sage2Result SAGE2_CDECL sage2_get_visbuf_api(uint32_t version, uint32_t size, Sage2VisBufApi* output) noexcept {
+    if (!output) return SAGE2_ERROR_ARGUMENT;
+    if (version != SAGE2_VISBUF_ABI_VERSION) return SAGE2_ERROR_ABI_VERSION;
+    if (size < sizeof(Sage2VisBufApi)) return SAGE2_ERROR_BUFFER_SIZE;
+    *output = Sage2VisBufApi{
+        SAGE2_VISBUF_ABI_VERSION, sizeof(Sage2VisBufApi),
+        sage2::vb_settings_get, sage2::vb_settings_set, sage2::vb_stats_get,
+        sage2::vb_set_streaming_foci, sage2::vb_decal_clear, sage2::vb_decal_add,
+        sage2::vb_cook_mesh, sage2::vb_build_courtyard, sage2::vb_page_snapshot,
+    };
+    return SAGE2_OK;
+}
 Sage2Result SAGE2_CDECL sage2_get_telemetry_api(uint32_t version, uint32_t size, Sage2TelemetryApi* output) noexcept {
     if (!output) return SAGE2_ERROR_ARGUMENT;
     if (version != SAGE2_TELEMETRY_ABI_VERSION) return SAGE2_ERROR_ABI_VERSION;

@@ -76,6 +76,36 @@ if(SAGE2_SLANGC)
                 DEPENDS "${PROJECT_SOURCE_DIR}/shaders/overlay2d.slang" VERBATIM)
         endforeach()
     endforeach()
+    # M6 GPU-Driven Visibility Buffer, Two-Pass Hi-Z, Hybrid HW/SW Raster & Clustered Decals (ZERO TCS/TES)
+    foreach(vb_entry clear cull_pass1 prep_pass2 cull_pass2)
+        add_custom_command(OUTPUT "${SAGE2_SHADER_DIR}/visbuf_${vb_entry}.compute.spv"
+            COMMAND "${SAGE2_SLANGC}" "${PROJECT_SOURCE_DIR}/shaders/visbuf_cull.slang" -target spirv -profile spirv_1_5
+                -entry ${vb_entry}_main -stage compute -fvk-use-entrypoint-name -o "${SAGE2_SHADER_DIR}/visbuf_${vb_entry}.compute.spv"
+            COMMAND "${SAGE2_SPIRV_VAL}" --target-env vulkan1.3 "${SAGE2_SHADER_DIR}/visbuf_${vb_entry}.compute.spv"
+            DEPENDS "${PROJECT_SOURCE_DIR}/shaders/visbuf_cull.slang" VERBATIM)
+    endforeach()
+    foreach(stage vertex fragment)
+        add_custom_command(OUTPUT "${SAGE2_SHADER_DIR}/visbuf_hw.${stage}.spv"
+            COMMAND "${SAGE2_SLANGC}" "${PROJECT_SOURCE_DIR}/shaders/visbuf_raster.slang" -target spirv -profile spirv_1_5
+                -entry hw_${stage}_main -stage ${stage} -fvk-use-entrypoint-name -o "${SAGE2_SHADER_DIR}/visbuf_hw.${stage}.spv"
+            COMMAND "${SAGE2_SPIRV_VAL}" --target-env vulkan1.3 "${SAGE2_SHADER_DIR}/visbuf_hw.${stage}.spv"
+            DEPENDS "${PROJECT_SOURCE_DIR}/shaders/visbuf_raster.slang" VERBATIM)
+    endforeach()
+    add_custom_command(OUTPUT "${SAGE2_SHADER_DIR}/visbuf_sw_raster.compute.spv"
+        COMMAND "${SAGE2_SLANGC}" "${PROJECT_SOURCE_DIR}/shaders/visbuf_raster.slang" -target spirv -profile spirv_1_5
+            -entry sw_raster_main -stage compute -fvk-use-entrypoint-name -o "${SAGE2_SHADER_DIR}/visbuf_sw_raster.compute.spv"
+        COMMAND "${SAGE2_SPIRV_VAL}" --target-env vulkan1.3 "${SAGE2_SHADER_DIR}/visbuf_sw_raster.compute.spv"
+        DEPENDS "${PROJECT_SOURCE_DIR}/shaders/visbuf_raster.slang" VERBATIM)
+    add_custom_command(OUTPUT "${SAGE2_SHADER_DIR}/visbuf_hiz.compute.spv"
+        COMMAND "${SAGE2_SLANGC}" "${PROJECT_SOURCE_DIR}/shaders/visbuf_hiz.slang" -target spirv -profile spirv_1_5
+            -entry hiz_build_main -stage compute -fvk-use-entrypoint-name -o "${SAGE2_SHADER_DIR}/visbuf_hiz.compute.spv"
+        COMMAND "${SAGE2_SPIRV_VAL}" --target-env vulkan1.3 "${SAGE2_SHADER_DIR}/visbuf_hiz.compute.spv"
+        DEPENDS "${PROJECT_SOURCE_DIR}/shaders/visbuf_hiz.slang" VERBATIM)
+    add_custom_command(OUTPUT "${SAGE2_SHADER_DIR}/visbuf_shade.compute.spv"
+        COMMAND "${SAGE2_SLANGC}" "${PROJECT_SOURCE_DIR}/shaders/visbuf_shade.slang" -target spirv -profile spirv_1_5
+            -entry shade_main -stage compute -fvk-use-entrypoint-name -o "${SAGE2_SHADER_DIR}/visbuf_shade.compute.spv"
+        COMMAND "${SAGE2_SPIRV_VAL}" --target-env vulkan1.3 "${SAGE2_SHADER_DIR}/visbuf_shade.compute.spv"
+        DEPENDS "${PROJECT_SOURCE_DIR}/shaders/visbuf_shade.slang" VERBATIM)
 else()
     find_program(SAGE2_GLSLC glslc REQUIRED)
     set(SAGE2_SHADER_COMPILER "${SAGE2_GLSLC}")
@@ -114,6 +144,15 @@ if(SAGE2_SLANGC)
             --extra "overlay_sdf_fragment=${SAGE2_SHADER_DIR}/overlay_sdf.fragment.spv"
             --extra "overlay_text_vertex=${SAGE2_SHADER_DIR}/overlay_text.vertex.spv"
             --extra "overlay_text_fragment=${SAGE2_SHADER_DIR}/overlay_text.fragment.spv"
+            --extra "visbuf_clear_compute=${SAGE2_SHADER_DIR}/visbuf_clear.compute.spv"
+            --extra "visbuf_cull_pass1_compute=${SAGE2_SHADER_DIR}/visbuf_cull_pass1.compute.spv"
+            --extra "visbuf_prep_pass2_compute=${SAGE2_SHADER_DIR}/visbuf_prep_pass2.compute.spv"
+            --extra "visbuf_cull_pass2_compute=${SAGE2_SHADER_DIR}/visbuf_cull_pass2.compute.spv"
+            --extra "visbuf_hw_vertex=${SAGE2_SHADER_DIR}/visbuf_hw.vertex.spv"
+            --extra "visbuf_hw_fragment=${SAGE2_SHADER_DIR}/visbuf_hw.fragment.spv"
+            --extra "visbuf_sw_raster_compute=${SAGE2_SHADER_DIR}/visbuf_sw_raster.compute.spv"
+            --extra "visbuf_hiz_compute=${SAGE2_SHADER_DIR}/visbuf_hiz.compute.spv"
+            --extra "visbuf_shade_compute=${SAGE2_SHADER_DIR}/visbuf_shade.compute.spv"
             --output "${SAGE2_SHADER_DIR}/sage2_lookdev_spv.hpp"
         DEPENDS "${SAGE2_SHADER_DIR}/pathtrace.compute.spv"
                 "${SAGE2_SHADER_DIR}/postprocess.compute.spv"
@@ -126,6 +165,15 @@ if(SAGE2_SLANGC)
                 "${SAGE2_SHADER_DIR}/overlay_sdf.fragment.spv"
                 "${SAGE2_SHADER_DIR}/overlay_text.vertex.spv"
                 "${SAGE2_SHADER_DIR}/overlay_text.fragment.spv"
+                "${SAGE2_SHADER_DIR}/visbuf_clear.compute.spv"
+                "${SAGE2_SHADER_DIR}/visbuf_cull_pass1.compute.spv"
+                "${SAGE2_SHADER_DIR}/visbuf_prep_pass2.compute.spv"
+                "${SAGE2_SHADER_DIR}/visbuf_cull_pass2.compute.spv"
+                "${SAGE2_SHADER_DIR}/visbuf_hw.vertex.spv"
+                "${SAGE2_SHADER_DIR}/visbuf_hw.fragment.spv"
+                "${SAGE2_SHADER_DIR}/visbuf_sw_raster.compute.spv"
+                "${SAGE2_SHADER_DIR}/visbuf_hiz.compute.spv"
+                "${SAGE2_SHADER_DIR}/visbuf_shade.compute.spv"
                 "${PROJECT_SOURCE_DIR}/tools/embed_spirv.py" VERBATIM)
     add_custom_target(sage2_shaders DEPENDS
         "${SAGE2_SHADER_DIR}/sage2_triangle_spv.hpp"

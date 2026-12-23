@@ -13,7 +13,7 @@
 using sage2::window::Session;
 
 int run_window(int argc, char** argv) {
-    bool test = false, lookdevTest = false, showcase = false, playMode = false, playSelfTest = false, m4SelfTest = false, m5SelfTest = false;
+    bool test = false, lookdevTest = false, showcase = false, playMode = false, playSelfTest = false, m4SelfTest = false, m5SelfTest = false, m6SelfTest = false;
     std::filesystem::path captures = "captures/sdl";
     std::string gltfPath, hdrPath, aotLibPath, manifestPath, fontPath;
     for (int i = 1; i < argc; ++i) {
@@ -25,6 +25,7 @@ int run_window(int argc, char** argv) {
         else if (arg == "--play-self-test") { playMode = true; playSelfTest = true; showcase = true; }
         else if (arg == "--m4-self-test") { m4SelfTest = true; showcase = true; }
         else if (arg == "--m5-self-test") { m5SelfTest = true; showcase = true; }
+        else if (arg == "--m6-self-test") { m6SelfTest = true; }
         else if (arg == "--aot-lib" && i + 1 < argc) aotLibPath = argv[++i];
         else if (arg == "--manifest" && i + 1 < argc) manifestPath = argv[++i];
         else if (arg == "--font" && i + 1 < argc) fontPath = argv[++i];
@@ -34,7 +35,8 @@ int run_window(int argc, char** argv) {
     }
     if (!SDL_Init(SDL_INIT_VIDEO)) throw std::runtime_error(SDL_GetError());
     if (!SDL_Vulkan_LoadLibrary(SAGE2_VULKAN_LIBRARY)) throw std::runtime_error(SDL_GetError());
-    const char* title = m4SelfTest ? "SAGE2 · M4 Physical Atmosphere, RMF Splines & GPU Vector HUD (SDL3)"
+    const char* title = m6SelfTest ? "SAGE2 · M6 GPU-Driven 20M-Poly Visibility Buffer & Pagoda Courtyard (SDL3)"
+                      : m4SelfTest ? "SAGE2 · M4 Physical Atmosphere, RMF Splines & GPU Vector HUD (SDL3)"
                       : playMode ? "SAGE2 · Playable MarbleCourse (Native AOT + Jolt + Vulkan Path Tracer)"
                       : showcase ? "SAGE2 · Look-Dev Path Tracer (SDL3)"
                                  : "SAGE2 · SDL3 Vulkan player";
@@ -64,7 +66,7 @@ int run_window(int argc, char** argv) {
             auto extensions = SDL_Vulkan_GetInstanceExtensions(&count);
             if (!extensions) throw std::runtime_error(SDL_GetError());
             session.create(reinterpret_cast<std::uint64_t>(SDL_Vulkan_GetVkGetInstanceProcAddr()),
-                           std::vector<const char*>(extensions, extensions + count), test || lookdevTest || playSelfTest || m4SelfTest || m5SelfTest);
+                           std::vector<const char*>(extensions, extensions + count), test || lookdevTest || playSelfTest || m4SelfTest || m5SelfTest || m6SelfTest);
             const auto instance = reinterpret_cast<VkInstance>(session.info().instance);
             auto attach = [&] {
                 if (!SDL_Vulkan_CreateSurface(window, instance, nullptr, &surface)) throw std::runtime_error(SDL_GetError());
@@ -82,6 +84,18 @@ int run_window(int argc, char** argv) {
                 const Sage2StringView gv{gltfPath.empty() ? nullptr : gltfPath.data(), static_cast<std::uint32_t>(gltfPath.size()), 0};
                 const Sage2StringView hv{hdrPath.empty() ? nullptr : hdrPath.data(), static_cast<std::uint32_t>(hdrPath.size()), 0};
                 session.check(session.lookdev.load_showcase(session.engine, gv, hv), "load showcase");
+            }
+            if (m6SelfTest) {
+                session.check(session.visbuf.build_courtyard_showcase(session.engine, 20u), "m6 build 20M courtyard");
+                // Start with 4 MiB (64 fixed 64 KiB slots < 74 total pages) so hero pagoda streams to LOD0
+                // while remaining strictly bounded; then tighten to 1.5 MiB during traversal to prove live eviction!
+                Sage2VisBufSettings vbs{};
+                session.check(session.visbuf.settings_get(session.engine, &vbs), "m6 settings get");
+                vbs.vram_page_budget_bytes = 4u * 1024u * 1024u;
+                vbs.eviction_grace_frames = 3u;
+                vbs.max_uploads_per_frame = 12u;
+                vbs.lod_error_threshold_px = 1.25f;
+                session.check(session.visbuf.settings_set(session.engine, &vbs), "m6 settings set");
             }
             Sage2FontId hudFont = SAGE2_INVALID_FONT;
             Sage2SplineId m4Spline = SAGE2_INVALID_SPLINE;
@@ -393,6 +407,47 @@ int run_window(int argc, char** argv) {
                         session.check(session.overlay.clear(session.engine), "m4 clear hud");
                     }
                 }
+                if (m6SelfTest) {
+                    // Traverse camera across courtyard & look away/back to exercise Two-Pass Hi-Z disocclusion,
+                    // active cold-page eviction ("deleting vertices") and async page re-streaming!
+                    Sage2Camera cam{};
+                    session.check(session.lookdev.camera_get(session.engine, &cam), "m6 cam get");
+                    if (tick >= 16 && tick < 30) {
+                        const float t = static_cast<float>(tick - 16) / 14.0f;
+                        cam.position = {std::sin(t * 1.2f) * 9.0f, 5.2f + t * 4.5f, 18.5f - t * 8.0f};
+                        cam.yaw_deg = -t * 32.0f;
+                        cam.pitch_deg = 12.0f - t * 6.0f;
+                        session.check(session.lookdev.camera_set(session.engine, &cam), "m6 cam traverse");
+                        const Sage2Vec3 foci[2] = {cam.position, {0.0f, 6.0f, -12.0f}};
+                        session.check(session.visbuf.set_streaming_foci(session.engine, foci, 2u), "m6 multi-foci");
+                    } else if (tick == 30) {
+                        // Look away briefly + tighten VRAM pool to 1.5 MiB to force active cold fine-page eviction!
+                        Sage2VisBufSettings vbs{};
+                        session.check(session.visbuf.settings_get(session.engine, &vbs), "m6 tighten get");
+                        vbs.vram_page_budget_bytes = 1536u * 1024u;
+                        session.check(session.visbuf.settings_set(session.engine, &vbs), "m6 tighten set");
+                        cam.position = {0.0f, 14.0f, 42.0f};
+                        cam.yaw_deg = 180.0f;
+                        cam.pitch_deg = 15.0f;
+                        session.check(session.lookdev.camera_set(session.engine, &cam), "m6 cam away");
+                    } else if (tick == 38) {
+                        // Snap back to hero courtyard vista (restore 4 MiB pool) -> forces Pass 2 Hi-Z disocclusion + fine page re-stream!
+                        Sage2VisBufSettings vbs{};
+                        session.check(session.visbuf.settings_get(session.engine, &vbs), "m6 restore get");
+                        vbs.vram_page_budget_bytes = 4u * 1024u * 1024u;
+                        session.check(session.visbuf.settings_set(session.engine, &vbs), "m6 restore set");
+                        cam.position = {0.0f, 5.2f, 18.5f};
+                        cam.yaw_deg = 0.0f;
+                        cam.pitch_deg = 9.0f;
+                        session.check(session.lookdev.camera_set(session.engine, &cam), "m6 cam return");
+                    }
+                    Sage2VisBufSettings vbs{};
+                    session.check(session.visbuf.settings_get(session.engine, &vbs), "m6 dbg get");
+                    if (tick == 44) { vbs.debug_mode = SAGE2_VISBUF_DEBUG_CLUSTERS; session.check(session.visbuf.settings_set(session.engine, &vbs), "m6 dbg clusters"); }
+                    else if (tick == 47) { vbs.debug_mode = SAGE2_VISBUF_DEBUG_RASTER_PATH; session.check(session.visbuf.settings_set(session.engine, &vbs), "m6 dbg raster"); }
+                    else if (tick == 50) { vbs.debug_mode = SAGE2_VISBUF_DEBUG_PAGE_RESIDENCY; session.check(session.visbuf.settings_set(session.engine, &vbs), "m6 dbg residency"); }
+                    else if (tick == 53) { vbs.debug_mode = SAGE2_VISBUF_DEBUG_LIT; session.check(session.visbuf.settings_set(session.engine, &vbs), "m6 dbg lit"); }
+                }
                 int width{}, height{};
                 SDL_GetWindowSizeInPixels(window, &width, &height);
                 if ((SDL_GetWindowFlags(window) & SDL_WINDOW_MINIMIZED) || (test && tick >= 60 && tick < 67)) width = height = 0;
@@ -400,7 +455,8 @@ int run_window(int argc, char** argv) {
                                      (lookdevTest && (tick == 18 || tick == 22 || tick == 26 || tick == 38 ||
                                                       tick == 46 || tick == 58 || tick == 70)) ||
                                      (playSelfTest && (tick == 24 || tick == 66)) ||
-                                     (m4SelfTest && (tick == 18 || tick == 36 || tick == 42));
+                                     (m4SelfTest && (tick == 18 || tick == 36 || tick == 42)) ||
+                                     (m6SelfTest && (tick == 14 || tick == 45 || tick == 48 || tick == 51));
                 Sage2GraphicsFrame frame{};
                 auto status = session.graphics.draw(session.engine, static_cast<std::uint32_t>(width),
                                                     static_cast<std::uint32_t>(height), capture ? 1 : 0, &frame);
@@ -427,8 +483,64 @@ int run_window(int argc, char** argv) {
                         if (tick == 18) fname = "m4_midday_hud.ppm";
                         else if (tick == 36) fname = "m4_sunset_hud.ppm";
                         else fname = "m4_sunset_clean.ppm";
+                    } else if (m6SelfTest) {
+                        if (tick == 14) fname = "m6_courtyard_lit.ppm";
+                        else if (tick == 45) fname = "m6_courtyard_clusters.ppm";
+                        else if (tick == 48) fname = "m6_courtyard_raster.ppm";
+                        else fname = "m6_courtyard_residency.ppm";
                     }
                     session.capture(captures / fname, frame);
+                }
+                if (m6SelfTest && tick >= 55) {
+                    const auto ginfo = session.info();
+                    Sage2VisBufStats vst{};
+                    Sage2RenderGraphStats rg{};
+                    Sage2FramePacingStats pacing{};
+                    session.check(session.visbuf.stats_get(session.engine, &vst), "m6 stats");
+                    session.check(session.telemetry.render_graph_stats(session.engine, &rg), "m6 rg stats");
+                    session.check(session.telemetry.frame_pacing(session.engine, &pacing), "m6 pacing");
+
+                    std::uint32_t gJsonLen = 0;
+                    session.check(session.telemetry.export_graph_json(session.engine, nullptr, 0, &gJsonLen), "m6 gjson len");
+                    std::string gJson(gJsonLen, '\0');
+                    session.check(session.telemetry.export_graph_json(session.engine, gJson.data(), gJsonLen, &gJsonLen), "m6 gjson");
+
+                    if (ginfo.validation_errors || ginfo.validation_warnings)
+                        throw std::runtime_error("SDL M6 VisBuf Vulkan validation errors/warnings");
+                    if (vst.total_virtual_triangles < 20000000ULL || vst.total_pages < 10u ||
+                        vst.pinned_root_pages < 6u || vst.vram_resident_bytes > vst.vram_page_pool_bytes ||
+                        vst.pages_streamed_in <= vst.pinned_root_pages || vst.pages_evicted == 0u ||
+                        vst.pass1_visible_clusters == 0u || vst.hiz_mip_count < 8u || vst.active_decals < 20u ||
+                        rg.load_continuations == 0u) {
+                        throw std::runtime_error("SDL M6 VisBuf assertions failed");
+                    }
+                    std::filesystem::create_directories(captures);
+                    if (auto* fg = std::fopen((captures / "m6_player_graph.json").string().c_str(), "w")) {
+                        std::fwrite(gJson.c_str(), 1, std::strlen(gJson.c_str()), fg);
+                        std::fclose(fg);
+                    }
+                    if (auto* f = std::fopen((captures / "m6_player_result.json").string().c_str(), "w")) {
+                        std::fprintf(f, "{\"device\":\"%s\",\"frames\":%llu,\"virtual_tris\":%llu,\"virtual_clusters\":%llu,\"instances\":%u,\"total_pages\":%u,\"resident_pages\":%u,\"pinned_roots\":%u,\"pool_bytes\":%llu,\"resident_bytes\":%llu,\"streamed_in\":%llu,\"evicted\":%llu,\"pass1_vis\":%u,\"pass2_disocc\":%u,\"frustum_culled\":%u,\"cone_culled\":%u,\"hiz_culled\":%u,\"hw_clusters\":%u,\"sw_clusters\":%u,\"displaced\":%u,\"svt_resident\":%u,\"svt_evicted\":%u,\"decals\":%u,\"hiz_mips\":%u,\"load_continuations\":%u,\"cpu_p50_ms\":%.3f,\"gpu_p50_ms\":%.3f,\"gpu_p95_ms\":%.3f,\"validation_errors\":%llu,\"validation_warnings\":%llu}\n",
+                            ginfo.device_name, static_cast<unsigned long long>(ginfo.frames),
+                            static_cast<unsigned long long>(vst.total_virtual_triangles),
+                            static_cast<unsigned long long>(vst.total_virtual_clusters),
+                            vst.total_instances, vst.total_pages, vst.resident_pages, vst.pinned_root_pages,
+                            static_cast<unsigned long long>(vst.vram_page_pool_bytes),
+                            static_cast<unsigned long long>(vst.vram_resident_bytes),
+                            static_cast<unsigned long long>(vst.pages_streamed_in),
+                            static_cast<unsigned long long>(vst.pages_evicted),
+                            vst.pass1_visible_clusters, vst.pass2_disoccluded_clusters,
+                            vst.frustum_culled_clusters, vst.cone_culled_clusters, vst.hiz_culled_clusters,
+                            vst.hw_raster_clusters, vst.sw_raster_clusters, vst.displaced_clusters,
+                            vst.svt_resident_tiles, vst.svt_evicted_tiles, vst.active_decals,
+                            vst.hiz_mip_count, rg.load_continuations,
+                            pacing.cpu_p50_ms, pacing.gpu_p50_ms, pacing.gpu_p95_ms,
+                            static_cast<unsigned long long>(ginfo.validation_errors),
+                            static_cast<unsigned long long>(ginfo.validation_warnings));
+                        std::fclose(f);
+                    }
+                    std::puts("PASS SDL3 M6 20M-Poly GPU-Driven Visibility Buffer (Two-Pass Hi-Z + HW/SW Raster + Active VRAM Page Eviction + Clustered Decals)");
+                    running = false;
                 }
                 if (m5SelfTest && tick >= 28) {
                     const auto ginfo = session.info();

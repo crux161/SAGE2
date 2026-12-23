@@ -70,6 +70,7 @@ enum class GraphAccess : std::uint32_t {
     DepthAttachmentRead,
     DepthAttachmentWrite,
     DepthAttachmentReadWrite,
+    DepthSampledComputeRead,
     ImageTransferSrc,
     ImageTransferDst,
     Present,

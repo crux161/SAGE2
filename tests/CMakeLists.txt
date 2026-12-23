@@ -85,10 +85,22 @@ if(SAGE2_BUILD_GRAPHICS)
         add_test(NAME m4.shader-overlay-sdf-frag COMMAND "${SAGE2_SPIRV_VAL}" --target-env vulkan1.3 "${SAGE2_SHADER_DIR}/overlay_sdf.fragment.spv")
         add_test(NAME m4.shader-overlay-text-vert COMMAND "${SAGE2_SPIRV_VAL}" --target-env vulkan1.3 "${SAGE2_SHADER_DIR}/overlay_text.vertex.spv")
         add_test(NAME m4.shader-overlay-text-frag COMMAND "${SAGE2_SPIRV_VAL}" --target-env vulkan1.3 "${SAGE2_SHADER_DIR}/overlay_text.fragment.spv")
+        add_test(NAME m6.shader-visbuf-clear COMMAND "${SAGE2_SPIRV_VAL}" --target-env vulkan1.3 "${SAGE2_SHADER_DIR}/visbuf_clear.compute.spv")
+        add_test(NAME m6.shader-visbuf-cull1 COMMAND "${SAGE2_SPIRV_VAL}" --target-env vulkan1.3 "${SAGE2_SHADER_DIR}/visbuf_cull_pass1.compute.spv")
+        add_test(NAME m6.shader-visbuf-prep2 COMMAND "${SAGE2_SPIRV_VAL}" --target-env vulkan1.3 "${SAGE2_SHADER_DIR}/visbuf_prep_pass2.compute.spv")
+        add_test(NAME m6.shader-visbuf-cull2 COMMAND "${SAGE2_SPIRV_VAL}" --target-env vulkan1.3 "${SAGE2_SHADER_DIR}/visbuf_cull_pass2.compute.spv")
+        add_test(NAME m6.shader-visbuf-hw-vert COMMAND "${SAGE2_SPIRV_VAL}" --target-env vulkan1.3 "${SAGE2_SHADER_DIR}/visbuf_hw.vertex.spv")
+        add_test(NAME m6.shader-visbuf-hw-frag COMMAND "${SAGE2_SPIRV_VAL}" --target-env vulkan1.3 "${SAGE2_SHADER_DIR}/visbuf_hw.fragment.spv")
+        add_test(NAME m6.shader-visbuf-sw-raster COMMAND "${SAGE2_SPIRV_VAL}" --target-env vulkan1.3 "${SAGE2_SHADER_DIR}/visbuf_sw_raster.compute.spv")
+        add_test(NAME m6.shader-visbuf-hiz COMMAND "${SAGE2_SPIRV_VAL}" --target-env vulkan1.3 "${SAGE2_SHADER_DIR}/visbuf_hiz.compute.spv")
+        add_test(NAME m6.shader-visbuf-shade COMMAND "${SAGE2_SPIRV_VAL}" --target-env vulkan1.3 "${SAGE2_SHADER_DIR}/visbuf_shade.compute.spv")
         set_tests_properties(m1.shader-pathtrace m1.shader-postprocess m1.shader-present-vertex m1.shader-present-fragment PROPERTIES LABELS m1)
         set_tests_properties(m4.shader-atmo-transmittance m4.shader-atmo-sky m4.shader-atmo-aerial
                              m4.shader-overlay-sdf-vert m4.shader-overlay-sdf-frag
                              m4.shader-overlay-text-vert m4.shader-overlay-text-frag PROPERTIES LABELS m4)
+        set_tests_properties(m6.shader-visbuf-clear m6.shader-visbuf-cull1 m6.shader-visbuf-prep2
+                             m6.shader-visbuf-cull2 m6.shader-visbuf-hw-vert m6.shader-visbuf-hw-frag
+                             m6.shader-visbuf-sw-raster m6.shader-visbuf-hiz m6.shader-visbuf-shade PROPERTIES LABELS m6)
     endif()
     add_test(NAME m1.lookdev-sdl COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tools/check_lookdev.py"
         --program "$<TARGET_FILE:sage2_player>" --kind sdl --source "${PROJECT_SOURCE_DIR}" --output "${PROJECT_BINARY_DIR}/captures/m1-sdl")
@@ -297,4 +309,40 @@ if(SAGE2_BUILD_GRAPHICS AND SAGE2_BUILD_EDITOR)
             --source "${PROJECT_SOURCE_DIR}"
             --output "${PROJECT_BINARY_DIR}/captures/m5-qt")
     set_tests_properties(m5.editor-telemetry PROPERTIES LABELS m5 ENVIRONMENT "${SAGE2_WINDOW_ENV}" TIMEOUT 120 RUN_SERIAL TRUE)
+endif()
+
+# M6 GPU-Driven Visibility Buffer, Cluster-DAG 64 KiB Pages, Active VRAM Eviction & Clustered Decals tests
+add_executable(cluster_dag_test cluster_dag_test.cpp "${PROJECT_SOURCE_DIR}/engine/src/render/cluster_dag.cpp")
+target_include_directories(cluster_dag_test PRIVATE "${PROJECT_SOURCE_DIR}/engine/src" "${PROJECT_SOURCE_DIR}/include")
+target_link_libraries(cluster_dag_test PRIVATE SAGE2::Engine Threads::Threads)
+if(MSVC)
+    target_compile_options(cluster_dag_test PRIVATE /W4 /WX)
+else()
+    target_compile_options(cluster_dag_test PRIVATE -Wall -Wextra -Wpedantic -Werror)
+endif()
+sage2_sanitize(cluster_dag_test)
+if(WIN32)
+    add_custom_command(TARGET cluster_dag_test POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "$<TARGET_FILE:sage2_engine>" "$<TARGET_FILE_DIR:cluster_dag_test>" VERBATIM)
+endif()
+add_test(NAME m6.cluster-dag-streamer COMMAND cluster_dag_test)
+set_tests_properties(m6.cluster-dag-streamer PROPERTIES LABELS m6 TIMEOUT 60)
+
+if(SAGE2_BUILD_GRAPHICS)
+    add_test(NAME m6.player-visbuf
+        COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tools/check_m6_player.py"
+            --player "$<TARGET_FILE:sage2_player>"
+            --source "${PROJECT_SOURCE_DIR}"
+            --shader-dir "${SAGE2_SHADER_DIR}"
+            --output "${PROJECT_BINARY_DIR}/captures/m6-sdl")
+    set_tests_properties(m6.player-visbuf PROPERTIES LABELS m6 ENVIRONMENT "${SAGE2_WINDOW_ENV}" TIMEOUT 120 RUN_SERIAL TRUE)
+endif()
+
+if(SAGE2_BUILD_GRAPHICS AND SAGE2_BUILD_EDITOR)
+    add_test(NAME m6.editor-visbuf
+        COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tools/check_m6_editor.py"
+            --program "$<TARGET_FILE:sagelab>"
+            --source "${PROJECT_SOURCE_DIR}"
+            --output "${PROJECT_BINARY_DIR}/captures/m6-qt")
+    set_tests_properties(m6.editor-visbuf PROPERTIES LABELS m6 ENVIRONMENT "${SAGE2_WINDOW_ENV}" TIMEOUT 120 RUN_SERIAL TRUE)
 endif()

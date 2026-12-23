@@ -10,6 +10,7 @@
 #include <sage2/sage2_overlay_abi.h>
 #include <sage2/sage2_telemetry_abi.h>
 #include <sage2/sage2_viewport_abi.h>
+#include <sage2/sage2_visbuf_abi.h>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -72,6 +73,17 @@ public:
     std::vector<Sage2GpuPassTiming> pass_timings() const;
     std::string export_graph_json() const;
 
+    // M6 GPU-Driven Visibility Buffer, Virtualized Geometry & Clustered Decals API
+    Sage2VisBufSettings visbuf_settings() const noexcept;
+    Result<void> set_visbuf_settings(const Sage2VisBufSettings& s);
+    Sage2VisBufStats visbuf_stats() const noexcept;
+    Result<void> set_visbuf_streaming_foci(std::span<const Sage2Vec3> foci);
+    void visbuf_decal_clear() noexcept;
+    Result<void> visbuf_decal_add(const Sage2DecalDesc& decal);
+    Result<std::uint32_t> visbuf_cook_mesh(const Assets& assets, Sage2AssetHandle mesh);
+    Result<void> visbuf_build_courtyard_showcase(std::uint32_t target_millions_tris);
+    std::vector<Sage2ClusterPageInfo> visbuf_page_snapshot() const;
+
     // M3 Viewport Picking, Selection Outline & 3D Transform Gizmo API
     Sage2ViewportOverlay viewport_overlay() const noexcept;
     Result<void> set_viewport_overlay(const Sage2ViewportOverlay& overlay);
@@ -106,6 +118,8 @@ private:
     Result<void> sync_geometry_buffers(Assets& assets);
     Result<void> draw_pathtrace(Assets& assets, Scene& scene, std::uint32_t image_index, bool capture,
                                 Sage2GraphicsFrame& frame);
+    Result<void> draw_visbuf(Assets& assets, Scene& scene, std::uint32_t image_index, bool capture,
+                             Sage2GraphicsFrame& frame);
     void clear_swapchain();
 };
 } // namespace sage2

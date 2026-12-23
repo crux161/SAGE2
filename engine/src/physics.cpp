@@ -146,6 +146,11 @@ public:
         : JPH::JobSystemWithBarrier(max_barriers), pool_{pool} {
         jobs_.Init(max_jobs, max_jobs);
     }
+    // Jolt's waiting thread runs jobs itself, so a step can return while the pool still holds entries for
+    // finished jobs. They point into jobs_, which must outlive them.
+    ~Sage2JoltJobSystem() override {
+        while (queued_.load(std::memory_order_acquire) != 0u) std::this_thread::yield();
+    }
 
     int GetMaxConcurrency() const override {
         return pool_ ? static_cast<int>(pool_->worker_count()) + 1 : 1;
@@ -186,13 +191,17 @@ protected:
         desc.flags = core::kTaskDetached;
         desc.function = [](const core::TaskContext&, void* ud) noexcept -> Sage2Result {
             auto* j = static_cast<Job*>(ud);
+            auto* self = static_cast<Sage2JoltJobSystem*>(j->GetJobSystem());
             j->Execute();
             j->Release();
+            self->queued_.fetch_sub(1u, std::memory_order_release); // last: the bridge may be gone after this
             return SAGE2_OK;
         };
         desc.user_data = job;
         desc.name = "jolt.job";
+        queued_.fetch_add(1u, std::memory_order_relaxed);
         if (!pool_->submit(desc)) {
+            queued_.fetch_sub(1u, std::memory_order_release);
             // Saturated fallback: execute inline so Jolt barrier never starves.
             job->Execute();
             job->Release();
@@ -210,6 +219,7 @@ protected:
 private:
     core::JobSystem* pool_{nullptr};
     JPH::FixedSizeFreeList<Job> jobs_;
+    std::atomic<JPH::uint32> queued_{0}; // pool entries not finished yet
 };
 
 } // namespace

@@ -13,6 +13,8 @@
 
 #ifdef SAGE2_WITH_GRAPHICS
 int run_window(int, char**);
+int run_world_tour(int, char**);
+int run_fx_self_test(int argc, char** argv);
 #endif
 
 namespace {
@@ -285,7 +287,10 @@ void run_m2_coreclr(const std::filesystem::path& root, const std::filesystem::pa
 int main(int argc, char** argv) {
     try {
 #ifdef SAGE2_WITH_GRAPHICS
-        if (argc == 1 || std::string{argv[1]} == "--window" || std::string{argv[1]} == "--play" ||
+        if (argc > 1 && (std::string{argv[1]} == "--world" || std::string{argv[1]} == "--world-shots" || std::string{argv[1]} == "--m8-self-test"))
+            return run_world_tour(argc, argv);
+        if (argc > 1 && std::string{argv[1]} == "--fx-self-test") return run_fx_self_test(argc, argv);
+        if (argc == 1 || std::string{argv[1]} == "--window" || std::string{argv[1]} == "--fx" || std::string{argv[1]} == "--play" ||
             std::string{argv[1]} == "--play-self-test" || std::string{argv[1]} == "--m5-self-test" ||
             std::string{argv[1]} == "--m6-self-test" || std::string{argv[1]} == "--m7-self-test" ||
             std::string{argv[1]} == "--m4-self-test") return run_window(argc, argv);
@@ -302,5 +307,9 @@ int main(int argc, char** argv) {
                            std::filesystem::absolute(argv[6]));
         else throw std::runtime_error("usage: sage2_player --aot LIBRARY | --coreclr DOTNET HOST V1 V2 BAD | --m2-aot LIB MANIFEST | --m2-coreclr DOTNET HOST V1 V2 MANIFEST");
         return 0;
-    } catch (const std::exception& error) { std::fprintf(stderr, "player: %s\n", error.what()); return 1; }
+    // libnethost.a brings private type info for std::exception that never matches the one libc++
+    // throws on macOS, so the class our own errors use is named first.
+    } catch (const std::runtime_error& error) { std::fprintf(stderr, "player: %s\n", error.what()); return 1;
+    } catch (const std::exception& error) { std::fprintf(stderr, "player: %s\n", error.what()); return 1;
+    } catch (...) { std::fputs("player: unexpected error\n", stderr); return 1; }
 }

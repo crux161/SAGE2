@@ -984,7 +984,8 @@ void RenderGraph::resolve_gpu_timestamps(VkQueryPool timestamp_pool) noexcept {
     for (std::size_t pos = 0; pos < order_.size(); ++pos) {
         const std::uint64_t t0 = ticks[pos * 2u];
         const std::uint64_t t1 = ticks[pos * 2u + 1u];
-        const double ns = (t1 >= t0) ? static_cast<double>(t1 - t0) * static_cast<double>(timestamp_period_ns_) : 0.0;
+        // A driver may leave a query of an empty pass at zero; that is no start time.
+        const double ns = (t0 != 0 && t1 >= t0) ? static_cast<double>(t1 - t0) * static_cast<double>(timestamp_period_ns_) : 0.0;
         pass_timings_[pos].gpu_ms = static_cast<float>(ns * 1e-6);
     }
 }

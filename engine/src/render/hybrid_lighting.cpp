@@ -53,6 +53,7 @@ math::Mat4 perspective_reverse_z_vk(float fov_y_rad, float aspect, float near_z,
     p.m[10] = nz / (fz - nz);
     p.m[11] = -1.0f;
     p.m[14] = (fz * nz) / (fz - nz);
+    p.m[15] = 0.0f; // Mat4 starts as identity; leaving 1 here draws from a metre behind the eye
     return p;
 }
 #endif
@@ -1058,7 +1059,8 @@ bool HybridLightingPipeline::ensure_screen_targets(std::uint32_t w, std::uint32_
 }
 
 bool HybridLightingPipeline::initialize_gpu(VkDevice device, const VolkDeviceTable* d, VmaAllocator allocator,
-                                            VkPipelineCache pipeline_cache, const LightingShadersSpv& spv) {
+                                            VkPipelineCache pipeline_cache, const LightingShadersSpv& spv,
+                                            VkDescriptorSetLayout world_layout) {
     destroy_gpu();
     device_ = device; d_ = d; allocator_ = allocator; pipeline_cache_ = pipeline_cache;
     if (!device_ || !d_ || !allocator_) return false;
@@ -1187,7 +1189,8 @@ bool HybridLightingPipeline::initialize_gpu(VkDevice device, const VolkDeviceTab
     auto make_pl = [&](VkDescriptorSetLayout dsl, std::uint32_t push_bytes, VkPipelineLayout& out) -> bool {
         VkPushConstantRange pcr{VK_SHADER_STAGE_COMPUTE_BIT, 0u, push_bytes};
         VkPipelineLayoutCreateInfo ci{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
-        ci.setLayoutCount = 1u; ci.pSetLayouts = &dsl;
+        const VkDescriptorSetLayout sets[2] = {dsl, world_layout};
+        ci.setLayoutCount = world_layout ? 2u : 1u; ci.pSetLayouts = sets;
         if (push_bytes > 0u) { ci.pushConstantRangeCount = 1u; ci.pPushConstantRanges = &pcr; }
         return d_->vkCreatePipelineLayout(device_, &ci, nullptr, &out) == VK_SUCCESS;
     };
@@ -1305,10 +1308,11 @@ Sage2Result HybridLightingPipeline::record_passes(RenderGraph& rg,
 
     const float el = atmo.sun_elevation_deg * math::kDegToRad;
     const float az = atmo.sun_azimuth_deg * math::kDegToRad;
-    const math::Vec3 sun_dir{std::cos(el) * std::sin(az), std::sin(el), -std::cos(el) * std::cos(az)};
+    const math::Vec3 sun_dir{std::cos(el) * std::sin(az), std::sin(el), (ext.world ? 1.0f : -1.0f) * std::cos(el) * std::cos(az)}; // the world matches the sky LUT
 
     // Update DDGI L1 SH + Chebyshev octahedral depth probes when lights/RT mode change!
-    if (probes_dirty_) {
+    world_ = ext.world;
+    if (probes_dirty_ && !world_) { // the world lights open country from the sky, not a probe grid
         probes_.bake(proxy_bvh_, lights_.lights(), sun_dir, std::max(atmo.sun_intensity, 12.0f),
                      settings_.fire_intensity_scale, settings_.rt_enabled != 0u);
         std::memcpy(probe_sh_buf_.mapped, probes_.sh_data().data(), probes_.sh_data().size_bytes());
@@ -1349,7 +1353,8 @@ Sage2Result HybridLightingPipeline::record_passes(RenderGraph& rg,
         (void)vmaFlushAllocation(allocator_, light_indices_buf_.alloc, 0, cn * 4u);
     }
 
-    const ShadowCascadeData csm = build_csm_cascades(cam, aspect, sun_dir);
+    ShadowCascadeData csm = build_csm_cascades(cam, aspect, sun_dir);
+    if (world_) std::memcpy(csm.light_vp_r, world_->cascades, sizeof(csm.light_vp_r));
     const auto jitter = settings_.enable_taa ? halton_jitter_23(temporal_frame_) : std::array<float, 2>{0.0f, 0.0f};
 
     GpuLightingUniforms u{};
@@ -1358,6 +1363,9 @@ Sage2Result HybridLightingPipeline::record_passes(RenderGraph& rg,
     store_rows_from_cm(vp_cm, u.vp_r);
     store_rows_from_cm(inv_vp_cm, u.inv_vp_r);
     if (has_prev_vp_) {
+        if (world_) // express last frame's matrix in this frame's origin
+            for (auto& row : prev_vp_r_)
+                row[3] += row[0] * world_->origin_delta[0] + row[1] * world_->origin_delta[1] + row[2] * world_->origin_delta[2];
         std::memcpy(u.prev_vp_r, prev_vp_r_, sizeof(prev_vp_r_));
     } else {
         std::memcpy(u.prev_vp_r, u.vp_r, sizeof(u.vp_r));
@@ -1570,6 +1578,7 @@ Sage2Result HybridLightingPipeline::record_passes(RenderGraph& rg,
     const auto rg_alb  = imp("m7_gbuf_albedo", gbuf_albedo_, VK_FORMAT_R16G16B16A16_SFLOAT, 8u, false);
     const auto rg_nrm  = imp("m7_gbuf_normal", gbuf_normal_, VK_FORMAT_R16G16B16A16_SFLOAT, 8u, false);
     const auto rg_wld  = imp("m7_gbuf_world",  gbuf_world_,  VK_FORMAT_R32G32B32A32_SFLOAT, 16u, false);
+    rg_distance_ = rg_wld;
     const auto rg_mot  = imp("m7_gbuf_motion", gbuf_motion_, VK_FORMAT_R32G32B32A32_SFLOAT, 16u, false);
     const auto rg_rd   = imp("m7_raw_diff", raw_diff_, VK_FORMAT_R16G16B16A16_SFLOAT, 8u, false);
     const auto rg_rs   = imp("m7_raw_spec", raw_spec_, VK_FORMAT_R16G16B16A16_SFLOAT, 8u, false);
@@ -1585,6 +1594,7 @@ Sage2Result HybridLightingPipeline::record_passes(RenderGraph& rg,
             auto* self = static_cast<HybridLightingPipeline*>(ud);
             ctx.d->vkCmdBindPipeline(ctx.cmd, VK_PIPELINE_BIND_POINT_COMPUTE, self->gbuf_pipe_);
             ctx.d->vkCmdBindDescriptorSets(ctx.cmd, VK_PIPELINE_BIND_POINT_COMPUTE, self->gbuf_pl_, 0u, 1u, &self->gbuf_set_, 0u, nullptr);
+            if (self->world_) ctx.d->vkCmdBindDescriptorSets(ctx.cmd, VK_PIPELINE_BIND_POINT_COMPUTE, self->gbuf_pl_, 1u, 1u, &self->world_->set, 0u, nullptr);
             ctx.d->vkCmdDispatch(ctx.cmd, (self->target_w_ + 7u) / 8u, (self->target_h_ + 7u) / 8u, 1u);
             return SAGE2_OK;
         }, this);
@@ -1599,6 +1609,10 @@ Sage2Result HybridLightingPipeline::record_passes(RenderGraph& rg,
     (void)rg.use(p_gbuf, rg_nrm, GraphAccess::ComputeStorageWrite);
     (void)rg.use(p_gbuf, rg_wld, GraphAccess::ComputeStorageWrite);
     (void)rg.use(p_gbuf, rg_mot, GraphAccess::ComputeStorageWrite);
+    if (world_) {
+        (void)rg.use(p_gbuf, world_->rg_cards, GraphAccess::BufferStorageRead);
+        (void)rg.use(p_gbuf, world_->rg_instances, GraphAccess::BufferStorageRead);
+    }
 
     // Pass B: Unified Hybrid Lighting (RT-OFF: CSM + Clustered Lights + GTAO + SSGI + Hi-Z SSR + DDGI |
     //                                    RT-ON:  + RT Soft Fire/Sun Shadows + RT Glossy Rain Reflections + RT Multi-Bounce GI)
@@ -1636,6 +1650,7 @@ Sage2Result HybridLightingPipeline::record_passes(RenderGraph& rg,
 
             ctx.d->vkCmdBindPipeline(ctx.cmd, VK_PIPELINE_BIND_POINT_COMPUTE, self->eval_pipe_);
             ctx.d->vkCmdBindDescriptorSets(ctx.cmd, VK_PIPELINE_BIND_POINT_COMPUTE, self->eval_pl_, 0u, 1u, &self->eval_set_, 0u, nullptr);
+            if (self->world_) ctx.d->vkCmdBindDescriptorSets(ctx.cmd, VK_PIPELINE_BIND_POINT_COMPUTE, self->eval_pl_, 1u, 1u, &self->world_->set, 0u, nullptr);
             ctx.d->vkCmdDispatch(ctx.cmd, (self->target_w_ + 7u) / 8u, (self->target_h_ + 7u) / 8u, 1u);
             return SAGE2_OK;
         }, this);
@@ -1646,6 +1661,7 @@ Sage2Result HybridLightingPipeline::record_passes(RenderGraph& rg,
     (void)rg.use(p_eval, ext.rg_atmo_sky, GraphAccess::ComputeSampledRead);
     (void)rg.use(p_eval, rg_rd, GraphAccess::ComputeStorageWrite);
     (void)rg.use(p_eval, rg_rs, GraphAccess::ComputeStorageWrite);
+    if (world_) (void)rg.use(p_eval, world_->rg_csm, GraphAccess::DepthSampledComputeRead);
 
     // Pass C: Lobe-Demodulated SVGF Temporal Accumulation + Variance Estimation
     const auto p_svgf_t = rg.add_pass("M7SvgfTemporal", GraphPassKind::Compute, GraphQueueKind::Graphics,
@@ -1654,6 +1670,7 @@ Sage2Result HybridLightingPipeline::record_passes(RenderGraph& rg,
             ctx.d->vkCmdBindPipeline(ctx.cmd, VK_PIPELINE_BIND_POINT_COMPUTE, self->svgf_t_pipe_);
             ctx.d->vkCmdBindDescriptorSets(ctx.cmd, VK_PIPELINE_BIND_POINT_COMPUTE, self->svgf_t_pl_,
                                            0u, 1u, &self->svgf_t_sets_[self->exec_hist_idx_], 0u, nullptr);
+            if (self->world_) ctx.d->vkCmdBindDescriptorSets(ctx.cmd, VK_PIPELINE_BIND_POINT_COMPUTE, self->svgf_t_pl_, 1u, 1u, &self->world_->set, 0u, nullptr);
             ctx.d->vkCmdDispatch(ctx.cmd, (self->target_w_ + 7u) / 8u, (self->target_h_ + 7u) / 8u, 1u);
             return SAGE2_OK;
         }, this);
@@ -1704,6 +1721,7 @@ Sage2Result HybridLightingPipeline::record_passes(RenderGraph& rg,
 
                 ctx.d->vkCmdBindDescriptorSets(ctx.cmd, VK_PIPELINE_BIND_POINT_COMPUTE, self->svgf_a_pl_,
                                                0u, 1u, &self->svgf_a_sets_[p], 0u, nullptr);
+                if (self->world_) ctx.d->vkCmdBindDescriptorSets(ctx.cmd, VK_PIPELINE_BIND_POINT_COMPUTE, self->svgf_a_pl_, 1u, 1u, &self->world_->set, 0u, nullptr);
                 const AtrousPush ap{steps[p], p == 2 ? 1u : 0u, 0u, 0u};
                 ctx.d->vkCmdPushConstants(ctx.cmd, self->svgf_a_pl_, VK_SHADER_STAGE_COMPUTE_BIT, 0u, sizeof(ap), &ap);
                 ctx.d->vkCmdDispatch(ctx.cmd, (self->target_w_ + 7u) / 8u, (self->target_h_ + 7u) / 8u, 1u);

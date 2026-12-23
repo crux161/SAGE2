@@ -1,0 +1,220 @@
+// SPDX-License-Identifier: Apache-2.0
+// M8 headless world ABI: guards, cook/open, 64-bit entities, colliders far from the origin, foci, overrides.
+#include <sage2/sage2_world_abi.h>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <string>
+#include <thread>
+#include <vector>
+
+namespace {
+int failures = 0;
+void check(bool cond, const char* msg) { if (!cond) { std::fprintf(stderr, "FAILED: %s\n", msg); ++failures; } }
+void ok(Sage2Result r, const char* msg) { if (r != SAGE2_OK) { std::fprintf(stderr, "FAILED: %s (status %d)\n", msg, static_cast<int>(r)); ++failures; } }
+} // namespace
+
+int main(int argc, char** argv) {
+    const std::string path = argc > 1 ? argv[1] : "world_abi_test.sageworld";
+    const auto text = [](const std::string& t) { return Sage2StringView{t.data(), static_cast<std::uint32_t>(t.size()), 0u}; };
+    const Sage2StringView view = text(path);
+    Sage2EngineApi core{}; Sage2GameplayApi gp{}; Sage2WorldApi world{};
+    ok(sage2_get_engine_api(SAGE2_ABI_VERSION, sizeof core, &core), "engine API");
+    ok(sage2_get_gameplay_api(SAGE2_GAMEPLAY_ABI_VERSION, sizeof gp, &gp), "gameplay API");
+    check(sage2_get_world_api(99, sizeof world, &world) == SAGE2_ERROR_ABI_VERSION, "version guard");
+    check(sage2_get_world_api(SAGE2_WORLD_ABI_VERSION, 8, &world) == SAGE2_ERROR_BUFFER_SIZE, "size guard");
+    ok(sage2_get_world_api(SAGE2_WORLD_ABI_VERSION, sizeof world, &world), "world API");
+    if (failures) return 1;
+
+    Sage2Engine engine{};
+    const Sage2EngineConfig cfg{SAGE2_ABI_VERSION, sizeof cfg, 128, 128, nullptr, nullptr};
+    ok(core.create(&cfg, &engine), "create engine");
+    Sage2WorldStats stats{};
+    check(world.stats_get(engine, &stats) != SAGE2_OK, "stats need an open world");
+    const std::string missing = path + ".missing";
+    check(world.open(engine, text(missing)) != SAGE2_OK, "missing file is refused");
+
+    const Sage2WorldCookDesc desc{42, 0, 0};
+    Sage2WorldCookResult cooked{};
+    ok(world.cook(engine, view, &desc, &cooked), "cook");
+    check(cooked.nodes > 1000 && cooked.volume_nodes > 0 && cooked.file_bytes < cooked.raw_bytes, "cook result");
+    ok(world.open(engine, view), "open");
+
+    // 64-bit entity round trip far beyond float precision.
+    Sage2Entity ball{};
+    ok(core.entity_create(engine, &ball), "entity");
+    Sage2WorldTransform xf{};
+    xf.position = {123456789.015625, -4321.001953125, 98765432.0009765625};
+    xf.rotation.w = 1.0f; xf.scale = {1, 1, 1};
+    ok(world.entity_transform_set(engine, ball, &xf), "entity set");
+    Sage2WorldTransform back{};
+    ok(world.entity_transform_get(engine, ball, &back), "entity get");
+    check(back.position.x == xf.position.x && back.position.y == xf.position.y && back.position.z == xf.position.z, "positions are exact doubles");
+    xf.position.x = NAN;
+    check(world.entity_transform_set(engine, ball, &xf) == SAGE2_ERROR_ARGUMENT, "NaN position is refused");
+
+    Sage2Camera lens{};
+    ok([&] { Sage2WorldPosition p{}, o{}; return world.camera_get(engine, &p, &o); }(), "camera get");
+    lens.fov_y_deg = 60.0f; lens.near_plane = 0.1f; lens.far_plane = 20000.0f;
+
+    // A body dropped 9.9 km from the origin must land on the streamed terrain collider.
+    Sage2WorldPosition ground{};
+    ok(world.route_point(engine, 6200.0, &ground), "route point");
+    Sage2WorldSurfaceSample sample{};
+    ok(world.sample_surface(engine, &ground, &sample), "sample");
+    Sage2WorldPosition eye{ground.x, sample.height + 4.0, ground.z};
+    ok(world.camera_set(engine, &eye, &lens), "camera set");
+    const auto settle = [&] {
+        // By the clock, not by a frame count: sanitizer builds load a node many times slower.
+        const auto give_up = std::chrono::steady_clock::now() + std::chrono::seconds(90);
+        for (int i = 0; std::chrono::steady_clock::now() < give_up; ++i) {
+            ok(world.update(engine, 1.0f / 60.0f), "update");
+            ok(world.stats_get(engine, &stats), "stats");
+            if (i > 20 && stats.inflight_nodes == 0 && stats.colliders > 0) return;
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+        check(false, "streaming settles");
+    };
+    settle();
+    check(stats.resident_nodes > 0 && stats.colliders > 0, "nodes and colliders streamed in");
+    check(stats.resident_pages <= stats.page_budget, "page budget holds");
+
+    xf.position = {ground.x, sample.height + 3.0, ground.z};
+    ok(world.entity_transform_set(engine, ball, &xf), "place ball");
+    Sage2PhysicsBodyDesc body{};
+    body.shape_type = SAGE2_SHAPE_SPHERE; body.motion_type = SAGE2_MOTION_DYNAMIC;
+    body.half_extents = {0.25f, 0.25f, 0.25f}; body.mass = 10.0f; body.friction = 0.9f;
+    ok(gp.physics_body_add(engine, ball, &body), "ball body");
+    for (int i = 0; i < 90; ++i) ok(gp.physics_step(engine, 1.0f / 60.0f), "physics step");
+    ok(world.entity_transform_get(engine, ball, &back), "ball position");
+    const Sage2WorldPosition rest{back.position.x, back.position.y + 1.0, back.position.z};
+    ok(world.sample_surface(engine, &rest, &sample), "sample at rest");
+    std::printf("ball at %.4f %.4f %.4f, ground %.4f, colliders %u\n", back.position.x, back.position.y, back.position.z, sample.height, stats.colliders);
+    check(std::abs(back.position.y - sample.height - 0.25) < 0.35, "ball rests on the streamed terrain");
+
+    // Touching the streamed world is reported, with no entity on its side.
+    {
+        std::vector<Sage2ContactEvent> events(256); std::uint32_t n = 0;
+        ok(gp.physics_drain_contacts(engine, events.data(), 256, &n), "contacts");
+        bool world_side = false;
+        for (std::uint32_t i = 0; i < n; ++i) world_side = world_side || ((events[i].entity_a == ball) != (events[i].entity_b == ball) && (events[i].entity_a == SAGE2_INVALID_ENTITY || events[i].entity_b == SAGE2_INVALID_ENTITY));
+        check(world_side, "landing on streamed ground is a contact event");
+    }
+    // 64-bit rays find the ground and the ball.
+    Sage2WorldRayHit hit{};
+    Sage2WorldRay ray{{ground.x + 3.0, sample.height + 40.0, ground.z}, {0, -2, 0}, 200.0f};
+    ok(world.raycast(engine, &ray, &hit), "ray");
+    Sage2WorldSurfaceSample under{};
+    ok(world.sample_surface(engine, &ray.origin, &under), "sample under ray");
+    check(hit.hit == 1 && hit.entity == SAGE2_INVALID_ENTITY && std::abs(hit.position.y - under.height) < 0.4 && hit.normal.y > 0.3f, "ray hits streamed ground");
+    ray.origin = {back.position.x, back.position.y + 10.0, back.position.z};
+    ok(world.raycast(engine, &ray, &hit), "ray at ball");
+    check(hit.hit == 1 && hit.entity == ball && std::abs(hit.distance_m - 9.75f) < 0.02f, "ray hits the ball first");
+    ray.direction = {0, 0, 0};
+    check(world.raycast(engine, &ray, &hit) == SAGE2_ERROR_ARGUMENT, "zero direction is refused");
+
+    // Reset keeps the 64-bit position the float pose only mirrors.
+    {
+        Sage2Transform pose{}; Sage2Vec3 still{};
+        ok(core.transform_get(engine, ball, &pose), "float pose");
+        ok(world.entity_transform_get(engine, ball, &back), "exact pose");
+        ok(gp.physics_reset_pose(engine, ball, &pose, &still, &still), "reset pose");
+        Sage2WorldTransform after{};
+        ok(world.entity_transform_get(engine, ball, &after), "pose after reset");
+        check(after.position.x == back.position.x && after.position.z == back.position.z, "reset does not round");
+    }
+    // The ball waits for its ground while the camera is 5 km away, and is still there afterwards.
+    {
+        ok(world.entity_transform_get(engine, ball, &back), "ball before leaving");
+        Sage2WorldPosition away{};
+        ok(world.route_point(engine, 900.0, &away), "away");
+        ok(world.camera_set(engine, &away, &lens), "leave");
+        settle();
+        for (int i = 0; i < 240; ++i) { ok(world.update(engine, 1.0f / 60.0f), "update away"); ok(gp.physics_step(engine, 1.0f / 60.0f), "step away"); }
+        Sage2WorldTransform later{};
+        ok(world.entity_transform_get(engine, ball, &later), "ball while away");
+        check(std::abs(later.position.y - back.position.y) < 0.5, "a body without ground is held");
+        ok(world.camera_set(engine, &eye, &lens), "return");
+        settle();
+        for (int i = 0; i < 120; ++i) ok(gp.physics_step(engine, 1.0f / 60.0f), "step back");
+        ok(world.entity_transform_get(engine, ball, &later), "ball after return");
+        std::printf("ball %.3f %.3f %.3f before, %.3f %.3f %.3f after\n", back.position.x, back.position.y, back.position.z, later.position.x, later.position.y, later.position.z);
+        const Sage2WorldPosition head{later.position.x, later.position.y + 1.0, later.position.z};
+        ok(world.sample_surface(engine, &head, &under), "ground after return");
+        check(std::abs(later.position.y - under.height - 0.25) < 0.35, "and rests on the ground again after the return");
+    }
+    // The road can be crossed: a ball dropped over a bridge deck stays on it.
+    {
+        double best = 0; Sage2WorldPosition deck{};
+        for (double x = 200; x < 9800; x += 4) {
+            Sage2WorldPosition p{}; ok(world.route_point(engine, x, &p), "route");
+            const Sage2WorldPosition above{p.x, p.y + 1.0, p.z};
+            Sage2WorldSurfaceSample s{}; ok(world.sample_surface(engine, &above, &s), "deck sample");
+            if (p.y - s.height > best) { best = p.y - s.height; deck = p; check(std::abs(s.standing_height - p.y) < 0.2, "standing height knows the deck"); }
+        }
+        check(best > 8.0, "the route has a bridge");
+        Sage2WorldPosition over{deck.x, deck.y + 3.0, deck.z};
+        ok(world.camera_set(engine, &over, &lens), "bridge camera");
+        settle();
+        xf.position = {deck.x, deck.y + 1.5, deck.z};
+        ok(world.entity_transform_set(engine, ball, &xf), "drop over bridge");
+        for (int i = 0; i < 150; ++i) ok(gp.physics_step(engine, 1.0f / 60.0f), "bridge step");
+        ok(world.entity_transform_get(engine, ball, &back), "ball on bridge");
+        for (double dx : {-3.0, -1.0, 0.0, 1.0, 3.0}) { Sage2WorldRay r{{deck.x + dx, deck.y + 5.0, deck.z}, {0, -1, 0}, 50.0f}; ok(world.raycast(engine, &r, &hit), "deck ray"); Sage2WorldPosition q{}; ok(world.route_point(engine, deck.x + dx, &q), "route"); std::printf("deck ray %+.0f: %.3f road %.3f n %.2f\n", dx, hit.position.y, q.y, static_cast<double>(hit.normal.y)); }
+        std::printf("ball at %.2f %.2f\n", back.position.x - deck.x, back.position.z - deck.z);
+        std::printf("deck %.3f, ground %.1f m below, ball %.3f\n", deck.y, best, back.position.y);
+        check(back.position.y > deck.y - 0.6 && back.position.y < deck.y + 1.2, "ball rests on the bridge deck");
+        ok(world.camera_set(engine, &eye, &lens), "back to the start");
+        settle();
+    }
+    // A bad open leaves the running world alone; a bad lens is refused without a renderer too.
+    check(world.open(engine, text(missing)) != SAGE2_OK, "missing file is refused again");
+    ok(world.stats_get(engine, &stats), "the open world survives a failed open");
+    { auto bad = lens; bad.fov_y_deg = NAN; check(world.camera_set(engine, &eye, &bad) == SAGE2_ERROR_ARGUMENT, "NaN lens is refused headless"); }
+
+    // A second focus kilometres away must stream its own surroundings.
+    const std::uint32_t before = stats.resident_nodes;
+    Sage2WorldPosition far_focus{};
+    ok(world.route_point(engine, 400.0, &far_focus), "far point");
+    ok(world.set_foci(engine, &far_focus, 1), "set foci");
+    settle();
+    check(stats.foci == 2 && stats.resident_nodes > before, "second focus streams in");
+    std::uint32_t count = 0;
+    ok(world.nodes_snapshot(engine, nullptr, 0, &count), "node count");
+    std::vector<Sage2WorldNodeInfo> nodes(count);
+    ok(world.nodes_snapshot(engine, nodes.data(), count, &count), "node snapshot");
+    std::uint32_t camera_only = 0, extra_only = 0;
+    for (const auto& n : nodes) { camera_only += n.state >= 2 && n.foci_mask == 1; extra_only += n.state >= 2 && n.foci_mask == 2; }
+    check(camera_only > 0 && extra_only > 0, "each focus keeps nodes of its own");
+
+    // Overrides rebuild nodes without touching the cooked file, and come off cleanly.
+    Sage2WorldOverride raise{{ground.x, 0, ground.z}, 30.0f, 6.0f, SAGE2_WORLD_OVERRIDE_RAISE, 0};
+    ok(world.sample_surface(engine, &eye, &sample), "sample before");
+    const double h0 = sample.height;
+    std::uint64_t id = 0;
+    ok(world.override_add(engine, &raise, &id), "override add");
+    ok(world.sample_surface(engine, &eye, &sample), "sample raised");
+    check(sample.height > h0 + 3.0, "override raises terrain");
+    settle();
+    check(stats.nodes_generated > 0, "override regenerated nodes");
+    {
+        std::uint32_t n = 0; std::uint64_t ids[2]{}; Sage2WorldOverride list[2]{};
+        ok(world.overrides_snapshot(engine, nullptr, nullptr, 0, &n), "override count");
+        check(n == 1, "one override");
+        ok(world.overrides_snapshot(engine, list, ids, 2, &n), "override list");
+        check(ids[0] == id && std::memcmp(&list[0], &raise, sizeof raise) == 0, "override list matches");
+    }
+    ok(world.override_remove(engine, id), "override remove");
+    check(world.override_remove(engine, id) == SAGE2_ERROR_HANDLE, "stale override id");
+    ok(world.sample_surface(engine, &eye, &sample), "sample restored");
+    check(sample.height == h0, "override is non-destructive");
+
+    ok(world.close(engine), "close");
+    check(world.stats_get(engine, &stats) != SAGE2_OK, "closed");
+    ok(world.open(engine, view), "reopen");
+    ok(core.destroy(engine), "destroy with an open world");
+    std::remove(path.c_str());
+    if (!failures) std::puts("world ABI ok");
+    return failures ? 1 : 0;
+}

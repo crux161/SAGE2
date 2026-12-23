@@ -2,6 +2,11 @@
 // M7 Lobe-Demodulated SVGF Spatiotemporal + 3-Pass À-Trous Wavelet Denoiser (salvaged from legacy SAGE M8.5/M18),
 // Albedo/BRDF Re-Modulation, M4 Hillaire Sky + 3D Aerial Perspective & PBR Range Validator Overlays.
 
+#ifdef SAGE2_WORLD
+#define SAGE2_WORLD_SET
+#include "world_common.slangh"
+#endif
+
 struct LightingUniforms {
     float4 view_r[4];
     float4 proj_r[4];
@@ -84,6 +89,9 @@ void svgf_temporal_main(uint3 tid : SV_DispatchThreadID) {
     if (valid) {
         float4 pw = prev_world.Load(int3(ppx, 0));
         float4 pn = prev_normal.Load(int3(ppx, 0));
+#ifdef SAGE2_WORLD
+        pw.xyz -= ws.delta_aerial.xyz; // history was stored relative to last frame's origin
+#endif
         float dist_err = length(ww.xyz - pw.xyz);
         float n_dot = dot(normalize(wn.xyz), normalize(pn.xyz));
         if (pw.w <= 0.001 || dist_err > max(0.25, ww.w * 0.04) || n_dot < 0.85) valid = false;
@@ -229,7 +237,11 @@ void svgf_atrous_main(uint3 tid : SV_DispatchThreadID) {
         float3 ray_d = normalize(c_nrm.xyz);
         float3 sky = sample_sky_a(ray_d);
         float sun_cos = dot(ray_d, normalize(ubo.sun_dir_intensity.xyz));
+#ifdef SAGE2_WORLD
+        sky = min(sky, 12.0) + ws.sun_color.rgb * (smoothstep(0.99992, 0.99996, sun_cos) * 6.0 + pow(saturate(sun_cos), 1400.0) * 0.35);
+#else
         if (sun_cos > 0.9994) sky += float3(1.0, 0.78, 0.45) * 16.0;
+#endif
         if (dbg == 5u) sky = float3(0.05, 0.05, 0.08);
         a_out_lit[tid.xy] = float4(sky, 0.0);
         return;
@@ -240,11 +252,18 @@ void svgf_atrous_main(uint3 tid : SV_DispatchThreadID) {
         // Re-modulate denoised diffuse irradiance by crisp full-res G-Buffer albedo + add denoised specular!
         out_col = f_diff * c_alb.rgb + f_spec;
         // Apply M4 Hillaire 3D Aerial Perspective!
+#ifdef SAGE2_WORLD
+        float range_t = length(c_wld.xyz - ubo.cam_pos_time.xyz) / ws.delta_aerial.w;
+        float4 aerial = a_atmo_aerial.SampleLevel(a_sampler, float3(uv, saturate(range_t)), 0.0);
+        aerial = lerp(float4(0.0, 0.0, 0.0, 1.0), aerial, saturate(range_t * 64.0)); // froxel 0 is not zero distance
+        out_col = out_col * aerial.a + aerial.rgb;
+#else
         float slice_z = saturate(c_wld.w / 96.0);
         float4 aerial = a_atmo_aerial.SampleLevel(a_sampler, float3(uv, slice_z), 0.0);
         if (aerial.a > 0.001) {
             out_col = out_col * aerial.a + aerial.rgb * 0.28;
         }
+#endif
     } else if (dbg == 1u || dbg == 2u || dbg == 3u) {
         out_col = f_diff;
     } else if (dbg == 4u) {

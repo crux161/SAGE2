@@ -132,6 +132,43 @@ if(SAGE2_SLANGC)
             -entry taa_resolve_main -stage compute -fvk-use-entrypoint-name -o "${SAGE2_SHADER_DIR}/lighting_taa.compute.spv"
         COMMAND "${SAGE2_SPIRV_VAL}" --target-env vulkan1.3 "${SAGE2_SHADER_DIR}/lighting_taa.compute.spv"
         DEPENDS "${PROJECT_SOURCE_DIR}/shaders/lighting_taa.slang" VERBATIM)
+    # M8 streamed world: GPU expansion, impostors, shadow cascades, and world variants of the M6/M7 passes
+    set(SAGE2_WORLD_SHADERS
+        "world_reset|world_geometry|world_reset_main|compute|-DSTAGE_COMPUTE"
+        "world_expand|world_geometry|world_expand_main|compute|-DSTAGE_COMPUTE"
+        "world_args|world_geometry|world_args_main|compute|-DSTAGE_COMPUTE"
+        "world_shadow_cull|world_geometry|world_shadow_cull_main|compute|-DSTAGE_COMPUTE"
+        "world_shadow|world_geometry|world_shadow_vertex|vertex|"
+        "world_card|world_geometry|world_card_vertex|vertex|"
+        "world_card|world_geometry|world_card_fragment|fragment|"
+        "world_card_shadow|world_geometry|world_card_shadow_vertex|vertex|"
+        "world_card_shadow|world_geometry|world_card_shadow_fragment|fragment|"
+        "world_visbuf_cull_pass1|visbuf_cull|cull_pass1_main|compute|-DSAGE2_WORLD"
+        "world_visbuf_cull_pass2|visbuf_cull|cull_pass2_main|compute|-DSAGE2_WORLD"
+        "world_lighting_gbuffer|lighting_gbuffer|gbuffer_main|compute|-DSAGE2_WORLD"
+        "world_lighting_eval|lighting_eval|lighting_eval_main|compute|-DSAGE2_WORLD"
+        "world_lighting_svgf_temporal|lighting_svgf|svgf_temporal_main|compute|-DSAGE2_WORLD"
+        "world_lighting_svgf_atrous|lighting_svgf|svgf_atrous_main|compute|-DSAGE2_WORLD -DSTAGE_ATROUS"
+        "fx_depth|fx_depth|fx_depth_main|compute|")
+    set(SAGE2_WORLD_EMBEDS)
+    set(SAGE2_WORLD_SPV)
+    foreach(row IN LISTS SAGE2_WORLD_SHADERS)
+        string(REPLACE "|" ";" col "${row}")
+        list(GET col 0 name)
+        list(GET col 1 source)
+        list(GET col 2 entry)
+        list(GET col 3 stage)
+        list(GET col 4 defines)
+        separate_arguments(defines)
+        set(spv "${SAGE2_SHADER_DIR}/${name}.${stage}.spv")
+        add_custom_command(OUTPUT "${spv}"
+            COMMAND "${SAGE2_SLANGC}" "${PROJECT_SOURCE_DIR}/shaders/${source}.slang" ${defines} -target spirv -profile spirv_1_5
+                -entry ${entry} -stage ${stage} -fvk-use-entrypoint-name -o "${spv}"
+            COMMAND "${SAGE2_SPIRV_VAL}" --target-env vulkan1.3 "${spv}"
+            DEPENDS "${PROJECT_SOURCE_DIR}/shaders/${source}.slang" "${PROJECT_SOURCE_DIR}/shaders/world_common.slangh" VERBATIM)
+        list(APPEND SAGE2_WORLD_EMBEDS --extra "${name}_${stage}=${spv}")
+        list(APPEND SAGE2_WORLD_SPV "${spv}")
+    endforeach()
 else()
     find_program(SAGE2_GLSLC glslc REQUIRED)
     set(SAGE2_SHADER_COMPILER "${SAGE2_GLSLC}")
@@ -184,6 +221,7 @@ if(SAGE2_SLANGC)
             --extra "lighting_svgf_temporal_compute=${SAGE2_SHADER_DIR}/lighting_svgf_temporal.compute.spv"
             --extra "lighting_svgf_atrous_compute=${SAGE2_SHADER_DIR}/lighting_svgf_atrous.compute.spv"
             --extra "lighting_taa_compute=${SAGE2_SHADER_DIR}/lighting_taa.compute.spv"
+            ${SAGE2_WORLD_EMBEDS}
             --output "${SAGE2_SHADER_DIR}/sage2_lookdev_spv.hpp"
         DEPENDS "${SAGE2_SHADER_DIR}/pathtrace.compute.spv"
                 "${SAGE2_SHADER_DIR}/postprocess.compute.spv"
@@ -210,6 +248,7 @@ if(SAGE2_SLANGC)
                 "${SAGE2_SHADER_DIR}/lighting_svgf_temporal.compute.spv"
                 "${SAGE2_SHADER_DIR}/lighting_svgf_atrous.compute.spv"
                 "${SAGE2_SHADER_DIR}/lighting_taa.compute.spv"
+                ${SAGE2_WORLD_SPV}
                 "${PROJECT_SOURCE_DIR}/tools/embed_spirv.py" VERBATIM)
     add_custom_target(sage2_shaders DEPENDS
         "${SAGE2_SHADER_DIR}/sage2_triangle_spv.hpp"

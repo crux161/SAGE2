@@ -185,6 +185,17 @@ void test_gpu_infrastructure_units() {
         CHECK(s4.has_value() && s4->offset == 0u);
         CHECK(ring.reclaim(3u) == 2u);
         CHECK(ring.used_bytes() == 0u && ring.pending_slices() == 0u);
+        // Exactly full: the cursors meet, and in-flight slices must not be handed out again.
+        for (std::uint64_t i = 0; i < 4u; ++i) {
+            auto fill = ring.allocate(256u, 256u, 4u + i);
+            CHECK(fill.has_value() && fill->offset == i * 256u);
+        }
+        CHECK(!ring.allocate(256u, 256u, 8u).has_value());
+        CHECK(ring.reclaim(4u) == 1u);
+        auto reuse = ring.allocate(256u, 256u, 8u);
+        CHECK(reuse.has_value() && reuse->offset == 0u);
+        CHECK(!ring.allocate(256u, 256u, 9u).has_value()); // full again, away from the end of the buffer
+        CHECK(ring.reclaim(8u) == 4u && ring.used_bytes() == 0u);
     }
 
     // 2. DeferredDestructionQueue serial ordering.

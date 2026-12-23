@@ -1,0 +1,28 @@
+# Wayside shrine (hokora). Front faces -Y (+Z in the engine); z = 0 is ground level.
+# The fieldstone plinth reaches 0.6 m below ground so it can stand on a slope.
+plinth = loft([(-0.600,[(-0.900,-0.900),(0.900,-0.900),(0.900,0.800),(-0.900,0.800)]), (0.360,[(-0.820,-0.820),(0.820,-0.820),(0.820,0.720),(-0.820,0.720)])]) | bevel(all,0.040) | mat("stone") | smooth(70)
+step = box(0.900,0.360,0.780, at=(0,-0.980,-0.210)) | bevel(all,0.030) | mat("stone") | smooth(70)
+floor = box(1.300,1.240,0.090, at=(0,-0.040,0.405)) | bevel(all,0.012) | mat("timber") | smooth(70)
+
+# Cella: four posts, plank walls, recessed lattice doors in front of glowing paper.
+posts = [box(0.095,0.095,1.120, at=(sx*0.480,0.050+sy*0.400,1.000)) | bevel(vertical,0.012) for (sx,sy) in [(-1,-1),(1,-1),(-1,1),(1,1)]] | mat("paint") | smooth(70)
+walls = box(0.900,0.740,1.080, at=(0,0.070,0.985)) | mat("plaster") | flat()
+doors = box(0.800,0.020,0.900, at=(0,-0.305,0.960)) | mat("paper") | flat()
+frame = [box(0.045,0.060,0.920, at=(x,-0.322,0.960)) for x in [-0.405,-0.022,0.022,0.405]] + [box(0.850,0.060,0.045, at=(0,-0.322,z)) for z in [0.515,0.800,1.405]] | mat("timber") | flat()
+bars = [box(0.016,0.028,0.600, at=(x,-0.320,1.105)) for x in [-0.310,-0.215,-0.120,0.120,0.215,0.310]] + [box(0.780,0.028,0.016, at=(0,-0.320,z)) for z in [1.000,1.200]] | mat("timber") | flat()
+beams = [box(1.300,0.080,0.110, at=(0,y,1.560)) | bevel(all,0.010) for y in [-0.350,0.450,-0.640]] | mat("paint") | smooth(70)
+porch = [box(0.075,0.075,1.080, at=(x,-0.640,0.980)) | bevel(vertical,0.010) for x in [-0.480,0.480]] | mat("paint") | smooth(70)
+
+# Nagare roof: concave gable whose front slope sweeps out over the porch.
+_prof = [(-1.080,1.560),(-0.820,1.660),(-0.560,1.790),(-0.300,1.965),(0,2.260),(0.250,2.040),(0.480,1.880),(0.760,1.760)]
+_under = [(0.760,1.690),(0.480,1.800),(0.250,1.950),(0,2.140),(-0.300,1.880),(-0.560,1.710),(-0.820,1.585),(-1.080,1.490)]
+gable = extrude2d([(-0.420,1.560),(0.500,1.560),(0.500,1.830),(0,2.180),(-0.420,1.830)], -0.460, 0.460) | rot(90,0,90) | mat("plaster") | flat()
+roof = extrude2d(_prof + _under, -0.900, 0.900) | rot(90,0,90) | mat("tile") | smooth(40)
+verges = [extrude2d([(y,z+0.050) for (y,z) in _prof] + [(y,z-0.030) for (y,z) in _under], x-0.050, x+0.050) | rot(90,0,90) for x in [-0.900,0.900]] | mat("timber") | smooth(40)
+_ribs = sweep([(-0.030,-0.030),(0.030,-0.030),(0.018,0.026),(-0.018,0.026)], [(0,y,z+0.010) for (y,z) in _prof])
+ribs = [_ribs | move(-0.720+k*0.240,0,0) for k in range(7)] | mat("tile") | smooth(30)
+ridge = box(1.960,0.170,0.150, at=(0,0,2.300)) | bevel(all,0.030) | mat("tile") | smooth(70)
+# Crossed forked finials and short billets mark the ridge as a shrine's.
+chigi = [box(0.060,0.075,0.720, rot=(a,0,0)) | move(x,0,2.480) for (x,a) in [(-0.840,38),(-0.840,-38),(0.840,38),(0.840,-38)]] | mat("paint") | flat()
+billets = [cyl(0.055,0.420,segs=8,axis=y) | move(x,0,2.420) for x in [-0.420,0,0.420]] | mat("bronze") | smooth(50)
+offertory = box(0.620,0.260,0.260, at=(0,-0.760,0.310)) | mat("timber") | flat()

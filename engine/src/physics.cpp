@@ -12,6 +12,13 @@
 #include <Jolt/Physics/Collision/ContactListener.h>
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
 #include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
+#include <Jolt/Physics/Collision/CastResult.h>
+#include <Jolt/Physics/Collision/RayCast.h>
+#include <Jolt/Physics/Collision/Shape/HeightFieldShape.h>
+#include <Jolt/Physics/Body/BodyLock.h>
+#include <Jolt/Physics/Collision/Shape/MeshShape.h>
+#include <Jolt/Physics/Collision/Shape/ScaledShape.h>
+#include <Jolt/Physics/Collision/Shape/StaticCompoundShape.h>
 #include <Jolt/Physics/Collision/Shape/SphereShape.h>
 #include <Jolt/Physics/PhysicsSettings.h>
 #include <Jolt/Physics/PhysicsSystem.h>
@@ -23,6 +30,8 @@
 #include <cmath>
 #include <mutex>
 #include <vector>
+
+static_assert(sizeof(JPH::Real) == 8, "SAGE2 requires JPH_DOUBLE_PRECISION");
 
 namespace sage2 {
 namespace {
@@ -217,6 +226,9 @@ struct PhysicsWorld::Impl final : public JPH::ContactListener {
     ankerl::unordered_dense::map<Sage2Entity, JPH::BodyID> entity_to_body;
     ankerl::unordered_dense::map<std::uint32_t, Sage2Entity> body_to_entity;
     ankerl::unordered_dense::map<Sage2Entity, std::uint32_t> entity_motion;
+    struct Held { JPH::Vec3 linear, angular; };
+    ankerl::unordered_dense::map<Sage2Entity, Held> held; // dynamic bodies waiting for streamed ground
+    std::vector<JPH::BodyID> statics; // streamed world colliders, owned by the world partition
 
     std::mutex contact_mutex;
     std::vector<Sage2ContactEvent> pending_contacts;
@@ -241,6 +253,7 @@ struct PhysicsWorld::Impl final : public JPH::ContactListener {
 
     ~Impl() override {
         clear_all();
+        for (const auto id : statics) { system.GetBodyInterface().RemoveBody(id); system.GetBodyInterface().DestroyBody(id); }
         system.SetContactListener(nullptr);
         job_system.reset();
         temp_alloc.reset();
@@ -257,6 +270,7 @@ struct PhysicsWorld::Impl final : public JPH::ContactListener {
         entity_to_body.clear();
         body_to_entity.clear();
         entity_motion.clear();
+        held.clear();
         const std::lock_guard lock{contact_mutex};
         pending_contacts.clear();
     }
@@ -266,11 +280,11 @@ struct PhysicsWorld::Impl final : public JPH::ContactListener {
         if (quiesced.load(std::memory_order_acquire)) return;
         const auto it1 = body_to_entity.find(b1.GetID().GetIndexAndSequenceNumber());
         const auto it2 = body_to_entity.find(b2.GetID().GetIndexAndSequenceNumber());
-        if (it1 == body_to_entity.end() || it2 == body_to_entity.end()) return;
+        if (it1 == body_to_entity.end() && it2 == body_to_entity.end()) return;
 
         Sage2ContactEvent ev{};
-        ev.entity_a = it1->second;
-        ev.entity_b = it2->second;
+        ev.entity_a = it1 == body_to_entity.end() ? SAGE2_INVALID_ENTITY : it1->second; // invalid = the streamed world
+        ev.entity_b = it2 == body_to_entity.end() ? SAGE2_INVALID_ENTITY : it2->second;
         if (manifold.mRelativeContactPointsOn1.size() > 0) {
             const JPH::RVec3 p = manifold.GetWorldSpaceContactPointOn1(0);
             ev.point = {static_cast<float>(p.GetX()), static_cast<float>(p.GetY()), static_cast<float>(p.GetZ())};
@@ -315,6 +329,8 @@ Result<void> PhysicsWorld::add_body(Scene& scene, Sage2Entity entity, const Sage
     }
     const auto xf = scene.transform(entity);
     if (!xf) return std::unexpected(xf.error());
+    const auto at = scene.position(entity);
+    if (!at) return std::unexpected(at.error());
     if (impl_->entity_to_body.contains(entity)) return std::unexpected(SAGE2_ERROR_ALREADY_EXISTS);
 
     JPH::ShapeRefC shape;
@@ -343,7 +359,7 @@ Result<void> PhysicsWorld::add_body(Scene& scene, Sage2Entity entity, const Sage
 
     JPH::BodyCreationSettings bcs(
         shape,
-        JPH::RVec3(xf->position.x, xf->position.y, xf->position.z),
+        JPH::RVec3(at->x, at->y, at->z),
         to_jph_quat(xf->rotation),
         motion,
         layer);
@@ -380,6 +396,7 @@ Result<void> PhysicsWorld::remove_body(Sage2Entity entity) {
     impl_->body_to_entity.erase(bid.GetIndexAndSequenceNumber());
     impl_->entity_to_body.erase(it);
     impl_->entity_motion.erase(entity);
+    impl_->held.erase(entity);
     return {};
 }
 
@@ -398,10 +415,12 @@ Result<void> PhysicsWorld::reset_pose(Scene& scene, Sage2Entity entity,
     if (it == impl_->entity_to_body.end()) return std::unexpected(SAGE2_ERROR_NOT_FOUND);
 
     if (auto sr = scene.set_transform(entity, pose); !sr) return sr;
+    const auto at = scene.position(entity); // keeps the 64-bit value when the pose only mirrors it
+    impl_->held.erase(entity);
     auto& bi = impl_->system.GetBodyInterface();
     const JPH::BodyID bid = it->second;
     bi.SetPositionAndRotation(bid,
-                              JPH::RVec3(pose.position.x, pose.position.y, pose.position.z),
+                              JPH::RVec3(at->x, at->y, at->z),
                               to_jph_quat(pose.rotation),
                               JPH::EActivation::Activate);
     const auto mot_it = impl_->entity_motion.find(entity);
@@ -442,11 +461,28 @@ Result<void> PhysicsWorld::add_impulse(Sage2Entity entity, const Sage2Vec3& impu
     return {};
 }
 
-Result<void> PhysicsWorld::step(Scene& scene, float fixed_dt) {
+Result<void> PhysicsWorld::step(Scene& scene, float fixed_dt, GroundReady ground_ready, const void* user) {
     if (!std::isfinite(fixed_dt) || fixed_dt <= 0.0f || fixed_dt > 0.25f) {
         return std::unexpected(SAGE2_ERROR_ARGUMENT);
     }
     impl_->quiesced.store(false, std::memory_order_release);
+    if (ground_ready || !impl_->held.empty()) {
+        auto& bodies = impl_->system.GetBodyInterface();
+        for (const auto& [ent, bid] : impl_->entity_to_body) {
+            const auto mot = impl_->entity_motion.find(ent);
+            if (mot == impl_->entity_motion.end() || mot->second != SAGE2_MOTION_DYNAMIC) continue;
+            const JPH::RVec3 p = bodies.GetPosition(bid);
+            const auto waiting = impl_->held.find(ent);
+            if (ground_ready && !ground_ready(user, {p.GetX(), p.GetY(), p.GetZ()})) {
+                if (waiting == impl_->held.end()) impl_->held.emplace(ent, Impl::Held{bodies.GetLinearVelocity(bid), bodies.GetAngularVelocity(bid)});
+                bodies.DeactivateBody(bid); // every step: a contact or an impulse may have woken it
+            } else if (waiting != impl_->held.end()) {
+                bodies.ActivateBody(bid);
+                bodies.SetLinearAndAngularVelocity(bid, waiting->second.linear, waiting->second.angular);
+                impl_->held.erase(waiting);
+            }
+        }
+    }
     impl_->system.Update(fixed_dt, 1, impl_->temp_alloc.get(), impl_->job_system.get());
 
     // Authoritative physics -> EnTT transform sync for dynamic bodies.
@@ -459,11 +495,96 @@ Result<void> PhysicsWorld::step(Scene& scene, float fixed_dt) {
         JPH::RVec3 pos{};
         JPH::Quat rot{};
         bi.GetPositionAndRotation(bid, pos, rot);
-        cur->position = {static_cast<float>(pos.GetX()), static_cast<float>(pos.GetY()), static_cast<float>(pos.GetZ())};
         cur->rotation = {rot.GetX(), rot.GetY(), rot.GetZ(), rot.GetW()};
-        (void)scene.set_transform(ent, *cur);
+        (void)scene.set_transform_precise(ent, *cur, {pos.GetX(), pos.GetY(), pos.GetZ()});
     }
     return {};
+}
+
+struct PhysicsWorld::StaticShape {
+    GlobalJoltGuard guard; // the shape must not outlive Jolt's allocator/type registry
+    JPH::ShapeRefC shape;
+};
+std::shared_ptr<PhysicsWorld::StaticShape> PhysicsWorld::build_height_shape(std::span<const float> heights, std::uint32_t side, float size) {
+    if (side < 4u || heights.size() != std::size_t{side} * side) return {};
+    auto out = std::make_shared<StaticShape>();
+    const float step = size / static_cast<float>(side - 1u);
+    JPH::HeightFieldShapeSettings settings(heights.data(), JPH::Vec3::sZero(), JPH::Vec3(step, 1.0f, step), side);
+    settings.SetEmbedded();
+    const auto result = settings.Create();
+    if (result.HasError()) return {};
+    out->shape = result.Get();
+    return out;
+}
+std::shared_ptr<PhysicsWorld::StaticShape> PhysicsWorld::build_mesh_shape(std::span<const math::Vec3> soup) {
+    if (soup.size() < 3u) return {};
+    auto out = std::make_shared<StaticShape>();
+    JPH::TriangleList triangles;
+    triangles.reserve(soup.size() / 3u);
+    for (std::size_t i = 0; i + 2 < soup.size(); i += 3)
+        triangles.push_back(JPH::Triangle(JPH::Float3(soup[i].x, soup[i].y, soup[i].z), JPH::Float3(soup[i + 1].x, soup[i + 1].y, soup[i + 1].z), JPH::Float3(soup[i + 2].x, soup[i + 2].y, soup[i + 2].z)));
+    JPH::MeshShapeSettings settings(std::move(triangles));
+    settings.SetEmbedded();
+    const auto result = settings.Create();
+    if (result.HasError()) return {};
+    out->shape = result.Get();
+    return out;
+}
+std::shared_ptr<PhysicsWorld::StaticShape> PhysicsWorld::build_compound_shape(std::span<const ShapePart> parts) {
+    auto out = std::make_shared<StaticShape>();
+    JPH::StaticCompoundShapeSettings settings;
+    settings.SetEmbedded();
+    for (const auto& p : parts) {
+        if (!p.shape || !p.shape->shape) continue;
+        settings.AddShape(JPH::Vec3(p.position.x, p.position.y, p.position.z), to_jph_quat(p.rotation).Normalized(),
+                          new JPH::ScaledShape(p.shape->shape, JPH::Vec3(p.scale.x, p.scale.y, p.scale.z)));
+    }
+    if (settings.mSubShapes.empty()) return {};
+    JPH::TempAllocatorMalloc scratch; // workers have no share in the stepping allocator
+    const auto result = settings.Create(scratch);
+    if (result.HasError()) return {};
+    out->shape = result.Get();
+    return out;
+}
+std::uint64_t PhysicsWorld::add_static(const std::shared_ptr<StaticShape>& shape, const PrecisePosition& p) {
+    if (!shape || !shape->shape) return 0;
+    JPH::BodyCreationSettings settings(shape->shape, JPH::RVec3(p.x, p.y, p.z), JPH::Quat::sIdentity(), JPH::EMotionType::Static, Layers::NON_MOVING);
+    settings.mFriction = 0.8f;
+    const auto id = impl_->system.GetBodyInterface().CreateAndAddBody(settings, JPH::EActivation::DontActivate);
+    if (id.IsInvalid()) return 0;
+    impl_->statics.push_back(id);
+    return std::uint64_t{id.GetIndexAndSequenceNumber()} + 1u;
+}
+void PhysicsWorld::remove_static(std::uint64_t handle) noexcept {
+    if (!handle) return;
+    const JPH::BodyID id{static_cast<JPH::uint32>(handle - 1u)};
+    const auto it = std::find(impl_->statics.begin(), impl_->statics.end(), id);
+    if (it == impl_->statics.end()) return; // not ours
+    impl_->statics.erase(it);
+    impl_->system.GetBodyInterface().RemoveBody(id);
+    impl_->system.GetBodyInterface().DestroyBody(id);
+}
+bool PhysicsWorld::raycast(const PrecisePosition& from, math::Vec3 direction, float max_distance, RayHit& out) const {
+    const JPH::RRayCast ray{JPH::RVec3(from.x, from.y, from.z), JPH::Vec3(direction.x, direction.y, direction.z) * max_distance};
+    JPH::RayCastResult hit;
+    if (!impl_->system.GetNarrowPhaseQuery().CastRay(ray, hit)) return false;
+    const JPH::RVec3 p = ray.GetPointOnRay(hit.mFraction);
+    out = {};
+    out.position = {p.GetX(), p.GetY(), p.GetZ()};
+    out.distance = hit.mFraction * max_distance;
+    const JPH::BodyLockRead lock(impl_->system.GetBodyLockInterface(), hit.mBodyID);
+    if (lock.Succeeded()) {
+        const JPH::Vec3 n = lock.GetBody().GetWorldSpaceSurfaceNormal(hit.mSubShapeID2, p);
+        out.normal = {n.GetX(), n.GetY(), n.GetZ()};
+    }
+    const auto it = impl_->body_to_entity.find(hit.mBodyID.GetIndexAndSequenceNumber());
+    if (it != impl_->body_to_entity.end()) out.entity = it->second;
+    return true;
+}
+void PhysicsWorld::sync_position(Sage2Entity entity, const PrecisePosition& p, const Sage2Quat& rotation) noexcept {
+    const auto it = impl_->entity_to_body.find(entity);
+    if (it == impl_->entity_to_body.end()) return;
+    impl_->system.GetBodyInterface().SetPositionAndRotation(it->second, JPH::RVec3(p.x, p.y, p.z), to_jph_quat(rotation), JPH::EActivation::Activate);
 }
 
 std::uint32_t PhysicsWorld::drain_contacts(std::span<Sage2ContactEvent> out) {

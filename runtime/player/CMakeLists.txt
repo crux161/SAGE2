@@ -36,7 +36,10 @@ if(BUILD_TESTING)
         "${SAGE2_MANAGED_DIR}/game-v2/Sage2.SampleGame.dll" "${SAGE2_MANAGED_DIR}/game-bad-abi/Sage2.SampleGame.dll")
     add_test(NAME m02.aot-artifact COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tools/check_aot_artifact.py"
         "${SAGE2_MANAGED_DIR}/aot/${SAGE2_AOT_FILENAME}")
-    set_tests_properties(m02.abi-parity m02.native-aot m02.coreclr-reload m02.aot-artifact
+    # A startup error has to end in a message, not in an abort.
+    add_test(NAME m02.player-error COMMAND sage2_player --no-such-mode)
+    set_tests_properties(m02.player-error PROPERTIES PASS_REGULAR_EXPRESSION "player: usage")
+    set_tests_properties(m02.player-error m02.abi-parity m02.native-aot m02.coreclr-reload m02.aot-artifact
         PROPERTIES LABELS "m02" TIMEOUT 60)
 endif()
 
@@ -46,9 +49,13 @@ else()
 endif()
 
 if(SAGE2_BUILD_GRAPHICS)
-    target_sources(sage2_player PRIVATE window.cpp)
+    target_sources(sage2_player PRIVATE window.cpp world_tour.cpp fx_self_test.cpp)
     target_link_libraries(sage2_player PRIVATE SDL3::SDL3-static Vulkan::Headers)
-    target_compile_definitions(sage2_player PRIVATE SAGE2_WITH_GRAPHICS SAGE2_VULKAN_LIBRARY="${SAGE2_VULKAN_LIBRARY}")
+    if(APPLE)
+        target_link_libraries(sage2_player PRIVATE "-framework CoreFoundation")
+    endif()
+    target_compile_definitions(sage2_player PRIVATE SAGE2_WITH_GRAPHICS SAGE2_VULKAN_LIBRARY="${SAGE2_VULKAN_LIBRARY}"
+        SAGE2_FX_DIR="${PROJECT_SOURCE_DIR}/shaders/fx")
     set_target_properties(sage2_player PROPERTIES MACOSX_BUNDLE TRUE MACOSX_BUNDLE_GUI_IDENTIFIER org.sage2.player)
 endif()
 

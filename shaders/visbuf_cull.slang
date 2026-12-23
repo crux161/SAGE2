@@ -165,7 +165,12 @@ bool is_hiz_occluded(Texture2D<float> hiz_tex, float3 center_ws, float radius_ws
 
     // In Reverse-Z, smaller depth = farther away. If the sphere's nearest Z is farther than
     // the farthest depth in the Hi-Z footprint, the cluster is conservatively occluded!
+#ifdef SAGE2_WORLD
+    // Kilometres away Reverse-Z depth is far below any absolute bias.
+    return sphere_max_z < hiz_min_z - min(0.0005, hiz_min_z * 0.002);
+#else
     return sphere_max_z < hiz_min_z - 0.0005;
+#endif
 }
 
 bool all_children_resident(GpuClusterDesc c) {
@@ -305,7 +310,12 @@ void cull_pass1_main(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID) {
         }
 
         // Backface normal-cone culling (disabled on coarse HLOD fallback clusters to preserve watertight silhouettes).
-        if (!is_fallback && ubo.flags0.z != 0u && c.cone.w < 0.999) {
+#ifdef SAGE2_WORLD
+        bool closed = inst.mat_extra.z == 8.0; // terrain only: props are open sheets or stretched, which bends the cone
+#else
+        const bool closed = true;
+#endif
+        if (closed && !is_fallback && ubo.flags0.z != 0u && c.cone.w < 0.999) {
             float3 cone_axis_ws = transform_dir(inst, c.cone.xyz);
             float3 view_dir = normalize(c_center - ubo.cam_pos_fov.xyz);
             if (dot(view_dir, cone_axis_ws) >= c.cone.w + (c_radius / max(length(c_center - ubo.cam_pos_fov.xyz), 0.15))) {

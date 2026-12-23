@@ -1,0 +1,25 @@
+# Myojin torii spanning the road. The road runs along X, the gate spans Y; z = 0 is the
+# road surface. Clear opening 12.9 m between the pillars, 7.6 m under the tie beam.
+# Pillars lean inwards by 2 degrees and carry a double lintel with swept-up ends.
+_lean = 0.036
+def post(s) = loft([(z,[(cos(i*pi/8)*r, s*(7.250-_lean*z)+sin(i*pi/8)*r) for i in range(16)]) for (z,r) in [(-1.200,0.560),(0.600,0.555),(3.600,0.530),(6.600,0.500),(10.050,0.470)]])
+pillars = [post(s) for s in [-1,1]] | mat("paint") | smooth(50)
+feet = [revolve([(0,-1.600),(1.050,-1.600),(1.050,0.180),(1.010,0.250),(0.860,0.300),(0.800,0.420),(0.700,0.560),(0,0.560)], segs=16) | move(0,s*7.250,0) for s in [-1,1]] | mat("stone") | smooth(40)
+sleeves = [loft([(0.540,[(cos(i*pi/8)*0.630, s*7.230+sin(i*pi/8)*0.630) for i in range(16)]), (1.250,[(cos(i*pi/8)*0.620, s*7.205+sin(i*pi/8)*0.620) for i in range(16)])]) for s in [-1,1]] | mat("lacquer") | smooth(50)
+
+# Tie beam runs through the pillars and is pinned with wedges.
+nuki = box(0.340,17.000,0.780, at=(0,0,7.990)) | bevel(all,0.030) | mat("paint") | smooth(70)
+wedges = [box(0.560,0.260,0.170, at=(0,s*7.000+t*0.600,8.440)) | bevel(all,0.020) for (s,t) in [(-1,-1),(-1,1),(1,-1),(1,1)]] | mat("paint") | smooth(70)
+collars = [loft([(9.780,[(cos(i*pi/8)*0.500, s*6.895+sin(i*pi/8)*0.500) for i in range(16)]), (9.980,[(cos(i*pi/8)*0.640, s*6.890+sin(i*pi/8)*0.640) for i in range(16)]), (10.120,[(cos(i*pi/8)*0.640, s*6.890+sin(i*pi/8)*0.640) for i in range(16)])]) for s in [-1,1]] | mat("lacquer") | smooth(40)
+
+# Lintels: 20 stations of one cross-section, rising with the cube of the distance.
+def up(y) = 0.95*abs(y*y*y)/1157.6
+def side(half, a, b, x) = extrude2d([(-half+2*half*i/20, a+up(-half+2*half*i/20)) for i in range(21)] + [(half-2*half*i/20, b+up(half-2*half*i/20)) for i in range(21)], -x, x) | rot(90,0,90)
+shimaki = side(9.450, 10.080, 10.700, 0.400) | mat("paint") | smooth(30)
+kasagi = side(10.100, 10.680, 11.080, 0.560) | mat("paint") | smooth(30)
+cap = side(10.500, 11.060, 11.200, 0.740) | mat("lacquer") | smooth(30)
+crest = side(10.450, 11.180, 11.360, 0.420) | mat("lacquer") | smooth(30)
+
+# Framed name plaque between tie beam and lintel.
+strut = box(0.300,0.420,1.900, at=(0,0,9.230)) | mat("paint") | flat()
+frame = box(0.460,1.250,1.560, at=(0,0,9.250)) | cut(box(0.120,0.950,1.260, at=(0.210,0,9.250))) | cut(box(0.120,0.950,1.260, at=(-0.210,0,9.250))) | mat("bronze") | flat()

@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // M7 Visibility Buffer -> G-Buffer, Rain-Slicked Wetness Puddles, Clustered M25 Decals & 2D Motion Vectors.
 
+#ifdef SAGE2_WORLD
+#define SAGE2_WORLD_SET
+#include "world_common.slangh"
+#endif
+
 struct VisBufUniforms {
     float4 view_r[4];
     float4 proj_r[4];
@@ -264,6 +269,191 @@ void apply_decals(float2 uv_screen, float view_z, float3 wp, float3 wn,
     }
 }
 
+#ifdef SAGE2_WORLD
+struct Surface { float3 albedo; float rough; float metal; float3 n; float puddle; };
+
+float detail_fade(float view_z, float feature_m) { // 1 while a feature spans more than ~2 pixels
+    float px = view_z * 2.0 / (vubo.cam_pos_fov.w * vubo.screen_params.y);
+    return saturate(feature_m / max(px * 2.0, 1e-4) - 0.5);
+}
+float ground_bump(float2 p, int cells) { return wnoise(p, cells) * 0.62 + wnoise(p + 53.0, cells * 2) * 0.38; }
+float3 bump_normal(float3 n, float2 p, int cells, float amount) {
+    float e = 128.0 / float(cells);
+    float c = ground_bump(p, cells);
+    return normalize(n + float3(c - ground_bump(p + float2(e, 0.0), cells), 0.0, c - ground_bump(p + float2(0.0, e), cells)) * amount);
+}
+// Rock reads as fractured strata: warped bedding planes, joints and grain on three axes.
+float3 rock_color(float3 wp, float3 n, float view_z, float3 base, out float height) {
+    float3 w = pow(abs(n), 4.0); w /= max(w.x + w.y + w.z, 1e-4);
+    float broad = w.x * wfbm(wp.zy, 48) + w.y * wfbm(wp.xz, 48) + w.z * wfbm(wp.xy, 48);
+    float grain = w.x * wfbm(wp.zy, 640) + w.y * wfbm(wp.xz, 640) + w.z * wfbm(wp.xy, 640);
+    float warp = wfbm(wp.xz, 24) * 9.0 + broad * 2.0;
+    float bed = wnoise(float2(wp.y + warp, 7.0), 192) * 0.65 + wnoise(float2(wp.y * 1.0 + warp, 71.0), 768) * 0.35;
+    float joint = smoothstep(0.0, 0.10, abs(wnoise(wp.xz + float2(warp, 0.0), 128) - 0.5));
+    float f = detail_fade(view_z, 0.4);
+    height = bed * 0.6 + grain * 0.4;
+    float3 c = base * lerp(0.62, 1.34, bed) * lerp(1.0, lerp(0.75, 1.22, grain), f);
+    c = lerp(c, c * float3(1.10, 0.98, 0.84), smoothstep(0.42, 0.72, broad));
+    return c * lerp(0.70, 1.0, joint);
+}
+Surface terrain_material(float3 wp, float3 n, float view_z, bool island) {
+    float4 a, b;
+    uint first = view_z > 700.0 ? 2u : view_z > 170.0 ? 1u : 0u;
+    if (island || !surf_splat(wp.xz, first, a, b)) {
+        float top = smoothstep(0.60, 0.80, n.y);
+        a = float4(0.0, top, 0.0, 1.0 - top); b = float4(0.0, 0.0, 0.0, 0.0);
+    }
+    // Slope overrides the blurred splat so cliffs stay rock right up to the edge.
+    float steep = smoothstep(0.80, 0.62, n.y) * (1.0 - b.y);
+    a.xyz *= 1.0 - steep; b.xz *= 1.0 - steep; a.w = max(a.w, steep);
+
+    float macro = wfbm(wp.xz, 12), meso = wfbm(wp.xz, 160), fine = wfbm(wp.xz, 1536);
+    float f1 = detail_fade(view_z, 0.8), f2 = detail_fade(view_z, 0.10);
+    meso = lerp(0.5, meso, f1); fine = lerp(0.5, fine, f2);
+    // Height-aware blend: each material's own relief decides where it wins.
+    float h[7] = { 0.35 + fine * 0.3, 0.40 + meso * 0.6, 0.35 + fine * 0.5, 0.45 + meso * 0.5, 0.50 + meso * 0.35, 0.40 + fine * 0.2, 0.30 + fine * 0.35 };
+    float w[7] = { a.x, a.y, a.z, a.w, b.x, b.y, b.z };
+    float top = 0.0, sum = 0.0;
+    for (uint i = 0u; i < 7u; ++i) if (w[i] > 0.004) top = max(top, w[i] + h[i] * 0.45);
+    for (uint j = 0u; j < 7u; ++j) { w[j] = w[j] > 0.004 ? max(w[j] + h[j] * 0.45 - top + 0.22, 0.0) : 0.0; sum += w[j]; }
+
+    float rock_h;
+    float3 c[7];
+    c[0] = kSplatColor[0] * lerp(0.80, 1.15, meso) * lerp(0.86, 1.12, fine);
+    c[1] = lerp(kSplatColor[1] * float3(0.72, 0.86, 0.80), float3(0.175, 0.160, 0.058), smoothstep(0.38, 0.72, macro * 0.6 + meso * 0.4)) * lerp(0.62, 1.30, fine);
+    c[2] = lerp(kSplatColor[2], float3(0.045, 0.072, 0.024), smoothstep(0.50, 0.66, meso)) * lerp(0.55, 1.45, fine);
+    c[3] = w[3] > 0.0 ? rock_color(wp, n, view_z, kSplatColor[3] * lerp(0.80, 1.18, macro), rock_h) : kSplatColor[3];
+    c[4] = kSplatColor[4] * lerp(0.93, 1.03, meso);
+    c[6] = kSplatColor[6] * lerp(0.72, 1.20, meso) * lerp(0.72, 1.25, fine);
+    // Coursed paving with worn joints.
+    float2 q = wp.xz * float2(1.0, 0.5) * 2.0;
+    q.x += (int(floor(q.y)) & 1) != 0 ? 0.5 : 0.0;
+    float2 g = abs(frac(q) - 0.5);
+    float joint = lerp(1.0, smoothstep(0.5, 0.455, max(g.x, g.y)), detail_fade(view_z, 0.05));
+    float slab = wfrac_hash(int2(floor(q)), 512);
+    c[5] = kSplatColor[5] * lerp(0.78, 1.16, lerp(0.5, slab, f1)) * lerp(0.45, 1.0, joint) * lerp(0.85, 1.12, fine);
+
+    float rough_k[7] = { 0.88, 0.92, 0.94, 0.86, 0.62, 0.78, 0.95 };
+    Surface s; s.albedo = 0.0; s.rough = 0.0; s.metal = 0.0; s.puddle = 0.0;
+    for (uint k = 0u; k < 7u; ++k) { s.albedo += c[k] * w[k]; s.rough += rough_k[k] * w[k]; }
+    s.albedo /= max(sum, 1e-4); s.rough /= max(sum, 1e-4);
+    float soft = (w[4] + w[0]) / max(sum, 1e-4);
+    s.n = n;
+    if (f1 > 0.0) s.n = bump_normal(s.n, wp.xz, 512, lerp(0.75, 0.22, soft) * f1);
+    if (f2 > 0.0) s.n = bump_normal(s.n, wp.xz, 4096, lerp(0.42, 0.12, soft) * f2);
+    s.albedo *= 1.0 - 0.45 * b.w; s.rough = lerp(s.rough, 0.30, b.w * 0.8);
+    return s;
+}
+
+// Alternating window bays, timber frames and lit panes; one draw covers a storey.
+Surface facade_material(GpuVisInstance inst, float3 lp, float3 n, float3 ln) {
+    Surface s; s.metal = 0.0; s.puddle = 0.0; s.n = n;
+    float u = abs(ln.x) > abs(ln.z) ? lp.z : lp.x;
+    float depth = max(abs(lp.x), abs(lp.z));
+    uint seed = uint(inst.mat_extra.w);
+    float bay = floor((u + 0.5) * 6.3158);
+    float pane = float((uint(bay) * 73u + seed * 31u + (lp.y > 0.48 ? 17u : 0u)) % 23u) / 23.0;
+    if (depth < 0.468 && abs(ln.y) < 0.5) { // recessed infill: plaster low, screens high
+        bool screen = lp.y > 0.5 || pane > 0.55;
+        s.albedo = screen ? float3(0.40, 0.33, 0.22) * (0.75 + 0.5 * pane) : float3(0.50, 0.46, 0.39);
+        float2 lattice = abs(frac(float2((u + 0.5) * 38.0, lp.y * 14.0)) - 0.5);
+        if (screen) s.albedo *= lerp(0.38, 1.0, smoothstep(0.47, 0.40, max(lattice.x, lattice.y)));
+        s.rough = screen ? 0.55 : 0.88;
+    } else {
+        float grain = fbm2(float2(u * 60.0 + float(seed), lp.y * 6.0));
+        s.albedo = inst.base_color.rgb * lerp(0.72, 1.22, grain);
+        s.rough = 0.62;
+    }
+    return s;
+}
+// Sculpted props: uv = (material, grain axis), constant over each solid part.
+// The ids are MATERIALS in tools/bake_world_props.py.
+Surface sculpted_material(GpuVisInstance inst, float3 op, float3 n, float3 ln, float2 uv, float view_z) {
+    static const float4 kMaterial[9] = { // linear albedo, roughness; id 0 takes the instance palette
+        float4(0.0, 0.0, 0.0, 0.42), float4(0.330, 0.318, 0.298, 0.86), float4(0.130, 0.083, 0.052, 0.66),
+        float4(0.360, 0.255, 0.120, 0.40), float4(0.780, 0.620, 0.380, 0.70), float4(0.560, 0.520, 0.440, 0.90),
+        float4(0.066, 0.082, 0.098, 0.46), float4(0.028, 0.025, 0.027, 0.30), float4(0.300, 0.285, 0.265, 0.88) };
+    Surface s; s.metal = 0.0; s.puddle = 0.0; s.n = n;
+    uint id = min(uint(uv.x + 0.5), 8u), axis = min(uint(uv.y + 0.5), 2u);
+    float4 m = kMaterial[id];
+    if (id == 0u) m = inst.base_color;
+    float3 w = pow(abs(ln), 4.0); w /= max(w.x + w.y + w.z, 1e-4);
+    float broad = w.x * fbm2(op.zy * 0.9) + w.y * fbm2(op.xz * 0.9) + w.z * fbm2(op.xy * 0.9);
+    float near = detail_fade(view_z, 0.03);
+    float3 g = op * 26.0; // sawn grain: stretched along the part, fine across it
+    if (axis == 0u) g.x *= 0.06; else if (axis == 1u) g.y *= 0.06; else g.z *= 0.06;
+    float fine = lerp(0.5, w.x * fbm2(g.zy) + w.y * fbm2(g.xz) + w.z * fbm2(g.xy), near);
+    s.albedo = m.rgb; s.rough = m.w;
+    if (id == 1u || id == 8u) { // dressed stone, lichen where rain settles
+        s.albedo *= lerp(0.70, 1.22, broad) * lerp(0.86, 1.12, fine);
+        float moss = smoothstep(0.35, 0.90, n.y) * smoothstep(0.42, 0.66, broad);
+        s.albedo = lerp(s.albedo, float3(0.085, 0.100, 0.040), moss * 0.45);
+    } else if (id == 3u) { // bronze with verdigris in the weathered patches
+        float patina = smoothstep(0.38, 0.62, broad);
+        s.albedo = lerp(s.albedo, float3(0.115, 0.205, 0.165), patina * 0.75);
+        s.rough = lerp(s.rough, 0.72, patina); s.metal = lerp(0.80, 0.15, patina);
+    } else if (id == 2u) s.albedo *= lerp(0.55, 1.45, fine) * lerp(0.80, 1.18, broad);
+    else if (id == 5u) s.albedo *= lerp(0.80, 1.10, broad) * lerp(0.96, 1.04, fine);
+    else { // lacquer, paint, tile, paper: worn sheen rather than pattern
+        s.albedo *= lerp(0.82, 1.16, broad) * lerp(0.92, 1.08, fine);
+        s.rough = saturate(s.rough + (broad - 0.5) * 0.22);
+    }
+    return s;
+}
+Surface world_material(GpuVisInstance inst, float3 wp, float3 wn, float3 lp, float3 ln, float2 uv, float view_z) {
+    uint style = uint(inst.mat_extra.z);
+    Surface s; s.metal = 0.0; s.puddle = 0.0; s.n = wn;
+    if (style == 8u) return terrain_material(wp, wn, view_z, inst.mat_extra.w > 0.5);
+    if (style >= 16u) {
+        uint species = style - 16u;
+        bool bark = uv.y < 0.0;
+        s.albedo = foliage_albedo(species, inst.base_color.r, uv.x, saturate(uv.y), bark, wn.y);
+        s.rough = bark ? 0.90 : inst.base_color.w;
+        s.metal = bark ? 0.0 : -1.0; // thin-leaf transmission marker
+        return s;
+    }
+    if (style == 12u) return facade_material(inst, lp, wn, ln);
+    if (style == 9u) {
+        float h;
+        s.albedo = rock_color(wp, wn, view_z, inst.base_color.rgb * 0.92, h);
+        float moss = smoothstep(0.55, 0.85, wn.y) * smoothstep(0.42, 0.62, wfbm(wp.xz, 200)) * (1.0 - saturate(ws.biome.z * 1.2));
+        s.albedo = lerp(s.albedo, float3(0.070, 0.095, 0.030), moss * 0.7);
+        s.rough = 0.90;
+        return s;
+    }
+    // Carved props use object space: the pattern belongs to the object, not to the origin.
+    float3 scale = float3(length(float3(inst.model_r0.x, inst.model_r1.x, inst.model_r2.x)),
+                          length(float3(inst.model_r0.y, inst.model_r1.y, inst.model_r2.y)),
+                          length(float3(inst.model_r0.z, inst.model_r1.z, inst.model_r2.z)));
+    float3 op = lp * scale + float3(inst.mat_extra.w * 0.173, 0.0, inst.mat_extra.w * 0.091);
+    if (style == 10u) return sculpted_material(inst, op, wn, ln, uv, view_z);
+    eval_material(inst, op, wn, uv, 0.0, 0.0, s.albedo, s.rough, s.metal, s.n, s.puddle);
+    return s;
+}
+void world_rain(float3 wp, float rain, float time, inout Surface s) {
+    if (rain <= 0.01) return;
+    float up = smoothstep(0.45, 0.92, s.n.y);
+    float pool = up * smoothstep(0.62 - rain * 0.42, 0.82 - rain * 0.36, wfbm(wp.xz, 56));
+    s.albedo *= lerp(1.0, 0.55, rain * lerp(0.45, 1.0, up));
+    s.rough = lerp(lerp(s.rough, max(0.08, s.rough * 0.40), rain * lerp(0.45, 1.0, up)), 0.045, pool);
+    s.n = normalize(lerp(s.n, float3(0.0, 1.0, 0.0), pool * 0.9));
+    s.puddle = max(pool, rain * 0.35 * up);
+}
+// Analytic sea: a plane, travelling swell, depth absorption and shoreline foam.
+float3 sea_normal(float2 p, float t, float view_z) {
+    float2 g = 0.0;
+    static const float4 waves[5] = { float4(1, 2, 0.16, 1.1), float4(3, 1, 0.12, 1.5), float4(5, -3, 0.075, 2.1), float4(-7, 11, 0.050, 2.9), float4(17, 9, 0.034, 3.8) };
+    [unroll] for (int i = 0; i < 5; ++i) {
+        float2 k = waves[i].xy * (6.28318530718 * 4.0 / 256.0);
+        g += normalize(k) * (cos(dot(k, p) + t * waves[i].w) * waves[i].z * 0.42);
+    }
+    float f = detail_fade(view_z, 0.8);
+    float2 drift = float2(t * 0.35, t * 0.22);
+    g += (float2(wnoise(p + drift, 512), wnoise(p.yx - drift, 512)) - 0.5) * 0.30 * f;
+    return normalize(float3(-g.x, 1.0, -g.y) * float3(rcp(1.0 + view_z * 0.0012), 1.0, rcp(1.0 + view_z * 0.0012)));
+}
+#endif
+
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void gbuffer_main(uint3 tid : SV_DispatchThreadID) {
@@ -286,6 +476,108 @@ void gbuffer_main(uint3 tid : SV_DispatchThreadID) {
     uint hw_vis_u = hw_vis_b.x | (hw_vis_b.y << 8) | (hw_vis_b.z << 16) | (hw_vis_b.w << 24);
     uint vis_id = use_sw ? sw_vis_buf[pidx] : hw_vis_u;
 
+#ifdef SAGE2_WORLD
+    // Rays use the jittered projection the visibility buffer was drawn with, built from focal
+    // lengths and rotation so they do not depend on inverting a 14 km depth range in float32.
+    float3 ray_o = lubo.cam_pos_time.xyz;
+    float2 slope = float2((ndc.x + vubo.proj_r[0].z) / vubo.proj_r[0].x, (ndc.y + vubo.proj_r[1].z) / vubo.proj_r[1].y);
+    float3 ray_d = normalize(vubo.view_r[0].xyz * slope.x + vubo.view_r[1].xyz * slope.y - vubo.view_r[2].xyz);
+    bool hit = vis_id != 0u && win_z > 0.0;
+    float3 wp = ray_o + ray_d * 20000.0;
+    Surface s; s.albedo = 0.0; s.rough = 1.0; s.metal = 0.0; s.n = ray_d; s.puddle = 0.0;
+    float view_z = 0.0;
+    if (hit && (vis_id & 0xC0000000u) == 0x40000000u) {
+        WorldCard card = world_cards[vis_id & 0x3FFFFFFFu];
+        uint species = card.species_tint & 255u;
+        float half_size = ws.card_extent[species].x * card.pos_scale.w;
+        float3 centre = card.pos_scale.xyz + float3(0.0, ws.card_extent[species].y * card.pos_scale.w, 0.0);
+        float3 right, up, facing; uint row;
+        card_basis(ray_o - centre, right, up, facing, row);
+        float t = dot(centre - ray_o, facing) / min(dot(ray_d, facing), -1e-3);
+        wp = ray_o + ray_d * t;
+        float3 d = wp - centre;
+        d.xz -= float2(card.lean_x, card.lean_z) * max(wp.y - card.pos_scale.y, 0.0);
+        float2 cuv = float2(dot(d, right), -dot(d, up)) / half_size * 0.5 + 0.5;
+        float px = half_size * vubo.cam_pos_fov.w * vubo.screen_params.y / max(length(ray_o - centre), 1.0);
+        uint t8 = card_atlas[card_texel_index(card_view_base(species, card.yaw, facing, row), cuv, px)];
+        float3 on = oct_unpack8(t8 & 0xFFFFu);
+        float cy = cos(card.yaw), sy = sin(card.yaw);
+        s.n = normalize(float3(cy * on.x + sy * on.z, on.y, -sy * on.x + cy * on.z));
+        bool bark = (t8 & 0x800000u) != 0u;
+        s.albedo = foliage_albedo(species, float((card.species_tint >> 8) & 255u) * (1.0 / 255.0), float((t8 >> 16) & 127u) * (1.0 / 127.0), 0.7, bark, s.n.y);
+        s.rough = 0.80; s.metal = bark ? 0.0 : -1.0;
+        // Depth inside the crown, so neighbouring cards do not read as flat panels.
+        wp += facing * half_size * 0.35 * saturate(1.0 - dot(cuv - 0.5, cuv - 0.5) * 4.0);
+    } else if (hit) {
+        bool is_sw = (vis_id & 0x80000000u) != 0u;
+        uint packed_id = vis_id & 0x7FFFFFFFu;
+        uint vis_slot = (packed_id >> 7) - 1u;
+        GpuVisibleCluster vc = is_sw ? sw_visible[vis_slot] : hw_visible[vis_slot];
+        GpuVisInstance inst = instances[vc.instance_id];
+        GpuClusterDesc c = clusters[vc.cluster_id];
+        uint packed_tri = vram_page_pool[vc.physical_slot * kPageWords + c.tri_word_off + (packed_id & 0x7Fu)];
+        float3 lp0, ln0, lp1, ln1, lp2, ln2; float2 uv0, uv1, uv2;
+        fetch_vertex(vc.physical_slot, c.vertex_word_off, packed_tri & 0xFFu, lp0, ln0, uv0);
+        fetch_vertex(vc.physical_slot, c.vertex_word_off, (packed_tri >> 8) & 0xFFu, lp1, ln1, uv1);
+        fetch_vertex(vc.physical_slot, c.vertex_word_off, (packed_tri >> 16) & 0xFFu, lp2, ln2, uv2);
+        float3 w0 = transform_point(inst, lp0) - ray_o, w1 = transform_point(inst, lp1) - ray_o, w2 = transform_point(inst, lp2) - ray_o;
+        float3 e1 = w1 - w0, e2 = w2 - w0, hv = cross(ray_d, e2);
+        float det = dot(e1, hv), b1 = 0.3333, b2 = 0.3333;
+        if (abs(det) > 1e-9) {
+            float3 qv = cross(-w0, e1);
+            b1 = saturate(dot(-w0, hv) / det); b2 = saturate(dot(ray_d, qv) / det);
+            float bs = b1 + b2; if (bs > 1.0) { b1 /= bs; b2 /= bs; }
+        }
+        float b0 = max(0.0, 1.0 - b1 - b2);
+        wp = ray_o + w0 * b0 + w1 * b1 + w2 * b2;
+        float3 lp = lp0 * b0 + lp1 * b1 + lp2 * b2, ln = ln0 * b0 + ln1 * b1 + ln2 * b2;
+        // Inverse-transpose for scaled, rotated props (columns are orthogonal; wind shear is ignored).
+        float3 c0 = float3(inst.model_r0.x, inst.model_r1.x, inst.model_r2.x), c1 = float3(inst.model_r0.y, inst.model_r1.y, inst.model_r2.y), c2 = float3(inst.model_r0.z, inst.model_r1.z, inst.model_r2.z);
+        float3 wn = normalize(c0 * (ln.x / max(dot(c0, c0), 1e-8)) + c1 * (ln.y / max(dot(c1, c1), 1e-8)) + c2 * (ln.z / max(dot(c2, c2), 1e-8)));
+        uint style = uint(inst.mat_extra.z);
+        if (dot(wn, -ray_d) < 0.0 && style < 16u) {
+            float3 gn = normalize(cross(e1, e2));
+            if (dot(gn, wn) < 0.0) gn = -gn;
+            if (dot(gn, -ray_d) < 0.0) wn = -wn; // a real back face, not an interpolated grazing normal
+        }
+        float vz = max(-mul_rows(lubo.view_r, float4(wp, 1.0)).z, 0.05);
+        s = world_material(inst, wp, wn, lp, ln, uv0 * b0 + uv1 * b1 + uv2 * b2, vz);
+    }
+    float t_sea = ray_d.y < -1e-5 ? (ws.sea.x - ray_o.y) / ray_d.y : -1.0;
+    if (t_sea > 0.0 && (!hit || t_sea < dot(wp - ray_o, ray_d))) {
+        float3 sp = ray_o + ray_d * t_sea;
+        float ground = -1e6, foam = 0.0;
+        float depth = hit ? sp.y - wp.y : 60.0;
+        float path = hit ? length(wp - sp) : 200.0;
+        float3 deep = float3(0.006, 0.030, 0.042);
+        float3 trans = exp(-float3(0.42, 0.115, 0.085) * path);
+        float n = wfbm(sp.xz + float2(ws.sea.y * 0.4, -ws.sea.y * 0.3), 180);
+        float lap = 0.5 + 0.5 * sin(ws.sea.y * 0.7 + wfbm(sp.xz, 20) * 14.0);
+        foam = smoothstep(0.9 + lap * 1.3, 0.0, depth) * smoothstep(0.34, 0.60, n + 0.12);
+        foam = max(foam, smoothstep(0.66, 0.80, n) * 0.35 * smoothstep(400.0, 40.0, t_sea));
+        s.albedo = lerp(deep + s.albedo * trans * 0.85, float3(0.80, 0.84, 0.86), saturate(foam));
+        s.n = sea_normal(sp.xz, ws.sea.y, t_sea);
+        s.rough = lerp(lerp(0.07, 0.24, saturate(t_sea * 0.0008)), 0.75, saturate(foam));
+        s.metal = 0.0; s.puddle = 0.0;
+        wp = sp; hit = true;
+    } else if (hit) {
+        // A dark swash band ties the beach to the water.
+        float wet = smoothstep(2.4, 0.4, wp.y - ws.sea.x) * step(ws.sea.x - 0.5, wp.y);
+        s.albedo *= 1.0 - 0.42 * wet; s.rough = lerp(s.rough, 0.34, wet);
+        if (s.metal > -0.5) world_rain(wp, lubo.params0.x, lubo.cam_pos_time.w, s);
+        else { s.albedo *= 1.0 - 0.25 * lubo.params0.x; s.rough *= 1.0 - 0.35 * lubo.params0.x; }
+    }
+    float4 cur = mul_rows(lubo.vp_r, float4(wp, 1.0)), prev = mul_rows(lubo.prev_vp_r, float4(wp, 1.0));
+    float2 motion = prev.w > 1e-4 && cur.w > 1e-4 ? (prev.xy / prev.w - cur.xy / cur.w) * 0.5 : float2(0.0, 0.0);
+    if (hit) {
+        view_z = max(-mul_rows(lubo.view_r, float4(wp, 1.0)).z, 0.05);
+        apply_decals(uv, view_z, wp, s.n, s.albedo, s.rough, s.metal);
+    } else s.rough = 1.0;
+    out_gbuf_albedo[tid.xy] = float4(s.albedo, s.metal);
+    out_gbuf_normal[tid.xy] = float4(s.n, s.rough);
+    out_gbuf_world[tid.xy]  = float4(wp, view_z);
+    out_gbuf_motion[tid.xy] = float4(motion, cur.w > 1e-4 ? cur.z / cur.w : 0.0, s.puddle);
+#else
     float4 p_near = mul_rows(lubo.inv_vp_r, float4(ndc, 1.0, 1.0));
     float4 p_far  = mul_rows(lubo.inv_vp_r, float4(ndc, 0.001, 1.0));
     float3 ray_o = lubo.cam_pos_time.xyz;
@@ -364,4 +656,5 @@ void gbuffer_main(uint3 tid : SV_DispatchThreadID) {
     out_gbuf_normal[tid.xy] = float4(N, rough);
     out_gbuf_world[tid.xy]  = float4(wp, view_z);
     out_gbuf_motion[tid.xy] = float4(prev_uv - uv, win_z, puddle);
+#endif
 }

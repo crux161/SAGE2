@@ -1,0 +1,182 @@
+// SPDX-License-Identifier: Apache-2.0
+// M8 GPU owner of the streamed world. Nodes land in a fixed 64 KiB page pool; the
+// GPU expands props and foliage into visibility-buffer instances and impostor
+// cards, rasterises three shadow cascades, and hands everything to the M6/M7
+// passes. All GPU coordinates are relative to World::render_origin().
+#pragma once
+#ifdef SAGE2_WITH_GRAPHICS
+#include "../core/jobs.hpp"
+#include "../world/world.hpp"
+#include "atmosphere.hpp"
+#include "hybrid_lighting.hpp"
+#include "visbuf_pipeline.hpp"
+#include <atomic>
+#include <map>
+#include <memory>
+#include <vector>
+
+namespace sage2::render {
+
+struct WorldShadersSpv {
+    std::span<const std::uint32_t> reset_cs, expand_cs, args_cs, shadow_cull_cs;
+    std::span<const std::uint32_t> shadow_vs, card_vs, card_fs, card_shadow_vs, card_shadow_fs;
+    VisBufShadersSpv visbuf;
+    LightingShadersSpv lighting;
+};
+
+// A scene entity drawn inside the world. rows are relative to the render origin.
+struct WorldSceneMesh {
+    Sage2AssetHandle mesh{};
+    std::span<const GpuTriangle> triangles;
+    float rows[3][4]{};
+    float color_rough[4]{};
+    float metallic{};
+};
+
+// Sky, sun and grade for this frame; biome looks when enabled, else the user's own.
+struct WorldLook {
+    Sage2AtmosphereSettings atmosphere{};
+    float exposure_ev{};
+    bool grade{};
+    float gain_sat[4]{1, 1, 1, 1};
+    float lift_con[4]{0, 0, 0, 1};
+};
+[[nodiscard]] WorldLook world_look(const world::World& world, const Sage2AtmosphereSettings& user, world::WorldPos camera) noexcept;
+
+class WorldRenderer final : public world::NodeSink {
+public:
+    struct Frame {
+        world::World* world{};
+        const Sage2Camera* camera{}; // position already relative to the render origin
+        const WorldLook* look{};
+        const Sage2LightingSettings* lighting{};
+        std::span<const Sage2LightDesc> lights; // the host's own, in world coordinates
+        std::span<const WorldSceneMesh> scene;
+        StagingRingBuffer* staging{};
+        std::uint64_t serial{};
+        std::uint32_t width{}, height{};
+        float exposure_ev{};
+        GraphResourceId post{}, sky{}, aerial{};
+        VkImageView post_view{}, sky_view{}, aerial_view{};
+        VkSampler sampler{};
+    };
+
+    ~WorldRenderer() { destroy(); }
+    WorldRenderer() = default;
+    WorldRenderer(const WorldRenderer&) = delete;
+    WorldRenderer& operator=(const WorldRenderer&) = delete;
+
+    [[nodiscard]] bool initialize(VkDevice device, const VolkDeviceTable* d, VmaAllocator allocator, VkPipelineCache cache,
+                                  const WorldShadersSpv& spv, core::JobSystem* jobs, std::uint32_t page_budget);
+    void destroy() noexcept;
+    [[nodiscard]] std::uint32_t page_budget() const noexcept { return page_budget_; }
+
+    bool commit_node(std::uint32_t node, const world::NodeData& data) override;
+    void release_node(std::uint32_t node) override;
+    [[nodiscard]] float usage() const override;
+
+    // After the frame fence: counters from the finished frame.
+    void readback(world::World& world, std::uint64_t completed_frame);
+    [[nodiscard]] Sage2Result record(RenderGraph& rg, const Frame& frame);
+
+    [[nodiscard]] VisBufPipeline& visbuf() noexcept { return visbuf_; }
+    [[nodiscard]] HybridLightingPipeline& lighting() noexcept { return lighting_; }
+
+private:
+    static constexpr std::uint32_t kMeshCount = std::uint32_t{world::kPropMeshCount} + std::uint32_t{world::kFoliageSpeciesCount};
+    struct Buf { VkBuffer buffer{}; VmaAllocation alloc{}; void* mapped{}; VkDeviceSize size{}; };
+    enum class Memory { Gpu, Upload, Readback };
+    // First-fit ranges over one large buffer.
+    class Ranges {
+    public:
+        void reset(std::uint32_t capacity) { free_.clear(); free_[0] = capacity; capacity_ = left_ = capacity; }
+        [[nodiscard]] float usage() const noexcept { return capacity_ ? 1.0f - static_cast<float>(left_) / static_cast<float>(capacity_) : 0.0f; }
+        [[nodiscard]] std::uint32_t allocate(std::uint32_t count);
+        void release(std::uint32_t first, std::uint32_t count);
+    private:
+        std::map<std::uint32_t, std::uint32_t> free_;
+        std::uint32_t capacity_{}, left_{};
+    };
+    struct MeshRange { std::uint32_t cluster_first{}, cluster_count{}; float radius{}; std::uint32_t pad{}; }; // GPU layout: WorldMesh
+    static_assert(sizeof(MeshRange) == 16);
+    struct SceneMesh { MeshRange range; std::uint32_t page_first{}, page_count{}; std::uint64_t used_frame{}; };
+    struct MeshPages { std::uint32_t first{}; std::vector<std::uint32_t> words; };
+    struct NodeGpu { std::vector<std::uint32_t> slots; std::uint32_t clusters{}, cluster_count{}, props{}, prop_count{}, foliage{}, foliage_count{}; bool live{}; };
+    struct Lamp { world::WorldPos p; float phase; };
+    struct ProxyBuild { // gathered over some frames on the main thread, then built by a job
+        SceneProxyBvh bvh; world::WorldPos origin{}; std::atomic<bool> done{false};
+        std::vector<std::uint32_t> pending; std::size_t next{}, item{}; std::uint32_t boxes{}; std::vector<Lamp> lamps; bool submitted{};
+    };
+    struct Upload { std::uint32_t node{}, slot{}; const std::uint32_t* words{}; };
+    struct Copy { VkBuffer src{}; VkDeviceSize src_offset{}, dst_offset{}, bytes{}; };
+
+    [[nodiscard]] bool make_buffer(Buf& b, VkDeviceSize bytes, VkBufferUsageFlags usage, Memory memory);
+    void free_buffer(Buf& b) noexcept;
+    [[nodiscard]] bool make_pipelines(const WorldShadersSpv& spv);
+    [[nodiscard]] bool make_shadow_map();
+    [[nodiscard]] bool cook_meshes();
+    [[nodiscard]] SceneMesh add_mesh(const CookedClusterMesh& mesh);
+    void trim_scene_meshes();
+    void requeue_unsubmitted(std::uint64_t serial);
+    void bake_cards(const std::vector<std::vector<GpuTriangle>>& trees);
+    void write_sets();
+    void build_cascades(const Sage2Camera& cam, float aspect, math::Vec3 sun, world::WorldPos origin) noexcept;
+    void gather_lights_and_proxies(world::World& world, world::WorldPos camera);
+    [[nodiscard]] std::uint32_t build_instances(world::World& world, const Frame& frame);
+
+    VkDevice device_{};
+    const VolkDeviceTable* d_{};
+    VmaAllocator allocator_{};
+    VkPipelineCache cache_{};
+    core::JobSystem* jobs_{};
+    std::uint32_t page_budget_{}, pool_slots_{};
+
+    Buf ubo_, uniforms_, pool_, clusters_, page_table_, meshes_, props_, foliage_, batches_, chunks_, cpu_instances_, instances_;
+    Buf args_, cards_, shadow_cards_, shadow_visible_, atlas_, surface_, surface_keys_, burst_;
+    VkImage csm_{};
+    VmaAllocation csm_alloc_{};
+    VkImageView csm_view_{}, csm_layer_[3]{};
+    VkSampler csm_sampler_{};
+    bool csm_ready_{};
+
+    VkDescriptorSetLayout set_layout_{}, light_layout_{};
+    VkDescriptorPool pool_desc_{};
+    VkDescriptorSet set_{}, light_set_{};
+    VkPipelineLayout layout_{};
+    VkPipeline reset_{}, expand_{}, args_pipe_{}, shadow_cull_{}, shadow_{}, card_{}, card_shadow_{};
+
+    std::vector<std::uint32_t> free_slots_;
+    Ranges cluster_ranges_, prop_ranges_, foliage_ranges_, static_ranges_;
+    std::vector<NodeGpu> nodes_;
+    std::vector<Upload> uploads_, recorded_; // recorded_ waits for proof that its frame was submitted
+    std::uint64_t recorded_serial_{}, frame_{};
+    std::vector<MeshPages> mesh_pages_; // source words, kept so an unsubmitted upload can be repeated
+    std::map<Sage2AssetHandle, SceneMesh> scene_meshes_;
+    MeshRange mesh_ranges_[3 * kMeshCount]{}; // full, then two coarse proxies for props
+    math::Vec3 mesh_min_[kMeshCount]{}, mesh_max_[kMeshCount]{};
+    float card_extent_[4][4]{};
+
+    std::vector<Copy> copies_;
+    VkDeviceSize instance_bytes_{};
+    std::uint32_t chunk_count_{};
+    float cascades_[3][4][4]{}, cascade_texel_[3]{};
+    world::WorldPos previous_origin_{};
+    bool has_previous_{};
+    double time_{};
+
+    std::unique_ptr<ProxyBuild> proxy_build_;
+    world::WorldPos proxy_origin_{}, proxy_center_{};
+    std::uint64_t proxy_revision_{}, light_revision_{}, proxy_frame_{};
+    bool has_proxy_{};
+    std::vector<Lamp> lamps_;
+    world::WorldPos lamp_center_{};
+
+    VisBufPipeline visbuf_;
+    HybridLightingPipeline lighting_;
+    VisBufPipeline::ExternalGeometry geometry_{};
+    HybridLightingPipeline::WorldInputs light_inputs_{};
+    GraphResourceId rg_pool_{}, rg_instances_{}, rg_args_{}, rg_cards_{};
+};
+
+} // namespace sage2::render
+#endif

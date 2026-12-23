@@ -227,6 +227,49 @@ void draw(QPainter& p, Glyph g, const QColor& c) {
         p.setBrush(c);
         for (qreal x : {3.5, 8.0, 12.5}) p.drawEllipse(QPointF(x, 8), 1.1, 1.1);
         break;
+    case Glyph::World: // partition tiles, finer towards one corner
+        p.drawRoundedRect(QRectF(2, 2, 12, 12), 1.6, 1.6);
+        p.drawLine(QPointF(8, 2), QPointF(8, 14));
+        p.drawLine(QPointF(2, 8), QPointF(14, 8));
+        p.drawLine(QPointF(11, 2), QPointF(11, 8));
+        p.drawLine(QPointF(8, 5), QPointF(14, 5));
+        break;
+    case Glyph::Raise:
+        p.drawPolyline(QPolygonF{{1.8, 13.4}, {5, 13.4}, {8, 9}, {11, 13.4}, {14.2, 13.4}});
+        p.drawLine(QPointF(8, 6.6), QPointF(8, 1.8));
+        arrowHead(p, QPointF(8, 1.8), -90, 3);
+        break;
+    case Glyph::Flatten:
+        p.drawLine(QPointF(1.8, 13), QPointF(14.2, 13));
+        p.drawLine(QPointF(8, 2), QPointF(8, 9.6));
+        arrowHead(p, QPointF(8, 9.6), 90, 3);
+        break;
+    case Glyph::AddFoliage:
+    case Glyph::ClearFoliage:
+        p.drawPolygon(QPolygonF{{6, 1.8}, {10.4, 10.6}, {1.6, 10.6}});
+        p.drawLine(QPointF(6, 10.6), QPointF(6, 14.2));
+        p.drawLine(QPointF(10.4, 12.4), QPointF(14.6, 12.4));
+        if (g == Glyph::AddFoliage) p.drawLine(QPointF(12.5, 10.3), QPointF(12.5, 14.5));
+        break;
+    case Glyph::PaintBiome: {
+        QPainterPath drop;
+        drop.moveTo(8, 1.8);
+        drop.cubicTo(10.4, 5.2, 12.6, 7.6, 12.6, 10);
+        drop.cubicTo(12.6, 15.6, 3.4, 15.6, 3.4, 10);
+        drop.cubicTo(3.4, 7.6, 5.6, 5.2, 8, 1.8);
+        p.drawPath(drop);
+        p.setClipPath(drop);
+        p.fillRect(QRectF(2, 10, 12, 6), c);
+        p.setClipping(false);
+        break;
+    }
+    case Glyph::Focus:
+        p.drawEllipse(QPointF(8, 8), 4.2, 4.2);
+        for (auto [x, y] : std::initializer_list<std::pair<qreal, qreal>>{{0, -1}, {1, 0}, {0, 1}, {-1, 0}})
+            p.drawLine(QPointF(8 + x * 4.2, 8 + y * 4.2), QPointF(8 + x * 6.8, 8 + y * 6.8));
+        p.setBrush(c);
+        p.drawEllipse(QPointF(8, 8), 0.8, 0.8);
+        break;
     }
 }
 } // namespace

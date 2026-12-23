@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 // SAGE·Lab main window. The editor reaches the engine only through the C11
 // engine/graphics ABI; panels see copied editor-side views (model.hpp).
+#include "../../runtime/common/mac_restore.hpp"
 #include "../../runtime/common/window_support.hpp"
 #include "../assetdb/asset_db.hpp"
 #ifdef SAGE2_WITH_SCRIPTING
@@ -9,18 +10,23 @@
 #include "panels.hpp"
 #include "theme.hpp"
 #include "widgets.hpp"
+#include "world_panel.hpp"
+#include "fx_panel.hpp"
 #include "process_plugin.hpp"
 #include "scene_import.hpp"
+#include <QAbstractButton>
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QFormLayout>
 #include <QLineEdit>
 #include <QPushButton>
 #include <QCheckBox>
+#include <QComboBox>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QFile>
 #include <QSaveFile>
+#include <QTreeWidget>
 #include <QDir>
 #include <QStandardPaths>
 #include <QRandomGenerator>
@@ -42,6 +48,8 @@
 #include <QMenuBar>
 #include <QMessageBox>
 #include <QMouseEvent>
+#include <QPainter>
+#include <QScrollArea>
 #include <QSettings>
 #include <QStatusBar>
 #include <QTimer>
@@ -69,6 +77,7 @@ public:
 protected:
     bool event(QEvent*) override;
     void keyPressEvent(QKeyEvent*) override;
+    void keyReleaseEvent(QKeyEvent*) override;
     void mousePressEvent(QMouseEvent*) override;
     void mouseMoveEvent(QMouseEvent*) override;
     void mouseReleaseEvent(QMouseEvent*) override;
@@ -82,8 +91,9 @@ private:
 
 namespace {
 enum class Tool { Select, Move, Rotate, Scale, Brush };
-enum Workspace { Layout = 0, LookDev = 1, Sculpt = 2 };
-constexpr const char* kWorkspaceNames[] = {"Layout", "Look-Dev", "Sculpt"};
+enum Workspace { Layout = 0, LookDev = 1, Sculpt = 2, WorldEdit = 3 };
+constexpr const char* kWorkspaceNames[] = {"Layout", "Look-Dev", "Sculpt", "World"};
+constexpr int kWorkspaces = 4;
 constexpr const char* kSettingsVersion = "layout/v1";
 
 bool same(const Sage2Transform& a, const Sage2Transform& b) {
@@ -95,9 +105,9 @@ bool same(const Sage2Transform& a, const Sage2Transform& b) {
 
 class Lab final : public QMainWindow {
 public:
-    Lab(bool test, bool lookdevTest, bool m2Test, bool m3Test, bool m4Test, bool m5Test, bool m6Test, bool m7Test, std::filesystem::path captures,
+    Lab(bool test, bool lookdevTest, bool m2Test, bool m3Test, bool m4Test, bool m5Test, bool m6Test, bool m7Test, bool m8Test, std::filesystem::path captures,
         std::filesystem::path gltfPath = {}, std::filesystem::path hdrPath = {}, std::filesystem::path fontPath = {})
-        : test_{test}, lookdevTest_{lookdevTest}, m2Test_{m2Test}, m3Test_{m3Test}, m4Test_{m4Test}, m5Test_{m5Test}, m6Test_{m6Test}, m7Test_{m7Test}, captures_{std::move(captures)},
+        : test_{test}, lookdevTest_{lookdevTest}, m2Test_{m2Test}, m3Test_{m3Test}, m4Test_{m4Test}, m5Test_{m5Test}, m6Test_{m6Test}, m7Test_{m7Test}, m8Test_{m8Test}, captures_{std::move(captures)},
           gltfPath_{std::move(gltfPath)}, hdrPath_{std::move(hdrPath)}, fontPath_{std::move(fontPath)},
           loader_{QStringLiteral(SAGE2_VULKAN_LIBRARY)} {
         setWindowTitle(QStringLiteral("SAGE·Lab"));
@@ -122,7 +132,7 @@ public:
         constexpr std::array candidates{"VK_KHR_surface", "VK_EXT_metal_surface", "VK_MVK_macos_surface",
             "VK_KHR_win32_surface", "VK_KHR_xcb_surface", "VK_KHR_xlib_surface", "VK_KHR_wayland_surface"};
         for (auto name : candidates) if (available.contains(name)) extensions.push_back(name);
-        session_->create(reinterpret_cast<std::uint64_t>(proc), extensions, test_ || lookdevTest_ || m2Test_ || m3Test_ || m4Test_ || m5Test_ || m6Test_ || m7Test_ || QCoreApplication::arguments().contains("--import-report"));
+        session_->create(reinterpret_cast<std::uint64_t>(proc), extensions, test_ || lookdevTest_ || m2Test_ || m3Test_ || m4Test_ || m5Test_ || m6Test_ || m7Test_ || m8Test_ || QCoreApplication::arguments().contains("--import-report"));
         instance_.setFlags(QVulkanInstance::NoDebugOutputRedirect);
         instance_.setVkInstance(reinterpret_cast<VkInstance>(session_->info().instance));
         if (!instance_.create()) throw std::runtime_error("Qt cannot adopt engine VkInstance");
@@ -146,7 +156,6 @@ public:
         });
     }
 
-
     void detach() {
         if (attached_) { session_->check(session_->graphics.detach_surface(session_->engine), "Qt detach"); attached_ = false; }
     }
@@ -166,7 +175,8 @@ public:
             return;
         }
         if (rightMouseHeld_) {
-            moveCameraKey(e->key());
+            if (worldOpen_) flyKeys_.insert(e->key()); // integrated per frame, not per key repeat
+            else moveCameraKey(e->key());
             return;
         }
         switch (e->key()) {
@@ -187,8 +197,13 @@ public:
         if ((dx || dy) && selected_) nudge(dx, dy, e->modifiers() & Qt::ShiftModifier);
     }
 
+    void viewportKeyReleased(QKeyEvent* e) {
+        if (!e->isAutoRepeat()) flyKeys_.remove(e->key());
+    }
+
     void viewportMouseDrag(Qt::MouseButton btn, float dx, float dy) {
         if (!attached_) return;
+        if (worldOpen_) { dragWorldCamera(btn, static_cast<double>(dx), static_cast<double>(dy)); return; }
         Sage2Camera cam{};
         if (session_->lookdev.camera_get(session_->engine, &cam) != SAGE2_OK) return;
         if (btn == Qt::RightButton) {
@@ -208,6 +223,7 @@ public:
 
     void viewportWheel(float delta) {
         if (!attached_) return;
+        if (worldOpen_) { dollyWorldCamera(static_cast<double>(delta) / 120.0); return; }
         Sage2Camera cam{};
         if (session_->lookdev.camera_get(session_->engine, &cam) != SAGE2_OK) return;
         const float yaw = cam.yaw_deg * 0.0174532925f;
@@ -222,10 +238,15 @@ public:
         (void)session_->lookdev.camera_set(session_->engine, &cam);
     }
 
-    void setRightMouseHeld(bool held) noexcept { rightMouseHeld_ = held; }
+    void setRightMouseHeld(bool held) { rightMouseHeld_ = held; if (!held) flyKeys_.clear(); }
 
     void viewportLeftPress(float nx, float ny, float aspect) {
         if (!attached_ || playing_) return;
+        if (worldOpen_ && brushArmed_) {
+            if (const auto at = worldRay(static_cast<double>(nx), static_cast<double>(ny), static_cast<double>(aspect))) applyWorldBrush(*at);
+            else console_->append(SAGE2_LOG_WARNING, "The brush needs terrain under the cursor.");
+            return;
+        }
         Sage2PickResult hit{};
         if (session_->viewport.pick_ray(session_->engine, nx, ny, aspect, &hit) != SAGE2_OK) return;
         if (hit.gizmo_axis != SAGE2_GIZMO_AXIS_NONE && selected_) {
@@ -318,6 +339,22 @@ private:
         QString before_, after_;
     };
 
+    class WorldOverrideCommand final : public QUndoCommand {
+    public:
+        // Commands name their world file: a layer outlives closing and reopening it.
+        WorldOverrideCommand(Lab& lab, QString file, std::size_t index, WorldOverrideView item, bool add, QUndoCommand* parent = nullptr)
+            : QUndoCommand((add ? "Add override: " : "Remove override: ") + worldOverrideTitle(item.desc), parent),
+              lab_{lab}, file_{std::move(file)}, index_{index}, item_{item}, add_{add} {}
+        void undo() override { lab_.editWorldLayer(file_, index_, item_, !add_); }
+        void redo() override { lab_.editWorldLayer(file_, index_, item_, add_); }
+    private:
+        Lab& lab_;
+        QString file_;
+        std::size_t index_;
+        WorldOverrideView item_;
+        bool add_;
+    };
+
     // ------------------------------------------------------------ build UI
     void buildPanels() {
         outliner_ = new Outliner;
@@ -350,6 +387,9 @@ private:
         gameplayPanel_ = new GameplayPanel;
         shelf_ = new SculptShelf;
         sculptTools_ = new SculptTools;
+        worldPanel_ = new WorldPanel;
+        worldStream_ = new WorldStreamPanel;
+        fxPanel_ = new FxPanel;
 
         outlinerDock_ = new PanelDock("Outliner", this);
         outlinerDock_->addPage("Outliner", outliner_);
@@ -369,12 +409,23 @@ private:
         sculptDock_->addPage("Sculpt Tools", sculptTools_);
         shelfDock_ = new PanelDock("Brushes", this);
         shelfDock_->addPage("Brushes", shelf_);
-        docks_ = {outlinerDock_, rendererDock_, inspectorDock_, libraryDock_, browserDock_, sculptDock_, shelfDock_};
+        worldDock_ = new PanelDock("World", this);
+        worldDock_->addPage("World", worldPanel_);
+        partitionDock_ = new PanelDock("WorldPartition", this);
+        partitionDock_->addPage("World Partition", worldStream_);
+        fxDock_ = new PanelDock("PostEffects", this);
+        fxDock_->addPage("Post Effects", fxPanel_);
+        docks_ = {outlinerDock_, rendererDock_, inspectorDock_, libraryDock_, browserDock_, sculptDock_, shelfDock_, worldDock_, partitionDock_, fxDock_};
         for (auto d : docks_) d->setMinimumWidth(220);
         browserDock_->setMinimumWidth(320);
         inspectorDock_->setMinimumWidth(300);
         sculptDock_->setMinimumWidth(270);
         shelfDock_->setMinimumWidth(320);
+        worldDock_->setMinimumWidth(330);
+        partitionDock_->setMinimumWidth(520);
+        // Layouts saved before these docks existed do not mention them.
+        fxDock_->setMinimumWidth(330);
+        for (auto d : {worldDock_, partitionDock_, fxDock_}) d->hide();
     }
 
     void buildCentral() {
@@ -461,6 +512,7 @@ private:
         workspaces_->add("Layout", Glyph::Layout, "Scene layout workspace (Ctrl+1)");
         workspaces_->add("Look-Dev", Glyph::LookDev, "Materials and rendering workspace (Ctrl+2)");
         workspaces_->add("Sculpt", Glyph::Sculpt, "Asset sculpting workspace (Ctrl+3)");
+        workspaces_->add("World", Glyph::World, "Streamed open-world workspace (Ctrl+4)");
         workspaces_->changed = [this](int i) { switchWorkspace(i); };
         bar->addWidget(workspaces_);
         auto spacerR = new QWidget;
@@ -529,6 +581,14 @@ private:
         scene->addAction(icon(Glyph::Entity), "Add Empty Entity", QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_N), this, [this] { addEntity(false); });
         scene->addAction(icon(Glyph::Mesh, theme::mesh), "Add Triangle Renderable", this, [this] { addEntity(true); });
         scene->addSeparator();
+        scene->addAction(icon(Glyph::World, theme::accentHi), "Open World...", this, [this] {
+            const auto file = QFileDialog::getOpenFileName(this, "Open World", QFileInfo(worldPanel_->path()).absolutePath(), "SAGE2 World (*.sage2world)");
+            if (file.isEmpty()) return;
+            workspaces_->setCurrent(WorldEdit);
+            openWorld(file);
+        });
+        scene->addAction("Close World", this, [this] { closeWorld(); });
+        scene->addSeparator();
         scene->addAction(icon(Glyph::Shader, theme::shader), "Hot-Reload Shaders", QKeySequence(Qt::CTRL | Qt::Key_R), this, [this] { hotReloadShaders(); });
         scene->addAction(icon(Glyph::Refresh), "Refresh From Engine", QKeySequence(Qt::Key_F5), this, [this] { if (attached_) snapshots(); });
 
@@ -541,12 +601,14 @@ private:
             a->setShortcutContext(Qt::WindowShortcut);
         }
         view->addSeparator();
+        view->addAction(icon(Glyph::Shader, theme::shader), "Post Effects", QKeySequence(Qt::CTRL | Qt::Key_E), this, [this] { showEffects(!fxDock_->isVisible()); });
         auto panels = view->addMenu("Panels");
         for (auto d : docks_) panels->addAction(d->toggleViewAction());
 
         auto window = menuBar()->addMenu("&Window");
-        for (int i = 0; i < 3; ++i)
-            window->addAction(icon(i == 0 ? Glyph::Layout : i == 1 ? Glyph::LookDev : Glyph::Sculpt), QString("%1 Workspace").arg(kWorkspaceNames[i]),
+        constexpr Glyph workspaceGlyphs[] = {Glyph::Layout, Glyph::LookDev, Glyph::Sculpt, Glyph::World};
+        for (int i = 0; i < kWorkspaces; ++i)
+            window->addAction(icon(workspaceGlyphs[i]), QString("%1 Workspace").arg(kWorkspaceNames[i]),
                               QKeySequence(Qt::CTRL | static_cast<Qt::Key>(Qt::Key_1 + i)), this, [this, i] { workspaces_->setCurrent(i); switchWorkspace(i); });
         window->addSeparator();
         window->addAction(icon(Glyph::Reset), "Reset Current Workspace", this, [this] { applyDefaultLayout(workspace_); });
@@ -651,6 +713,7 @@ private:
                 if (session_->lookdev.settings_get(session_->engine, &rs) == SAGE2_OK) renderSettings_->setSettings(rs);
                 Sage2LightingSettings ls{};
                 if (session_->lighting.settings_get(session_->engine, &ls) == SAGE2_OK) renderSettings_->setLightingSettings(ls);
+                worldPanel_->setRt(on);
             }
         };
         renderSettings_->lightingSettingsChanged = [this](const Sage2LightingSettings& s) {
@@ -684,6 +747,7 @@ private:
                 console_->append(SAGE2_LOG_WARNING, "Script property update rejected by engine.");
             }
         };
+        connectWorldPanels();
         content_->selected = [this](Sage2AssetGuid guid) { selectAsset(guid); };
         library_->selected = [this](Sage2AssetGuid guid) { selectAsset(guid); };
         shelf_->changed = [this](const BrushState& s) {
@@ -698,9 +762,163 @@ private:
         };
     }
 
+    // -------------------------------------------------------- post effects
+    // Beside the inspector column of whichever workspace is open.
+    void showEffects(bool on) {
+        if (!on) { fxDock_->hide(); return; }
+        auto beside = workspace_ == WorldEdit ? worldDock_ : inspectorDock_;
+        if (dockWidgetArea(fxDock_) == Qt::NoDockWidgetArea) {
+            addDockWidget(Qt::RightDockWidgetArea, fxDock_);
+            if (beside->isVisible() && !beside->isFloating()) splitDockWidget(beside, fxDock_, width() >= 1700 ? Qt::Horizontal : Qt::Vertical);
+        }
+        fxDock_->show();
+        fxDock_->raise();
+        if (beside->isVisible() && width() < 1700) resizeDocks({beside, fxDock_}, {height() * 30 / 100, height() * 60 / 100}, Qt::Vertical);
+        refreshEffects();
+    }
+
+    QString fxLog(Sage2FxEffect effect) const {
+        std::uint32_t length = 0;
+        if (session_->fx.log(session_->engine, effect, nullptr, 0, &length) != SAGE2_OK || !length) return {};
+        std::string text(length, '\0');
+        return session_->fx.log(session_->engine, effect, text.data(), length, &length) == SAGE2_OK ? QString::fromUtf8(text.data(), static_cast<qsizetype>(length)) : QString();
+    }
+
+    void refreshEffects() {
+        if (!attached_) return;
+        fxClock_.start();
+        const auto& fx = session_->fx;
+        Sage2FxStats stats{};
+        const auto status = fx.stats(session_->engine, &stats);
+        fxPanel_->setAvailable(status != SAGE2_GRAPHICS_UNSUPPORTED);
+        if (status != SAGE2_OK) return;
+        std::uint32_t count = 0;
+        std::vector<FxEffect> effects;
+        if (fx.effects(session_->engine, nullptr, 0, &count) == SAGE2_OK && count) {
+            std::vector<Sage2FxEffectInfo> info(count);
+            if (fx.effects(session_->engine, info.data(), count, &count) == SAGE2_OK)
+                for (const auto& e : info) effects.push_back({e, e.compiled ? QString() : fxLog(e.id)});
+        }
+        std::vector<Sage2FxTechniqueInfo> techniques;
+        if (fx.techniques(session_->engine, nullptr, 0, &count) == SAGE2_OK && count) {
+            techniques.resize(count);
+            if (fx.techniques(session_->engine, techniques.data(), count, &count) != SAGE2_OK) techniques.clear();
+        }
+        fxPanel_->setStats(stats);
+        fxPanel_->setEffects(std::move(effects));
+        fxPanel_->setTechniques(std::move(techniques));
+        if (std::exchange(fxReloads_, stats.reloads) != stats.reloads) showUniforms(fxPanel_->currentEffect()); // a file changed on disk
+    }
+
+    void showUniforms(Sage2FxEffect effect) {
+        std::vector<FxUniform> out;
+        std::uint32_t count = 0;
+        if (effect && session_->fx.uniforms(session_->engine, effect, nullptr, 0, &count) == SAGE2_OK && count) {
+            std::vector<Sage2FxUniformInfo> info(count);
+            if (session_->fx.uniforms(session_->engine, effect, info.data(), count, &count) == SAGE2_OK)
+                for (std::uint32_t i = 0; i < count; ++i) {
+                    FxUniform u{info[i], {}};
+                    (void)session_->fx.uniform_get(session_->engine, effect, i, 0, std::clamp(info[i].components, 1u, 16u), &u.value);
+                    out.push_back(u);
+                }
+        }
+        fxPanel_->setUniforms(effect, {}, std::move(out));
+    }
+
+    static QString fxDirectory() { return QStringLiteral(SAGE2_SOURCE_DIR "/shaders/fx"); }
+
+    bool loadEffect(const QString& path) {
+        if (!attached_) return false;
+        if (!std::exchange(fxSearchPath_, true)) (void)session_->fx.add_search_path(session_->engine, utf8(fxDirectory().toUtf8()));
+        Sage2FxEffect effect{};
+        const auto status = session_->fx.load(session_->engine, utf8(path.toUtf8()), &effect);
+        if (status != SAGE2_OK && status != SAGE2_ERROR_ALREADY_EXISTS) {
+            const auto log = fxLog(SAGE2_FX_INVALID_EFFECT).trimmed();
+            fxPanel_->setMessage(QString("%1 did not compile. %2").arg(QFileInfo(path).fileName(), log), true);
+            console_->append(SAGE2_LOG_ERROR, QString("Effect %1: %2").arg(path, log));
+            return false;
+        }
+        if (status == SAGE2_OK) { // adding an effect is asking to see it
+            std::uint32_t count = 0;
+            std::vector<Sage2FxTechniqueInfo> all;
+            if (session_->fx.techniques(session_->engine, nullptr, 0, &count) == SAGE2_OK) all.resize(count);
+            if (count && session_->fx.techniques(session_->engine, all.data(), count, &count) == SAGE2_OK)
+                for (const auto& t : all)
+                    if (t.effect == effect && !t.hidden) (void)session_->fx.technique_enable(session_->engine, effect, {t.name, static_cast<std::uint32_t>(std::strlen(t.name)), 0}, 1u);
+        }
+        fxPanel_->setMessage({}, false);
+        refreshEffects();
+        fxPanel_->select(effect);
+        return true;
+    }
+
+    void connectEffects() {
+        const auto failed = [this](Sage2Result status, const QString& what) {
+            if (status == SAGE2_OK) fxPanel_->setMessage({}, false);
+            else fxPanel_->setMessage(QString("%1: %2").arg(what, fxLog(SAGE2_FX_INVALID_EFFECT).trimmed()), true);
+            return status != SAGE2_OK;
+        };
+        fxPanel_->toggledAll = [this](bool on) {
+            Sage2FxSettings s{};
+            if (!attached_ || session_->fx.settings_get(session_->engine, &s) != SAGE2_OK) return;
+            s.enabled = on ? 1u : 0u;
+            (void)session_->fx.settings_set(session_->engine, &s);
+        };
+        fxPanel_->addFile = [this] {
+            const auto files = QFileDialog::getOpenFileNames(this, "Add Effect", fxDirectory(), "ReShade FX (*.fx)");
+            for (const auto& f : files) (void)loadEffect(f);
+        };
+        // Deferred where the signal comes from the list this rebuilds.
+        fxPanel_->selected = [this](Sage2FxEffect e) { QTimer::singleShot(0, this, [this, e] { if (attached_ && fxPanel_->currentEffect() == e) showUniforms(e); }); };
+        fxPanel_->unload = [this](Sage2FxEffect e) { if (attached_ && session_->fx.unload(session_->engine, e) == SAGE2_OK) refreshEffects(); };
+        fxPanel_->reloadAll = [this, failed] { if (!attached_) return; (void)failed(session_->fx.reload(session_->engine, SAGE2_FX_INVALID_EFFECT), "Reload"); refreshEffects(); };
+        fxPanel_->techniqueToggled = [this, failed](Sage2FxEffect e, const QString& name, bool on) {
+            if (attached_) (void)failed(session_->fx.technique_enable(session_->engine, e, utf8(name.toUtf8()), on ? 1u : 0u), name);
+        };
+        fxPanel_->techniqueMoved = [this, failed](Sage2FxEffect e, const QString& name, int by) {
+            std::uint32_t count = 0;
+            if (!attached_ || session_->fx.techniques(session_->engine, nullptr, 0, &count) != SAGE2_OK || !count) return;
+            std::vector<Sage2FxTechniqueInfo> all(count);
+            if (session_->fx.techniques(session_->engine, all.data(), count, &count) != SAGE2_OK) return;
+            const auto key = name.toUtf8();
+            const auto it = std::find_if(all.begin(), all.end(), [&](const auto& t) { return t.effect == e && key == t.name; });
+            const auto at = it - all.begin();
+            auto to = at + by;
+            while (to >= 0 && to < static_cast<std::ptrdiff_t>(count) && all[static_cast<std::size_t>(to)].hidden) to += by; // step over what the list does not show
+            if (it == all.end() || to < 0 || to >= static_cast<std::ptrdiff_t>(count)) return;
+            (void)failed(session_->fx.technique_move(session_->engine, e, utf8(key), static_cast<std::uint32_t>(to)), name);
+            refreshEffects();
+        };
+        fxPanel_->uniformChanged = [this](Sage2FxEffect e, std::uint32_t index, std::uint32_t first, Sage2FxValue v, std::uint32_t n) {
+            if (attached_) (void)session_->fx.uniform_set(session_->engine, e, index, first, n, &v);
+        };
+        fxPanel_->uniformReset = [this](Sage2FxEffect e, std::uint32_t index) {
+            if (!attached_ || session_->fx.uniform_reset(session_->engine, e, index) != SAGE2_OK) return;
+            QTimer::singleShot(0, this, [this, e] { if (fxPanel_->currentEffect() == e) showUniforms(e); });
+        };
+        fxPanel_->savePreset = [this, failed] {
+            auto file = QFileDialog::getSaveFileName(this, "Save Preset", QDir::home().filePath("SAGE2.ini"), "ReShade preset (*.ini)");
+            if (!file.isEmpty() && attached_) (void)failed(session_->fx.preset_save(session_->engine, utf8(file.toUtf8())), "Save preset");
+        };
+        fxPanel_->loadPreset = [this, failed] {
+            const auto file = QFileDialog::getOpenFileName(this, "Load Preset", QDir::homePath(), "ReShade preset (*.ini)");
+            if (file.isEmpty() || !attached_) return;
+            (void)failed(session_->fx.preset_load(session_->engine, utf8(file.toUtf8())), "Load preset");
+            refreshEffects();
+            showUniforms(fxPanel_->currentEffect());
+        };
+    }
+
     // ---------------------------------------------------------- workspaces
+    // Hidden before they are removed: Qt keeps a placeholder for a removed dock, and
+    // one that was visible comes back with the next saved arrangement.
+    void clearDocks() {
+        for (auto d : docks_) { d->hide(); removeDockWidget(d); }
+    }
+
     void applyDefaultLayout(int ws) {
-        for (auto d : docks_) { removeDockWidget(d); d->setFloating(false); }
+        clearDocks();
+        for (auto d : docks_) d->setFloating(false);
         auto place = [this](PanelDock* d, Qt::DockWidgetArea area, Qt::Orientation o = Qt::Vertical) {
             addDockWidget(area, d, o);
             d->show();
@@ -712,6 +930,12 @@ private:
             resizeDocks({sculptDock_, inspectorDock_}, {280, 330}, Qt::Horizontal);
             resizeDocks({shelfDock_}, {150}, Qt::Vertical);
             setTool(Tool::Brush);
+        } else if (ws == WorldEdit) {
+            place(worldDock_, Qt::RightDockWidgetArea);
+            place(partitionDock_, Qt::BottomDockWidgetArea);
+            resizeDocks({worldDock_}, {350}, Qt::Horizontal);
+            resizeDocks({partitionDock_}, {std::clamp(height() * 36 / 100, 260, 380)}, Qt::Vertical);
+            if (tool_ == Tool::Brush) setTool(Tool::Select);
         } else {
             place(outlinerDock_, Qt::LeftDockWidgetArea);
             place(rendererDock_, Qt::LeftDockWidgetArea);
@@ -731,6 +955,7 @@ private:
         if (ws == workspace_ && layoutReady_) return;
         if (layoutReady_) states_[workspace_] = saveState();
         workspace_ = ws;
+        clearDocks();
         if (states_.contains(ws) && restoreState(states_[ws])) {
             if (ws == Sculpt) setTool(Tool::Brush);
             else if (tool_ == Tool::Brush) setTool(Tool::Select);
@@ -742,22 +967,25 @@ private:
         status_->setText(QString("%1 workspace").arg(kWorkspaceNames[ws]));
     }
 
+    // Self-tests neither depend on nor overwrite the user's saved layout.
+    bool automated() const noexcept { return test_ || lookdevTest_ || m2Test_ || m3Test_ || m4Test_ || m5Test_ || m6Test_ || m7Test_ || m8Test_; }
+
     void restoreLayout() {
         int ws = (test_ ? Layout : LookDev);
-        if (!test_ && !lookdevTest_ && !m4Test_) {
+        if (!automated()) {
             QSettings settings("SAGE2", "SAGE·Lab");
             settings.beginGroup(kSettingsVersion);
             restoreGeometry(settings.value("geometry").toByteArray());
-            for (int i = 0; i < 3; ++i)
+            for (int i = 0; i < kWorkspaces; ++i)
                 if (auto s = settings.value(QString("workspace%1").arg(i)).toByteArray(); !s.isEmpty()) states_[i] = s;
-            ws = std::clamp(settings.value("current", static_cast<int>(LookDev)).toInt(), 0, 2);
+            ws = std::clamp(settings.value("current", static_cast<int>(LookDev)).toInt(), 0, kWorkspaces - 1);
         }
         workspaces_->setCurrent(ws);
         switchWorkspace(ws);
     }
 
     void saveLayout() {
-        if (test_ || lookdevTest_ || m4Test_ || !layoutReady_) return;
+        if (automated() || !layoutReady_) return;
         states_[workspace_] = saveState();
         QSettings settings("SAGE2", "SAGE·Lab");
         settings.beginGroup(kSettingsVersion);
@@ -1307,6 +1535,453 @@ private:
         console_->append(SAGE2_LOG_INFO, "Loaded Glass Dragon showcase (Dragon_80K.obj + Beer-Lambert refraction + Checkerboard floor).");
     }
 
+    // ------------------------------------------------------ streamed world
+    // The camera lives in the engine as doubles; the editor always edits that
+    // value, never the float copy the scene viewport uses.
+    void connectWorldPanels() {
+        const auto file = m8Test_ ? std::filesystem::absolute(captures_) / "editor.sage2world"
+                                  : std::filesystem::path{SAGE2_SOURCE_DIR} / "build/sagelab.sage2world";
+        worldPanel_->setPath(QString::fromStdString(file.string()));
+        worldPanel_->open = [this](const QString& path) { openWorld(path); };
+        worldPanel_->cook = [this](const QString& path, quint64 seed) { cookWorld(path, seed); };
+        worldPanel_->close = [this] { closeWorld(); };
+        worldPanel_->teleport = [this](int station) { visitStation(static_cast<std::size_t>(station)); };
+        worldPanel_->goTo = [this](double x, double y, double z) {
+            Sage2WorldPosition eye{}; Sage2Camera lens{};
+            if (worldPose(eye, lens)) setWorldPose({x, y, z}, lens);
+        };
+        worldPanel_->flySpeedChanged = [this](double v) { flySpeed_ = v; };
+        worldPanel_->stayAboveGround = [this](bool on) { stayAboveGround_ = on; };
+        worldPanel_->rtToggled = [this](bool on) { renderSettings_->lightingRtToggled(on); };
+        worldPanel_->settingsChanged = [this](const Sage2WorldSettings& s) { applyWorldSettings(s); };
+        worldPanel_->resetSettings = [this] { if (worldOpen_) { applyWorldSettings(worldDefaults_); worldPanel_->setSettings(worldDefaults_); } };
+        worldPanel_->applyBrush = [this] { if (const auto at = worldRay(0.5, 0.5, 1.0)) applyWorldBrush(*at); };
+        worldPanel_->brushChanged = [this] { poseDirty_ = true; };
+        worldPanel_->armed = [this](bool on) { armWorldBrush(on); };
+        connectEffects();
+        // Deferred: the click comes from a button inside the list this rebuilds.
+        worldPanel_->removeOverride = [this](quint64 key) { QTimer::singleShot(0, this, [this, key] { removeWorldOverride(key); }); };
+        worldPanel_->clearOverrides = [this] { clearWorldOverrides(); };
+        worldPanel_->visitOverride = [this](quint64 key) {
+            for (const auto& o : worldLayers_.value(worldFile_))
+                if (o.view.key == key) lookAtWorld(o.view.desc.center.x, o.view.desc.center.z, static_cast<double>(o.view.desc.radius_m));
+        };
+        worldStream_->clickChanged = [this](WorldMap::Click click) { worldMapClick_ = click; armWorldBrush(click == WorldMap::Click::Brush); };
+        auto map = worldStream_->map();
+        map->sample = [this](double x, double z, Sage2WorldSurfaceSample& out) { return sampleWorld(x, z, out); };
+        map->teleport = [this](double x, double z) {
+            Sage2WorldPosition eye{}; Sage2Camera lens{}; Sage2WorldSurfaceSample here{}, there{};
+            if (!worldPose(eye, lens) || !sampleWorld(eye.x, eye.z, here) || !sampleWorld(x, z, there)) return;
+            // Keep the height above ground, so a walk stays a walk and an overview an overview.
+            const double floor = std::max(there.height, 0.0);
+            setWorldPose({x, floor + std::clamp(eye.y - std::max(here.height, 0.0), 2.0, 2000.0), z}, lens);
+        };
+        map->brush = [this](double x, double z) {
+            Sage2WorldSurfaceSample s{};
+            if (sampleWorld(x, z, s)) applyWorldBrush({x, s.height, z});
+        };
+        map->addFocus = [this](double x, double z) {
+            Sage2WorldSurfaceSample s{};
+            if (foci_.size() >= SAGE2_WORLD_MAX_FOCI || !sampleWorld(x, z, s)) return;
+            foci_.push_back({x, s.height + 2.0, z});
+            syncFoci();
+        };
+        map->removeFocus = [this](int i) { foci_.erase(foci_.begin() + i); syncFoci(); };
+    }
+
+    static Sage2StringView utf8(const QByteArray& b) { return {b.constData(), static_cast<std::uint32_t>(b.size()), 0}; }
+
+    void worldFailure(const QString& text) {
+        const auto detail = QString::fromUtf8(session_->info().diagnostic);
+        console_->append(SAGE2_LOG_ERROR, detail.isEmpty() ? text : text + " " + detail);
+        worldPanel_->setState(worldOpen_, false, WorldPanel::Tone::Error, text);
+    }
+
+    void cookWorld(QString path, quint64 seed) {
+        if (!attached_ || path.isEmpty()) return;
+        if (playing_) { worldPanel_->setState(worldOpen_, false, WorldPanel::Tone::Error, "Stop Play mode before cooking a world."); return; }
+        // Cooking replaces its target, so it only ever writes files that look like worlds.
+        if (!path.endsWith(".sage2world")) { path += ".sage2world"; worldPanel_->setPath(path); }
+        if (worldOpen_) closeWorld();
+        worldPanel_->setState(false, true, WorldPanel::Tone::Busy, lastCookSeconds_ > 0
+            ? QString("Cooking the world. The editor is paused until it finishes; the last cook took %1 s.").arg(lastCookSeconds_, 0, 'f', 0)
+            : QString("Cooking the world. The editor is paused until it finishes, which can take half a minute."));
+        status_->setText("Cooking the world, the editor is paused");
+        workspaces_->setEnabled(false);
+        // The cook blocks this thread, so let the notice reach the screen first.
+        QTimer::singleShot(80, this, [this, path, seed] {
+            workspaces_->setEnabled(true);
+            if (!session_) return;
+            QApplication::setOverrideCursor(Qt::WaitCursor);
+            std::error_code ignored;
+            const auto bytes = path.toUtf8();
+            std::filesystem::create_directories(std::filesystem::path{path.toStdString()}.parent_path(), ignored);
+            const Sage2WorldCookDesc desc{seed, 0, 0};
+            cooked_ = {};
+            const auto result = session_->world.cook(session_->engine, utf8(bytes), &desc, &cooked_);
+            QApplication::restoreOverrideCursor();
+            if (result != SAGE2_OK) { status_->setText("Cook failed"); worldFailure(QString("Cook failed. Check that %1 can be written.").arg(QFileInfo(path).absolutePath())); return; }
+            lastCookSeconds_ = cooked_.seconds;
+            const auto summary = QString("Cooked %1 nodes and %2 M triangles into %3 MiB in %4 s.").arg(grouped(cooked_.nodes))
+                .arg(static_cast<double>(cooked_.triangles) / 1e6, 0, 'f', 1).arg(grouped(static_cast<double>(cooked_.file_bytes) / 1048576.0)).arg(cooked_.seconds, 0, 'f', 1);
+            console_->append(SAGE2_LOG_INFO, summary);
+            status_->setText(summary);
+            openWorld(path, summary);
+        });
+    }
+
+    void openWorld(const QString& path, const QString& summary = {}) {
+        if (!attached_) return;
+        if (playing_) { worldPanel_->setState(worldOpen_, false, WorldPanel::Tone::Error, "Stop Play mode before opening a world."); return; }
+        if (worldOpen_) closeWorld();
+        Sage2RenderSettings rs{};
+        (void)session_->lookdev.settings_get(session_->engine, &rs);
+        sceneRenderMode_ = rs.render_mode;
+        (void)session_->lookdev.camera_get(session_->engine, &sceneCamera_);
+        worldPanel_->setPath(path);
+        if (session_->world.open(session_->engine, utf8(path.toUtf8())) != SAGE2_OK) {
+            worldFailure(QFileInfo(path).isFile() ? "This file is damaged or was cooked by another engine version. Cook it again." : "There is no world at this path yet. Cook one.");
+            return;
+        }
+        worldOpen_ = true;
+        worldFile_ = QFileInfo(path).absoluteFilePath();
+        foci_.clear();
+        (void)session_->world.settings_get(session_->engine, &worldDefaults_);
+        if (worldSettings_) (void)session_->world.settings_set(session_->engine, &*worldSettings_);
+        worldPanel_->setSettings(worldSettings_.value_or(worldDefaults_));
+        loadWorldLayer(worldFile_);
+        for (auto& o : worldLayers_[worldFile_]) (void)session_->world.override_add(session_->engine, &o.view.desc, &o.engineId);
+        const bool rt = (session_->lookdev.settings_get(session_->engine, &rs) == SAGE2_OK) && rs.render_mode == SAGE2_RENDER_MODE_HYBRID_RT_ON;
+        renderSettings_->setSettings(rs);
+        worldPanel_->setRt(rt);
+        std::uint32_t count{};
+        (void)session_->world.nodes_snapshot(session_->engine, nullptr, 0, &count);
+        worldNodes_.resize(count);
+        (void)session_->world.nodes_snapshot(session_->engine, worldNodes_.data(), count, &count);
+        QPolygonF route;
+        for (double x = 0.0; x <= 10000.0; x += 50.0)
+            if (Sage2WorldPosition p{}; session_->world.route_point(session_->engine, x, &p) == SAGE2_OK) route << QPointF(p.x, p.z);
+        worldStream_->setOpen(true);
+        worldStream_->map()->begin(worldNodes_, std::move(route));
+        worldStream_->map()->setFoci({});
+        worldPanel_->setState(true, false, WorldPanel::Tone::Ok, summary.isEmpty()
+            ? QString("Streaming %1 nodes from %2 MiB on disk.").arg(grouped(count), grouped(static_cast<double>(QFileInfo(path).size()) / 1048576.0)) : summary);
+        syncWorldOverrides();
+        flyClock_.start();
+        worldClock_.start();
+        poseAt_ = statsAt_ = nodesAt_ = 0;
+        poseDirty_ = true;
+        visitStation(SAGE2_BIOME_COAST);
+        console_->append(SAGE2_LOG_INFO, QString("Opened world %1").arg(path));
+    }
+
+    void closeWorld() {
+        if (!worldOpen_) return;
+        (void)session_->world.close(session_->engine);
+        worldOpen_ = false;
+        for (auto& o : worldLayers_[worldFile_]) o.engineId = 0;
+        foci_.clear();
+        flyKeys_.clear();
+        armWorldBrush(false);
+        // Hand the viewport back exactly as the scene left it.
+        Sage2RenderSettings rs{};
+        if (session_->lookdev.settings_get(session_->engine, &rs) == SAGE2_OK) {
+            rs.render_mode = sceneRenderMode_;
+            (void)session_->lookdev.settings_set(session_->engine, &rs);
+            renderSettings_->setSettings(rs);
+        }
+        (void)session_->lookdev.camera_set(session_->engine, &sceneCamera_);
+        worldStream_->setOpen(false);
+        worldStream_->map()->reset();
+        worldPanel_->setState(false, false, WorldPanel::Tone::Idle, "World closed. Its overrides are saved beside the file.");
+        crumb_->setText("<span style='color:#d9dbe1; font-weight:600'>Showcase Scene</span>");
+        console_->append(SAGE2_LOG_INFO, "Closed the streamed world");
+    }
+
+    bool sampleWorld(double x, double z, Sage2WorldSurfaceSample& out) const {
+        const Sage2WorldPosition p{x, 5000.0, z};
+        return worldOpen_ && session_->world.sample_surface(session_->engine, &p, &out) == SAGE2_OK;
+    }
+
+    bool worldPose(Sage2WorldPosition& eye, Sage2Camera& lens) const {
+        Sage2WorldPosition origin{};
+        return worldOpen_ && session_->world.camera_get(session_->engine, &eye, &origin) == SAGE2_OK &&
+               session_->lookdev.camera_get(session_->engine, &lens) == SAGE2_OK;
+    }
+
+    void setWorldPose(const Sage2WorldPosition& eye, const Sage2Camera& lens) {
+        if (session_->world.camera_set(session_->engine, &eye, &lens) != SAGE2_OK) console_->append(SAGE2_LOG_WARNING, "The engine rejected this camera position.");
+    }
+
+    void visitStation(std::size_t i) {
+        const auto& s = worldStations[i];
+        Sage2WorldSurfaceSample ground{};
+        if (!sampleWorld(s.x, s.z, ground)) return;
+        Sage2Camera lens{};
+        (void)session_->lookdev.camera_get(session_->engine, &lens);
+        lens.yaw_deg = s.yaw; lens.pitch_deg = s.pitch; lens.fov_y_deg = 62.0f;
+        lens.near_plane = 0.1f; lens.far_plane = 14000.0f; lens.aperture_fstop = 16.0f; lens.focus_distance_m = 20.0f;
+        setWorldPose({s.x, ground.height + s.height, s.z}, lens);
+        status_->setText(QString("%1 · hold the right mouse button and use W A S D to fly").arg(s.name));
+    }
+
+    void lookAtWorld(double x, double z, double radius) {
+        Sage2WorldPosition eye{}; Sage2Camera lens{}; Sage2WorldSurfaceSample target{}, stand{};
+        const double back = std::max(20.0, radius * 1.8);
+        if (!worldPose(eye, lens) || !sampleWorld(x, z, target) || !sampleWorld(x, z + back, stand)) return;
+        const double y = std::max({target.height, stand.height, 0.0}) + back * 0.5;
+        lens.yaw_deg = 0.0f;
+        lens.pitch_deg = static_cast<float>(std::atan2(target.height - y, back) * 57.29577951308232);
+        setWorldPose({x, y, z + back}, lens);
+    }
+
+    struct WorldAxes { double fx, fy, fz, rx, rz; };
+    static WorldAxes worldAxes(const Sage2Camera& lens) {
+        const double yaw = static_cast<double>(lens.yaw_deg) * 0.017453292519943295, pitch = static_cast<double>(lens.pitch_deg) * 0.017453292519943295;
+        return {std::sin(yaw) * std::cos(pitch), std::sin(pitch), -std::cos(yaw) * std::cos(pitch), std::cos(yaw), std::sin(yaw)};
+    }
+
+    void moveWorldCamera(double forward, double right, double up) {
+        Sage2WorldPosition eye{}; Sage2Camera lens{};
+        if (!worldPose(eye, lens)) return;
+        const auto a = worldAxes(lens);
+        eye.x += a.fx * forward + a.rx * right;
+        eye.y += a.fy * forward + up;
+        eye.z += a.fz * forward + a.rz * right;
+        Sage2WorldSurfaceSample s{};
+        if (stayAboveGround_ && sampleWorld(eye.x, eye.z, s)) eye.y = std::max(eye.y, s.height + 1.7);
+        setWorldPose(eye, lens);
+    }
+
+    void dragWorldCamera(Qt::MouseButton button, double dx, double dy) {
+        Sage2WorldPosition eye{}; Sage2Camera lens{};
+        if (!worldPose(eye, lens)) return;
+        if (button == Qt::RightButton) {
+            lens.yaw_deg = static_cast<float>(std::remainder(static_cast<double>(lens.yaw_deg) + dx * 0.2, 360.0));
+            lens.pitch_deg = static_cast<float>(std::clamp(static_cast<double>(lens.pitch_deg) - dy * 0.2, -88.0, 88.0));
+            setWorldPose(eye, lens);
+        } else if (button == Qt::MiddleButton) {
+            Sage2WorldSurfaceSample s{};
+            const double metres = sampleWorld(eye.x, eye.z, s) ? std::clamp((eye.y - s.height) * 0.0025, 0.01, 4.0) : 0.05;
+            moveWorldCamera(0.0, -dx * metres, dy * metres);
+        }
+    }
+
+    void dollyWorldCamera(double notches) {
+        if (!rightMouseHeld_) { moveWorldCamera(notches * flySpeed_ * 0.25, 0.0, 0.0); return; }
+        flySpeed_ = std::clamp(flySpeed_ * std::pow(1.2, notches), 2.0, 400.0);
+        worldPanel_->setFlySpeed(flySpeed_);
+        status_->setText(QString("Fly speed %1 m/s").arg(flySpeed_, 0, 'f', 0));
+    }
+
+    void flyWorldCamera() {
+        const double dt = std::min(static_cast<double>(flyClock_.nsecsElapsed()) * 1e-9, 0.1);
+        flyClock_.restart();
+        if (flyKeys_.isEmpty()) return;
+        auto axis = [this](int plus, int minus) { return (flyKeys_.contains(plus) ? 1.0 : 0.0) - (flyKeys_.contains(minus) ? 1.0 : 0.0); };
+        const double step = flySpeed_ * dt * (flyKeys_.contains(Qt::Key_Shift) ? 8.0 : 1.0);
+        moveWorldCamera(axis(Qt::Key_W, Qt::Key_S) * step, axis(Qt::Key_D, Qt::Key_A) * step, axis(Qt::Key_E, Qt::Key_Q) * step);
+    }
+
+    // First terrain hit along a viewport ray, up to 8 km away. Steps follow the clearance below the ray.
+    std::optional<Sage2WorldPosition> worldRay(double nx, double ny, double aspect) const {
+        Sage2WorldPosition eye{}; Sage2Camera lens{};
+        if (!worldPose(eye, lens)) return {};
+        const auto a = worldAxes(lens);
+        const double t = std::tan(static_cast<double>(lens.fov_y_deg) * 0.008726646259971648), u = (nx * 2.0 - 1.0) * t * aspect, v = (1.0 - ny * 2.0) * t;
+        const double ux = a.rz * -a.fy, uy = a.rx * -a.fz + a.rz * a.fx, uz = a.rx * a.fy; // right x forward
+        double dx = a.fx + a.rx * u + ux * v, dy = a.fy + uy * v, dz = a.fz + a.rz * u + uz * v;
+        const double inv = 1.0 / std::sqrt(dx * dx + dy * dy + dz * dz);
+        dx *= inv; dy *= inv; dz *= inv;
+        Sage2WorldSurfaceSample s{};
+        double near = 0.0, far = 0.0;
+        for (int i = 0; i < 128 && far < 8000.0; ++i) {
+            if (!sampleWorld(eye.x + dx * far, eye.z + dz * far, s)) return {};
+            const double clearance = eye.y + dy * far - s.height;
+            if (clearance <= 0.0) {
+                for (int k = 0; k < 18; ++k) {
+                    const double mid = (near + far) * 0.5;
+                    if (!sampleWorld(eye.x + dx * mid, eye.z + dz * mid, s)) return {};
+                    (eye.y + dy * mid > s.height ? near : far) = mid;
+                }
+                return Sage2WorldPosition{eye.x + dx * far, s.height, eye.z + dz * far};
+            }
+            near = far;
+            far += std::max(0.5 + far * 0.004, clearance * 0.6);
+        }
+        return {};
+    }
+
+    void applyWorldSettings(const Sage2WorldSettings& s) {
+        if (!worldOpen_) return;
+        if (session_->world.settings_set(session_->engine, &s) == SAGE2_OK) { worldSettings_ = s; return; }
+        console_->append(SAGE2_LOG_WARNING, "World settings rejected by the engine.");
+        Sage2WorldSettings current{};
+        if (session_->world.settings_get(session_->engine, &current) == SAGE2_OK) worldPanel_->setSettings(current);
+    }
+
+    void syncFoci() {
+        if (session_->world.set_foci(session_->engine, foci_.data(), static_cast<std::uint32_t>(foci_.size())) != SAGE2_OK)
+            console_->append(SAGE2_LOG_WARNING, "The engine rejected the streaming foci.");
+        worldStream_->map()->setFoci(foci_);
+    }
+
+    // ---- override layer
+    void armWorldBrush(bool on) {
+        brushArmed_ = on && worldOpen_;
+        worldPanel_->setArmed(brushArmed_);
+        const auto click = brushArmed_ ? WorldMap::Click::Brush : WorldMap::Click::Teleport;
+        if (brushArmed_ || worldMapClick_ == WorldMap::Click::Brush) worldStream_->setClick(worldMapClick_ = click);
+    }
+
+    void applyWorldBrush(const Sage2WorldPosition& at) {
+        if (!worldOpen_) return;
+        auto brush = worldPanel_->brush();
+        brush.desc.center = at;
+        if (brush.groundHeight) brush.desc.strength = static_cast<float>(at.y);
+        undo_.push(new WorldOverrideCommand(*this, worldFile_, worldLayers_[worldFile_].size(), {nextOverrideKey_++, brush.desc}, true));
+        status_->setText(QString("%1 at %2, %3").arg(worldOverrideTitle(brush.desc), grouped(at.x), grouped(at.z)));
+    }
+
+    void removeWorldOverride(quint64 key) {
+        const auto& layer = worldLayers_[worldFile_];
+        const auto it = std::find_if(layer.begin(), layer.end(), [key](const LiveOverride& o) { return o.view.key == key; });
+        if (it != layer.end()) undo_.push(new WorldOverrideCommand(*this, worldFile_, static_cast<std::size_t>(it - layer.begin()), it->view, false));
+    }
+
+    void clearWorldOverrides() {
+        const auto layer = worldLayers_[worldFile_];
+        if (layer.empty()) return;
+        auto all = new QUndoCommand(QString("Remove %1 overrides").arg(layer.size()));
+        for (std::size_t i = layer.size(); i-- > 0;) new WorldOverrideCommand(*this, worldFile_, i, layer[i].view, false, all);
+        undo_.push(all);
+    }
+
+    // The engine applies overrides in the order it received them, and a flatten
+    // after a raise is not a raise after a flatten: everything behind an insertion
+    // is therefore handed over again.
+    void editWorldLayer(const QString& file, std::size_t index, const WorldOverrideView& item, bool add) {
+        auto& layer = worldLayers_[file];
+        const bool live = worldOpen_ && file == worldFile_;
+        auto lift = [&](LiveOverride& o) { if (live && o.engineId) (void)session_->world.override_remove(session_->engine, std::exchange(o.engineId, 0)); };
+        if (add) {
+            index = std::min(index, layer.size());
+            for (std::size_t i = index; i < layer.size(); ++i) lift(layer[i]);
+            layer.insert(layer.begin() + static_cast<std::ptrdiff_t>(index), {item, 0});
+            if (live)
+                for (std::size_t i = index; i < layer.size(); ++i)
+                    if (session_->world.override_add(session_->engine, &layer[i].view.desc, &layer[i].engineId) != SAGE2_OK)
+                        console_->append(SAGE2_LOG_WARNING, QString("The engine rejected an override: %1").arg(worldOverrideTitle(layer[i].view.desc)));
+        } else if (index < layer.size() && layer[index].view.key == item.key) {
+            lift(layer[index]);
+            layer.erase(layer.begin() + static_cast<std::ptrdiff_t>(index));
+        }
+        saveWorldLayer(file);
+        if (file == worldFile_) syncWorldOverrides();
+    }
+
+    // The layer lives beside the cooked file: <world>.overrides.json. Cooking never touches it.
+    static QString worldLayerPath(const QString& file) { return file + ".overrides.json"; }
+
+    void saveWorldLayer(const QString& file) {
+        QJsonArray items;
+        for (const auto& o : worldLayers_[file]) {
+            const auto& d = o.view.desc;
+            items.append(QJsonObject{{"kind", static_cast<int>(d.kind)}, {"x", d.center.x}, {"y", d.center.y}, {"z", d.center.z},
+                                     {"radius_m", static_cast<double>(d.radius_m)}, {"strength", static_cast<double>(d.strength)}, {"biome", static_cast<int>(d.biome)}});
+        }
+        const auto path = worldLayerPath(file);
+        if (items.isEmpty()) { QFile::remove(path); return; }
+        QSaveFile out(path);
+        const auto text = QJsonDocument(QJsonObject{{"schema", "sage2.world.overrides.v1"}, {"overrides", items}}).toJson();
+        if (!out.open(QIODevice::WriteOnly) || out.write(text) != text.size() || !out.commit())
+            console_->append(SAGE2_LOG_WARNING, QString("Overrides could not be saved to %1: %2").arg(path, out.errorString()));
+    }
+
+    void loadWorldLayer(const QString& file) {
+        if (worldLayers_.contains(file)) return; // this session's layer and its undo history are newer
+        QFile in(worldLayerPath(file));
+        if (!in.exists()) return;
+        QJsonParseError error{};
+        const auto root = in.open(QIODevice::ReadOnly) ? QJsonDocument::fromJson(in.readAll(), &error).object() : QJsonObject{};
+        in.close();
+        std::vector<LiveOverride> layer;
+        bool valid = root["schema"].toString() == "sage2.world.overrides.v1" && root["overrides"].isArray();
+        const auto items = root["overrides"].toArray();
+        valid = valid && items.size() <= SAGE2_WORLD_MAX_OVERRIDES;
+        for (const auto& value : items) {
+            if (!valid) break;
+            const auto o = value.toObject();
+            Sage2WorldOverride d{};
+            d.kind = static_cast<std::uint32_t>(o["kind"].toInt(-1));
+            d.center = {o["x"].toDouble(NAN), o["y"].toDouble(NAN), o["z"].toDouble(NAN)};
+            d.radius_m = static_cast<float>(o["radius_m"].toDouble(NAN));
+            d.strength = static_cast<float>(o["strength"].toDouble(NAN));
+            d.biome = static_cast<std::uint32_t>(o["biome"].toInt(-1));
+            valid = d.kind <= SAGE2_WORLD_OVERRIDE_PAINT_BIOME && d.biome < SAGE2_BIOME_COUNT && std::isfinite(d.center.x) && std::isfinite(d.center.y) &&
+                    std::isfinite(d.center.z) && std::isfinite(d.radius_m) && d.radius_m > 0.0f && std::isfinite(d.strength);
+            layer.push_back({{nextOverrideKey_++, d}, 0});
+        }
+        if (valid) { worldLayers_[file] = std::move(layer); return; }
+        // Keep the unreadable file: the next edit writes a new one.
+        const auto kept = in.fileName() + ".damaged";
+        const bool moved = !QFile::exists(kept) && in.rename(kept);
+        console_->append(SAGE2_LOG_ERROR, QString("The override layer %1 is damaged and was ignored%2").arg(worldLayerPath(file), moved ? QString("; it was kept as %1").arg(kept) : QString(".")));
+    }
+
+    void syncWorldOverrides() {
+        std::vector<WorldOverrideView> views;
+        for (const auto& o : worldLayers_[worldFile_]) views.push_back(o.view);
+        poseDirty_ = true; // the ground under the camera and the target may have moved
+        worldPanel_->setOverrides(views);
+        worldStream_->map()->setOverrides(std::move(views));
+    }
+
+    // ---- throttled refresh: 10 Hz markers, 5 Hz partition, 4 Hz statistics
+    void refreshWorldPanels() {
+        QElapsedTimer clock;
+        clock.start();
+        const qint64 now = worldClock_.elapsed();
+        auto due = [now](qint64& at, qint64 period) { if (at && now - at < period) return false; at = std::max<qint64>(now, 1); return true; };
+        const bool panel = worldPanel_->isVisible(), stream = worldStream_->isVisible();
+        auto map = worldStream_->map();
+        if ((panel || stream) && due(poseAt_, 100)) {
+            Sage2WorldPosition eye{}, origin{}; Sage2Camera lens{}; Sage2WorldSurfaceSample under{};
+            const bool moved = worldPose(eye, lens) && (std::memcmp(&eye, &shownEye_, sizeof eye) || lens.yaw_deg != shownLens_.yaw_deg || lens.pitch_deg != shownLens_.pitch_deg);
+            // Sampling the generator costs real time, so a resting camera does none.
+            if ((moved || poseDirty_) && sampleWorld(eye.x, eye.z, under)) {
+                poseDirty_ = false;
+                shownEye_ = eye;
+                shownLens_ = lens;
+                (void)session_->world.camera_get(session_->engine, &eye, &origin);
+                const auto target = worldRay(0.5, 0.5, 1.0);
+                worldPanel_->setPose(eye, origin, under);
+                worldPanel_->setTarget(target, target ? std::hypot(target->x - eye.x, target->y - eye.y, target->z - eye.z) : 0.0);
+                map->setCamera(eye, lens.yaw_deg, lens.fov_y_deg);
+                map->setBrush(target, static_cast<double>(worldPanel_->brush().desc.radius_m));
+            }
+        } else if (due(statsAt_, 250)) {
+            if (session_->world.stats_get(session_->engine, &worldStats_) == SAGE2_OK && stream) worldStream_->setStats(worldStats_);
+        } else if (stream && due(nodesAt_, 200)) {
+            auto count = static_cast<std::uint32_t>(worldNodes_.size());
+            if (session_->world.nodes_snapshot(session_->engine, worldNodes_.data(), count, &count) == SAGE2_OK) map->setNodes(worldNodes_);
+        } else if (stream) {
+            map->refineBackdrop(2.0);
+        }
+        worldUiMs_ = static_cast<double>(clock.nsecsElapsed()) * 1e-6;
+        worldUiMaxMs_ = std::max(worldUiMaxMs_, worldUiMs_);
+        worldUiSumMs_ += worldUiMs_;
+        ++worldUiFrames_;
+    }
+
+    void updateWorldCrumb() {
+        crumb_->setText(QString("<span style='color:#d9dbe1; font-weight:600'>%1</span>"
+                                "<span style='color:#7c818c'>&nbsp;&nbsp;/&nbsp;&nbsp;%2 nodes drawn · %3 trees · %4</span>")
+                            .arg(QFileInfo(worldFile_).completeBaseName().toHtmlEscaped()).arg(grouped(worldStats_.drawn_nodes))
+                            .arg(grouped(worldStats_.foliage_meshes_drawn + worldStats_.impostors_drawn))
+                            .arg(worldStats_.inflight_nodes ? QString("streaming %1").arg(worldStats_.inflight_nodes) : QString("settled")));
+    }
+
     // --------------------------------------------------------- M2 Asset DB & Scene Save/Load
     void initAssetDatabase() {
         const std::filesystem::path dbPath = (m2Test_ || QCoreApplication::arguments().contains("--import-report"))
@@ -1525,10 +2200,6 @@ private:
     void togglePlayMode() {
         importer_.finished={}; importer_.diagnostic={}; importer_.cancel();
         if (playing_) stopPlayMode();
-        if (hudFont_ != SAGE2_INVALID_FONT) {
-            (void)session_->overlay.destroy_font(session_->engine, hudFont_);
-            hudFont_ = SAGE2_INVALID_FONT;
-        }
         else startPlayMode(1);
     }
 
@@ -1923,6 +2594,7 @@ private:
                 telemetryPanel_->refresh(pacing, rg, mem, qcaps, jst, passes);
             }
         }
+        if (worldOpen_) updateWorldCrumb();
     }
 
     void tick() {
@@ -2413,6 +3085,7 @@ private:
             const bool capture = captureRequested_ ||
                 (test_ && (ticks_ == 25 || ticks_ == 50 || ticks_ == 110)) ||
                 (lookdevTest_ && (ticks_ == 22 || ticks_ == 26 || ticks_ == 32 || ticks_ == 38 || ticks_ == 42 || ticks_ == 54));
+            if (worldOpen_) flyWorldCamera();
             Sage2GraphicsFrame frame{};
             instance_.presentAboutToBeQueued(viewport_);
             const auto status = session_->graphics.draw(session_->engine, suspend ? 0 : static_cast<std::uint32_t>(size.width()),
@@ -2426,7 +3099,10 @@ private:
             }
             if (frame.skipped) ++suspended_;
             else updateStats(frame, size);
-            if (capture && frame.captured_bytes) {
+            if (worldOpen_) refreshWorldPanels();
+            if (fxDock_->isVisible() && (!fxClock_.isValid() || fxClock_.elapsed() > 250)) refreshEffects();
+            if (m8Test_ && !frame.skipped && worldTestStep(frame)) return;
+            if (capture && frame.captured_bytes && !m8Test_) {
                 std::string fname = std::to_string(ticks_) + ".ppm";
                 if (lookdevTest_) {
                     if (ticks_ == 22) fname = "lit.ppm";
@@ -2491,13 +3167,17 @@ private:
                 timer_.stop();
                 close();
             }
-        } catch (const std::exception& e) {
+        // Not std::exception: the static .NET nethost library brings a private typeinfo
+        // for it into this executable, so that handler never matches what libc++ throws.
+        } catch (const std::runtime_error& e) {
             std::fprintf(stderr, "SAGE Lab: %s\n", e.what());
             timer_.stop();
             shutdown();
             QApplication::exit(1);
         }
     }
+
+#include "world_self_test.inl"
 
     void shutdown() noexcept {
         if (!session_) return;
@@ -2526,12 +3206,13 @@ private:
     void closeEvent(QCloseEvent* e) override {
         commitEdit();
         saveLayout();
+        undo_.clear(); // commands must not reach an engine that is gone
         shutdown();
         QMainWindow::closeEvent(e);
     }
 
     // State.
-    bool test_{}, lookdevTest_{}, m2Test_{}, m3Test_{}, m4Test_{}, m5Test_{}, m6Test_{}, m7Test_{}, attached_{}, captureRequested_{}, layoutReady_{}, showcaseBooted_{}, rightMouseHeld_{};
+    bool test_{}, lookdevTest_{}, m2Test_{}, m3Test_{}, m4Test_{}, m5Test_{}, m6Test_{}, m7Test_{}, m8Test_{}, attached_{}, captureRequested_{}, layoutReady_{}, showcaseBooted_{}, rightMouseHeld_{};
     bool playing_{}, hudEnabled_{};
     int playRevision_{1};
     unsigned scriptReloadCount_{}, m3Picks_{}, splineSpawnCount_{};
@@ -2572,6 +3253,31 @@ private:
     int workspace_{Layout};
     QHash<int, QByteArray> states_;
 
+    // Streamed world.
+    struct LiveOverride { WorldOverrideView view; std::uint64_t engineId{}; };
+    bool worldOpen_{}, brushArmed_{}, stayAboveGround_{true};
+    QString worldFile_;
+    QHash<QString, std::vector<LiveOverride>> worldLayers_; // per world file, in application order
+    quint64 nextOverrideKey_{1};
+    std::vector<Sage2WorldPosition> foci_;
+    std::optional<Sage2WorldSettings> worldSettings_; // carried over to the next world opened
+    Sage2WorldSettings worldDefaults_{};
+    Sage2Camera sceneCamera_{};
+    std::uint32_t sceneRenderMode_{};
+    Sage2WorldStats worldStats_{};
+    std::vector<Sage2WorldNodeInfo> worldNodes_;
+    QSet<int> flyKeys_;
+    double flySpeed_{24.0}, worldUiMs_{}, worldUiMaxMs_{}, worldUiSumMs_{};
+    std::uint64_t worldUiFrames_{};
+    QElapsedTimer flyClock_, worldClock_;
+    qint64 poseAt_{}, statsAt_{}, nodesAt_{};
+    bool poseDirty_{};
+    Sage2WorldPosition shownEye_{};
+    Sage2Camera shownLens_{};
+    WorldMap::Click worldMapClick_{WorldMap::Click::Teleport};
+    Sage2WorldCookResult cooked_{};
+    double lastCookSeconds_{};
+
     // Widgets.
     Outliner* outliner_{};
     Inspector* inspector_{};
@@ -2584,7 +3290,13 @@ private:
     GameplayPanel* gameplayPanel_{};
     SculptShelf* shelf_{};
     SculptTools* sculptTools_{};
-    PanelDock *outlinerDock_{}, *rendererDock_{}, *inspectorDock_{}, *libraryDock_{}, *browserDock_{}, *sculptDock_{}, *shelfDock_{};
+    WorldPanel* worldPanel_{};
+    WorldStreamPanel* worldStream_{};
+    PanelDock *outlinerDock_{}, *rendererDock_{}, *inspectorDock_{}, *libraryDock_{}, *browserDock_{}, *sculptDock_{}, *shelfDock_{}, *worldDock_{}, *partitionDock_{}, *fxDock_{};
+    FxPanel* fxPanel_{};
+    QElapsedTimer fxClock_;
+    bool fxSearchPath_{};
+    std::uint32_t fxReloads_{};
     std::vector<PanelDock*> docks_;
     Segmented* workspaces_{};
     std::array<QToolButton*, 5> railButtons_{};
@@ -2600,6 +3312,7 @@ bool Viewport::event(QEvent* event) {
 }
 
 void Viewport::keyPressEvent(QKeyEvent* e) { lab_.viewportKey(e); }
+void Viewport::keyReleaseEvent(QKeyEvent* e) { lab_.viewportKeyReleased(e); }
 
 void Viewport::mousePressEvent(QMouseEvent* e) {
     requestActivate();
@@ -2645,11 +3358,12 @@ void Viewport::wheelEvent(QWheelEvent* e) {
 
 int main(int argc, char** argv) {
     qputenv("QT_VULKAN_LIB", QByteArray(SAGE2_VULKAN_LIBRARY));
+    sage2::window::ignore_saved_windows();
     QApplication app(argc, argv);
     theme::apply(app);
     app.setApplicationName("SAGE·Lab");
     app.setOrganizationName("SAGE2");
-    bool test = false, lookdevTest = false, m2Test = false, m3Test = false, m4Test = false, m5Test = false, m6Test = false, m7Test = false;
+    bool test = false, lookdevTest = false, m2Test = false, m3Test = false, m4Test = false, m5Test = false, m6Test = false, m7Test = false, m8Test = false;
     std::filesystem::path captures = "captures/qt";
     std::filesystem::path gltfPath, hdrPath, fontPath;
     QString importBlend,importReport,importBundlePath;
@@ -2663,6 +3377,7 @@ int main(int argc, char** argv) {
         else if (arg == "--m5-self-test") m5Test = true;
         else if (arg == "--m6-self-test") m6Test = true;
         else if (arg == "--m7-self-test") m7Test = true;
+        else if (arg == "--m8-self-test") m8Test = true;
         else if (arg == "--capture-dir" && i + 1 < argc) captures = argv[++i];
         else if (arg == "--gltf" && i + 1 < argc) gltfPath = argv[++i];
         else if (arg == "--hdr" && i + 1 < argc) hdrPath = argv[++i];
@@ -2676,12 +3391,12 @@ int main(int argc, char** argv) {
         QSettings::setPath(QSettings::IniFormat,QSettings::UserScope,QFileInfo(importReport).absolutePath()+"/settings");
     }
     try {
-        Lab lab(test, lookdevTest, m2Test, m3Test, m4Test, m5Test, m6Test, m7Test, captures, gltfPath, hdrPath, fontPath);
+        Lab lab(test, lookdevTest, m2Test, m3Test, m4Test, m5Test, m6Test, m7Test, m8Test, captures, gltfPath, hdrPath, fontPath);
         lab.show();
         if (!importBundlePath.isEmpty()) lab.requestBlendImport(importBundlePath,importReport,true);
         else if (!importBlend.isEmpty()) lab.requestBlendImport(importBlend,importReport);
         return app.exec();
-    } catch (const std::exception& e) {
+    } catch (const std::runtime_error& e) { // see Lab::tick
         std::fprintf(stderr, "SAGE Lab: %s\n", e.what());
         return 1;
     }

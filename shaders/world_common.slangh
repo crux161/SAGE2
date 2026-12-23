@@ -1,0 +1,185 @@
+// SPDX-License-Identifier: Apache-2.0
+// M8 streamed-world declarations shared by the expansion, shadow, G-buffer and
+// lighting stages. Every position here is relative to the 256 m snapped render
+// origin, so one lattice cell is a whole number of noise periods and the
+// materials never swim or jump when the origin moves.
+#ifndef SAGE2_WORLD_COMMON
+#define SAGE2_WORLD_COMMON
+
+struct WorldUniforms {
+    float4 delta_aerial;   // xyz = this origin - previous origin, w = aerial range (m)
+    float4 sea;            // x = sea plane y, y = time (s), z = terrain sun shadows, w = origin y
+    float4 sun_color;      // rgb = irradiance at the ground
+    float4 bvh_offset;     // added to a position before tracing the proxy BVH
+    int4   surface[3];     // xy = origin in texels per clipmap level
+    float4 csm;            // xyz = metres per texel per cascade, w = cascade resolution
+    float4 card_extent[4]; // x = half size, y = centre height, per species
+    float4 biome;          // coast, forest, mountain, city at the camera
+};
+
+struct WorldCard {
+    float4 pos_scale;
+    uint   species_tint;   // species | tint << 8
+    float  yaw;
+    float  lean_x;
+    float  lean_z;
+};
+
+static const uint kCardTile = 128u;
+static const uint kCardMips = 6u;
+static const uint kCardViewTexels = 21840u; // 128^2 + 64^2 + ... + 4^2
+static const uint kCardAzimuths = 8u;
+
+float wfrac_hash(int2 p, int period) {
+    uint2 q = uint2(((p % period) + period) % period);
+    uint h = q.x * 374761393u + q.y * 668265263u;
+    h = (h ^ (h >> 13)) * 1274126177u;
+    return float((h ^ (h >> 16)) & 0xFFFFFFu) * (1.0 / 16777216.0);
+}
+// Value noise tiling every 256 m; cells_per_256 = lattice cells across the period.
+float wnoise(float2 p, int cells_per_256) {
+    p *= float(cells_per_256) * (1.0 / 256.0);
+    float2 i = floor(p), f = p - i;
+    f = f * f * (3.0 - 2.0 * f);
+    int2 c = int2(i);
+    return lerp(lerp(wfrac_hash(c, cells_per_256), wfrac_hash(c + int2(1, 0), cells_per_256), f.x),
+                lerp(wfrac_hash(c + int2(0, 1), cells_per_256), wfrac_hash(c + int2(1, 1), cells_per_256), f.x), f.y);
+}
+float wfbm(float2 p, int cells) {
+    return wnoise(p, cells) * 0.5 + wnoise(p + 37.0, cells * 2) * 0.27 + wnoise(p + 91.0, cells * 4) * 0.15 + wnoise(p + 13.0, cells * 8) * 0.08;
+}
+
+// Cards turn about the vertical axis; two baked elevations cover ground and air.
+void card_basis(float3 to_eye, out float3 right, out float3 up, out float3 facing, out uint row) {
+    float3 d = normalize(to_eye);
+    float2 hz = d.xz;
+    float hl = length(hz);
+    float3 h = hl > 1e-3 ? float3(hz.x / hl, 0.0, hz.y / hl) : float3(0.0, 0.0, 1.0);
+    row = d.y > 0.46 ? 1u : 0u;
+    float e = row == 1u ? 0.85 : 0.12;
+    right = normalize(cross(float3(0.0, 1.0, 0.0), h));
+    facing = h * cos(e) + float3(0.0, sin(e), 0.0);
+    up = cross(facing, right);
+}
+uint card_view_base(uint species, float yaw, float3 facing, uint row) {
+    float az = atan2(facing.x, facing.z) - yaw;
+    int k = int(round(az * (float(kCardAzimuths) / 6.28318530718)));
+    uint kk = uint(((k % 8) + 8) % 8);
+    return ((species * 2u + row) * kCardAzimuths + kk) * kCardViewTexels;
+}
+uint card_texel_index(uint view_base, float2 uv, float px_size) {
+    float want = log2(max(float(kCardTile) / max(px_size, 1.0), 1.0));
+    uint mip = min(uint(want + 0.35), kCardMips - 1u);
+    uint side = kCardTile >> mip;
+    uint off = 0u;
+    for (uint m = 0u; m < mip; ++m) { uint s = kCardTile >> m; off += s * s; }
+    uint2 t = min(uint2(saturate(uv) * float(side)), uint2(side - 1u, side - 1u));
+    return view_base + off + t.y * side + t.x;
+}
+float3 oct_unpack8(uint v) {
+    float2 o = float2(float(v & 255u), float((v >> 8) & 255u)) * (2.0 / 255.0) - 1.0;
+    float3 n = float3(o, 1.0 - abs(o.x) - abs(o.y));
+    if (n.z < 0.0) n.xy = (1.0 - abs(n.yx)) * float2(n.x >= 0.0 ? 1.0 : -1.0, n.y >= 0.0 ? 1.0 : -1.0);
+    return normalize(n);
+}
+
+// species: 0 pine, 1 broadleaf, 2 snow pine, 3 grass
+float3 foliage_albedo(uint species, float tint, float shade, float height, bool bark, float up) {
+    if (bark) return float3(0.085, 0.062, 0.046) * (0.8 + 0.4 * tint);
+    float3 a = float3(0.030, 0.066, 0.030), b = float3(0.050, 0.092, 0.036);
+    if (species == 1u) { a = float3(0.052, 0.105, 0.026); b = float3(0.130, 0.150, 0.036); }
+    if (species == 2u) { a = float3(0.026, 0.055, 0.034); b = float3(0.040, 0.075, 0.044); }
+    if (species == 3u) { a = float3(0.075, 0.115, 0.032); b = float3(0.175, 0.175, 0.062); }
+    float3 c = lerp(a, b, tint) * lerp(0.62, 1.22, shade);
+    if (species == 3u) c *= lerp(0.45, 1.15, height);
+    if (species == 2u) c = lerp(c, float3(0.70, 0.74, 0.80), smoothstep(0.15, 0.75, up) * 0.82);
+    return c;
+}
+#endif
+
+#ifdef SAGE2_WORLD_SET
+#ifndef SAGE2_WORLD_SET_DECLS
+#define SAGE2_WORLD_SET_DECLS
+[[vk::binding(0, 1)]] ConstantBuffer<WorldUniforms> ws;
+[[vk::binding(1, 1)]] StructuredBuffer<uint> surf_texels;  // height, splat0, splat1 per texel
+[[vk::binding(2, 1)]] StructuredBuffer<int2> surf_keys;
+[[vk::binding(3, 1)]] Texture2DArray<float> csm_map;
+[[vk::binding(4, 1)]] SamplerState csm_sampler;
+[[vk::binding(5, 1)]] StructuredBuffer<uint> card_atlas;
+[[vk::binding(6, 1)]] StructuredBuffer<WorldCard> world_cards;
+
+static const float kSurfTexel[3] = { 1.0, 4.0, 16.0 };
+
+bool surf_index(uint level, int2 texel, out uint index) {
+    int2 tile = texel >> 6;
+    uint slot = level * 64u + uint(tile.y & 7) * 8u + uint(tile.x & 7);
+    index = (slot * 4096u + uint(texel.y & 63) * 64u + uint(texel.x & 63)) * 3u;
+    return all(surf_keys[slot] == tile);
+}
+// Bilinear height relative to the render origin; false where no tile is resident.
+bool surf_height(float2 xz, uint first_level, out float height) {
+    height = -1e6;
+    for (uint l = first_level; l < 3u; ++l) {
+        float2 p = xz / kSurfTexel[l];
+        float2 b = floor(p), f = p - b;
+        int2 t = int2(b) + ws.surface[l].xy;
+        uint i00, i10, i01, i11;
+        if (!surf_index(l, t, i00) || !surf_index(l, t + int2(1, 0), i10) || !surf_index(l, t + int2(0, 1), i01) || !surf_index(l, t + int2(1, 1), i11)) continue;
+        height = lerp(lerp(asfloat(surf_texels[i00]), asfloat(surf_texels[i10]), f.x),
+                      lerp(asfloat(surf_texels[i01]), asfloat(surf_texels[i11]), f.x), f.y) - ws.sea.w;
+        return true;
+    }
+    return false;
+}
+float4 unpack4(uint v) { return float4(float(v & 255u), float((v >> 8) & 255u), float((v >> 16) & 255u), float(v >> 24)) * (1.0 / 255.0); }
+// Biome splat: a = sand, grass, forest floor, rock; b = snow, paved, dirt, wet.
+bool surf_splat(float2 xz, uint first_level, out float4 a, out float4 b) {
+    a = float4(0.0, 1.0, 0.0, 0.0); b = float4(0.0, 0.0, 0.0, 0.0);
+    for (uint l = first_level; l < 3u; ++l) {
+        float2 p = xz / kSurfTexel[l];
+        float2 bs = floor(p), f = p - bs;
+        int2 t = int2(bs) + ws.surface[l].xy;
+        uint i[4];
+        if (!surf_index(l, t, i[0]) || !surf_index(l, t + int2(1, 0), i[1]) || !surf_index(l, t + int2(0, 1), i[2]) || !surf_index(l, t + int2(1, 1), i[3])) continue;
+        float w[4] = { (1.0 - f.x) * (1.0 - f.y), f.x * (1.0 - f.y), (1.0 - f.x) * f.y, f.x * f.y };
+        a = 0.0; b = 0.0;
+        for (uint k = 0u; k < 4u; ++k) { a += unpack4(surf_texels[i[k] + 1u]) * w[k]; b += unpack4(surf_texels[i[k] + 2u]) * w[k]; }
+        return true;
+    }
+    return false;
+}
+static const float3 kSplatColor[7] = {
+    float3(0.44, 0.375, 0.27), float3(0.092, 0.128, 0.036), float3(0.082, 0.066, 0.036), float3(0.215, 0.203, 0.188),
+    float3(0.80, 0.835, 0.885), float3(0.30, 0.285, 0.262), float3(0.175, 0.128, 0.082) };
+float3 splat_mean(float4 a, float4 b) {
+    float3 c = kSplatColor[0] * a.x + kSplatColor[1] * a.y + kSplatColor[2] * a.z + kSplatColor[3] * a.w
+             + kSplatColor[4] * b.x + kSplatColor[5] * b.y + kSplatColor[6] * b.z;
+    return c / max(a.x + a.y + a.z + a.w + b.x + b.y + b.z, 1e-3) * (1.0 - 0.45 * b.w);
+}
+float3 surf_normal(float2 xz, uint level) {
+    float e = kSurfTexel[level], c, x, z;
+    if (!surf_height(xz, level, c) || !surf_height(xz + float2(e, 0.0), level, x) || !surf_height(xz + float2(0.0, e), level, z)) return float3(0.0, 1.0, 0.0);
+    return normalize(float3(c - x, e, c - z));
+}
+// Heightfield trace for bounce and reflection rays (terrain has no proxy boxes).
+bool surf_trace(float3 ro, float3 rd, float t_max, out float t_hit) {
+    t_hit = t_max;
+    float t = 0.6, prev = 0.0, prev_gap = 1e3, step_len = 0.9;
+    for (int i = 0; i < 14 && t < t_max; ++i) {
+        float3 p = ro + rd * t;
+        float h;
+        if (!surf_height(p.xz, t < 60.0 ? 0u : 1u, h)) return false;
+        float gap = p.y - h;
+        if (gap < 0.0) {
+            if (gap < -(step_len * 1.5 + 2.0)) return false; // started under an island or bridge
+            t_hit = lerp(prev, t, prev_gap / max(prev_gap - gap, 1e-3));
+            return true;
+        }
+        prev = t; prev_gap = gap;
+        step_len = max(step_len * 1.35, gap * 0.5);
+        t += step_len;
+    }
+    return false;
+}
+#endif
+#endif

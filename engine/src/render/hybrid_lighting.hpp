@@ -233,6 +233,7 @@ public:
         caps_.compute_bvh_rt_active = 1u;
     }
 
+    [[nodiscard]] std::span<const Sage2LightDesc> lights() const noexcept { return lights_.lights(); }
     void clear_lights() noexcept { lights_.clear(); probes_dirty_ = true; }
     bool add_light(const Sage2LightDesc& l) {
         const bool ok = lights_.add(l);
@@ -259,8 +260,21 @@ public:
     }
 
 #ifdef SAGE2_WITH_GRAPHICS
+    // M8: the streamed world adds descriptor set 1 (surface clipmap, cascades, impostors)
+    // and supplies its own shadow matrices and origin change.
+    struct WorldInputs {
+        VkDescriptorSet set{};
+        const float (*cascades)[4][4]{};
+        float origin_delta[3]{};
+        GraphResourceId rg_csm{}, rg_cards{}, rg_instances{};
+    };
     bool initialize_gpu(VkDevice device, const VolkDeviceTable* d, VmaAllocator allocator,
-                        VkPipelineCache pipeline_cache, const LightingShadersSpv& spv);
+                        VkPipelineCache pipeline_cache, const LightingShadersSpv& spv,
+                        VkDescriptorSetLayout world_layout = VK_NULL_HANDLE);
+    [[nodiscard]] std::uint64_t temporal_frame() const noexcept { return temporal_frame_; }
+    // View distance in .w (0 = sky) at render resolution, for passes added after record_passes.
+    [[nodiscard]] VkImageView distance_view() const noexcept { return gbuf_world_.view; }
+    [[nodiscard]] GraphResourceId rg_distance() const noexcept { return rg_distance_; }
     void destroy_gpu() noexcept;
 
     struct ExternalVisBufInputs {
@@ -293,6 +307,7 @@ public:
         GraphResourceId rg_atmo_sky{};
         GraphResourceId rg_atmo_aerial{};
         GraphResourceId rg_post{};
+        const WorldInputs* world{};
     };
 
     Sage2Result record_passes(RenderGraph& rg,
@@ -382,6 +397,7 @@ private:
     GpuImg gbuf_albedo_{};
     GpuImg gbuf_normal_{};
     GpuImg gbuf_world_{};
+    GraphResourceId rg_distance_{};
     GpuImg gbuf_motion_{};
     GpuImg gbuf_prev_normal_{};
     GpuImg gbuf_prev_world_{};
@@ -395,6 +411,7 @@ private:
     GpuImg taa_hist_[2]{};
     int cur_hist_idx_{0};
     int exec_hist_idx_{0};
+    const WorldInputs* world_{};
 #endif
 };
 

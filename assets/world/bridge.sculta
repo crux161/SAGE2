@@ -1,0 +1,18 @@
+# Vermilion arched span. Length on X (+-5.5), width +-1.7, deck crown at z = 1.55 and
+# deck ends at z = 0, as the mesh it replaces. The generator stretches X about 2.6 times
+# more than the width, so posts and beams are drawn thin along X to come out square.
+def arc(x) = 1.55*(1-(x/5.5)*(x/5.5))
+# Closed strip following the arc between two heights above the deck; y0..y1 is its width.
+def strip(a, b, y0, y1, n) = extrude2d([(-5.5+11.0*i/n, arc(-5.5+11.0*i/n)+a) for i in range(n+1)] + [(5.5-11.0*i/n, arc(5.5-11.0*i/n)+b) for i in range(n+1)], -y1, -y0) | rot(90,0,0)
+
+deck = strip(-0.110, 0.0, -1.500, 1.500, 16) | mat("timber") | smooth(30)
+girders = [strip(-0.480, -0.100, y-0.110, y+0.110, 16) for y in [-0.900,0.900]] | mat("paint") | smooth(30)
+fascia = [strip(-0.260, 0.060, y-0.070, y+0.070, 16) for y in [-1.550,1.550]] | mat("paint") | smooth(30)
+joists = [box(0.070,3.340,0.130, at=(k*1.100,0,arc(k*1.100)-0.180)) for k in range(-4,5)] | mat("paint") | flat()
+
+handrail = [strip(0.560, 0.650, y-0.062, y+0.062, 16) for y in [-1.550,1.550]] | mat("paint") | smooth(30)
+midrail = [strip(0.300, 0.350, y-0.035, y+0.035, 16) for y in [-1.550,1.550]] | mat("paint") | smooth(30)
+_sites = [(-5.460+1.3650*(k%9), 1.550*(2*(k//9)-1)) for k in range(18)]
+posts = [box(0.055,0.150,1.050, at=(x,y,arc(x)+0.215)) for (x,y) in _sites] | mat("paint") | flat()
+caps = [loft([(0.720,[(-0.034,-0.095),(0.034,-0.095),(0.034,0.095),(-0.034,0.095)]), (0.775,[(-0.036,-0.100),(0.036,-0.100),(0.036,0.100),(-0.036,0.100)]), (0.850,[(-0.012,-0.034),(0.012,-0.034),(0.012,0.034),(-0.012,0.034)])]) | move(x,y,arc(x)) for (x,y) in _sites] | mat("bronze") | smooth(30)
+abutments = [box(0.180,3.400,0.700, at=(x,0,-0.350)) for x in [-5.410,5.410]] | mat("stone") | flat()

@@ -148,7 +148,7 @@ struct HwVsOut {
 };
 
 [shader("vertex")]
-HwVsOut hw_vertex_main(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
+HwVsOut hw_vertex_main(uint vid : SV_VertexID, uint iid : SV_VulkanInstanceID) {
     HwVsOut o;
     o.position = float4(2.0, 2.0, 0.0, 1.0);
     o.vis_id = 0u;

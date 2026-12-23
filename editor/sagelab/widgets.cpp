@@ -9,11 +9,13 @@
 #include <QMenu>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QSlider>
 #include <QStackedWidget>
 #include <QTabBar>
 #include <QToolButton>
 #include <QVBoxLayout>
 #include <algorithm>
+#include <cmath>
 
 namespace lab {
 QToolButton* toolButton(Glyph glyph, const QString& tip, std::function<void()> onClick, QWidget* parent) {
@@ -31,6 +33,19 @@ QLabel* label(const QString& text, const char* objectName, QWidget* parent) {
     auto l = new QLabel(text, parent);
     if (objectName) l->setObjectName(objectName);
     return l;
+}
+
+void quietWheel(QWidget* field) {
+    struct Filter final : QObject {
+        using QObject::QObject;
+        bool eventFilter(QObject* watched, QEvent* event) override {
+            if (event->type() != QEvent::Wheel || static_cast<QWidget*>(watched)->hasFocus()) return false;
+            event->ignore(); // the parent scroll area takes it
+            return true;
+        }
+    };
+    field->setFocusPolicy(Qt::StrongFocus);
+    field->installEventFilter(new Filter(field));
 }
 
 QWidget* hline(QWidget* parent) {
@@ -294,6 +309,58 @@ void Vec3Editor::setValue(const std::array<double, 3>& v) {
     syncing_ = false;
 }
 
+// -------------------------------------------------------------- SliderField
+SliderField::SliderField(double min, double max, double step, int decimals, const QString& suffix, bool deferred, QWidget* parent)
+    : QWidget(parent), deferred_{deferred} {
+    auto row = new QHBoxLayout(this);
+    row->setContentsMargins(0, 0, 0, 0);
+    row->setSpacing(8);
+    slider_ = new QSlider(Qt::Horizontal);
+    slider_->setMinimumWidth(48);
+    spin_ = new QDoubleSpinBox;
+    spin_->setButtonSymbols(QAbstractSpinBox::NoButtons);
+    spin_->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+    spin_->setKeyboardTracking(false);
+    spin_->setFixedWidth(78);
+    quietWheel(slider_);
+    quietWheel(spin_);
+    row->addWidget(slider_, 1);
+    row->addWidget(spin_);
+    setSpec(min, max, step, decimals, suffix);
+    QObject::connect(slider_, &QSlider::valueChanged, this, [this](int ticks) {
+        if (syncing_) return;
+        syncing_ = true;
+        spin_->setValue(spin_->minimum() + ticks * step_);
+        syncing_ = false;
+        if (changed && !(deferred_ && slider_->isSliderDown())) changed(spin_->value());
+    });
+    QObject::connect(slider_, &QSlider::sliderReleased, this, [this] { if (deferred_ && changed) changed(spin_->value()); });
+    QObject::connect(spin_, &QDoubleSpinBox::valueChanged, this, [this](double v) {
+        if (syncing_) return;
+        setValue(v);
+        if (changed) changed(v);
+    });
+}
+
+void SliderField::setSpec(double min, double max, double step, int decimals, const QString& suffix) {
+    syncing_ = true;
+    step_ = step;
+    spin_->setDecimals(decimals);
+    spin_->setRange(min, max);
+    spin_->setSingleStep(step);
+    spin_->setSuffix(suffix);
+    slider_->setRange(0, static_cast<int>(std::lround((max - min) / step)));
+    slider_->setValue(static_cast<int>(std::lround((spin_->value() - min) / step)));
+    syncing_ = false;
+}
+
+void SliderField::setValue(double v) {
+    syncing_ = true;
+    spin_->setValue(v);
+    slider_->setValue(static_cast<int>(std::lround((v - spin_->minimum()) / step_)));
+    syncing_ = false;
+}
+
 // --------------------------------------------------------------- StatusPill
 StatusPill::StatusPill(QWidget* parent) : QWidget(parent) {}
 
@@ -310,6 +377,7 @@ QSize StatusPill::sizeHint() const {
 }
 
 void StatusPill::paintEvent(QPaintEvent*) {
+    if (text_.isEmpty()) return; // nothing measured yet
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing);
     p.setPen(Qt::NoPen);

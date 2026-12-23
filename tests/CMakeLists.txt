@@ -108,6 +108,13 @@ if(SAGE2_BUILD_GRAPHICS)
                              m6.shader-visbuf-sw-raster m6.shader-visbuf-hiz m6.shader-visbuf-shade PROPERTIES LABELS m6)
         set_tests_properties(m7.shader-lighting-gbuffer m7.shader-lighting-eval m7.shader-lighting-svgf-temporal
                              m7.shader-lighting-svgf-atrous m7.shader-lighting-taa PROPERTIES LABELS m7)
+        foreach(spv IN LISTS SAGE2_WORLD_SPV)
+            get_filename_component(name "${spv}" NAME_WLE)
+            string(REPLACE "_" "-" name "${name}")
+            string(REPLACE "." "-" name "${name}")
+            add_test(NAME m8.shader-${name} COMMAND "${SAGE2_SPIRV_VAL}" --target-env vulkan1.3 "${spv}")
+            set_tests_properties(m8.shader-${name} PROPERTIES LABELS m8)
+        endforeach()
     endif()
     add_test(NAME m1.lookdev-sdl COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tools/check_lookdev.py"
         --program "$<TARGET_FILE:sage2_player>" --kind sdl --source "${PROJECT_SOURCE_DIR}" --output "${PROJECT_BINARY_DIR}/captures/m1-sdl")
@@ -354,6 +361,35 @@ if(SAGE2_BUILD_GRAPHICS AND SAGE2_BUILD_EDITOR)
     set_tests_properties(m6.editor-visbuf PROPERTIES LABELS m6 ENVIRONMENT "${SAGE2_WINDOW_ENV}" TIMEOUT 120 RUN_SERIAL TRUE)
 endif()
 
+# M8 large world: codec, deadline I/O, generation, partition, overrides, precision
+add_executable(world_test world_test.cpp
+    "${PROJECT_SOURCE_DIR}/engine/src/world/world.cpp" "${PROJECT_SOURCE_DIR}/engine/src/world/generator.cpp"
+    "${PROJECT_SOURCE_DIR}/engine/src/world/async_io.cpp" "${PROJECT_SOURCE_DIR}/engine/src/world/lz4_block.cpp" "${PROJECT_SOURCE_DIR}/engine/src/world/prop_blob.cpp"
+    "${PROJECT_SOURCE_DIR}/engine/src/render/cluster_dag.cpp" "${PROJECT_SOURCE_DIR}/engine/src/core/jobs.cpp")
+target_include_directories(world_test PRIVATE "${PROJECT_SOURCE_DIR}/engine/src" "${PROJECT_SOURCE_DIR}/include")
+target_link_libraries(world_test PRIVATE Threads::Threads)
+sage2_use_world_assets(world_test)
+if(MSVC)
+    target_compile_options(world_test PRIVATE /W4 /WX)
+else()
+    target_compile_options(world_test PRIVATE -Wall -Wextra -Wpedantic -Werror -O2) # cooks a whole world
+endif()
+sage2_sanitize(world_test)
+add_test(NAME m8.world-core COMMAND world_test core)
+add_test(NAME m8.world-streaming COMMAND world_test streaming)
+add_test(NAME m8.world-corruption COMMAND world_test corruption)
+add_test(NAME m8.world-robust COMMAND world_test robust)
+add_executable(world_abi_test world_abi_test.cpp)
+target_link_libraries(world_abi_test PRIVATE SAGE2::Engine Threads::Threads)
+if(MSVC)
+    target_compile_options(world_abi_test PRIVATE /W4 /WX)
+else()
+    target_compile_options(world_abi_test PRIVATE -Wall -Wextra -Wpedantic -Werror)
+endif()
+sage2_sanitize(world_abi_test)
+add_test(NAME m8.world-abi COMMAND world_abi_test "${CMAKE_CURRENT_BINARY_DIR}/world_abi_test.sageworld")
+set_tests_properties(m8.world-core m8.world-streaming m8.world-corruption m8.world-robust m8.world-abi PROPERTIES LABELS m8 TIMEOUT 600)
+
 # M7 Toggleable Hybrid Lighting, Shadows, Temporal Pipeline (SVGF + TAA/TAAU) & RT GI tests
 add_executable(hybrid_lighting_test hybrid_lighting_test.cpp "${PROJECT_SOURCE_DIR}/engine/src/render/hybrid_lighting.cpp")
 target_include_directories(hybrid_lighting_test PRIVATE "${PROJECT_SOURCE_DIR}/engine/src" "${PROJECT_SOURCE_DIR}/include")
@@ -388,4 +424,67 @@ if(SAGE2_BUILD_GRAPHICS AND SAGE2_BUILD_EDITOR)
             --source "${PROJECT_SOURCE_DIR}"
             --output "${PROJECT_BINARY_DIR}/captures/m7-qt")
     set_tests_properties(m7.editor-hybrid-rt PROPERTIES LABELS m7 ENVIRONMENT "${SAGE2_WINDOW_ENV}" TIMEOUT 120 RUN_SERIAL TRUE)
+endif()
+
+if(SAGE2_BUILD_GRAPHICS)
+    add_test(NAME m8.player-world
+        COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tools/check_m8_player.py"
+            --player "$<TARGET_FILE:sage2_player>"
+            --source "${PROJECT_SOURCE_DIR}"
+            --shader-dir "${SAGE2_SHADER_DIR}"
+            --output "${PROJECT_BINARY_DIR}/captures/m8-sdl")
+    set_tests_properties(m8.player-world PROPERTIES LABELS m8 ENVIRONMENT "${SAGE2_WINDOW_ENV}" TIMEOUT 300 RUN_SERIAL TRUE)
+endif()
+
+if(SAGE2_BUILD_GRAPHICS AND SAGE2_BUILD_EDITOR)
+    add_test(NAME m8.editor-world
+        COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tools/check_m8_editor.py"
+            --program "$<TARGET_FILE:sagelab>"
+            --source "${PROJECT_SOURCE_DIR}"
+            --output "${PROJECT_BINARY_DIR}/captures/m8-qt")
+    set_tests_properties(m8.editor-world PROPERTIES LABELS m8 ENVIRONMENT "${SAGE2_WINDOW_ENV}" TIMEOUT 240 RUN_SERIAL TRUE)
+endif()
+
+# The effects table exists in every build, with or without the compiler
+add_executable(fx_abi_test fx_abi_test.cpp)
+target_link_libraries(fx_abi_test PRIVATE SAGE2::Engine)
+if(SAGE2_BUILD_GRAPHICS AND SAGE2_HAS_RESHADE_FX)
+    target_compile_definitions(fx_abi_test PRIVATE EXPECT_RESHADE_FX)
+endif()
+if(MSVC)
+    target_compile_options(fx_abi_test PRIVATE /W4 /WX)
+else()
+    target_compile_options(fx_abi_test PRIVATE -Wall -Wextra -Wpedantic -Werror)
+endif()
+sage2_sanitize(fx_abi_test)
+add_test(NAME fx.abi COMMAND fx_abi_test)
+set_tests_properties(fx.abi PROPERTIES LABELS fx TIMEOUT 30)
+
+# Native ReShade FX: compiler limits and confinement (no GPU), SPIR-V validity, then the live player
+if(SAGE2_HAS_RESHADE_FX)
+    add_executable(fx_compiler_test fx_compiler_test.cpp)
+    sage2_add_reshade_fx(fx_compiler_test)
+    target_include_directories(fx_compiler_test PRIVATE "${PROJECT_SOURCE_DIR}/engine/src")
+    if(MSVC)
+        target_compile_options(fx_compiler_test PRIVATE /W4)
+    else()
+        target_compile_options(fx_compiler_test PRIVATE -Wall -Wextra -Wpedantic -Werror)
+    endif()
+    sage2_sanitize(fx_compiler_test)
+    add_test(NAME fx.compiler COMMAND fx_compiler_test "${PROJECT_SOURCE_DIR}/shaders/fx"
+        "${CMAKE_CURRENT_SOURCE_DIR}/fx/effects" "${CMAKE_CURRENT_BINARY_DIR}/fx-spirv")
+    set_tests_properties(fx.compiler PROPERTIES LABELS fx TIMEOUT 60 FIXTURES_SETUP fx_spirv)
+endif()
+if(SAGE2_HAS_RESHADE_FX AND SAGE2_SPIRV_VAL)
+    add_test(NAME fx.shader-valid COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tools/check_fx_spirv.py"
+        --spirv-val "${SAGE2_SPIRV_VAL}" --dir "${CMAKE_CURRENT_BINARY_DIR}/fx-spirv")
+    set_tests_properties(fx.shader-valid PROPERTIES LABELS fx TIMEOUT 60 FIXTURES_REQUIRED fx_spirv)
+endif()
+if(SAGE2_BUILD_GRAPHICS AND SAGE2_HAS_RESHADE_FX)
+    add_test(NAME fx.player
+        COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tools/check_fx_player.py"
+            --player "$<TARGET_FILE:sage2_player>"
+            --source "${PROJECT_SOURCE_DIR}"
+            --output "${PROJECT_BINARY_DIR}/captures/fx-sdl")
+    set_tests_properties(fx.player PROPERTIES LABELS fx ENVIRONMENT "${SAGE2_WINDOW_ENV}" TIMEOUT 300 RUN_SERIAL TRUE)
 endif()

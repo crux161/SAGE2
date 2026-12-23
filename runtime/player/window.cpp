@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
+#include "../common/mac_restore.hpp"
 #include "../common/window_support.hpp"
+#include "../common/fx_support.hpp"
 #ifdef SAGE2_WITH_SCRIPTING
 #include "script_host.hpp"
 #endif
@@ -15,7 +17,7 @@ using sage2::window::Session;
 int run_window(int argc, char** argv) {
     bool test = false, lookdevTest = false, showcase = false, playMode = false, playSelfTest = false, m4SelfTest = false, m5SelfTest = false, m6SelfTest = false, m7SelfTest = false;
     std::filesystem::path captures = "captures/sdl";
-    std::string gltfPath, hdrPath, aotLibPath, manifestPath, fontPath;
+    std::string gltfPath, hdrPath, aotLibPath, manifestPath, fontPath, fxList;
     for (int i = 1; i < argc; ++i) {
         const std::string arg{argv[i]};
         if (arg == "--self-test") test = true;
@@ -33,7 +35,10 @@ int run_window(int argc, char** argv) {
         else if (arg == "--capture-dir" && i + 1 < argc) captures = argv[++i];
         else if (arg == "--gltf" && i + 1 < argc) gltfPath = argv[++i];
         else if (arg == "--hdr" && i + 1 < argc) hdrPath = argv[++i];
+        else if (arg == "--fx" && i + 1 < argc) fxList = argv[++i];
     }
+    if (!fxList.empty() && !test && !m6SelfTest && !m7SelfTest) showcase = true; // the plain preview has no post-processing to hook
+    sage2::window::ignore_saved_windows();
     if (!SDL_Init(SDL_INIT_VIDEO)) throw std::runtime_error(SDL_GetError());
     if (!SDL_Vulkan_LoadLibrary(SAGE2_VULKAN_LIBRARY)) throw std::runtime_error(SDL_GetError());
     const char* title = m7SelfTest ? "SAGE2 · M7 Toggleable Hybrid Lighting, Rain Puddles & RT GI (SDL3)"
@@ -116,6 +121,7 @@ int run_window(int argc, char** argv) {
             if (m7SelfTest) {
                 session.check(session.lighting.build_firelit_courtyard_showcase(session.engine, 20u), "m7 build firelit courtyard");
             }
+            if (!fxList.empty()) sage2::window::enable_fx(session, fxList);
             Sage2FontId hudFont = SAGE2_INVALID_FONT;
             Sage2SplineId m4Spline = SAGE2_INVALID_SPLINE;
             float m4SplineLength = 0.0f;

@@ -5,6 +5,11 @@
 //   - RT_ON:  GPU SAH BVH Ray-Traced Soft Fire/Sun Shadows + RT Glossy Rain/Metal Reflections +
 //             Multi-Bounce ReSTIR-style Indirect GI (outputting lobe-demodulated diffuse & specular for SVGF!)
 
+#ifdef SAGE2_WORLD
+#define SAGE2_WORLD_SET
+#include "world_common.slangh"
+#endif
+
 struct LightingUniforms {
     float4 view_r[4];
     float4 proj_r[4];
@@ -146,6 +151,15 @@ float3 box_normal(float3 p, float3 bmin, float3 bmax) {
     return float3(0.0, 0.0, rel.z >= 0.0 ? 1.0 : -1.0);
 }
 
+#ifdef SAGE2_WORLD
+// World boxes are loose stand-ins: a pagoda's walls and a crown's leaves lie inside their own box,
+// and every ray leaving them would start with a hit on it. Crown boxes are shrunk, so theirs reach further.
+bool own_box(float3 ro, GpuProxyBox bx) {
+    float3 mid = (bx.bmin_rough.xyz + bx.bmax_metal.xyz) * 0.5, half_size = (bx.bmax_metal.xyz - bx.bmin_rough.xyz) * 0.5;
+    return all(abs(ro - mid) <= half_size * (bx.albedo_style.w > 15.5 ? 1.65 : 1.0) + 0.02);
+}
+#endif
+
 bool bvh_occluded(float3 ro, float3 rd, float t_min, float t_max) {
     if (ubo.counts.z == 0u) return false;
     float3 inv_rd = float3(
@@ -163,6 +177,9 @@ bool bvh_occluded(float3 ro, float3 rd, float t_min, float t_max) {
             for (uint i = 0u; i < n.count; ++i) {
                 GpuProxyBox bx = proxy_boxes[n.left_or_first + i];
                 if (bx.emissive_pad.w > 0.5) continue; // Fire glow boxes don't cast shadows
+#ifdef SAGE2_WORLD
+                if (own_box(ro, bx)) continue;
+#endif
                 float bt;
                 if (hit_aabb(ro, inv_rd, bx.bmin_rough.xyz, bx.bmax_metal.xyz, t_min, t_max, bt)) return true;
             }
@@ -194,6 +211,9 @@ bool bvh_trace(float3 ro, float3 rd, float t_min, float t_max, out float out_t, 
         if (n.count > 0u) {
             for (uint i = 0u; i < n.count; ++i) {
                 GpuProxyBox bx = proxy_boxes[n.left_or_first + i];
+#ifdef SAGE2_WORLD
+                if (own_box(ro, bx)) continue;
+#endif
                 float bt;
                 if (hit_aabb(ro, inv_rd, bx.bmin_rough.xyz, bx.bmax_metal.xyz, t_min, out_t, bt)) {
                     out_t = bt;
@@ -319,7 +339,11 @@ float3 eval_hiz_ssr(float3 wp, float3 R, float rough, out float out_conf) {
         float ray_z = clip.z / clip.w;
         int2 hpx = clamp(int2(uv * ubo.screen_params.xy), int2(0, 0), int2(ubo.screen_params.xy) - int2(1, 1));
         float scene_z = hiz_cur_tex.Load(int3(hpx, 0));
+#ifdef SAGE2_WORLD
+        if (scene_z > 0.0 && ray_z <= scene_z && (scene_z - ray_z) < scene_z * 0.06 + 1e-6) {
+#else
         if (scene_z > 0.0 && ray_z <= scene_z && (scene_z - ray_z) < 0.008) {
+#endif
             float edge = min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y));
             out_conf = saturate(edge * 8.0) * saturate(1.0 - rough * 1.4);
             return prev_taa_color.SampleLevel(linear_sampler, uv, 0.0).rgb;
@@ -375,6 +399,198 @@ float3 shade_rt_hit(float3 hp, float3 hn, GpuProxyBox bx, float3 sun_dir, float3
     return col;
 }
 
+#ifdef SAGE2_WORLD
+float3 world_sky(float3 d) { return min(sample_sky(normalize(float3(d.x, max(d.y, 0.015), d.z))), 6.0); }
+// Sky dome irradiance plus one analytic ground bounce, for open country no probe grid could cover.
+float3 sky_irradiance(float3 n, float3 sun_dir) {
+    float3 up = world_sky(float3(n.x, 0.9 + n.y, n.z)) * 0.40 + world_sky(float3(0.12, 1.0, 0.09)) * 0.22
+              + world_sky(float3(n.x + 0.01, 0.22, n.z)) * 0.22 + world_sky(float3(-n.x, 0.22, -n.z + 0.01)) * 0.16;
+    up *= kPi;
+    float3 ground = float3(0.17, 0.165, 0.135) * (ws.sun_color.rgb * max(sun_dir.y, 0.0) + up) * 0.75;
+    return lerp(ground, up, 0.5 + 0.5 * n.y);
+}
+float csm_tap(uint c, float2 uv, float z) {
+    float4 d = csm_map.GatherRed(csm_sampler, float3(uv, float(c)));
+    float2 f = frac(uv * ws.csm.w - 0.5);
+    float4 lit = float4(z >= d.x ? 1.0 : 0.0, z >= d.y ? 1.0 : 0.0, z >= d.z ? 1.0 : 0.0, z >= d.w ? 1.0 : 0.0);
+    return lerp(lerp(lit.w, lit.z, f.x), lerp(lit.x, lit.y, f.x), f.y); // gather order: (0,1)(1,1)(1,0)(0,0)
+}
+// Raster cascades: identical in both RT modes, so the toggle never moves a shadow.
+float csm_shadow(float3 wp, float3 n, float rot, out float weight) {
+    weight = 0.0;
+    float2 cs = float2(cos(rot), sin(rot));
+    for (uint c = 0u; c < 3u; ++c) {
+        float texel = c == 0u ? ws.csm.x : c == 1u ? ws.csm.y : ws.csm.z;
+        float4 p = float4(wp + n * texel * 1.8, 1.0);
+        float3 q = float3(dot(ubo.csm_vp_r[c][0], p), dot(ubo.csm_vp_r[c][1], p), dot(ubo.csm_vp_r[c][2], p));
+        float edge = max(abs(q.x), abs(q.y));
+        if (edge > 0.985 || q.z <= 0.0 || q.z >= 1.0) continue;
+        float2 uv = q.xy * 0.5 + 0.5;
+        float spread = clamp(0.055 / texel, 0.9, 3.0) / ws.csm.w; // roughly constant penumbra in metres
+        float z = q.z + texel * length(ubo.csm_vp_r[c][2].xyz) * 1.6;
+        static const float2 kTap[6] = { float2(0.12, 0.30), float2(-0.78, 0.24), float2(0.60, -0.62), float2(0.86, 0.46), float2(-0.32, -0.86), float2(-0.28, 0.92) };
+        float s = 0.0;
+        [unroll] for (int i = 0; i < 6; ++i) {
+            float2 o = kTap[i];
+            s += csm_tap(c, uv + float2(o.x * cs.x - o.y * cs.y, o.x * cs.y + o.y * cs.x) * spread, z);
+        }
+        weight = c == 2u ? saturate((0.985 - edge) * 8.0) : 1.0;
+        return s * (1.0 / 6.0);
+    }
+    return 1.0;
+}
+// Mountains shade valleys kilometres away: march the streamed height clipmap.
+float terrain_shadow(float3 wp, float3 l, float start) {
+    if (ws.sea.z < 0.5) return 1.0;
+    float t = start, vis = 1.0, step_len = max(start * 0.35, 6.0);
+    for (int i = 0; i < 22 && t < 3600.0; ++i) {
+        float3 p = wp + l * t;
+        float h;
+        if (!surf_height(p.xz, t < 180.0 ? 0u : t < 900.0 ? 1u : 2u, h)) break;
+        float gap = p.y - h;
+        vis = min(vis, saturate(0.5 + gap / (t * 0.018)));
+        if (vis <= 0.0) return 0.0;
+        step_len = max(step_len * 1.16, gap * 0.35);
+        t += step_len;
+    }
+    return vis;
+}
+float3 shade_world_hit(float3 p, float3 n, float3 albedo, float3 emissive, float3 l) {
+    float w, vis = csm_shadow(p, n, 0.7, w);
+    vis = lerp(1.0, vis, w);
+    return emissive + albedo * (1.0 / kPi) * (ws.sun_color.rgb * max(dot(n, l), 0.0) * vis + sky_irradiance(n, l) * 0.6);
+}
+// Nearest of the proxy boxes (buildings, crowns, rocks) and the streamed heightfield.
+bool world_trace(float3 ro, float3 rd, float t_max, float3 l, out float3 radiance) {
+    float ht = t_max, tt; float3 hn; GpuProxyBox bx;
+    bool box_hit = bvh_trace(ro + ws.bvh_offset.xyz, rd, 0.10, t_max, ht, hn, bx);
+    if (surf_trace(ro, rd, box_hit ? ht : t_max, tt)) {
+        float3 p = ro + rd * tt;
+        float4 a, b;
+        surf_splat(p.xz, 0u, a, b);
+        radiance = shade_world_hit(p, surf_normal(p.xz, 0u), splat_mean(a, b), 0.0, l);
+        return true;
+    }
+    if (box_hit) { radiance = shade_world_hit(ro + rd * ht, hn, bx.albedo_style.rgb, bx.emissive_pad.rgb, l); return true; }
+    radiance = 0.0;
+    return false;
+}
+
+void shade_world(uint2 px, float2 uv, float4 w_data, float4 alb_m, float4 nrm_r, float4 mot_p) {
+    float3 wp = w_data.xyz;
+    float view_z = w_data.w;
+    bool leaf = alb_m.a < -0.5;
+    float3 albedo = alb_m.rgb;
+    float metal = max(alb_m.a, 0.0), rough = clamp(nrm_r.w, 0.04, 0.98), puddle = mot_p.w;
+    float3 N = normalize(nrm_r.xyz), V = normalize(ubo.cam_pos_time.xyz - wp);
+    float3 F0 = lerp(0.04, albedo, metal);
+    uint rng = pcg_hash(px.x + px.y * 8192u + ubo.counts.w * 16777619u);
+    bool rt_on = ubo.flags0.x != 0u;
+    float3 T, B; build_onb(N, T, B);
+    float3 L = normalize(ubo.sun_dir_intensity.xyz), sun = ws.sun_color.rgb;
+
+    float ndl = dot(N, L), sun_vis = 1.0;
+    if (ubo.flags0.y != 0u && (ndl > 0.0 || leaf)) {
+        float w;
+        sun_vis = csm_shadow(wp, leaf ? L : N, rand01(rng) * 6.2831853, w);
+        sun_vis = lerp(1.0, sun_vis, w);
+        if (sun_vis > 0.0) sun_vis *= terrain_shadow(wp + N * (0.5 + view_z * 0.002), L, w > 0.5 ? 45.0 : 10.0);
+    }
+    float3 kD, spec;
+    eval_ggx_lobe(N, V, L, rough, F0, metal, kD, spec);
+    float lit = max(ndl, 0.0);
+    float3 diff_irr = kD * sun * (lit * sun_vis);
+    float3 spec_rad = leaf ? spec * sun * (lit * sun_vis * 0.35) : spec * sun * (lit * sun_vis);
+    if (leaf) { // light through thin leaves: wrapped, warmer, strongest looking into the sun
+        float through = saturate(-ndl * 0.6 + 0.4) * (0.35 + 0.65 * pow(saturate(dot(-V, L)), 3.0));
+        diff_irr += float3(1.15, 1.10, 0.55) * sun * (through * sun_vis * 0.65 / kPi);
+    }
+
+    float lamp_vis = sun_vis, lamp_n = 1.0;
+    if (ubo.counts.x > 0u && view_z > ubo.light_depth.x && view_z < ubo.light_depth.y) {
+        uint cx = min(15u, uint(saturate(uv.x) * 16.0)), cy = min(8u, uint(saturate(uv.y) * 9.0));
+        uint cz = min(23u, uint(max(0.0, (log(max(view_z, ubo.light_depth.x)) - ubo.light_depth.w) * ubo.light_depth.z)));
+        GpuLightClusterHeader hdr = light_headers[(cz * 9u + cy) * 16u + cx];
+        for (uint k = 0u; k < min(hdr.count, 16u); ++k) {
+            GpuSceneLight li = lights[light_indices[hdr.offset + k]];
+            float3 to = li.pos_radius.xyz - wp;
+            float d2 = dot(to, to), rm = li.pos_radius.w;
+            if (d2 >= rm * rm) continue;
+            float d = sqrt(max(d2, 0.04));
+            float3 ld = to / d;
+            float nl = max(dot(N, ld), 0.0);
+            if (nl <= 0.0) continue;
+            float vis = 1.0;
+            if (rt_on && ubo.flags1.z != 0u) {
+                float3 lt, lb; build_onb(ld, lt, lb);
+                float a = rand01(rng) * 6.2831853, r = sqrt(rand01(rng)) * 0.2;
+                float3 to_j = to + (lt * cos(a) + lb * sin(a)) * r;
+                float jd = length(to_j);
+                vis = bvh_occluded(wp + N * 0.06 + ws.bvh_offset.xyz, to_j / jd, 0.06, max(jd - 0.9, 0.06)) ? 0.0 : 1.0;
+                lamp_vis += vis; lamp_n += 1.0;
+            }
+            float3 kl, sl;
+            eval_ggx_lobe(N, V, ld, rough, F0, metal, kl, sl);
+            float att = li.color_intensity.w * pow(saturate(1.0 - d / rm), 2.0) / (d2 + 0.85);
+            diff_irr += kl * li.color_intensity.rgb * (att * nl * vis);
+            spec_rad += sl * li.color_intensity.rgb * (att * nl * vis);
+        }
+    }
+
+    float ao = ubo.flags0.z != 0u ? eval_gtao(px, wp, N, view_z, rng) : 1.0;
+    float3 gi = 0.0;
+    if (rt_on && ubo.flags2.x != 0u && view_z < 220.0) {
+        [unroll] for (int r = 0; r < 2; ++r) {
+            float phi = 6.2831853 * rand01(rng), u2 = rand01(rng), st = sqrt(u2);
+            float3 d = normalize(T * (cos(phi) * st) + B * (sin(phi) * st) + N * sqrt(1.0 - u2));
+            float3 rad;
+            gi += (world_trace(wp + N * (0.08 + view_z * 0.001), d, 48.0, L, rad) ? rad : d.y > 0.0 ? world_sky(d) : float3(0.17, 0.165, 0.135) * sun * (max(L.y, 0.0) * 0.6 / kPi)) * (kPi * 0.5);
+        }
+        gi = min(gi, 24.0);
+        gi = lerp(gi, sky_irradiance(N, L), smoothstep(150.0, 220.0, view_z));
+    } else {
+        gi = sky_irradiance(N, L);
+        if (ubo.flags0.w != 0u && view_z < 150.0) {
+            float conf;
+            float3 hit = eval_hiz_ssr(wp, normalize(N + T * (rand01(rng) - 0.5) + B * (rand01(rng) - 0.5)), 0.6, conf);
+            gi = lerp(gi, min(hit, 8.0) * kPi, conf * 0.5);
+        }
+    }
+    diff_irr += gi * (ubo.params0.z * ao * (1.0 - metal) / kPi);
+
+    float3 R = reflect(-V, N);
+    float nv = max(dot(N, V), 1e-4);
+    float3 F = F0 + (max(1.0 - rough, F0) - F0) * pow(1.0 - nv, 5.0);
+    F = lerp(F, saturate(F * 1.85 + 0.08), puddle);
+    float3 refl = world_sky(R) * lerp(1.0, 0.35, rough);
+    float grounded = lerp(1.0, saturate(1.0 + R.y * 1.6), rough);
+    if (rt_on && ubo.flags1.w != 0u && rough < 0.45) {
+        float3 rt, rb; build_onb(R, rt, rb);
+        float a = rand01(rng) * 6.2831853, sp = sqrt(rand01(rng)) * rough * rough * 0.45;
+        float3 d = normalize(R + (rt * cos(a) + rb * sin(a)) * sp);
+        if (dot(d, N) < 0.02) d = R;
+        float3 rad;
+        refl = world_trace(wp + N * 0.08, d, 260.0, L, rad) ? rad : world_sky(d);
+    } else if (ubo.flags1.x != 0u && rough < 0.45) {
+        float conf;
+        float3 ssr = eval_hiz_ssr(wp, R, rough, conf);
+        refl = lerp(refl, min(ssr, 12.0), conf);
+    }
+    spec_rad += refl * F * ao * grounded * (leaf ? 0.25 : 1.0);
+
+    float shade = lamp_vis / lamp_n;
+    switch (ubo.flags3.x) {
+    case 1u: diff_irr = shade; spec_rad = 0.0; break;
+    case 2u: diff_irr = ao; spec_rad = 0.0; break;
+    case 3u: diff_irr = gi * ubo.params0.z * 0.15; spec_rad = 0.0; break;
+    case 4u: diff_irr = 0.0; spec_rad = refl * F; break;
+    default: break;
+    }
+    out_raw_diff[px] = float4(max(diff_irr, 0.0), shade);
+    out_raw_spec[px] = float4(clamp(spec_rad, 0.0, 60.0), ao);
+}
+#endif
+
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void lighting_eval_main(uint3 tid : SV_DispatchThreadID) {
@@ -395,6 +611,9 @@ void lighting_eval_main(uint3 tid : SV_DispatchThreadID) {
     float4 nrm_r = gbuf_normal.Load(int3(tid.xy, 0));
     float4 mot_p = gbuf_motion.Load(int3(tid.xy, 0));
 
+#ifdef SAGE2_WORLD
+    shade_world(tid.xy, uv, w_data, alb_m, nrm_r, mot_p);
+#else
     float3 wp = w_data.xyz;
     float3 albedo = alb_m.rgb;
     float metal = alb_m.a;
@@ -566,4 +785,5 @@ void lighting_eval_main(uint3 tid : SV_DispatchThreadID) {
 
     out_raw_diff[tid.xy] = float4(max(diff_irr, float3(0.0, 0.0, 0.0)), fire_shadow_vis_acc / max(fire_shadow_cnt, 1.0));
     out_raw_spec[tid.xy] = float4(max(spec_rad, float3(0.0, 0.0, 0.0)), ao);
+#endif
 }

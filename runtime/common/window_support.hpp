@@ -11,6 +11,8 @@
 #include <sage2/sage2_visbuf_abi.h>
 #include <sage2/sage2_lighting_abi.h>
 #include <sage2/sage2_scene_abi.h>
+#include <sage2/sage2_world_abi.h>
+#include <sage2/sage2_fx_abi.h>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
@@ -31,6 +33,8 @@ struct Session {
     Sage2VisBufApi visbuf{};
     Sage2LightingApi lighting{};
     Sage2SceneApi scene{};
+    Sage2WorldApi world{};
+    Sage2FxApi fx{};
     Sage2Engine engine{};
     Session(void (SAGE2_CDECL *callback)(void*, Sage2LogLevel, Sage2StringView) = &log, void* user = nullptr,
             std::uint32_t max_entities=256,std::uint32_t max_assets=256) {
@@ -46,6 +50,8 @@ struct Session {
         check(sage2_get_visbuf_api(SAGE2_VISBUF_ABI_VERSION, sizeof(visbuf), &visbuf), "visbuf API");
         check(sage2_get_lighting_api(SAGE2_LIGHTING_ABI_VERSION, sizeof(lighting), &lighting), "lighting API");
         check(sage2_get_scene_api(SAGE2_SCENE_ABI_VERSION,sizeof(scene),&scene), "scene import API");
+        check(sage2_get_world_api(SAGE2_WORLD_ABI_VERSION, sizeof(world), &world), "world API");
+        check(sage2_get_fx_api(SAGE2_FX_ABI_VERSION, sizeof(fx), &fx), "fx API");
         const Sage2EngineConfig config{SAGE2_ABI_VERSION, sizeof(config), max_entities, max_assets, callback, user};
         check(core.create(&config, &engine), "engine create");
     }

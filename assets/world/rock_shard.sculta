@@ -1,0 +1,8 @@
+# Tall sea-stack shard: leaning joint columns of uneven height with chiselled tops.
+def rnd(k) = abs(sin(k*12.9898+1.731)*437.585)%1
+def hexcol(k, r) = [(cos((i+0.45*rnd(k*9+i))*pi/3)*r*(0.86+0.28*rnd(k*5+i*3)), sin((i+0.45*rnd(k*9+i))*pi/3)*r*(0.86+0.28*rnd(k*7+i*3))) for i in range(6)]
+# (seed, x, y, foot radius, top z, taper, tilt x, tilt y)
+_cols = [(1,0.00,0.00,0.56,1.62,0.42,3,-4),(2,0.42,0.16,0.44,0.86,0.50,2,9),(3,-0.40,0.22,0.46,1.12,0.46,-6,-9),(4,0.14,-0.40,0.44,0.62,0.55,10,3),(5,-0.38,-0.32,0.40,0.24,0.60,9,-8),(6,0.50,-0.34,0.32,0.02,0.65,8,10)]
+_stack = [loft([(-0.92,hexcol(k,r)), (-0.92+(h+0.92)*0.55,hexcol(k,r*(1-(1-t)*0.35))), (h,hexcol(k,r*t))]) | rot(a,b,0) | move(x,y,0) for (k,x,y,r,h,t,a,b) in _cols]
+_cut = _stack | bisect(normal=(0.62,-0.25,0.74), offset=1.02, clear_inner=false) | bisect(normal=(-0.50,0.66,0.56), offset=0.98, clear_inner=false)
+rock = _cut | remesh(0.06) | decimate(0.13) | bisect(normal=(0,0,-1), offset=0.80, clear_inner=false) | mat("rock") | smooth(60)

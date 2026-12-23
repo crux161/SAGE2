@@ -11,7 +11,8 @@ enum class Glyph {
     Scene, Entity, Mesh, Material, Texture, Shader, Search, Plus, Duplicate, Trash,
     Refresh, Capture, Select, Move, Rotate, Scale, Brush, Grid, List, Undo, Redo,
     Reset, Copy, Clear, Info, Warning, Error, Layout, LookDev, Sculpt, Gpu, Float,
-    Close, Check, Symmetry, Stats, Frame, Folder, Link, More
+    Close, Check, Symmetry, Stats, Frame, Folder, Link, More,
+    World, Raise, Flatten, ClearFoliage, AddFoliage, PaintBiome, Focus
 };
 
 // Themed icon: dim at rest, white when active/checked, faint when disabled.

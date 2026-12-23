@@ -5,11 +5,14 @@ sage2_require_shared_qt()
 add_library(sagelab_import STATIC process_plugin.cpp scene_import.cpp)
 target_include_directories(sagelab_import PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}" "${PROJECT_SOURCE_DIR}/include")
 target_link_libraries(sagelab_import PUBLIC Qt6::Core)
-add_executable(sagelab MACOSX_BUNDLE main.cpp theme.cpp icons.cpp widgets.cpp panels.cpp)
+add_executable(sagelab MACOSX_BUNDLE main.cpp theme.cpp icons.cpp widgets.cpp panels.cpp world_map.cpp world_panel.cpp fx_panel.cpp)
 target_link_libraries(sagelab PRIVATE sagelab_import)
 set(SAGE2_SALTIMBOCCA_MANIFEST "${PROJECT_SOURCE_DIR}/../saltimbocca/bridge/plugin.json" CACHE FILEPATH "Local Saltimbocca process manifest")
 target_compile_definitions(sagelab PRIVATE SAGE2_SALTIMBOCCA_MANIFEST="${SAGE2_SALTIMBOCCA_MANIFEST}")
 target_link_libraries(sagelab PRIVATE SAGE2::Engine SAGE2::AssetDb Qt6::Core Qt6::Gui Qt6::Widgets Vulkan::Headers)
+if(APPLE)
+    target_link_libraries(sagelab PRIVATE "-framework CoreFoundation")
+endif()
 target_compile_definitions(sagelab PRIVATE
     SAGE2_VULKAN_LIBRARY="${SAGE2_VULKAN_LIBRARY}"
     SAGE2_SOURCE_DIR="${PROJECT_SOURCE_DIR}"

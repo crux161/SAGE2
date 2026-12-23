@@ -15,6 +15,8 @@ SQLite persistence/cooking and the real asset database begin in M2.
 | --- | --- |
 | `main.cpp` | Main window: engine session, viewport, workspaces, undo, menus |
 | `panels.*` | Outliner, Inspector, Content Browser, Content Library, Console, Renderer stats, Sculpt shelf/tools |
+| `world_panel.*`, `world_map.cpp` | World panel (file, navigation, override brushes, settings) and the partition map with streaming statistics |
+| `world_self_test.inl` | Scripted `--m8-self-test` that drives the World workspace through its own widgets |
 | `widgets.*` | Tab-headed dock panels, segmented controls, collapsible sections, scrubbable XYZ fields |
 | `icons.*` | QPainter-drawn glyphs and asset previews (no image resources or icon-font licences) |
 | `theme.*` | Palette and stylesheet: graphite surfaces, one blue accent, semantic axis/asset/log colours |
@@ -26,9 +28,11 @@ SQLite persistence/cooking and the real asset database begin in M2.
 - **Look-Dev** — adds the Content Library (materials, textures, shaders) above the Inspector.
 - **Sculpt** — Sculpt Tools, brush shelf and Inspector. Brush/tool state is
   editor-side only until the engine exposes editable mesh data.
+- **World** — streamed open world: the World panel on the right, the partition
+  map and streaming statistics below the viewport.
 
 Each workspace keeps its own dock arrangement for the session and across runs
-(`QSettings`), except in `--self-test`.
+(`QSettings`), except in the self-test modes.
 
 ## What is wired to the engine
 
@@ -38,6 +42,18 @@ material assignment, asset snapshots, GPU capture and live renderer
 statistics all go through the C11 ABI. Transform, renderable and rename edits
 are undoable; entity deletion is not yet. Entity and asset display names are
 editor metadata until the M2 asset database.
+
+## Streamed worlds
+
+Opening a `.sage2world` file (or cooking one from a seed, which pauses the
+editor) streams it into the viewport through `Sage2WorldApi`. While a world is
+open the viewport edits the engine's 64-bit camera: hold the right mouse button
+and use W A S D Q E, Shift for speed, the wheel to change it. Closing the world
+returns the previous scene camera and renderer.
+
+Overrides (raise, flatten, clear, plant, paint) are layered over the cooked file
+and are undoable. They belong to the world file for the rest of the session and
+are applied again when it is reopened, but they are not saved to disk yet.
 
 All original files in this directory are MPL-2.0 unless otherwise identified.
 See [LICENSE](LICENSE) and the [architecture decision](../../docs/decisions/0001-sage2-architecture.md).

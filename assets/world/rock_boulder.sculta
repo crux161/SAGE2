@@ -1,0 +1,7 @@
+# Water-worn granite boulder: two fused lobes, a few spall facets, no sharp edge left.
+_body = icosphere(1.0, subdiv=3) | scale(1.02,0.90,0.76)
+_lobe = icosphere(0.62, subdiv=3) | scale(1.05,0.95,0.80) | move(-0.42,0.36,0.24)
+_nose = icosphere(0.50, subdiv=3) | scale(1.10,0.85,0.75) | move(0.56,-0.34,-0.22)
+_mass = union([_body, _lobe, _nose])
+_cut = _mass | bisect(normal=(0.62,0.35,0.70), offset=0.70, clear_inner=false) | bisect(normal=(-0.72,-0.52,0.46), offset=0.74, clear_inner=false) | bisect(normal=(0.28,-0.90,0.33), offset=0.74, clear_inner=false) | bisect(normal=(-0.15,0.95,-0.20), offset=0.86, clear_inner=false) | bisect(normal=(0.10,-0.12,0.98), offset=0.70, clear_inner=false)
+rock = _cut | remesh(0.075) | subsurf(1) | decimate(0.050) | bisect(normal=(0,0,-1), offset=0.70, clear_inner=false) | move(0,0,0.10) | mat("rock") | smooth(80)

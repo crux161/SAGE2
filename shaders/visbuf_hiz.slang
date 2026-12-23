@@ -34,6 +34,15 @@ void hiz_build_main(uint3 tid : SV_DispatchThreadID) {
         float d01 = hiz_src_tex.Load(int3(x0, y1, 0));
         float d11 = hiz_src_tex.Load(int3(x1, y1, 0));
         // Reverse-Z conservative occluder depth = minimum across 2x2 footprint.
-        hiz_dst_tex[tid.xy] = min(min(d00, d10), min(d01, d11));
+        float z = min(min(d00, d10), min(d01, d11));
+        // An odd source edge halves to floor(n/2): the last texel also owns the leftover row/column.
+        bool ox = (hiz_push.src_w & 1u) != 0u && tid.x == hiz_push.dst_w - 1u;
+        bool oy = (hiz_push.src_h & 1u) != 0u && tid.y == hiz_push.dst_h - 1u;
+        uint x2 = min(p.x + 2u, hiz_push.src_w - 1u);
+        uint y2 = min(p.y + 2u, hiz_push.src_h - 1u);
+        if (ox) z = min(z, min(hiz_src_tex.Load(int3(x2, y0, 0)), hiz_src_tex.Load(int3(x2, y1, 0))));
+        if (oy) z = min(z, min(hiz_src_tex.Load(int3(x0, y2, 0)), hiz_src_tex.Load(int3(x1, y2, 0))));
+        if (ox && oy) z = min(z, hiz_src_tex.Load(int3(x2, y2, 0)));
+        hiz_dst_tex[tid.xy] = z;
     }
 }

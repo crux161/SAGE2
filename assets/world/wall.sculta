@@ -1,0 +1,20 @@
+# City wall segment: battered ashlar footing, timber-framed plaster, tiled coping.
+# Runs along X, joints at +-3.975 are flat closed planes whose profile repeats exactly,
+# so neighbours butt together. Envelope of the old mesh: +-0.648 thick, z -0.036 .. 3.906.
+def run(p) = extrude2d(p, -3.975, 3.975) | rot(90,0,90)
+footing = run([(-0.610,-0.036),(0.610,-0.036),(0.560,0.500),(0.548,0.520),(0.530,0.530),(0.530,0.545),(0.485,1.000),(0.465,1.030),(-0.465,1.030),(-0.485,1.000),(-0.530,0.545),(-0.530,0.530),(-0.548,0.520),(-0.560,0.500)]) | mat("stone") | smooth(30)
+body = run([(-0.330,1.000),(0.330,1.000),(0.330,3.060),(-0.330,3.060)]) | mat("plaster") | flat()
+
+# Frame proud of the plaster. Posts sit at the thirds, never on a joint.
+sill = run([(-0.385,1.020),(0.385,1.020),(0.385,1.140),(0.370,1.155),(-0.370,1.155),(-0.385,1.140)]) | mat("timber") | smooth(30)
+rail = run([(-0.362,2.260),(0.362,2.260),(0.362,2.370),(-0.362,2.370)]) | mat("timber") | flat()
+plate = run([(-0.400,2.900),(0.400,2.900),(0.400,3.090),(-0.400,3.090)]) | mat("timber") | flat()
+posts = [box(0.170,0.770,1.800, at=(k*2.650,0,2.020)) | bevel(vertical,0.018) for k in [-1,0,1]] | mat("timber") | smooth(70)
+brackets = [box(0.110,1.080,0.130, at=(-3.3125+k*1.325,0,3.135)) for k in range(6)] | mat("timber") | flat()
+
+# Coping: tile bed, a raised cover tile every 0.3975 m on both slopes, rolled ridge.
+bed = run([(-0.630,3.155),(-0.600,3.130),(0.600,3.130),(0.630,3.155),(0.630,3.215),(0.330,3.420),(0.130,3.640),(-0.130,3.640),(-0.330,3.420),(-0.630,3.215)]) | mat("tile") | smooth(40)
+_rib = sweep([(-0.062,-0.045),(0.062,-0.045),(0.036,0.040),(-0.036,0.040)], [(0,0.640,3.212),(0,0.330,3.425),(0,0.110,3.665)])
+_eave = [_rib | move(-3.77625+k*0.3975,0,0) for k in range(20)]
+ribs = _eave + [_r | rot(0,0,180) for _r in _eave] | mat("tile") | smooth(30)
+ridge = run([(-0.150,3.600),(0.150,3.600),(0.165,3.700),(0.120,3.745),(0.120,3.800),(0.075,3.880),(0,3.906),(-0.075,3.880),(-0.120,3.800),(-0.120,3.745),(-0.165,3.700)]) | mat("tile") | smooth(40)

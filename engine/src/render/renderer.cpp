@@ -10,8 +10,11 @@
 #include "math.hpp"
 #include "pass_scheduler.hpp"
 #include "render_graph.hpp"
+#include "reshade_fx.hpp"
 #include "visbuf_pipeline.hpp"
+#include "../world/world.hpp"
 #include "hybrid_lighting.hpp"
+#include "world_renderer.hpp"
 #include "sage2_triangle_spv.hpp"
 #include "sage2_lookdev_spv.hpp"
 #include <algorithm>
@@ -180,10 +183,12 @@ struct PresentPush {
     std::uint32_t apply_srgb{0};
     float dither_strength{1.0f};
     std::uint32_t frame_index{0};
-    std::uint32_t pad0{0};
-    std::uint32_t pad1{0};
+    std::uint32_t grade{0}; // 0 = untouched output
+    std::uint32_t fx_stage{0}; // 0 = present, 1 = tonemap for the effects, 2 = composite their result
+    float gain_sat[4]{1, 1, 1, 1};
+    float lift_con[4]{0, 0, 0, 1};
 };
-static_assert(sizeof(PresentPush) == 32);
+static_assert(sizeof(PresentPush) == 64);
 
 struct OverlayPush {
     float viewport_width{1.0f};
@@ -293,10 +298,27 @@ struct VulkanState {
     render::StagingRingBuffer staging_ring;
     render::DeferredDestructionQueue deferred_destroy;
     render::DeviceFaultState fault_state;
-    render::RenderGraph render_graph;
+    render::RenderGraph render_graph{render::RenderGraphConfig{.max_passes = 256, .max_resources = 512, .max_uses = 16384}}; // room for effect chains
+    render::ReshadeFx fx;
+    bool fx_active{};                      // this frame runs effects
+    VkDescriptorSet present_fx_set{};      // reads the effects' result
     render::VisBufPipeline visbuf;
     render::HybridLightingPipeline lighting;
     bool m7_hybrid_active{};
+    world::World* world{};
+    std::uint32_t mode_before_world{};
+    world::WorldPos world_camera{};
+    std::unique_ptr<render::WorldRenderer> world_renderer;
+    render::WorldLook world_look{};
+    bool device_features_first_instance{};
+    bool world_drawn{}; // the last frame showed the streamed world
+    void drop_world_renderer() noexcept {
+        if (!world_renderer) return;
+        (void)d.vkDeviceWaitIdle(device);
+        if (world) world->set_sink(nullptr);
+        world_renderer.reset();
+        world_drawn = false;
+    }
     bool has_vk_ray_query{};
     bool has_vk_accel_struct{};
     std::uint64_t submission_serial{0};
@@ -497,6 +519,8 @@ struct VulkanState {
     ~VulkanState() {
         if (device) {
             (void)d.vkDeviceWaitIdle(device);
+            fx.destroy_gpu();
+            drop_world_renderer();
             lighting.destroy_gpu();
             visbuf.destroy_gpu();
             destroy_buffer(allocator, camera_ubo);
@@ -904,7 +928,16 @@ Result<void> Renderer::device() {
     f12.runtimeDescriptorArray = f12.descriptorBindingPartiallyBound = f12.shaderSampledImageArrayNonUniformIndexing = VK_TRUE;
     VkPhysicalDeviceVulkan11Features f11{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES}; f11.pNext = &f12;
     f11.shaderDrawParameters = VK_TRUE;
+    VkPhysicalDeviceFeatures available{}; s.i.vkGetPhysicalDeviceFeatures(s.physical, &available);
     VkPhysicalDeviceFeatures core{}; core.shaderSampledImageArrayDynamicIndexing = VK_TRUE;
+    core.drawIndirectFirstInstance = available.drawIndirectFirstInstance; // second raster pass and shadow cascades
+    s.device_features_first_instance = available.drawIndirectFirstInstance == VK_TRUE;
+    // ReShade effects choose their own blending, sampling and storage formats
+    core.independentBlend = available.independentBlend; core.samplerAnisotropy = available.samplerAnisotropy;
+    core.shaderImageGatherExtended = available.shaderImageGatherExtended;
+    core.shaderStorageImageExtendedFormats = available.shaderStorageImageExtendedFormats;
+    core.shaderStorageImageReadWithoutFormat = available.shaderStorageImageReadWithoutFormat;
+    core.shaderStorageImageWriteWithoutFormat = available.shaderStorageImageWriteWithoutFormat;
     std::vector<const char*> extensions{VK_KHR_SWAPCHAIN_EXTENSION_NAME};
     if (s.stats.portability_subset) extensions.push_back("VK_KHR_portability_subset");
     if (s.fault_state.supported) extensions.push_back(VK_EXT_DEVICE_FAULT_EXTENSION_NAME);
@@ -927,7 +960,7 @@ Result<void> Renderer::device() {
     if (s.has_timestamps) {
         VkQueryPoolCreateInfo qpci{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
         qpci.queryType = VK_QUERY_TYPE_TIMESTAMP;
-        qpci.queryCount = 64u;
+        qpci.queryCount = 512u; // two per graph pass
         VK_TRY(s.d.vkCreateQueryPool(s.device, &qpci, nullptr, &s.timestamp_pool));
     }
     if (auto sr = s.staging_ring.init_vulkan(s.allocator, 4ull << 20); !sr) {
@@ -1090,12 +1123,12 @@ Result<void> Renderer::init_lookdev_resources() {
     VK_TRY(s.d.vkCreateDescriptorSetLayout(s.device, &pr_layout_ci, nullptr, &s.present_set_layout));
 
     const std::array<VkDescriptorPoolSize, 3> pr_pool_sizes{{
-        {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1},
-        {VK_DESCRIPTOR_TYPE_SAMPLER, 1},
-        {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1},
+        {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 2},
+        {VK_DESCRIPTOR_TYPE_SAMPLER, 2},
+        {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 2},
     }};
     VkDescriptorPoolCreateInfo pr_pool_ci{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
-    pr_pool_ci.maxSets = 1;
+    pr_pool_ci.maxSets = 2;
     pr_pool_ci.poolSizeCount = static_cast<std::uint32_t>(pr_pool_sizes.size());
     pr_pool_ci.pPoolSizes = pr_pool_sizes.data();
     VK_TRY(s.d.vkCreateDescriptorPool(s.device, &pr_pool_ci, nullptr, &s.present_descriptor_pool));
@@ -1105,6 +1138,7 @@ Result<void> Renderer::init_lookdev_resources() {
     pr_alloc.descriptorSetCount = 1;
     pr_alloc.pSetLayouts = &s.present_set_layout;
     VK_TRY(s.d.vkAllocateDescriptorSets(s.device, &pr_alloc, &s.present_descriptor_set));
+    VK_TRY(s.d.vkAllocateDescriptorSets(s.device, &pr_alloc, &s.present_fx_set));
 
     const VkPushConstantRange pr_push{VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(PresentPush)};
     VkPipelineLayoutCreateInfo pr_pl{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
@@ -1811,6 +1845,45 @@ Result<void> Renderer::idle() {
     return {};
 }
 
+// One frame in flight: its fence covers every buffer the world writes.
+void Renderer::idle_for_world() noexcept {
+    auto& s = *state_;
+    if (s.device && s.fence && !s.lost) (void)s.d.vkWaitForFences(s.device, 1, &s.fence, VK_TRUE, UINT64_MAX);
+}
+void Renderer::attach_world(world::World* world) {
+    auto& s = *state_;
+    s.drop_world_renderer();
+    if (world && !s.world) { // borrow the hybrid mode; the user's choice comes back with the scene
+        s.mode_before_world = s.render_settings.render_mode;
+        s.render_settings.render_mode = s.lighting.settings().rt_enabled ? SAGE2_RENDER_MODE_HYBRID_RT_ON : SAGE2_RENDER_MODE_HYBRID_RT_OFF;
+    } else if (!world && s.world) {
+        s.render_settings.render_mode = s.mode_before_world;
+    }
+    s.world = world; // GPU side is created on the first draw, once a device exists
+}
+void Renderer::set_world_camera(world::WorldPos camera) noexcept { state_->world_camera = camera; }
+
+Result<void> Renderer::ensure_world_renderer() {
+    auto& s = *state_;
+    const std::uint32_t budget = s.world->settings().vram_page_budget;
+    if (s.world_renderer && s.world_renderer->page_budget() >= budget) return {};
+    s.drop_world_renderer();
+    if (!s.device_features_first_instance) return s.fail("The streamed world needs drawIndirectFirstInstance", VK_ERROR_FEATURE_NOT_PRESENT, SAGE2_GRAPHICS_UNSUPPORTED);
+    const render::WorldShadersSpv spv{
+        world_reset_compute, world_expand_compute, world_args_compute, world_shadow_cull_compute,
+        world_shadow_vertex, world_card_vertex, world_card_fragment, world_card_shadow_vertex, world_card_shadow_fragment,
+        {visbuf_clear_compute, world_visbuf_cull_pass1_compute, visbuf_prep_pass2_compute, world_visbuf_cull_pass2_compute,
+         visbuf_hw_vertex, visbuf_hw_fragment, visbuf_sw_raster_compute, visbuf_hiz_compute, visbuf_shade_compute},
+        {world_lighting_gbuffer_compute, world_lighting_eval_compute,
+         world_lighting_svgf_temporal_compute, world_lighting_svgf_atrous_compute, lighting_taa_compute}};
+    auto next = std::make_unique<render::WorldRenderer>();
+    if (!next->initialize(s.device, &s.d, s.allocator, s.pipeline_cache, spv, s.world->jobs(), budget))
+        return s.fail("initialize M8 world renderer");
+    s.world_renderer = std::move(next);
+    s.world->set_sink(s.world_renderer.get());
+    return {};
+}
+
 void Renderer::clear_swapchain() {
     auto& s = *state_; if (!s.device) return;
     for (auto view : s.views) s.d.vkDestroyImageView(s.device, view, nullptr);
@@ -1975,6 +2048,13 @@ Result<void> Renderer::swapchain(std::uint32_t width, std::uint32_t height, Asse
     create.preTransform = caps.currentTransform; create.compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
     if (!(caps.supportedCompositeAlpha & create.compositeAlpha)) create.compositeAlpha = static_cast<VkCompositeAlphaFlagBitsKHR>(caps.supportedCompositeAlpha & (~caps.supportedCompositeAlpha + 1));
     create.presentMode = VK_PRESENT_MODE_FIFO_KHR; create.clipped = VK_TRUE;
+    // Under FIFO a lightly loaded GPU lowers its clock until the work fills the refresh interval,
+    // so pass timings say nothing about cost. Profiling runs opt out of vsync explicitly.
+    if (const char* unlocked = std::getenv("SAGE2_PRESENT_IMMEDIATE"); unlocked && *unlocked == '1') {
+        std::uint32_t modes{}; VK_TRY(s.i.vkGetPhysicalDeviceSurfacePresentModesKHR(s.physical, s.surface, &modes, nullptr));
+        std::vector<VkPresentModeKHR> available(modes); VK_TRY(s.i.vkGetPhysicalDeviceSurfacePresentModesKHR(s.physical, s.surface, &modes, available.data()));
+        if (std::find(available.begin(), available.end(), VK_PRESENT_MODE_IMMEDIATE_KHR) != available.end()) create.presentMode = VK_PRESENT_MODE_IMMEDIATE_KHR;
+    }
     VK_TRY(s.d.vkCreateSwapchainKHR(s.device, &create, nullptr, &s.chain));
     VK_TRY(s.d.vkGetSwapchainImagesKHR(s.device, s.chain, &count, nullptr)); s.images.resize(count);
     VK_TRY(s.d.vkGetSwapchainImagesKHR(s.device, s.chain, &count, s.images.data()));
@@ -1996,6 +2076,29 @@ Result<void> Renderer::swapchain(std::uint32_t width, std::uint32_t height, Asse
     VmaAllocationInfo mapped{}; VK_TRY(vmaCreateBuffer(s.allocator, &buffer, &memory, &s.readback, &s.readback_memory, &mapped)); s.mapped_readback = mapped.pMappedData;
     const auto built = pipeline(assets); if (!built) return built;
     ++s.stats.swapchain_rebuilds; s.dirty = false; return {};
+}
+
+// Tonemaps `post` into the effects' buffer and runs the enabled techniques. Returns what the
+// final composite samples, already bound in present_fx_set.
+static Result<render::GraphResourceId> record_effects(VulkanState& s, render::RenderGraph& rg, render::GraphResourceId post,
+                                                      render::GraphPassRecordFn present, void* tonemap, const render::FxFrame& frame) {
+    const auto pass = rg.add_pass("PresentTonemap", render::GraphPassKind::Raster, render::GraphQueueKind::Graphics, present, tonemap);
+    (void)rg.use(pass, post, render::GraphAccess::FragmentSampledRead);
+    (void)rg.use(pass, s.fx.target(rg), render::GraphAccess::ColorAttachmentWrite);
+    if (const auto r = s.fx.record(rg, frame); r != SAGE2_OK) {
+        s.set_diagnostic("ReShade FX recording failed: " + rg.last_error());
+        return std::unexpected(r);
+    }
+    const VkDescriptorImageInfo image{VK_NULL_HANDLE, s.fx.output_view(), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+    const VkDescriptorImageInfo sampler{s.accum_sampler, VK_NULL_HANDLE, VK_IMAGE_LAYOUT_UNDEFINED};
+    const VkDescriptorBufferInfo gizmo{s.gizmo_ubo.buffer, 0, sizeof(GpuGizmoOverlay)};
+    std::array<VkWriteDescriptorSet, 3> w{};
+    for (std::uint32_t i = 0; i < 3; ++i) { w[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET; w[i].dstSet = s.present_fx_set; w[i].dstBinding = i; w[i].descriptorCount = 1; }
+    w[0].descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE; w[0].pImageInfo = &image;
+    w[1].descriptorType = VK_DESCRIPTOR_TYPE_SAMPLER; w[1].pImageInfo = &sampler;
+    w[2].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER; w[2].pBufferInfo = &gizmo;
+    s.d.vkUpdateDescriptorSets(s.device, 3, w.data(), 0, nullptr);
+    return s.fx.output();
 }
 
 Result<void> Renderer::draw_pathtrace(Assets& assets, Scene& scene, std::uint32_t index, bool capture,
@@ -2377,6 +2480,7 @@ Result<void> Renderer::draw_pathtrace(Assets& assets, Scene& scene, std::uint32_
         std::uint32_t rw;
         std::uint32_t rh;
         bool has_overlay;
+        std::uint32_t fx_stage{};
     } fg_ctx{&s, index, rw, rh, has_overlay};
 
     if (need_sky_lut && s.atmo_trans_pipeline && s.atmo_sky_pipeline) {
@@ -2445,12 +2549,12 @@ Result<void> Renderer::draw_pathtrace(Assets& assets, Scene& scene, std::uint32_
     (void)rg.use(p_post, atmo_aerial_id, render::GraphAccess::ComputeSampledRead);
     (void)rg.use(p_post, post_id, render::GraphAccess::ComputeStorageWrite);
 
-    const auto p_present = rg.add_pass("PresentAndOverlay", render::GraphPassKind::Raster, render::GraphQueueKind::Graphics,
+    const render::GraphPassRecordFn present =
         [](const render::GraphPassExecContext& ctx, void* ud) noexcept -> Sage2Result {
             auto* f = static_cast<FrameGraphCtx*>(ud);
             auto& st = *f->s;
             VkRenderingAttachmentInfo color{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
-            color.imageView = st.views[f->index];
+            color.imageView = f->fx_stage == 1u ? st.fx.target_view() : st.views[f->index];
             color.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
             color.loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
             color.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
@@ -2474,9 +2578,10 @@ Result<void> Renderer::draw_pathtrace(Assets& assets, Scene& scene, std::uint32_
             pp.apply_srgb = (st.format == VK_FORMAT_B8G8R8A8_SRGB || st.format == VK_FORMAT_R8G8B8A8_SRGB) ? 0u : 1u;
             pp.dither_strength = st.atmosphere_settings.dither_enabled ? st.atmosphere_settings.dither_strength : 0.0f;
             pp.frame_index = static_cast<std::uint32_t>(st.stats.frames);
+            pp.fx_stage = f->fx_stage;
 
             ctx.d->vkCmdBindPipeline(ctx.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, st.present_pipeline);
-            ctx.d->vkCmdBindDescriptorSets(ctx.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, st.present_pipeline_layout, 0, 1, &st.present_descriptor_set, 0, nullptr);
+            ctx.d->vkCmdBindDescriptorSets(ctx.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, st.present_pipeline_layout, 0, 1, f->fx_stage == 2u ? &st.present_fx_set : &st.present_descriptor_set, 0, nullptr);
             ctx.d->vkCmdPushConstants(ctx.cmd, st.present_pipeline_layout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(pp), &pp);
             ctx.d->vkCmdDraw(ctx.cmd, 3, 1, 0, 0);
 
@@ -2498,8 +2603,21 @@ Result<void> Renderer::draw_pathtrace(Assets& assets, Scene& scene, std::uint32_
             }
             ctx.d->vkCmdEndRendering(ctx.cmd);
             return SAGE2_OK;
-        }, &fg_ctx);
-    (void)rg.use(p_present, post_id, render::GraphAccess::FragmentSampledRead);
+        };
+    auto present_input = post_id;
+    auto tonemap_ctx = fg_ctx;
+    if (s.fx_active) {
+        tonemap_ctx.fx_stage = 1u; tonemap_ctx.has_overlay = false; fg_ctx.fx_stage = 2u;
+        render::FxFrame fxf{};
+        fxf.render_width = rw; fxf.render_height = rh;
+        fxf.depth = render::FxFrame::Depth::RayDistance; fxf.rg_depth = gbuf_id; fxf.depth_view = s.gbuf_view;
+        fxf.tan_half_width = static_cast<float>(rw) / static_cast<float>(rh) / focal_len; fxf.tan_half_height = 1.0f / focal_len;
+        const auto result = record_effects(s, rg, post_id, present, &tonemap_ctx, fxf);
+        if (!result) return std::unexpected(result.error());
+        present_input = *result;
+    }
+    const auto p_present = rg.add_pass("PresentAndOverlay", render::GraphPassKind::Raster, render::GraphQueueKind::Graphics, present, &fg_ctx);
+    (void)rg.use(p_present, present_input, render::GraphAccess::FragmentSampledRead);
     (void)rg.use(p_present, swap_id, render::GraphAccess::ColorAttachmentWrite);
 
     if (capture) {
@@ -2559,35 +2677,75 @@ Result<void> Renderer::draw_visbuf(Assets& assets, Scene& scene, std::uint32_t i
     s.lookdev_stats.render_width = rw;
     s.lookdev_stats.render_height = rh;
 
+    // The streamed world renders relative to its own origin, with its own sky and grade.
+    const bool in_world = s.world != nullptr;
+    Sage2Camera cam = s.camera;
+    Sage2AtmosphereSettings atmo = s.atmosphere_settings;
+    float exposure = s.render_settings.exposure_ev;
+    std::vector<render::WorldSceneMesh> world_meshes;
+    if (in_world) {
+        if (auto r = ensure_world_renderer(); !r) return r;
+        const world::WorldPos origin = s.world->render_origin(), rel = s.world_camera - origin;
+        cam.position = {static_cast<float>(rel.x), static_cast<float>(rel.y), static_cast<float>(rel.z)};
+        s.world_look = render::world_look(*s.world, s.atmosphere_settings, s.world_camera);
+        atmo = s.world_look.atmosphere;
+        exposure += s.world_look.exposure_ev;
+        const auto view = scene.registry().view<Transform, Renderable>();
+        for (auto entity : view) {
+            if (std::find(s.owned_entities.begin(), s.owned_entities.end(), entity) != s.owned_entities.end()) continue; // bootstrap triangle
+            const auto& binding = view.get<Renderable>(entity);
+            const auto mesh = assets.meshes.get(binding.mesh);
+            const auto material = assets.materials.get(binding.material);
+            const auto position = scene.world_position(entity);
+            if (!mesh || !(*mesh)->gpu || !position) continue;
+            const math::Mat4 m = scene.world_matrix(entity);
+            render::WorldSceneMesh out{};
+            out.mesh = binding.mesh; out.triangles = (*mesh)->gpu->bvh.triangles;
+            const double p[3] = {position->x - origin.x, position->y - origin.y, position->z - origin.z};
+            for (int row = 0; row < 3; ++row) {
+                for (int col = 0; col < 3; ++col) out.rows[row][col] = m.m[col * 4 + row];
+                out.rows[row][3] = static_cast<float>(p[row]);
+            }
+            out.color_rough[0] = out.color_rough[1] = out.color_rough[2] = 0.7f; out.color_rough[3] = 0.6f;
+            if (material && (*material)->gpu) {
+                const auto& pbr = (*material)->gpu->pbr;
+                std::copy_n(pbr.base_color, 3, out.color_rough);
+                out.color_rough[3] = pbr.roughness; out.metallic = pbr.metallic;
+            }
+            world_meshes.push_back(out);
+        }
+    }
+    s.world_drawn = in_world;
+
     // Sync M4 GPU Atmosphere UBO
     const math::Mat4 cam_xf = math::camera_transform(
-        {s.camera.position.x, s.camera.position.y, s.camera.position.z},
-        s.camera.yaw_deg, s.camera.pitch_deg);
+        {cam.position.x, cam.position.y, cam.position.z},
+        cam.yaw_deg, cam.pitch_deg);
     const math::Vec3 right{cam_xf.m[0], cam_xf.m[1], cam_xf.m[2]};
     const math::Vec3 up{cam_xf.m[4], cam_xf.m[5], cam_xf.m[6]};
     const math::Vec3 fwd{-cam_xf.m[8], -cam_xf.m[9], -cam_xf.m[10]};
     const float aspect = static_cast<float>(rw) / std::max(1.0f, static_cast<float>(rh));
-    const float fov_y = math::resolve_fov_y_deg(s.camera.fov_y_deg, s.camera.focal_length_mm);
+    const float fov_y = math::resolve_fov_y_deg(cam.fov_y_deg, cam.focal_length_mm);
     const float focal_len = 1.0f / std::tan(fov_y * 0.5f * math::kDegToRad);
     const math::Vec3 sun_dir = render::sun_direction_from_angles(
-        s.atmosphere_settings.sun_azimuth_deg, s.atmosphere_settings.sun_elevation_deg);
+        atmo.sun_azimuth_deg, atmo.sun_elevation_deg);
 
     GpuAtmosphereParams atmo_u{};
     atmo_u.sun_dir_intensity[0] = sun_dir.x;
     atmo_u.sun_dir_intensity[1] = sun_dir.y;
     atmo_u.sun_dir_intensity[2] = sun_dir.z;
-    atmo_u.sun_dir_intensity[3] = s.atmosphere_settings.sun_intensity;
-    atmo_u.planet_atmo[0] = s.atmosphere_settings.planet_radius_km;
-    atmo_u.planet_atmo[1] = s.atmosphere_settings.atmosphere_thickness_km;
-    atmo_u.planet_atmo[2] = s.atmosphere_settings.camera_altitude_km;
-    atmo_u.planet_atmo[3] = std::cos(s.atmosphere_settings.sun_disc_radius_deg * math::kDegToRad);
-    atmo_u.medium_scales[0] = s.atmosphere_settings.rayleigh_scale;
-    atmo_u.medium_scales[1] = s.atmosphere_settings.mie_scale;
-    atmo_u.medium_scales[2] = s.atmosphere_settings.mie_anisotropy;
-    atmo_u.medium_scales[3] = s.atmosphere_settings.ozone_scale;
+    atmo_u.sun_dir_intensity[3] = atmo.sun_intensity;
+    atmo_u.planet_atmo[0] = atmo.planet_radius_km;
+    atmo_u.planet_atmo[1] = atmo.atmosphere_thickness_km;
+    atmo_u.planet_atmo[2] = atmo.camera_altitude_km;
+    atmo_u.planet_atmo[3] = std::cos(atmo.sun_disc_radius_deg * math::kDegToRad);
+    atmo_u.medium_scales[0] = atmo.rayleigh_scale;
+    atmo_u.medium_scales[1] = atmo.mie_scale;
+    atmo_u.medium_scales[2] = atmo.mie_anisotropy;
+    atmo_u.medium_scales[3] = atmo.ozone_scale;
     atmo_u.cam_right[0] = right.x; atmo_u.cam_right[1] = right.y; atmo_u.cam_right[2] = right.z; atmo_u.cam_right[3] = focal_len;
     atmo_u.cam_up[0] = up.x;       atmo_u.cam_up[1] = up.y;       atmo_u.cam_up[2] = up.z;       atmo_u.cam_up[3] = aspect;
-    atmo_u.cam_forward[0] = fwd.x; atmo_u.cam_forward[1] = fwd.y; atmo_u.cam_forward[2] = fwd.z; atmo_u.cam_forward[3] = s.atmosphere_settings.aerial_max_distance_km;
+    atmo_u.cam_forward[0] = fwd.x; atmo_u.cam_forward[1] = fwd.y; atmo_u.cam_forward[2] = fwd.z; atmo_u.cam_forward[3] = atmo.aerial_max_distance_km;
     atmo_u.dims[0] = kAtmoTransWidth; atmo_u.dims[1] = kAtmoTransHeight;
     atmo_u.dims[2] = kAtmoSkyWidth;   atmo_u.dims[3] = kAtmoSkyHeight;
     atmo_u.aerial_dims[0] = kAtmoAerialSize;
@@ -2685,12 +2843,13 @@ Result<void> Renderer::draw_visbuf(Assets& assets, Scene& scene, std::uint32_t i
         VulkanState* s;
         std::uint32_t index;
         bool has_overlay;
+        std::uint32_t fx_stage{};
     } vp_ctx{&s, index, has_overlay};
 
-    const std::uint64_t atmo_hash = fnv1a_bytes(&s.atmosphere_settings, sizeof(s.atmosphere_settings));
-    const std::uint64_t aerial_hash = fnv1a_bytes(&s.camera, sizeof(s.camera), atmo_hash);
-    const bool need_sky_lut = !s.atmo_luts_ready || (s.atmosphere_settings.enabled != 0u && atmo_hash != s.last_atmo_hash);
-    const bool need_aerial_lut = !s.atmo_luts_ready || (s.atmosphere_settings.enabled != 0u && aerial_hash != s.last_aerial_hash);
+    const std::uint64_t atmo_hash = fnv1a_bytes(&atmo, sizeof(atmo));
+    const std::uint64_t aerial_hash = fnv1a_bytes(&cam, sizeof(cam), atmo_hash);
+    const bool need_sky_lut = !s.atmo_luts_ready || (atmo.enabled != 0u && atmo_hash != s.last_atmo_hash);
+    const bool need_aerial_lut = !s.atmo_luts_ready || (atmo.enabled != 0u && aerial_hash != s.last_aerial_hash);
 
     if (need_sky_lut && s.atmo_trans_pipeline && s.atmo_sky_pipeline) {
         const auto p_t = rg.add_pass("AtmoTransmittance", render::GraphPassKind::Compute, render::GraphQueueKind::Graphics,
@@ -2734,10 +2893,25 @@ Result<void> Renderer::draw_visbuf(Assets& assets, Scene& scene, std::uint32_t i
     // Record all M6 Visibility Buffer passes (+ M7 Hybrid Lighting / SVGF / TAA when active!)
     std::uint32_t vb_draws = 1u;
     render::HybridLightingPipeline* m7_ptr = s.m7_hybrid_active ? &s.lighting : nullptr;
-    const Sage2Result vbr = s.visbuf.record_frame(
-        rg, s.staging_ring, s.submission_serial + 1u, rw, rh, s.camera, s.atmosphere_settings,
-        post_id, atmo_sky_id, atmo_aerial_id, s.post_view, s.atmo_sky_view, s.atmo_aerial_view,
-        s.atmo_clamp_sampler, vb_draws, m7_ptr, s.render_settings.exposure_ev);
+    Sage2Result vbr = SAGE2_OK;
+    if (in_world) {
+        auto vb = s.visbuf.settings();
+        vb.debug_mode = SAGE2_VISBUF_DEBUG_LIT;
+        vb.enable_micro_displacement = 0u;
+        s.world_renderer->visbuf().set_settings(vb);
+        const auto light = s.lighting.settings();
+        render::WorldRenderer::Frame wf{};
+        wf.world = s.world; wf.lights = s.lighting.lights(); wf.camera = &cam; wf.look = &s.world_look; wf.lighting = &light; wf.scene = world_meshes;
+        wf.staging = &s.staging_ring; wf.serial = s.submission_serial + 1u; wf.width = rw; wf.height = rh; wf.exposure_ev = exposure;
+        wf.post = post_id; wf.sky = atmo_sky_id; wf.aerial = atmo_aerial_id;
+        wf.post_view = s.post_view; wf.sky_view = s.atmo_sky_view; wf.aerial_view = s.atmo_aerial_view; wf.sampler = s.atmo_clamp_sampler;
+        vbr = s.world_renderer->record(rg, wf);
+    } else {
+        vbr = s.visbuf.record_frame(
+            rg, s.staging_ring, s.submission_serial + 1u, rw, rh, cam, atmo,
+            post_id, atmo_sky_id, atmo_aerial_id, s.post_view, s.atmo_sky_view, s.atmo_aerial_view,
+            s.atmo_clamp_sampler, vb_draws, m7_ptr, exposure);
+    }
     if (vbr != SAGE2_OK) return std::unexpected(vbr);
 
     // Ensure atmo_sky & atmo_aerial transition cleanly to ComputeSampledRead before Present
@@ -2745,12 +2919,12 @@ Result<void> Renderer::draw_visbuf(Assets& assets, Scene& scene, std::uint32_t i
     (void)rg.export_resource(atmo_aerial_id, render::GraphAccess::ComputeSampledRead);
 
     // Present HDR post_hdr -> swapchain with AgX/ACES tonemapping, IGN dithering & M4 Vector HUD
-    const auto p_present = rg.add_pass("PresentAndOverlay", render::GraphPassKind::Raster, render::GraphQueueKind::Graphics,
+    const render::GraphPassRecordFn present =
         [](const render::GraphPassExecContext& ctx, void* ud) noexcept -> Sage2Result {
             auto* f = static_cast<VisPresentCtx*>(ud);
             auto& st = *f->s;
             VkRenderingAttachmentInfo color{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
-            color.imageView = st.views[f->index];
+            color.imageView = f->fx_stage == 1u ? st.fx.target_view() : st.views[f->index];
             color.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
             color.loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
             color.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
@@ -2771,15 +2945,22 @@ Result<void> Renderer::draw_visbuf(Assets& assets, Scene& scene, std::uint32_t i
             const auto lt_s = st.lighting.settings();
             PresentPush pp{};
             pp.exposure_ev = st.render_settings.exposure_ev;
+            if (st.world_drawn) {
+                pp.exposure_ev += st.world_look.exposure_ev;
+                pp.grade = st.world_look.grade ? 1u : 0u;
+                std::memcpy(pp.gain_sat, st.world_look.gain_sat, sizeof(pp.gain_sat));
+                std::memcpy(pp.lift_con, st.world_look.lift_con, sizeof(pp.lift_con));
+            }
             pp.tonemap_mode = st.render_settings.tonemap_mode;
-            pp.debug_mode = (vb_s.debug_mode != SAGE2_VISBUF_DEBUG_LIT ||
-                             (st.m7_hybrid_active && lt_s.debug_mode >= SAGE2_LIGHTING_DEBUG_MOTION_VECTORS)) ? 1u : 0u;
+            pp.debug_mode = ((vb_s.debug_mode != SAGE2_VISBUF_DEBUG_LIT && !st.world_drawn) ||
+                             ((st.m7_hybrid_active || st.world_drawn) && lt_s.debug_mode >= SAGE2_LIGHTING_DEBUG_MOTION_VECTORS)) ? 1u : 0u;
             pp.apply_srgb = (st.format == VK_FORMAT_B8G8R8A8_SRGB || st.format == VK_FORMAT_R8G8B8A8_SRGB) ? 0u : 1u;
             pp.dither_strength = st.atmosphere_settings.dither_enabled ? st.atmosphere_settings.dither_strength : 0.0f;
             pp.frame_index = static_cast<std::uint32_t>(st.stats.frames);
+            pp.fx_stage = f->fx_stage;
 
             ctx.d->vkCmdBindPipeline(ctx.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, st.present_pipeline);
-            ctx.d->vkCmdBindDescriptorSets(ctx.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, st.present_pipeline_layout, 0, 1, &st.present_descriptor_set, 0, nullptr);
+            ctx.d->vkCmdBindDescriptorSets(ctx.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, st.present_pipeline_layout, 0, 1, f->fx_stage == 2u ? &st.present_fx_set : &st.present_descriptor_set, 0, nullptr);
             ctx.d->vkCmdPushConstants(ctx.cmd, st.present_pipeline_layout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(pp), &pp);
             ctx.d->vkCmdDraw(ctx.cmd, 3, 1, 0, 0);
 
@@ -2801,8 +2982,28 @@ Result<void> Renderer::draw_visbuf(Assets& assets, Scene& scene, std::uint32_t i
             }
             ctx.d->vkCmdEndRendering(ctx.cmd);
             return SAGE2_OK;
-        }, &vp_ctx);
-    (void)rg.use(p_present, post_id, render::GraphAccess::FragmentSampledRead);
+        };
+    auto present_input = post_id;
+    auto tonemap_ctx = vp_ctx;
+    if (s.fx_active) {
+        tonemap_ctx.fx_stage = 1u; tonemap_ctx.has_overlay = false; vp_ctx.fx_stage = 2u;
+        render::FxFrame fxf{};
+        fxf.render_width = rw; fxf.render_height = rh;
+        if (in_world || m7_ptr) {
+            const auto& lit = in_world ? s.world_renderer->lighting() : s.lighting;
+            fxf.depth = render::FxFrame::Depth::ViewDistance; fxf.rg_depth = lit.rg_distance(); fxf.depth_view = lit.distance_view();
+        } else {
+            fxf.depth = render::FxFrame::Depth::ReverseZ;
+            fxf.rg_depth = s.visbuf.rg_depth(); fxf.depth_view = s.visbuf.depth_view();
+            fxf.rg_software_depth = s.visbuf.rg_software_depth(); fxf.software_depth = s.visbuf.software_depth();
+            fxf.near_z = std::max(cam.near_plane, 0.1f); fxf.far_z = std::max(cam.far_plane, 160.0f); // as in VisBufPipeline
+        }
+        const auto result = record_effects(s, rg, post_id, present, &tonemap_ctx, fxf);
+        if (!result) return std::unexpected(result.error());
+        present_input = *result;
+    }
+    const auto p_present = rg.add_pass("PresentAndOverlay", render::GraphPassKind::Raster, render::GraphQueueKind::Graphics, present, &vp_ctx);
+    (void)rg.use(p_present, present_input, render::GraphAccess::FragmentSampledRead);
     (void)rg.use(p_present, swap_id, render::GraphAccess::ColorAttachmentWrite);
 
     if (capture) {
@@ -2860,11 +3061,13 @@ Result<Sage2GraphicsFrame> Renderer::draw(Assets& assets, Scene& scene, std::uin
     s.completed_serial = s.submission_serial;
     (void)s.staging_ring.reclaim(s.completed_serial);
     (void)s.deferred_destroy.reclaim(s.completed_serial);
-    s.visbuf.process_gpu_readback(s.stats.frames);
+    if (s.world_drawn && s.world_renderer && s.world) s.world_renderer->readback(*s.world, s.stats.frames);
+    else s.visbuf.process_gpu_readback(s.stats.frames);
     if (s.has_pending_timestamps && s.timestamp_pool) {
         s.render_graph.resolve_gpu_timestamps(s.timestamp_pool);
         const auto pt = s.render_graph.pass_timings();
         s.last_pass_timings.assign(pt.begin(), pt.end());
+        s.fx.measured(s.last_pass_timings);
         float total_gpu = 0.0f;
         float gbuf_ms = 0.0f, light_ms = 0.0f, svgf_ms = 0.0f, taa_ms = 0.0f;
         for (const auto& p : s.last_pass_timings) {
@@ -2874,7 +3077,8 @@ Result<Sage2GraphicsFrame> Renderer::draw(Assets& assets, Scene& scene, std::uin
             else if (std::strncmp(p.name, "M7Svgf", 6) == 0) svgf_ms += p.gpu_ms;
             else if (std::strcmp(p.name, "M7TaaResolveAcesCg") == 0) taa_ms = p.gpu_ms;
         }
-        if (s.m7_hybrid_active) s.lighting.update_pass_timings(gbuf_ms, light_ms, svgf_ms, taa_ms);
+        if (s.world_drawn && s.world_renderer) s.world_renderer->lighting().update_pass_timings(gbuf_ms, light_ms, svgf_ms, taa_ms);
+        else if (s.m7_hybrid_active) s.lighting.update_pass_timings(gbuf_ms, light_ms, svgf_ms, taa_ms);
         s.last_gpu_total_ms = total_gpu;
         s.last_graph_json = s.render_graph.export_json();
         s.has_pending_timestamps = false;
@@ -2900,6 +3104,8 @@ Result<Sage2GraphicsFrame> Renderer::draw(Assets& assets, Scene& scene, std::uin
                                  s.render_settings.render_mode == SAGE2_RENDER_MODE_HYBRID_RT_ON);
     const bool ran_visbuf = (is_hybrid_mode && s.visbuf.gpu_ready() && s.present_pipeline);
     const bool ran_pathtrace = (!ran_visbuf && s.render_settings.render_mode == SAGE2_RENDER_MODE_PATH_TRACE && s.pt_pipeline && s.post_pipeline && s.present_pipeline);
+    s.fx_active = (ran_visbuf || ran_pathtrace) &&
+                  s.fx.prepare({&s.i, &s.d, s.physical, s.device, s.allocator, s.pipeline_cache}, s.extent.width, s.extent.height, s.format);
     if (ran_visbuf) {
         if (auto r = draw_visbuf(assets, scene, index, capture, frame); !r) return std::unexpected(r.error());
     } else if (ran_pathtrace) {
@@ -2976,6 +3182,7 @@ Result<Sage2GraphicsFrame> Renderer::draw(Assets& assets, Scene& scene, std::uin
         return s.fail("vkQueueSubmit2", result);
     }
     ++s.submission_serial;
+    if (s.fx_active) s.fx.submitted();
     s.has_pending_timestamps = ((ran_pathtrace || ran_visbuf) && s.timestamp_pool != VK_NULL_HANDLE);
     s.initialized[index] = true;
     VkPresentInfoKHR present{VK_STRUCTURE_TYPE_PRESENT_INFO_KHR}; present.waitSemaphoreCount = 1; present.pWaitSemaphores = &s.ready[index];
@@ -2993,6 +3200,7 @@ Result<Sage2GraphicsFrame> Renderer::draw(Assets& assets, Scene& scene, std::uin
             s.render_graph.resolve_gpu_timestamps(s.timestamp_pool);
             const auto pt = s.render_graph.pass_timings();
             s.last_pass_timings.assign(pt.begin(), pt.end());
+            s.fx.measured(s.last_pass_timings);
             float total_gpu = 0.0f;
             for (const auto& p : s.last_pass_timings) total_gpu += p.gpu_ms;
             s.last_gpu_total_ms = total_gpu;
@@ -3015,6 +3223,8 @@ Result<Sage2GraphicsFrame> Renderer::draw(Assets& assets, Scene& scene, std::uin
     }
     return frame;
 }
+
+render::ReshadeFx& Renderer::effects() noexcept { return state_->fx; }
 
 Sage2RenderGraphStats Renderer::render_graph_stats() const noexcept {
     return state_->last_graph_stats;
@@ -3082,7 +3292,9 @@ Result<void> Renderer::set_visbuf_settings(const Sage2VisBufSettings& s) {
     state_->visbuf.set_settings(s);
     return {};
 }
-Sage2VisBufStats Renderer::visbuf_stats() const noexcept { return state_->visbuf.stats(); }
+Sage2VisBufStats Renderer::visbuf_stats() const noexcept {
+    return state_->world_drawn && state_->world_renderer ? state_->world_renderer->visbuf().stats() : state_->visbuf.stats();
+}
 Result<void> Renderer::set_visbuf_streaming_foci(std::span<const Sage2Vec3> foci) {
     state_->visbuf.set_streaming_foci(foci);
     return {};
@@ -3131,7 +3343,9 @@ Result<void> Renderer::set_lighting_settings(const Sage2LightingSettings& ls) {
     }
     return {};
 }
-Sage2LightingStats Renderer::lighting_stats() const noexcept { return state_->lighting.stats(); }
+Sage2LightingStats Renderer::lighting_stats() const noexcept {
+    return state_->world_drawn && state_->world_renderer ? state_->world_renderer->lighting().stats() : state_->lighting.stats();
+}
 Result<void> Renderer::set_lighting_rt_enabled(bool enabled) {
     auto& s = *state_;
     s.lighting.set_rt_enabled(enabled);
@@ -3307,14 +3521,7 @@ Result<void> Renderer::set_post_settings(const Sage2PostSettings& p) {
 Sage2Camera Renderer::camera() const noexcept { return state_->camera; }
 
 Result<void> Renderer::set_camera(const Sage2Camera& cam) {
-    if (!std::isfinite(cam.position.x) || !std::isfinite(cam.position.y) || !std::isfinite(cam.position.z) ||
-        !std::isfinite(cam.fov_y_deg) || cam.fov_y_deg < 5.0f || cam.fov_y_deg > 150.0f ||
-        !std::isfinite(cam.yaw_deg) || !std::isfinite(cam.pitch_deg) ||
-        !std::isfinite(cam.near_plane) || !std::isfinite(cam.far_plane) ||
-        !std::isfinite(cam.focal_length_mm) || !std::isfinite(cam.aperture_fstop) ||
-        !std::isfinite(cam.focus_distance_m) || cam.reserved != 0) {
-        return std::unexpected(SAGE2_ERROR_ARGUMENT);
-    }
+    if (!valid_camera(cam)) return std::unexpected(SAGE2_ERROR_ARGUMENT);
     state_->camera = cam;
     state_->lookdev_stats.accumulated_frames = 0;
     return {};

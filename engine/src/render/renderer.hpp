@@ -16,6 +16,9 @@
 #include <string>
 #include <string_view>
 
+namespace sage2::world { class World; struct WorldPos; }
+namespace sage2::render { class ReshadeFx; }
+
 namespace sage2 {
 struct VulkanState;
 struct GpuMesh;
@@ -97,6 +100,13 @@ public:
     Result<void> lighting_light_add(const Sage2LightDesc& light);
     Result<void> lighting_build_firelit_courtyard_showcase(Assets& assets, Scene& scene, std::uint32_t target_millions_tris);
 
+    // M8 streamed world. attach_world(nullptr) returns every node before the world dies.
+    void attach_world(world::World* world);
+    void idle_for_world() noexcept;
+    void set_world_camera(world::WorldPos camera) noexcept;
+
+    render::ReshadeFx& effects() noexcept;
+
     // M3 Viewport Picking, Selection Outline & 3D Transform Gizmo API
     Sage2ViewportOverlay viewport_overlay() const noexcept;
     Result<void> set_viewport_overlay(const Sage2ViewportOverlay& overlay);
@@ -132,6 +142,7 @@ private:
     Result<void> sync_geometry_buffers(Assets& assets);
     Result<void> draw_pathtrace(Assets& assets, Scene& scene, std::uint32_t image_index, bool capture,
                                 Sage2GraphicsFrame& frame);
+    Result<void> ensure_world_renderer();
     Result<void> draw_visbuf(Assets& assets, Scene& scene, std::uint32_t image_index, bool capture,
                              Sage2GraphicsFrame& frame);
     void clear_swapchain();

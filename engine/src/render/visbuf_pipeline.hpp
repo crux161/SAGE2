@@ -111,6 +111,28 @@ public:
     void destroy_gpu() noexcept;
     [[nodiscard]] bool gpu_ready() const noexcept { return gpu_ready_; }
 
+    // M8: geometry owned elsewhere (the streamed world). Replaces this pipeline's own
+    // instance, cluster and page buffers; `frame` data is refreshed every frame.
+    struct ExternalGeometry {
+        VkBuffer instances{}, clusters{}, page_table{}, page_pool{};
+        VkDeviceSize instance_bytes{}, cluster_bytes{}, page_table_bytes{}, pool_bytes{};
+        std::uint32_t max_instances{}, page_count{};
+        VkBuffer args{};                 // first three words = cull dispatch
+        GraphResourceId rg_pool{}, rg_instances{}, rg_args{}, rg_cards{};
+        float jitter_px[2]{};
+        void (*draw_extra)(void* user, VkCommandBuffer cmd){}; // inside the first raster pass
+        void* user{};
+        const HybridLightingPipeline::WorldInputs* lighting{};
+    };
+    // Must be called before initialize_gpu; the struct must outlive the pipeline.
+    void use_external_geometry(const ExternalGeometry* geometry) noexcept { ext_ = geometry; }
+    [[nodiscard]] VkBuffer uniform_buffer() const noexcept { return ubo_buf_.buffer; }
+    // Reverse-Z depth of the frame being recorded: the larger of the raster image and the software buffer.
+    [[nodiscard]] VkImageView depth_view() const noexcept { return hw_depth_view_; }
+    [[nodiscard]] VkBuffer software_depth() const noexcept { return sw_depth_buf_.buffer; }
+    [[nodiscard]] GraphResourceId rg_depth() const noexcept { return rg_depth_; }
+    [[nodiscard]] GraphResourceId rg_software_depth() const noexcept { return rg_software_depth_; }
+
     // Call post-vkWaitForFences to read back previous frame's GPU residency feedback,
     // SVT feedback, and live culling stats, evicting cold pages and preparing uploads.
     void process_gpu_readback(std::uint64_t completed_frame);
@@ -188,6 +210,7 @@ private:
     VmaAllocator allocator_{VK_NULL_HANDLE};
     VkPipelineCache pipeline_cache_{VK_NULL_HANDLE};
     bool gpu_ready_{false};
+    const ExternalGeometry* ext_{};
     bool has_prev_hiz_{false};
     bool has_pending_readback_{false};
     std::uint32_t target_w_{0};
@@ -235,6 +258,7 @@ private:
     GpuBuf decal_headers_buf_{};
     GpuBuf decal_indices_buf_{};
     GpuBuf sw_depth_buf_{};
+    GraphResourceId rg_depth_{}, rg_software_depth_{};
     GpuBuf sw_vis_buf_{};
     std::uint32_t gpu_pool_slots_{0};
 

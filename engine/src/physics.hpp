@@ -38,8 +38,24 @@ public:
                                               Sage2Vec3& out_angular) const;
     [[nodiscard]] Result<void> add_force(Sage2Entity entity, const Sage2Vec3& force);
     [[nodiscard]] Result<void> add_impulse(Sage2Entity entity, const Sage2Vec3& impulse);
-    [[nodiscard]] Result<void> step(Scene& scene, float fixed_dt);
+    // `ground_ready` (optional) reports whether streamed ground around a point has its collider.
+    // Dynamic bodies wait, with their velocity, until it does instead of falling through.
+    using GroundReady = bool (*)(const void* user, const PrecisePosition& position) noexcept;
+    [[nodiscard]] Result<void> step(Scene& scene, float fixed_dt, GroundReady ground_ready = nullptr, const void* user = nullptr);
     [[nodiscard]] std::uint32_t drain_contacts(std::span<Sage2ContactEvent> out);
+    // --- M8 streamed world statics (double-precision placement) ---
+    struct StaticShape; // opaque, reference counted, safe to build on any thread
+    [[nodiscard]] static std::shared_ptr<StaticShape> build_height_shape(std::span<const float> heights, std::uint32_t side, float size);
+    [[nodiscard]] static std::shared_ptr<StaticShape> build_mesh_shape(std::span<const math::Vec3> triangle_soup);
+    struct ShapePart { const StaticShape* shape{}; math::Vec3 position{}, scale{1, 1, 1}; Sage2Quat rotation{0, 0, 0, 1}; };
+    [[nodiscard]] static std::shared_ptr<StaticShape> build_compound_shape(std::span<const ShapePart> parts);
+    [[nodiscard]] std::uint64_t add_static(const std::shared_ptr<StaticShape>& shape, const PrecisePosition& position);
+    void remove_static(std::uint64_t id) noexcept;
+    struct RayHit { PrecisePosition position{}; math::Vec3 normal{}; float distance{}; Sage2Entity entity{SAGE2_INVALID_ENTITY}; };
+    // Nearest body or streamed collider; entity stays invalid for the streamed world itself.
+    [[nodiscard]] bool raycast(const PrecisePosition& from, math::Vec3 direction, float max_distance, RayHit& out) const;
+    // Teleports a body, if the entity has one, without rounding its position.
+    void sync_position(Sage2Entity entity, const PrecisePosition& position, const Sage2Quat& rotation) noexcept;
     void quiesce() noexcept;
     void destroy_all() noexcept;
 

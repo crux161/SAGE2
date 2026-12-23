@@ -10,8 +10,10 @@ struct PresentPush {
     uint apply_srgb;
     float dither_strength;
     uint frame_index;
-    uint pad0;
-    uint pad1;
+    uint grade;       // 0 = untouched output
+    uint fx_stage;    // 0 = tonemap, gizmo and encode; 1 = tonemap only; 2 = gizmo over the finished effects image
+    float4 gain_sat;  // rgb gain, saturation
+    float4 lift_con;  // rgb lift, contrast
 };
 
 struct GizmoOverlay {
@@ -244,8 +246,14 @@ void eval_gizmo_overlay(float2 uv, inout float3 color) {
 [shader("fragment")]
 float4 fragment_main(VsOut input) : SV_Target0 {
     float3 color = hdr_image.SampleLevel(linear_sampler, input.uv, 0.0).rgb;
-    if (push.debug_mode == 0u) {
+    if (push.fx_stage == 2u) {
+    } else if (push.debug_mode == 0u) {
         color *= exp2(push.exposure_ev);
+        if (push.grade != 0u) {
+            color = color * push.gain_sat.rgb + push.lift_con.rgb;
+            color = max(lerp(dot(color, float3(0.2126, 0.7152, 0.0722)), color, push.gain_sat.w), 0.0);
+            color = 0.18 * pow(color / 0.18, push.lift_con.w);
+        }
         if (push.tonemap_mode == 0u) color = tonemap_agx(color);
         else if (push.tonemap_mode == 1u) color = tonemap_aces(color);
         else if (push.tonemap_mode == 2u) color = tonemap_reinhard(color);
@@ -253,9 +261,9 @@ float4 fragment_main(VsOut input) : SV_Target0 {
     } else {
         color = saturate(color);
     }
-    eval_gizmo_overlay(input.uv, color);
+    if (push.fx_stage != 1u) eval_gizmo_overlay(input.uv, color);
     if (push.apply_srgb != 0u) color = linear_to_srgb(color);
-    if (push.debug_mode == 0u && push.dither_strength > 1e-4) {
+    if (push.debug_mode == 0u && push.fx_stage != 2u && push.dither_strength > 1e-4) {
         color = apply_triangular_dither(color, input.pos.xy, push.dither_strength);
     }
     return float4(color, 1.0);

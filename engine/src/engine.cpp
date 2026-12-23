@@ -20,11 +20,18 @@
 #include <sage2/sage2_lookdev_abi.h>
 #include <sage2/sage2_viewport_abi.h>
 #include <sage2/sage2_scene_abi.h>
+#include "world/world.hpp"
+#include <sage2/sage2_world_abi.h>
+#include <sage2/sage2_fx_abi.h>
+#include <chrono>
 #ifdef SAGE2_WITH_GRAPHICS
 #include "render/renderer.hpp"
+#include "render/reshade_fx.hpp"
 #endif
 #include <algorithm>
 #include <cstdio>
+#include <cstring>
+#include <filesystem>
 #include <string>
 #include <cmath>
 #include <memory>
@@ -37,6 +44,44 @@ struct RegisteredScriptType {
     Sage2ScriptTypeDesc desc{};
     std::vector<Sage2PropertyDesc> props;
     std::vector<float> values;
+};
+
+// Streamed world colliders: shapes are built on workers, placed at double precision.
+class WorldColliders final : public world::ColliderSink {
+public:
+    explicit WorldColliders(PhysicsWorld& physics) : physics_{physics} {}
+    [[nodiscard]] Shape build_heights(std::span<const float> heights, std::uint32_t side, float size) const override { return PhysicsWorld::build_height_shape(heights, side, size); }
+    [[nodiscard]] Shape build_mesh(std::span<const math::Vec3> soup) const override { return PhysicsWorld::build_mesh_shape(soup); }
+    [[nodiscard]] Shape build_props(std::span<const world::PropInstance> props) const override {
+        // One mesh shape per prop model, shared by every instance through scaled references.
+        std::call_once(models_once_, [this] {
+            for (std::uint32_t m = 0; m < world::kPropMeshCount; ++m) {
+                std::vector<math::Vec3> soup;
+                for (const auto& t : world::make_prop_mesh(static_cast<world::PropMesh>(m)))
+                    for (const float* v : {t.v0, t.v1, t.v2}) soup.push_back({v[0], v[1], v[2]});
+                models_[m] = PhysicsWorld::build_mesh_shape(soup);
+            }
+        });
+        std::vector<PhysicsWorld::ShapePart> parts;
+        for (const auto& p : props) {
+            const bool rock = p.mesh >= world::kPropRockA && p.mesh <= world::kPropRockC;
+            if (rock && std::max({p.sx, p.sy, p.sz}) < 0.5f) continue; // pebbles
+            // The same rotation world_geometry.slang draws: masonry pitches along its length, the rest across it.
+            const float cy = std::cos(p.yaw * 0.5f), sy = std::sin(p.yaw * 0.5f), cp = std::cos(p.pitch * 0.5f), sp = std::sin(p.pitch * 0.5f);
+            const Sage2Quat q = p.style == 5u || p.style == 0u ? Sage2Quat{sy * sp, sy * cp, cy * sp, cy * cp} : Sage2Quat{cy * sp, sy * cp, -sy * sp, cy * cp};
+            parts.push_back({models_[p.mesh].get(), {p.px, p.py, p.pz}, {p.sx, p.sy, p.sz}, q});
+        }
+        return PhysicsWorld::build_compound_shape(parts);
+    }
+    [[nodiscard]] std::uint64_t add(const Shape& shape, world::WorldPos origin) override {
+        return physics_.add_static(std::const_pointer_cast<PhysicsWorld::StaticShape>(std::static_pointer_cast<const PhysicsWorld::StaticShape>(shape)),
+                                   {origin.x, origin.y, origin.z});
+    }
+    void remove(std::uint64_t id) override { physics_.remove_static(id); }
+private:
+    PhysicsWorld& physics_;
+    mutable std::once_flag models_once_;
+    mutable std::array<std::shared_ptr<PhysicsWorld::StaticShape>, world::kPropMeshCount> models_;
 };
 
 struct Engine {
@@ -54,6 +99,11 @@ struct Engine {
     Assets assets;
     Scene scene;
     PhysicsWorld physics;
+    WorldColliders colliders{physics};
+    std::unique_ptr<world::World> world;
+    world::WorldPos world_camera{};
+    Sage2Camera world_lens{};           // used headless; the renderer owns the live one
+    std::chrono::steady_clock::time_point world_drawn{};
     Sage2InputState input{};
     std::vector<RegisteredScriptType> script_types;
     ankerl::unordered_dense::map<std::string, float> persisted_props;
@@ -74,11 +124,30 @@ struct Engine {
 #ifdef SAGE2_WITH_GRAPHICS
     std::unique_ptr<Renderer> renderer;
     ~Engine() {
+        close_world();
         physics.destroy_all();
         if (renderer) { renderer->release_demo(assets, scene); renderer.reset(); }
     }
 #else
-    ~Engine() { physics.destroy_all(); }
+    ~Engine() { close_world(); physics.destroy_all(); }
+#endif
+    // The renderer holds the world's GPU nodes, so it lets go first; the world then joins its workers.
+    void close_world() {
+        if (!world) return;
+#ifdef SAGE2_WITH_GRAPHICS
+        if (renderer) { renderer->idle_for_world(); renderer->attach_world(nullptr); }
+#endif
+        world.reset();
+    }
+#ifdef SAGE2_WITH_GRAPHICS
+    // The renderer draws from a float camera; give it the 64-bit one it would otherwise overwrite.
+    void push_world_camera() {
+        if (!renderer || !world) return;
+        auto lens = renderer->camera();
+        lens.position = {static_cast<float>(world_camera.x), static_cast<float>(world_camera.y), static_cast<float>(world_camera.z)};
+        (void)renderer->set_camera(lens);
+        renderer->set_world_camera(world_camera);
+    }
 #endif
 };
 
@@ -246,7 +315,9 @@ Sage2Result SAGE2_CDECL graphics_create(Sage2Engine token, const Sage2GraphicsCo
         const auto result = renderer->initialize(*config);
         engine.graphics_diagnostic = renderer->info().diagnostic;
         if (!result) return result;
-        engine.renderer = std::move(renderer); return {};
+        engine.renderer = std::move(renderer);
+        if (engine.world) { engine.renderer->attach_world(engine.world.get()); engine.push_world_camera(); }
+        return {};
 #else
         engine.graphics_diagnostic = "Vulkan support was not built";
         return std::unexpected(SAGE2_GRAPHICS_UNSUPPORTED);
@@ -257,6 +328,7 @@ Sage2Result SAGE2_CDECL graphics_destroy(Sage2Engine token) noexcept {
     return access(token, [&](Engine& engine) -> Result<void> {
 #ifdef SAGE2_WITH_GRAPHICS
         if (!engine.renderer) return std::unexpected(SAGE2_GRAPHICS_STATE);
+        if (engine.world) { engine.renderer->idle_for_world(); engine.renderer->attach_world(nullptr); }
         engine.renderer->release_demo(engine.assets, engine.scene); engine.renderer.reset(); return {};
 #else
         (void)engine; return std::unexpected(SAGE2_GRAPHICS_UNSUPPORTED);
@@ -284,12 +356,35 @@ Sage2Result SAGE2_CDECL graphics_detach(Sage2Engine token) noexcept {
 #endif
     });
 }
+// The float camera stays authoritative for legacy callers: if one moved it, the
+// 64-bit camera follows; otherwise the 64-bit value is the precise one.
+void update_world(Engine& engine, float dt) {
+#ifdef SAGE2_WITH_GRAPHICS
+    if (engine.renderer) {
+        const auto lens = engine.renderer->camera();
+        const auto& c = engine.world_camera;
+        if (static_cast<float>(c.x) != lens.position.x || static_cast<float>(c.y) != lens.position.y || static_cast<float>(c.z) != lens.position.z)
+            engine.world_camera = {lens.position.x, lens.position.y, lens.position.z};
+        engine.renderer->idle_for_world(); // node commits write memory the last frame may still read
+        engine.world->update(engine.world_camera, dt);
+        engine.renderer->set_world_camera(engine.world_camera);
+        return;
+    }
+#endif
+    engine.world->update(engine.world_camera, dt);
+}
 Sage2Result SAGE2_CDECL graphics_draw(Sage2Engine token, std::uint32_t width, std::uint32_t height,
                                       std::uint32_t capture, Sage2GraphicsFrame* output) noexcept {
     if (!output || capture > 1) return SAGE2_ERROR_ARGUMENT;
     return access(token, [&](Engine& engine) -> Result<void> {
 #ifdef SAGE2_WITH_GRAPHICS
         if (!engine.renderer) return std::unexpected(SAGE2_GRAPHICS_STATE);
+        if (engine.world) {
+            const auto now = std::chrono::steady_clock::now();
+            const float dt = std::clamp(std::chrono::duration<float>(now - engine.world_drawn).count(), 0.0f, 0.1f);
+            engine.world_drawn = now;
+            update_world(engine, dt);
+        }
         engine.renderer->set_overlay_batch(engine.overlay_shapes, engine.overlay_glyphs,
                                            engine.packed_font_curves, engine.font_curves_revision);
         return copy_result(engine.renderer->draw(engine.assets, engine.scene, width, height, capture != 0, &engine.profiler), output);
@@ -578,7 +673,10 @@ Sage2Result SAGE2_CDECL gp_physics_add_impulse(Sage2Engine token, Sage2Entity en
     return access(token, [&](Engine& engine) { return engine.physics.add_impulse(entity, *impulse); });
 }
 Sage2Result SAGE2_CDECL gp_physics_step(Sage2Engine token, float fixed_dt) noexcept {
-    return access(token, [&](Engine& engine) { return engine.physics.step(engine.scene, fixed_dt); });
+    return access(token, [&](Engine& engine) {
+        const auto ready = [](const void* user, const PrecisePosition& p) noexcept { return static_cast<const world::World*>(user)->ground_ready({p.x, p.y, p.z}); };
+        return engine.physics.step(engine.scene, fixed_dt, engine.world ? +ready : nullptr, engine.world.get());
+    });
 }
 Sage2Result SAGE2_CDECL gp_physics_drain_contacts(Sage2Engine token, Sage2ContactEvent* out_events,
                                                   std::uint32_t capacity, std::uint32_t* out_count) noexcept {
@@ -1489,10 +1587,273 @@ Sage2Result SAGE2_CDECL scene_unload(Sage2Engine token,Sage2Entity root) noexcep
     });
 }
 
+// ---- M8 streamed 64-bit world --------------------------------------------------
+bool text_view(Sage2StringView v) noexcept { return v.data && v.len && v.len < 4096u && v.reserved == 0; }
+bool finite(const Sage2WorldPosition& p) noexcept { return std::isfinite(p.x) && std::isfinite(p.y) && std::isfinite(p.z) && std::abs(p.x) < 1e9 && std::abs(p.y) < 1e9 && std::abs(p.z) < 1e9; }
+template<class F> Sage2Result world_access(Sage2Engine token, F&& operation) {
+    return access(token, [&](Engine& engine) -> Result<void> {
+        if (!engine.world) return std::unexpected(SAGE2_ERROR_ENGINE);
+        return operation(engine, *engine.world);
+    });
+}
+Sage2Result SAGE2_CDECL wd_cook(Sage2Engine token, Sage2StringView path, const Sage2WorldCookDesc* desc, Sage2WorldCookResult* out) noexcept {
+    if (!desc || !out || !text_view(path) || desc->flags) return SAGE2_ERROR_ARGUMENT;
+    return access(token, [&](Engine& engine) { return copy_result(world::cook_world(std::string(path.data, path.len), *desc, &engine.jobs), out); });
+}
+Sage2Result SAGE2_CDECL wd_open(Sage2Engine token, Sage2StringView path) noexcept {
+    if (!text_view(path)) return SAGE2_ERROR_ARGUMENT;
+    return access(token, [&](Engine& engine) -> Result<void> {
+        auto opened = world::World::open(std::string(path.data, path.len), &engine.jobs, &engine.colliders, nullptr);
+        if (!opened) return std::unexpected(opened.error()); // a world that was already open stays open
+        engine.close_world();
+        engine.world = std::move(*opened);
+        const auto start = engine.world->generator().route_point(0.0);
+        engine.world_camera = {start.x, start.y + 2.0, start.z};
+        engine.world_drawn = std::chrono::steady_clock::now();
+#ifdef SAGE2_WITH_GRAPHICS
+        if (engine.renderer) { engine.renderer->attach_world(engine.world.get()); engine.push_world_camera(); }
+#endif
+        return {};
+    });
+}
+Sage2Result SAGE2_CDECL wd_close(Sage2Engine token) noexcept {
+    return world_access(token, [](Engine& engine, world::World&) -> Result<void> { engine.close_world(); return {}; });
+}
+Sage2Result SAGE2_CDECL wd_settings_get(Sage2Engine token, Sage2WorldSettings* out) noexcept {
+    if (!out) return SAGE2_ERROR_ARGUMENT;
+    return world_access(token, [&](Engine&, world::World& w) -> Result<void> { *out = w.settings(); return {}; });
+}
+Sage2Result SAGE2_CDECL wd_settings_set(Sage2Engine token, const Sage2WorldSettings* value) noexcept {
+    if (!value || !world::valid_world_settings(*value)) return SAGE2_ERROR_ARGUMENT;
+    return world_access(token, [&](Engine&, world::World& w) -> Result<void> { w.set_settings(*value); return {}; });
+}
+Sage2Result SAGE2_CDECL wd_stats_get(Sage2Engine token, Sage2WorldStats* out) noexcept {
+    if (!out) return SAGE2_ERROR_ARGUMENT;
+    return world_access(token, [&](Engine&, world::World& w) -> Result<void> { *out = w.stats(); return {}; });
+}
+Sage2Result SAGE2_CDECL wd_set_foci(Sage2Engine token, const Sage2WorldPosition* foci, std::uint32_t count) noexcept {
+    if (count > SAGE2_WORLD_MAX_FOCI || (count && !foci)) return SAGE2_ERROR_ARGUMENT;
+    for (std::uint32_t i = 0; i < count; ++i) if (!finite(foci[i])) return SAGE2_ERROR_ARGUMENT;
+    return world_access(token, [&](Engine&, world::World& w) -> Result<void> { w.set_foci({foci, count}); return {}; });
+}
+Sage2Result SAGE2_CDECL wd_camera_set(Sage2Engine token, const Sage2WorldPosition* position, const Sage2Camera* lens) noexcept {
+    if (!position || !lens || !finite(*position)) return SAGE2_ERROR_ARGUMENT;
+    return world_access(token, [&](Engine& engine, world::World&) -> Result<void> {
+        if (!valid_camera(*lens)) return std::unexpected(SAGE2_ERROR_ARGUMENT); // with or without a renderer
+        auto camera = *lens;
+        camera.position = {static_cast<float>(position->x), static_cast<float>(position->y), static_cast<float>(position->z)};
+#ifdef SAGE2_WITH_GRAPHICS
+        if (engine.renderer) { if (auto r = engine.renderer->set_camera(camera); !r) return r; }
+#endif
+        engine.world_lens = camera;
+        engine.world_camera = {position->x, position->y, position->z};
+        return {};
+    });
+}
+Sage2Result SAGE2_CDECL wd_camera_get(Sage2Engine token, Sage2WorldPosition* position, Sage2WorldPosition* origin) noexcept {
+    if (!position || !origin) return SAGE2_ERROR_ARGUMENT;
+    return world_access(token, [&](Engine& engine, world::World& w) -> Result<void> {
+        const auto o = w.render_origin();
+        *position = {engine.world_camera.x, engine.world_camera.y, engine.world_camera.z};
+        *origin = {o.x, o.y, o.z};
+        return {};
+    });
+}
+Sage2Result SAGE2_CDECL wd_update(Sage2Engine token, float dt) noexcept {
+    if (!std::isfinite(dt) || dt < 0.0f || dt > 1.0f) return SAGE2_ERROR_ARGUMENT;
+    return world_access(token, [&](Engine& engine, world::World&) -> Result<void> { update_world(engine, dt); return {}; });
+}
+// Entity access needs no open world: 64-bit transforms are a property of the scene.
+Sage2Result SAGE2_CDECL wd_entity_get(Sage2Engine token, Sage2Entity entity, Sage2WorldTransform* out) noexcept {
+    if (!out) return SAGE2_ERROR_ARGUMENT;
+    return access(token, [&](Engine& engine) -> Result<void> {
+        const auto t = engine.scene.transform(entity);
+        if (!t) return std::unexpected(t.error());
+        const auto p = engine.scene.position(entity);
+        *out = {{p->x, p->y, p->z}, t->rotation, t->scale, 0u};
+        return {};
+    });
+}
+Sage2Result SAGE2_CDECL wd_entity_set(Sage2Engine token, Sage2Entity entity, const Sage2WorldTransform* value) noexcept {
+    if (!value || !finite(value->position) || value->reserved) return SAGE2_ERROR_ARGUMENT;
+    return access(token, [&](Engine& engine) -> Result<void> {
+        const PrecisePosition p{value->position.x, value->position.y, value->position.z};
+        if (auto r = engine.scene.set_transform_precise(entity, {{}, value->rotation, value->scale}, p); !r) return r;
+        engine.physics.sync_position(entity, p, value->rotation);
+        return {};
+    });
+}
+Sage2Result SAGE2_CDECL wd_sample(Sage2Engine token, const Sage2WorldPosition* p, Sage2WorldSurfaceSample* out) noexcept {
+    if (!p || !out || !finite(*p)) return SAGE2_ERROR_ARGUMENT;
+    return world_access(token, [&](Engine&, world::World& w) -> Result<void> { *out = w.sample_surface({p->x, p->y, p->z}); return {}; });
+}
+Sage2Result SAGE2_CDECL wd_route(Sage2Engine token, double x, Sage2WorldPosition* out) noexcept {
+    if (!out || !std::isfinite(x) || std::abs(x) > 1e9) return SAGE2_ERROR_ARGUMENT;
+    return world_access(token, [&](Engine&, world::World& w) -> Result<void> { const auto p = w.generator().route_point(x); *out = {p.x, p.y, p.z}; return {}; });
+}
+Sage2Result SAGE2_CDECL wd_override_add(Sage2Engine token, const Sage2WorldOverride* value, std::uint64_t* id) noexcept {
+    if (!value || !id || !world::valid_override(*value)) return SAGE2_ERROR_ARGUMENT;
+    return world_access(token, [&](Engine&, world::World& w) -> Result<void> {
+        const auto added = w.add_override(*value);
+        if (!added) return std::unexpected(SAGE2_ERROR_CAPACITY);
+        *id = added;
+        return {};
+    });
+}
+Sage2Result SAGE2_CDECL wd_override_remove(Sage2Engine token, std::uint64_t id) noexcept {
+    return world_access(token, [&](Engine&, world::World& w) -> Result<void> { if (!w.remove_override(id)) return std::unexpected(SAGE2_ERROR_HANDLE); return {}; });
+}
+Sage2Result SAGE2_CDECL wd_nodes(Sage2Engine token, Sage2WorldNodeInfo* out, std::uint32_t capacity, std::uint32_t* count) noexcept {
+    if (!count || (!out && capacity)) return SAGE2_ERROR_ARGUMENT;
+    return world_access(token, [&](Engine&, world::World& w) -> Result<void> {
+        *count = w.node_count();
+        if (!capacity) return {};
+        if (capacity < *count) return std::unexpected(SAGE2_ERROR_BUFFER_SIZE);
+        std::vector<Sage2WorldNodeInfo> items;
+        w.nodes_snapshot(items);
+        std::copy(items.begin(), items.end(), out);
+        return {};
+    });
+}
+Sage2Result SAGE2_CDECL wd_overrides(Sage2Engine token, Sage2WorldOverride* out, std::uint64_t* ids, std::uint32_t capacity, std::uint32_t* count) noexcept {
+    if (!count || (capacity && (!out || !ids))) return SAGE2_ERROR_ARGUMENT;
+    return world_access(token, [&](Engine&, world::World& w) -> Result<void> {
+        const auto& all = w.overrides();
+        *count = static_cast<std::uint32_t>(all.size());
+        if (!capacity) return {};
+        if (capacity < *count) return std::unexpected(SAGE2_ERROR_BUFFER_SIZE);
+        for (std::size_t i = 0; i < all.size(); ++i) { out[i] = all[i].desc; ids[i] = all[i].id; }
+        return {};
+    });
+}
+Sage2Result SAGE2_CDECL wd_raycast(Sage2Engine token, const Sage2WorldRay* ray, Sage2WorldRayHit* out) noexcept {
+    if (!ray || !out || !finite(ray->origin) || !std::isfinite(ray->max_distance_m) || ray->max_distance_m <= 0.0f || ray->max_distance_m > 1e5f) return SAGE2_ERROR_ARGUMENT;
+    const math::Vec3 d{ray->direction.x, ray->direction.y, ray->direction.z};
+    const float l = math::length(d);
+    if (!std::isfinite(l) || l < 1e-6f) return SAGE2_ERROR_ARGUMENT;
+    return access(token, [&](Engine& engine) -> Result<void> {
+        *out = {};
+        out->entity = SAGE2_INVALID_ENTITY;
+        PhysicsWorld::RayHit hit;
+        if (!engine.physics.raycast({ray->origin.x, ray->origin.y, ray->origin.z}, d * (1.0f / l), ray->max_distance_m, hit)) return {};
+        out->position = {hit.position.x, hit.position.y, hit.position.z};
+        out->normal = {hit.normal.x, hit.normal.y, hit.normal.z};
+        out->distance_m = hit.distance; out->entity = hit.entity; out->hit = 1u;
+        return {};
+    });
+}
+
+// ---- ReShade FX ------------------------------------------------------------------------
+bool fx_text(Sage2StringView v) noexcept { return v.reserved == 0 && v.data && v.len && !std::memchr(v.data, 0, v.len); }
+#ifdef SAGE2_WITH_RESHADE_FX
+template<class F> Sage2Result fx_access(Sage2Engine token, F&& operation) {
+    return access(token, [&](Engine& engine) -> Result<void> {
+        if (!engine.renderer) return std::unexpected(SAGE2_GRAPHICS_STATE);
+        return operation(engine.renderer->effects());
+    });
+}
+std::string_view fx_view(Sage2StringView v) noexcept { return {v.data, v.len}; }
+std::filesystem::path fx_path(Sage2StringView v) { return std::filesystem::path{std::u8string{reinterpret_cast<const char8_t*>(v.data), v.len}}; }
+template<class T> Result<void> fx_snapshot(const std::vector<T>& items, T* out, std::uint32_t capacity, std::uint32_t* count) {
+    *count = static_cast<std::uint32_t>(items.size());
+    if (!capacity) return {};
+    if (capacity < items.size()) return std::unexpected(SAGE2_ERROR_BUFFER_SIZE);
+    std::copy(items.begin(), items.end(), out);
+    return {};
+}
+#define FX_BODY(token, check, ...) \
+    if (!(check)) return SAGE2_ERROR_ARGUMENT; \
+    return fx_access(token, [&]([[maybe_unused]] render::ReshadeFx& fx) -> Result<void> { __VA_ARGS__ })
+#else
+#define FX_BODY(token, check, ...) \
+    if (!(check)) return SAGE2_ERROR_ARGUMENT; \
+    return access(token, [](Engine&) -> Result<void> { return std::unexpected(SAGE2_GRAPHICS_UNSUPPORTED); })
+#endif
+
+Sage2Result SAGE2_CDECL fx_settings_get(Sage2Engine token, Sage2FxSettings* out) noexcept { FX_BODY(token, out, *out = fx.settings(); return {};); }
+Sage2Result SAGE2_CDECL fx_settings_set(Sage2Engine token, const Sage2FxSettings* v) noexcept { FX_BODY(token, v, return fx.set_settings(*v);); }
+Sage2Result SAGE2_CDECL fx_add_search_path(Sage2Engine token, Sage2StringView path) noexcept { FX_BODY(token, fx_text(path), return fx.add_search_path(fx_path(path));); }
+Sage2Result SAGE2_CDECL fx_set_definition(Sage2Engine token, Sage2StringView name, Sage2StringView value) noexcept {
+    FX_BODY(token, fx_text(name) && (!value.len || fx_text(value)), return fx.set_definition(fx_view(name), fx_view(value)););
+}
+Sage2Result SAGE2_CDECL fx_load(Sage2Engine token, Sage2StringView path, Sage2FxEffect* effect) noexcept { FX_BODY(token, effect && fx_text(path), return fx.load(fx_path(path), *effect);); }
+Sage2Result SAGE2_CDECL fx_unload(Sage2Engine token, [[maybe_unused]] Sage2FxEffect effect) noexcept { FX_BODY(token, true, return fx.unload(effect);); }
+Sage2Result SAGE2_CDECL fx_reload(Sage2Engine token, [[maybe_unused]] Sage2FxEffect effect) noexcept { FX_BODY(token, true, return fx.reload(effect);); }
+Sage2Result SAGE2_CDECL fx_effects(Sage2Engine token, Sage2FxEffectInfo* out, std::uint32_t capacity, std::uint32_t* count) noexcept {
+    FX_BODY(token, count && (out || !capacity), std::vector<Sage2FxEffectInfo> items; fx.effects(items); return fx_snapshot(items, out, capacity, count););
+}
+Sage2Result SAGE2_CDECL fx_techniques(Sage2Engine token, Sage2FxTechniqueInfo* out, std::uint32_t capacity, std::uint32_t* count) noexcept {
+    FX_BODY(token, count && (out || !capacity), std::vector<Sage2FxTechniqueInfo> items; fx.techniques(items); return fx_snapshot(items, out, capacity, count););
+}
+Sage2Result SAGE2_CDECL fx_technique_enable(Sage2Engine token, [[maybe_unused]] Sage2FxEffect effect, Sage2StringView technique, std::uint32_t enabled) noexcept {
+    FX_BODY(token, fx_text(technique) && enabled <= 1u, return fx.technique_enable(effect, fx_view(technique), enabled != 0u););
+}
+Sage2Result SAGE2_CDECL fx_technique_move(Sage2Engine token, [[maybe_unused]] Sage2FxEffect effect, Sage2StringView technique, [[maybe_unused]] std::uint32_t position) noexcept {
+    FX_BODY(token, fx_text(technique), return fx.technique_move(effect, fx_view(technique), position););
+}
+Sage2Result SAGE2_CDECL fx_uniforms(Sage2Engine token, [[maybe_unused]] Sage2FxEffect effect, Sage2FxUniformInfo* out, std::uint32_t capacity, std::uint32_t* count) noexcept {
+    FX_BODY(token, count && (out || !capacity),
+        std::vector<Sage2FxUniformInfo> items;
+        if (auto r = fx.uniforms(effect, items); !r) return r;
+        return fx_snapshot(items, out, capacity, count););
+}
+Sage2Result SAGE2_CDECL fx_uniform_find(Sage2Engine token, [[maybe_unused]] Sage2FxEffect effect, Sage2StringView name, std::uint32_t* index) noexcept {
+    FX_BODY(token, index && fx_text(name), return copy_result(fx.uniform_find(effect, fx_view(name)), index););
+}
+Sage2Result SAGE2_CDECL fx_uniform_get(Sage2Engine token, [[maybe_unused]] Sage2FxEffect effect, [[maybe_unused]] std::uint32_t index, [[maybe_unused]] std::uint32_t first, [[maybe_unused]] std::uint32_t count, Sage2FxValue* out) noexcept {
+    FX_BODY(token, out, return fx.uniform_get(effect, index, first, count, *out););
+}
+Sage2Result SAGE2_CDECL fx_uniform_set(Sage2Engine token, [[maybe_unused]] Sage2FxEffect effect, [[maybe_unused]] std::uint32_t index, [[maybe_unused]] std::uint32_t first, [[maybe_unused]] std::uint32_t count, const Sage2FxValue* v) noexcept {
+    FX_BODY(token, v, return fx.uniform_set(effect, index, first, count, *v););
+}
+Sage2Result SAGE2_CDECL fx_uniform_reset(Sage2Engine token, [[maybe_unused]] Sage2FxEffect effect, [[maybe_unused]] std::uint32_t index) noexcept { FX_BODY(token, true, return fx.uniform_reset(effect, index);); }
+Sage2Result SAGE2_CDECL fx_pointer_set(Sage2Engine token, const Sage2FxPointer* v) noexcept {
+    FX_BODY(token, v && std::isfinite(v->x) && std::isfinite(v->y) && std::isfinite(v->wheel), fx.pointer_set(*v); return {};);
+}
+Sage2Result SAGE2_CDECL fx_log(Sage2Engine token, [[maybe_unused]] Sage2FxEffect effect, char* out, std::uint32_t capacity, std::uint32_t* length) noexcept {
+    FX_BODY(token, length && (out || !capacity),
+        const auto text = fx.log(effect);
+        if (!text) return std::unexpected(text.error());
+        *length = static_cast<std::uint32_t>(text->size());
+        if (!capacity) return {};
+        if (capacity < text->size()) return std::unexpected(SAGE2_ERROR_BUFFER_SIZE);
+        std::memcpy(out, text->data(), text->size());
+        return {};);
+}
+Sage2Result SAGE2_CDECL fx_stats(Sage2Engine token, Sage2FxStats* out) noexcept { FX_BODY(token, out, *out = fx.stats(); return {};); }
+Sage2Result SAGE2_CDECL fx_preset_save(Sage2Engine token, Sage2StringView path) noexcept { FX_BODY(token, fx_text(path), return fx.preset_save(fx_path(path));); }
+Sage2Result SAGE2_CDECL fx_preset_load(Sage2Engine token, Sage2StringView path) noexcept { FX_BODY(token, fx_text(path), return fx.preset_load(fx_path(path));); }
+#undef FX_BODY
+
 } // namespace
 } // namespace sage2
 
 extern "C" {
+Sage2Result SAGE2_CDECL sage2_get_fx_api(uint32_t version, uint32_t size, Sage2FxApi* output) noexcept {
+    if (!output) return SAGE2_ERROR_ARGUMENT;
+    if (version != SAGE2_FX_ABI_VERSION) return SAGE2_ERROR_ABI_VERSION;
+    if (size < sizeof(Sage2FxApi)) return SAGE2_ERROR_BUFFER_SIZE;
+    *output = Sage2FxApi{
+        SAGE2_FX_ABI_VERSION, sizeof(Sage2FxApi),
+        sage2::fx_settings_get, sage2::fx_settings_set, sage2::fx_add_search_path, sage2::fx_set_definition, sage2::fx_load, sage2::fx_unload,
+        sage2::fx_reload, sage2::fx_effects, sage2::fx_techniques, sage2::fx_technique_enable, sage2::fx_technique_move, sage2::fx_uniforms,
+        sage2::fx_uniform_find, sage2::fx_uniform_get, sage2::fx_uniform_set, sage2::fx_uniform_reset, sage2::fx_pointer_set, sage2::fx_log,
+        sage2::fx_stats, sage2::fx_preset_save, sage2::fx_preset_load,
+    };
+    return SAGE2_OK;
+}
+Sage2Result SAGE2_CDECL sage2_get_world_api(uint32_t version, uint32_t size, Sage2WorldApi* output) noexcept {
+    if (!output) return SAGE2_ERROR_ARGUMENT;
+    if (version != SAGE2_WORLD_ABI_VERSION) return SAGE2_ERROR_ABI_VERSION;
+    if (size < sizeof(Sage2WorldApi)) return SAGE2_ERROR_BUFFER_SIZE;
+    *output = Sage2WorldApi{
+        SAGE2_WORLD_ABI_VERSION, sizeof(Sage2WorldApi),
+        sage2::wd_cook, sage2::wd_open, sage2::wd_close, sage2::wd_settings_get, sage2::wd_settings_set, sage2::wd_stats_get,
+        sage2::wd_set_foci, sage2::wd_camera_set, sage2::wd_camera_get, sage2::wd_update, sage2::wd_entity_get, sage2::wd_entity_set,
+        sage2::wd_sample, sage2::wd_route, sage2::wd_override_add, sage2::wd_override_remove, sage2::wd_nodes, sage2::wd_overrides, sage2::wd_raycast,
+    };
+    return SAGE2_OK;
+}
 Sage2Result SAGE2_CDECL sage2_get_scene_api(uint32_t version,uint32_t size,Sage2SceneApi* output) noexcept {
     if (!output) return SAGE2_ERROR_ARGUMENT;
     if (version!=SAGE2_SCENE_ABI_VERSION) return SAGE2_ERROR_ABI_VERSION;

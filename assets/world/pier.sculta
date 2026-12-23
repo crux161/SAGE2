@@ -1,0 +1,5 @@
+# Road-bridge pier. Top at z = 0, foot at z = -1: the generator stretches z to the ground,
+# so there is no horizontal detail to distort. Plan in metres; the bridge runs along X and
+# pointed cutwaters face +-Y, with softened arrises on a slight batter.
+def plan(k) = [(-1.45*k,-3.30*k),(-1.32*k,-3.62*k),(-0.16*k,-4.70*k),(0.16*k,-4.70*k),(1.32*k,-3.62*k),(1.45*k,-3.30*k),(1.45*k,3.30*k),(1.32*k,3.62*k),(0.16*k,4.70*k),(-0.16*k,4.70*k),(-1.32*k,3.62*k),(-1.45*k,3.30*k)]
+pier = loft([(-1.000,plan(1.20)), (0.000,plan(1.00))]) | mat("stone") | smooth(30)

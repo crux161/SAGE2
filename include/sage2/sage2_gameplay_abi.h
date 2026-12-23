@@ -47,7 +47,7 @@ typedef struct Sage2PhysicsBodyDesc {
 } Sage2PhysicsBodyDesc;
 
 typedef struct Sage2ContactEvent {
-    Sage2Entity entity_a;
+    Sage2Entity entity_a;      /* SAGE2_INVALID_ENTITY on one side = the streamed M8 world */
     Sage2Entity entity_b;
     Sage2Vec3 point;
     Sage2Vec3 normal;

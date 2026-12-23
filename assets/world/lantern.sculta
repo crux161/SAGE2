@@ -1,0 +1,31 @@
+# Kasuga-style stone lantern (ishidoro). Z-up metres; origin on the ground plane.
+# The flame sits at z = 1.48: world_renderer.cpp hangs the lantern light there.
+def hexagon(r, turn=0) = [(cos(i*pi/3+turn)*r, sin(i*pi/3+turn)*r) for i in range(6)]
+
+# Two hexagonal footing courses, the lower one bedded slightly below ground.
+plinth = extrude2d(hexagon(0.500), -0.014, 0.130) | bevel(all, 0.022) | mat("stone") | smooth(70)
+lotus = loft([(0.120,hexagon(0.400)), (0.165,hexagon(0.420)), (0.215,hexagon(0.360)), (0.262,hexagon(0.245)), (0.285,hexagon(0.225))]) | mat("stone") | smooth(50)
+
+# Turned post: base roll, waisted shaft with a central node, neck roll.
+post = revolve([(0,0.270),(0.205,0.270),(0.222,0.300),(0.205,0.332),(0.160,0.350),(0.146,0.420),(0.141,0.600),(0.172,0.628),(0.181,0.660),(0.172,0.692),(0.141,0.720),(0.146,0.900),(0.160,0.965),(0.196,0.985),(0.196,1.030),(0,1.030)], segs=14) | mat("stone") | smooth(50)
+
+# Middle platform flares out to carry the fire box.
+deck = loft([(1.015,hexagon(0.190)), (1.060,hexagon(0.255)), (1.120,hexagon(0.372)), (1.140,hexagon(0.400)), (1.215,hexagon(0.400)), (1.236,hexagon(0.380))]) | mat("stone") | smooth(40)
+
+# Fire box: six stone posts between sill and lintel, paper drum glowing behind.
+sill = extrude2d(hexagon(0.318), 1.226, 1.300) | bevel(all, 0.014) | mat("stone") | smooth(70)
+lintel = extrude2d(hexagon(0.318), 1.640, 1.735) | bevel(all, 0.014) | mat("stone") | smooth(70)
+jambs = [box(0.066,0.062,0.360, at=(cos(i*pi/3)*0.268, sin(i*pi/3)*0.268, 1.470), rot=(0,0,i*60)) | bevel(vertical,0.012) for i in range(6)] | mat("stone") | smooth(70)
+rails = [box(0.030,0.250,0.024, at=(cos((i+0.5)*pi/3)*0.250, sin((i+0.5)*pi/3)*0.250, 1.470), rot=(0,0,(i+0.5)*60)) for i in range(6)] | mat("timber")
+paper = extrude2d(hexagon(0.236), 1.290, 1.650) | mat("paper") | smooth(20)
+
+# Cap: concave hexagonal roof with lifted corners. t runs eave -> crown.
+throat = loft([(1.725,hexagon(0.285)), (1.775,hexagon(0.330)), (1.850,hexagon(0.400))]) | mat("stone") | smooth(30)
+_n = 36
+def hexr(k) = cos(pi/6)/cos((k%6)*pi/18-pi/6)
+def lift(k) = abs(((k%6)-3)/3)
+_rows = [(0.612,1.790,0.105),(0.545,1.814,0.066),(0.445,1.856,0.028),(0.335,1.919,0.008),(0.230,2.002,0),(0.130,2.095,0),(0.070,2.130,0)]
+cap = sheet([[(cos(k*pi/18)*r*hexr(k), sin(k*pi/18)*r*hexr(k), z+u*lift(k)*lift(k)) for k in range(_n)] for (r,z,u) in _rows], t=0.050, closed=true) | mat("stone") | smooth(50)
+ridges = [sweep([(-0.024,-0.020),(0.024,-0.020),(0.014,0.022),(-0.014,0.022)], [(r,0,z+u+0.004) for (r,z,u) in _rows]) | rot(0,0,i*60) for i in range(6)] | mat("stone") | smooth(40)
+
+jewel = revolve([(0,2.085),(0.105,2.085),(0.128,2.112),(0.105,2.140),(0.062,2.160),(0.060,2.176),(0.098,2.206),(0.114,2.246),(0.098,2.292),(0.056,2.340),(0.020,2.378),(0,2.402)], segs=16) | mat("stone") | smooth(60)

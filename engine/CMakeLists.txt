@@ -1,4 +1,7 @@
-add_library(sage2_engine SHARED src/engine.cpp src/physics.cpp src/core/jobs.cpp src/render/render_graph.cpp src/render/cluster_dag.cpp src/render/visbuf_pipeline.cpp src/render/hybrid_lighting.cpp)
+add_library(sage2_engine SHARED src/engine.cpp src/physics.cpp src/core/jobs.cpp src/render/render_graph.cpp src/render/cluster_dag.cpp src/render/visbuf_pipeline.cpp src/render/hybrid_lighting.cpp src/render/world_renderer.cpp
+    src/world/lz4_block.cpp src/world/async_io.cpp src/world/generator.cpp src/world/prop_blob.cpp src/world/world.cpp)
+include("${PROJECT_SOURCE_DIR}/cmake/Sage2WorldAssets.cmake")
+sage2_use_world_assets(sage2_engine)
 add_library(SAGE2::Engine ALIAS sage2_engine)
 target_include_directories(sage2_engine PUBLIC "${PROJECT_SOURCE_DIR}/include")
 target_include_directories(sage2_engine PRIVATE "${PROJECT_SOURCE_DIR}/vendor/Jolt")
@@ -23,7 +26,7 @@ else()
     set_source_files_properties(${SAGE2_JOLT_SOURCES} PROPERTIES COMPILE_OPTIONS "-w")
 endif()
 target_link_libraries(sage2_engine PRIVATE EnTT::EnTT unordered_dense::unordered_dense Threads::Threads)
-target_compile_definitions(sage2_engine PRIVATE SAGE2_ENGINE_BUILD ENTT_USE_ATOMIC)
+target_compile_definitions(sage2_engine PRIVATE SAGE2_ENGINE_BUILD ENTT_USE_ATOMIC JPH_DOUBLE_PRECISION)
 set_target_properties(sage2_engine PROPERTIES
     CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN YES)
 # These restrictions belong to this target only. Qt and third-party targets
@@ -35,6 +38,7 @@ else()
 endif()
 target_precompile_headers(sage2_engine PRIVATE <cstdint> <expected> <span> <vector>)
 sage2_sanitize(sage2_engine)
+target_sources(sage2_engine PRIVATE src/render/reshade_fx.cpp)
 
 if(SAGE2_BUILD_GRAPHICS)
     add_dependencies(sage2_engine sage2_shaders)
@@ -85,11 +89,20 @@ if(SAGE2_BUILD_GRAPHICS)
         PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
     if(NOT MSVC)
         target_compile_options(sage2_engine PRIVATE -Wno-missing-field-initializers)
-        set_source_files_properties(src/engine.cpp src/render/renderer.cpp src/render/render_graph.cpp src/render/visbuf_pipeline.cpp src/render/hybrid_lighting.cpp PROPERTIES COMPILE_OPTIONS "-Wno-unused-parameter;-Wno-unused-variable;-Wno-unused-private-field;-Wno-nullability-completeness;-Wno-nullability-extension")
+        set_source_files_properties(src/engine.cpp src/render/renderer.cpp src/render/render_graph.cpp src/render/visbuf_pipeline.cpp src/render/hybrid_lighting.cpp src/render/world_renderer.cpp PROPERTIES COMPILE_OPTIONS "-Wno-unused-parameter;-Wno-unused-variable;-Wno-unused-private-field;-Wno-nullability-completeness;-Wno-nullability-extension")
         set_source_files_properties(${SAGE2_VENDOR_INGEST_SOURCES} src/render/ingest.cpp
             PROPERTIES COMPILE_OPTIONS "-w;-include;cstdlib")
     else()
         set_source_files_properties(${SAGE2_VENDOR_INGEST_SOURCES} src/render/ingest.cpp
             PROPERTIES COMPILE_OPTIONS "/w")
     endif()
+endif()
+
+if(SAGE2_BUILD_GRAPHICS AND SAGE2_HAS_RESHADE_FX)
+    sage2_add_reshade_fx(sage2_engine)
+    target_compile_definitions(sage2_engine PRIVATE SAGE2_WITH_RESHADE_FX)
+endif()
+if(SAGE2_BUILD_GRAPHICS AND NOT MSVC) # as for renderer.cpp, vendored Vulkan headers
+    set_source_files_properties(src/render/reshade_fx.cpp PROPERTIES
+        COMPILE_OPTIONS "-Wno-nullability-completeness;-Wno-nullability-extension")
 endif()

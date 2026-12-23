@@ -190,7 +190,9 @@ public:
             offset = 0u;
             new_head = size;
             consumed = size;
-        } else if (head_ >= tail_) {
+        } else if (head_ == tail_) {
+            return std::unexpected(SAGE2_ERROR_CAPACITY); // cursors meet with bytes in flight: exactly full
+        } else if (head_ > tail_) {
             const std::uint64_t aligned_head = align_up(head_);
             if (aligned_head + size <= capacity_) {
                 offset = aligned_head;

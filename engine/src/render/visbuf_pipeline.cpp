@@ -53,6 +53,7 @@ math::Mat4 perspective_reverse_z_vk(float fov_y_rad, float aspect, float near_z,
     p.m[10] = nz / (fz - nz);
     p.m[11] = -1.0f;
     p.m[14] = (fz * nz) / (fz - nz);
+    p.m[15] = 0.0f; // Mat4 starts as identity; leaving 1 here draws from a metre behind the eye
     return p;
 }
 
@@ -834,12 +835,13 @@ bool VisBufPipeline::initialize_gpu(VkDevice device, const VolkDeviceTable* d, V
     // 5. Persistent GPU Buffers
     gpu_pool_slots_ = std::max(streamer_.slot_capacity(), 32u);
     if (!create_buf(ubo_buf_, sizeof(VisBufUniforms), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, true)) return false;
-    if (!create_buf(instances_buf_, 4096u * sizeof(GpuVisInstance), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, true)) return false;
-    if (!create_buf(clusters_buf_, 8192u * sizeof(GpuClusterDesc), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, true)) return false;
-    if (!create_buf(page_table_buf_, 4096u * 4u, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, true)) return false;
-    if (!create_buf(vram_page_pool_buf_, static_cast<VkDeviceSize>(gpu_pool_slots_) * kClusterPageBytes,
+    const std::uint32_t feedback_pages = std::max(4096u, ext_ ? ext_->page_count : 0u);
+    if (!ext_ && !create_buf(instances_buf_, 4096u * sizeof(GpuVisInstance), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, true)) return false;
+    if (!ext_ && !create_buf(clusters_buf_, 8192u * sizeof(GpuClusterDesc), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, true)) return false;
+    if (!ext_ && !create_buf(page_table_buf_, 4096u * 4u, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, true)) return false;
+    if (!ext_ && !create_buf(vram_page_pool_buf_, static_cast<VkDeviceSize>(gpu_pool_slots_) * kClusterPageBytes,
                     VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT, false)) return false;
-    if (!create_buf(residency_feedback_buf_, 4096u * 4u, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, true, true)) return false;
+    if (!create_buf(residency_feedback_buf_, feedback_pages * 4u, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, true, true)) return false;
     if (!create_buf(svt_feedback_buf_, 1024u * 4u, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, true, true)) return false;
     if (!create_buf(indirect_stats_buf_, 128u, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT, true, true)) return false;
     if (!create_buf(hw_visible_buf_, kMaxVisibleClusters * 16u, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, false)) return false;
@@ -904,8 +906,8 @@ void VisBufPipeline::update_static_descriptors() {
     for (int p = 0; p < 2; ++p) {
         const int prev = 1 - p;
         const VkDescriptorBufferInfo bi[12] = {
-            buf_info(ubo_buf_), buf_info(instances_buf_), buf_info(clusters_buf_),
-            buf_info(page_table_buf_), buf_info(residency_feedback_buf_), buf_info(indirect_stats_buf_),
+            buf_info(ubo_buf_), buf_info(ext_ ? GpuBuf{ext_->instances} : instances_buf_), buf_info(ext_ ? GpuBuf{ext_->clusters} : clusters_buf_),
+            buf_info(ext_ ? GpuBuf{ext_->page_table} : page_table_buf_), buf_info(residency_feedback_buf_), buf_info(indirect_stats_buf_),
             buf_info(hw_visible_buf_), buf_info(sw_visible_buf_), buf_info(disocc_queue_buf_),
             buf_info(sw_depth_buf_), buf_info(sw_vis_buf_), buf_info(svt_feedback_buf_),
         };
@@ -928,8 +930,8 @@ void VisBufPipeline::update_static_descriptors() {
     // Raster descriptor set (HW vertex + SW compute raster)
     {
         const VkDescriptorBufferInfo bi[9] = {
-            buf_info(ubo_buf_), buf_info(instances_buf_), buf_info(clusters_buf_),
-            buf_info(vram_page_pool_buf_), buf_info(hw_visible_buf_), buf_info(sw_visible_buf_),
+            buf_info(ubo_buf_), buf_info(ext_ ? GpuBuf{ext_->instances} : instances_buf_), buf_info(ext_ ? GpuBuf{ext_->clusters} : clusters_buf_),
+            buf_info(ext_ ? GpuBuf{ext_->page_pool} : vram_page_pool_buf_), buf_info(hw_visible_buf_), buf_info(sw_visible_buf_),
             buf_info(indirect_stats_buf_), buf_info(sw_depth_buf_), buf_info(sw_vis_buf_),
         };
         const VkDescriptorImageInfo depth_ii{VK_NULL_HANDLE, hw_depth_view_, VK_IMAGE_LAYOUT_DEPTH_READ_ONLY_OPTIMAL};
@@ -977,7 +979,7 @@ void VisBufPipeline::process_gpu_readback(std::uint64_t completed_frame) {
     stat_displaced_clusters_ = st[27];
 
     // Process GPU VRAM Page Residency Feedback -> active eviction ("deleting vertices") + demanded uploads!
-    const std::uint32_t pc = streamer_.total_pages();
+    const std::uint32_t pc = ext_ ? 0u : streamer_.total_pages(); // the world manages its own residency
     if (pc > 0u && residency_feedback_buf_.mapped) {
         (void)vmaInvalidateAllocation(allocator_, residency_feedback_buf_.alloc, 0, pc * 4u);
         const auto* fb = static_cast<const std::uint32_t*>(residency_feedback_buf_.mapped);
@@ -1018,7 +1020,7 @@ Sage2Result VisBufPipeline::record_frame(RenderGraph& rg,
     if (!ensure_screen_targets(width, height)) return SAGE2_ERROR_CAPACITY;
 
     // Ensure GPU VRAM Page Pool matches current budget capacity.
-    if (streamer_.slot_capacity() > gpu_pool_slots_) {
+    if (!ext_ && streamer_.slot_capacity() > gpu_pool_slots_) {
         gpu_pool_slots_ = streamer_.slot_capacity();
         if (!create_buf(vram_page_pool_buf_, static_cast<VkDeviceSize>(gpu_pool_slots_) * kClusterPageBytes,
                         VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT, false)) {
@@ -1039,7 +1041,7 @@ Sage2Result VisBufPipeline::record_frame(RenderGraph& rg,
     }
 
     // Upload static instance & cluster descriptor arrays when scene changes.
-    if (geometry_dirty_) {
+    if (geometry_dirty_ && !ext_) {
         const VkDeviceSize inst_bytes = std::max<std::size_t>(1u, instances_.size()) * sizeof(GpuVisInstance);
         const VkDeviceSize clus_bytes = std::max<std::size_t>(1u, global_clusters_.size()) * sizeof(GpuClusterDesc);
         const VkDeviceSize pt_bytes   = std::max<std::size_t>(1u, streamer_.total_pages()) * 4u;
@@ -1064,7 +1066,7 @@ Sage2Result VisBufPipeline::record_frame(RenderGraph& rg,
     }
 
     // Upload live page_table (reflects active evictions + new physical slot assignments!).
-    if (const auto pt = streamer_.page_table(); !pt.empty()) {
+    if (const auto pt = streamer_.page_table(); !ext_ && !pt.empty()) {
         std::memcpy(page_table_buf_.mapped, pt.data(), pt.size() * 4u);
         (void)vmaFlushAllocation(allocator_, page_table_buf_.alloc, 0, pt.size() * 4u);
     }
@@ -1078,7 +1080,11 @@ Sage2Result VisBufPipeline::record_frame(RenderGraph& rg,
 
     const math::Mat4 cam_world = math::camera_transform({cam.position.x, cam.position.y, cam.position.z}, cam.yaw_deg, cam.pitch_deg);
     const math::Mat4 view_cm = math::mat4_inverse(cam_world);
-    const math::Mat4 proj_cm = perspective_reverse_z_vk(fov_y_rad, aspect, near_z, far_z);
+    math::Mat4 proj_cm = perspective_reverse_z_vk(fov_y_rad, aspect, near_z, far_z);
+    if (ext_) { // sub-pixel jitter for the temporal resolve
+        proj_cm.m[8] = ext_->jitter_px[0] * 2.0f / static_cast<float>(width);
+        proj_cm.m[9] = ext_->jitter_px[1] * 2.0f / static_cast<float>(std::max(1u, height));
+    }
     const math::Mat4 vp_cm = mat4_mul_cm(proj_cm, view_cm);
     const math::Mat4 inv_vp_cm = math::mat4_inverse(vp_cm);
 
@@ -1106,7 +1112,7 @@ Sage2Result VisBufPipeline::record_frame(RenderGraph& rg,
     const float az = atmo.sun_azimuth_deg * math::kDegToRad;
     u.sun_dir_intensity[0] = std::cos(el) * std::sin(az);
     u.sun_dir_intensity[1] = std::sin(el);
-    u.sun_dir_intensity[2] = -std::cos(el) * std::cos(az);
+    u.sun_dir_intensity[2] = (ext_ ? 1.0f : -1.0f) * std::cos(el) * std::cos(az); // the sky LUT uses +z; the courtyard was lit with -z
     u.sun_dir_intensity[3] = std::max(atmo.sun_intensity, 14.0f);
 
     u.flags0[0] = settings_.enable_hiz_culling ? 1u : 0u;
@@ -1136,8 +1142,8 @@ Sage2Result VisBufPipeline::record_frame(RenderGraph& rg,
         (void)vmaFlushAllocation(allocator_, decal_indices_buf_.alloc, 0, copy_n * 4u);
     }
 
-    u.counts[0] = static_cast<std::uint32_t>(instances_.size());
-    u.counts[1] = streamer_.total_pages();
+    u.counts[0] = ext_ ? ext_->max_instances : static_cast<std::uint32_t>(instances_.size());
+    u.counts[1] = ext_ ? ext_->page_count : streamer_.total_pages();
     u.counts[2] = static_cast<std::uint32_t>(d_recs.size());
     u.counts[3] = hiz_mip_count_;
 
@@ -1155,7 +1161,7 @@ Sage2Result VisBufPipeline::record_frame(RenderGraph& rg,
     {
         auto bi = [](const GpuBuf& b) -> VkDescriptorBufferInfo { return {b.buffer, 0u, VK_WHOLE_SIZE}; };
         const VkDescriptorBufferInfo bufs[12] = {
-            bi(ubo_buf_), bi(instances_buf_), bi(clusters_buf_), bi(vram_page_pool_buf_),
+            bi(ubo_buf_), bi(ext_ ? GpuBuf{ext_->instances} : instances_buf_), bi(ext_ ? GpuBuf{ext_->clusters} : clusters_buf_), bi(ext_ ? GpuBuf{ext_->page_pool} : vram_page_pool_buf_),
             bi(hw_visible_buf_), bi(sw_visible_buf_), bi(sw_depth_buf_), bi(sw_vis_buf_),
             bi(decal_records_buf_), bi(decal_headers_buf_), bi(decal_indices_buf_), bi(svt_feedback_buf_),
         };
@@ -1211,7 +1217,7 @@ Sage2Result VisBufPipeline::record_frame(RenderGraph& rg,
         return d;
     };
 
-    const auto rg_pool = rg.import_buffer("vram_page_pool", {static_cast<std::uint64_t>(vram_page_pool_buf_.size), 0},
+    const auto rg_pool = ext_ ? ext_->rg_pool : rg.import_buffer("vram_page_pool", {static_cast<std::uint64_t>(vram_page_pool_buf_.size), 0},
                                           reinterpret_cast<std::uint64_t>(vram_page_pool_buf_.buffer), GraphAccess::BufferStorageRead, true);
     const auto rg_ind  = rg.import_buffer("indirect_stats", {128u, 0},
                                           reinterpret_cast<std::uint64_t>(indirect_stats_buf_.buffer), GraphAccess::Undefined, false);
@@ -1236,9 +1242,10 @@ Sage2Result VisBufPipeline::record_frame(RenderGraph& rg,
         img_desc(width, height, VK_FORMAT_D32_SFLOAT, VK_IMAGE_ASPECT_DEPTH_BIT, 1u, 4u),
         reinterpret_cast<std::uint64_t>(hw_depth_img_), reinterpret_cast<std::uint64_t>(hw_depth_view_),
         hw_depth_init_ ? GraphAccess::DepthSampledComputeRead : GraphAccess::Undefined, false);
+    rg_depth_ = rg_hw_dep; rg_software_depth_ = rg_swd;
 
     // Pass 1: Bounded 64 KiB VRAM Page Streaming Uploads (via M5 StagingRingBuffer)
-    if (!frame_copies_.empty()) {
+    if (!ext_ && !frame_copies_.empty()) {
         const auto p_up = rg.add_pass("VisBufPageStream", GraphPassKind::Transfer, GraphQueueKind::Graphics,
             [](const GraphPassExecContext& ctx, void* ud) noexcept -> Sage2Result {
                 auto* self = static_cast<VisBufPipeline*>(ud);
@@ -1286,11 +1293,12 @@ Sage2Result VisBufPipeline::record_frame(RenderGraph& rg,
     const auto p_cull1 = rg.add_pass("VisBufCullPass1", GraphPassKind::Compute, GraphQueueKind::Graphics,
         [](const GraphPassExecContext& ctx, void* ud) noexcept -> Sage2Result {
             auto* self = static_cast<VisBufPipeline*>(ud);
-            if (self->instances_.empty()) return SAGE2_OK;
+            if (!self->ext_ && self->instances_.empty()) return SAGE2_OK;
             ctx.d->vkCmdBindPipeline(ctx.cmd, VK_PIPELINE_BIND_POINT_COMPUTE, self->cull_p1_pipe_);
             ctx.d->vkCmdBindDescriptorSets(ctx.cmd, VK_PIPELINE_BIND_POINT_COMPUTE, self->cull_pl_,
                                            0u, 1u, &self->cull_sets_[self->cur_hiz_idx_], 0u, nullptr);
-            ctx.d->vkCmdDispatch(ctx.cmd, static_cast<std::uint32_t>(self->instances_.size()), 1u, 1u);
+            if (self->ext_) ctx.d->vkCmdDispatchIndirect(ctx.cmd, self->ext_->args, 0u);
+            else ctx.d->vkCmdDispatch(ctx.cmd, static_cast<std::uint32_t>(self->instances_.size()), 1u, 1u);
             return SAGE2_OK;
         }, this);
     (void)rg.use(p_cull1, rg_ind, GraphAccess::BufferStorageReadWrite);
@@ -1298,6 +1306,10 @@ Sage2Result VisBufPipeline::record_frame(RenderGraph& rg,
     (void)rg.use(p_cull1, rg_hwv, GraphAccess::BufferStorageWrite);
     (void)rg.use(p_cull1, rg_swv, GraphAccess::BufferStorageWrite);
     (void)rg.use(p_cull1, rg_dis, GraphAccess::BufferStorageWrite);
+    if (ext_) {
+        (void)rg.use(p_cull1, ext_->rg_args, GraphAccess::BufferIndirectRead);
+        (void)rg.use(p_cull1, ext_->rg_instances, GraphAccess::BufferStorageRead);
+    }
 
     // Pass 4: Hardware Visibility Buffer Rasterization Pass 1 (Dynamic Rendering, vkCmdDrawIndirect, LOAD_OP_CLEAR)
     const auto p_hw1 = rg.add_pass("VisBufHwRasterP1", GraphPassKind::Raster, GraphQueueKind::Graphics,
@@ -1334,6 +1346,7 @@ Sage2Result VisBufPipeline::record_frame(RenderGraph& rg,
             ctx.d->vkCmdBindDescriptorSets(ctx.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, self->raster_pl_,
                                            0u, 1u, &self->raster_set_, 0u, nullptr);
             ctx.d->vkCmdDrawIndirect(ctx.cmd, self->indirect_stats_buf_.buffer, 0u, 1u, 16u);
+            if (self->ext_ && self->ext_->draw_extra) self->ext_->draw_extra(self->ext_->user, ctx.cmd);
             ctx.d->vkCmdEndRendering(ctx.cmd);
             return SAGE2_OK;
         }, this);
@@ -1342,6 +1355,11 @@ Sage2Result VisBufPipeline::record_frame(RenderGraph& rg,
     (void)rg.use(p_hw1, rg_hwv, GraphAccess::BufferStorageRead);
     (void)rg.use(p_hw1, rg_hw_vis, GraphAccess::ColorAttachmentWrite);
     (void)rg.use(p_hw1, rg_hw_dep, GraphAccess::DepthAttachmentWrite);
+    if (ext_) {
+        (void)rg.use(p_hw1, ext_->rg_args, GraphAccess::BufferIndirectRead);
+        (void)rg.use(p_hw1, ext_->rg_instances, GraphAccess::BufferStorageRead);
+        (void)rg.use(p_hw1, ext_->rg_cards, GraphAccess::BufferStorageRead);
+    }
 
     // Pass 5: Compute Software Micro-Triangle Rasterizer Pass 1 (2-stage lock-free 32-bit atomic Reverse-Z)
     const auto p_sw1 = rg.add_pass("VisBufSwRasterP1", GraphPassKind::Compute, GraphQueueKind::Graphics,
@@ -1544,9 +1562,10 @@ Sage2Result VisBufPipeline::record_frame(RenderGraph& rg,
     if (use_m7) {
         HybridLightingPipeline::ExternalVisBufInputs ext{};
         ext.visbuf_ubo = ubo_buf_.buffer;
-        ext.instances = instances_buf_.buffer;
-        ext.clusters = clusters_buf_.buffer;
-        ext.vram_page_pool = vram_page_pool_buf_.buffer;
+        ext.instances = ext_ ? ext_->instances : instances_buf_.buffer;
+        ext.clusters = ext_ ? ext_->clusters : clusters_buf_.buffer;
+        ext.vram_page_pool = ext_ ? ext_->page_pool : vram_page_pool_buf_.buffer;
+        ext.world = ext_ ? ext_->lighting : nullptr;
         ext.hw_visible = hw_visible_buf_.buffer;
         ext.sw_visible = sw_visible_buf_.buffer;
         ext.sw_depth = sw_depth_buf_.buffer;

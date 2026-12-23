@@ -1,0 +1,26 @@
+# One pagoda storey in a unit frame: +-0.5 in plan, z 0..1, scaled to 7-20 m by the generator.
+# lighting_gbuffer.slang (style 12) paints anything deeper than 0.468 as plaster and paper
+# and everything proud of it as timber, so the infill plane must stay at 0.46.
+# Frame members start at 0.45: any deeper and the 1/13 and 1/5 grids that make the shadow
+# proxies (coarsen() in world_renderer.cpp) split them into two layers.
+_pitch = 0.95/6
+def bay(k) = -0.475+_pitch*(k+0.5)
+core = box(0.92,0.92,1.0, z0=0) | mat("paper") | flat()
+
+# South side: seven chamfered posts, sill, middle rail, bracketed lintel; the rest are rotations.
+_posts = [box(0.046,0.048,0.86, at=(-0.475+_pitch*k, -0.476, 0.49)) | bevel(vertical, 0.007) for k in range(1,6)]
+_sill = extrude2d([(0.452,0),(0.515,0),(0.515,0.085),(0.503,0.105),(0.452,0.115)], -0.500, 0.500) | rot(90,0,-90)
+_rail = box(0.95,0.042,0.046, at=(0,-0.473,0.485)) | bevel(all, 0.005)
+_head = extrude2d([(0.452,0.850),(0.500,0.850),(0.508,0.905),(0.525,0.930),(0.525,0.985),(0.512,1.000),(0.452,1.000)], -0.512, 0.512) | rot(90,0,-90)
+# One real mullion per upper light and one glazing bar across them; the shader paints the
+# finer lattice. A city block repeats this mesh a thousand times, so bars must earn their place.
+_bars = [box(0.010,0.022,0.354, at=(bay(k), -0.468, 0.680)) for k in range(6)]
+_trans = box(0.93,0.018,0.012, at=(0, -0.468, 0.690))
+
+corners = [box(0.058,0.058,1.0, at=((2*(k%2)-1)*0.481, (2*(k//2)-1)*0.481, 0.5)) | bevel(vertical, 0.009) for k in range(4)] | mat("timber") | smooth(70)
+posts = [_posts | rot(0,0,a) for a in [0,90,180,270]] | mat("timber") | smooth(70)
+sills = [_sill | rot(0,0,a) for a in [0,90,180,270]] | mat("timber") | smooth(30)
+rails = [_rail | rot(0,0,a) for a in [0,90,180,270]] | mat("timber") | smooth(70)
+heads = [_head | rot(0,0,a) for a in [0,90,180,270]] | mat("timber") | smooth(30)
+bars = [_bars | rot(0,0,a) for a in [0,90,180,270]] | mat("timber") | flat()
+transoms = [_trans | rot(0,0,a) for a in [0,90,180,270]] | mat("timber") | flat()

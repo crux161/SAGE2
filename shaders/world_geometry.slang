@@ -1,0 +1,345 @@
+// SPDX-License-Identifier: Apache-2.0
+// M8 GPU-driven world expansion: streamed prop and foliage points become
+// visibility-buffer instances (near) or impostor cards (far), cascades get their
+// own cluster lists, and both rasterise with no per-object CPU work.
+#include "world_common.slangh"
+
+struct VisBufUniforms {
+    float4 view_r[4]; float4 proj_r[4]; float4 vp_r[4]; float4 inv_vp_r[4];
+    float4 frustum_planes[6];
+    float4 cam_pos_fov; float4 screen_params; float4 lod_and_disp; float4 decal_depth; float4 sun_dir_intensity;
+    uint4 flags0; uint4 flags1; uint4 counts; uint4 frame_info;
+};
+struct GpuVisInstance {
+    float4 model_r0, model_r1, model_r2, base_color, mat_extra;
+    uint cluster_first, cluster_count, radius_bits; float max_scale;
+};
+struct GpuClusterDesc {
+    float4 sphere, parent_sphere, cone;
+    float cluster_error, parent_error;
+    uint page_id, vertex_word_off, tri_word_off, counts_and_lod, child_page_first, child_page_count, material_hint, group_id, pad0, pad1;
+};
+struct GpuVisibleCluster { uint instance_id, cluster_id, physical_slot, flags; };
+struct WorldBatch { float3 origin; uint first; uint count; uint kind; uint pad0; uint pad1; }; // kind 0 props, 1 foliage
+struct WorldChunk { uint batch; uint offset; };
+struct PropInstance { float px, py, pz, yaw, sx, sy, sz, pitch; uint mesh, palette, style, seed; };
+struct FoliagePoint { float x, y, z; uint packed; };
+struct WorldMesh { uint cluster_first, cluster_count; float radius; uint pad; };
+struct WorldPass {
+    float4 csm_vp_r[3][4];
+    float4 sun_dir;            // w = time
+    float4 foliage;            // x mesh distance, y far distance, z grass distance, w density
+    float4 card_extent[4];
+    uint4 limits;              // x = CPU instances, y = max instances, z = max cards, w = max shadow clusters per cascade
+    float4 shadow;             // x = shadow distance, y = LOD threshold (px)
+};
+struct WorldPush { uint cascade; uint pad0; uint pad1; uint pad2; };
+[[vk::push_constant]] ConstantBuffer<WorldPush> push;
+
+[[vk::binding(0, 0)]] ConstantBuffer<VisBufUniforms> ubo;
+[[vk::binding(1, 0)]] ConstantBuffer<WorldPass> wp;
+
+float4 mul_rows(float4 r[4], float4 v) { return float4(dot(r[0], v), dot(r[1], v), dot(r[2], v), dot(r[3], v)); }
+float4 mul_cascade(uint c, float4 v) {
+    return float4(dot(wp.csm_vp_r[c][0], v), dot(wp.csm_vp_r[c][1], v), dot(wp.csm_vp_r[c][2], v), dot(wp.csm_vp_r[c][3], v));
+}
+float3 transform_point(GpuVisInstance inst, float3 p) {
+    float4 hp = float4(p, 1.0);
+    return float3(dot(inst.model_r0, hp), dot(inst.model_r1, hp), dot(inst.model_r2, hp));
+}
+
+#ifdef STAGE_COMPUTE
+[[vk::binding(2, 0)]] StructuredBuffer<WorldBatch> batches;
+[[vk::binding(3, 0)]] StructuredBuffer<WorldChunk> chunks;
+[[vk::binding(4, 0)]] StructuredBuffer<PropInstance> props;
+[[vk::binding(5, 0)]] StructuredBuffer<FoliagePoint> foliage;
+[[vk::binding(6, 0)]] StructuredBuffer<WorldMesh> meshes;
+[[vk::binding(7, 0)]] RWStructuredBuffer<GpuVisInstance> instances;
+// [0..2] cull dispatch, [3] raw instances, [4..7] camera cards draw, [8..11] shadow cards draw,
+// [12..23] cascade cluster draws, [24] near trees, [25] grass, [26] props
+[[vk::binding(8, 0)]] RWStructuredBuffer<uint> args;
+[[vk::binding(9, 0)]] RWStructuredBuffer<WorldCard> cards;
+[[vk::binding(10, 0)]] RWStructuredBuffer<WorldCard> shadow_cards;
+[[vk::binding(11, 0)]] StructuredBuffer<GpuClusterDesc> clusters;
+[[vk::binding(12, 0)]] StructuredBuffer<uint> page_table;
+[[vk::binding(14, 0)]] RWStructuredBuffer<GpuVisibleCluster> shadow_visible;
+
+static const uint kMeshTree = 15u, kMeshCount = 19u; // meshes[lod * kMeshCount + mesh]; props carry two coarse proxies
+
+uint hash1(uint v) { v = (v ^ (v >> 16)) * 0x45d9f3bu; v = (v ^ (v >> 16)) * 0x45d9f3bu; return v ^ (v >> 16); }
+float unit(uint h) { return float(h & 0xFFFFFFu) * (1.0 / 16777216.0); }
+
+bool in_frustum(float3 c, float r) {
+    [unroll] for (uint i = 0u; i < 6u; ++i) if (dot(ubo.frustum_planes[i].xyz, c) + ubo.frustum_planes[i].w < -r) return false;
+    return true;
+}
+// Shadow casters off screen still matter: keep anything that can reach the cascades.
+bool casts_into_view(float3 c, float r) {
+    float3 d = c - ubo.cam_pos_fov.xyz;
+    float along = clamp(dot(d, wp.sun_dir.xyz), 0.0, 400.0);
+    if (length(d - wp.sun_dir.xyz * along) > wp.shadow.x + r) return false;
+    float3 e = c - wp.sun_dir.xyz * (along + 120.0); // the shadow swept away from the sun
+    [unroll] for (uint i = 0u; i < 6u; ++i) {
+        float4 p = ubo.frustum_planes[i];
+        if (max(dot(p.xyz, c), dot(p.xyz, e)) + p.w < -r) return false;
+    }
+    return true;
+}
+void emit(GpuVisInstance inst) {
+    uint slot;
+    InterlockedAdd(args[3], 1u, slot);
+    if (slot < wp.limits.y) instances[slot] = inst;
+}
+
+static const float4 kPalette[6] = {
+    float4(0.075, 0.105, 0.125, 0.42), float4(0.36, 0.075, 0.045, 0.50), float4(0.36, 0.345, 0.32, 0.80),
+    float4(0.125, 0.080, 0.052, 0.62), float4(0.42, 0.31, 0.15, 0.42), float4(0.30, 0.285, 0.265, 0.88) };
+
+void expand_prop(WorldBatch b, uint i) {
+    PropInstance p = props[b.first + i];
+    uint mesh = min(p.mesh, kMeshTree - 1u);
+    WorldMesh m = meshes[mesh];
+    if (m.cluster_count == 0u) return;
+    float3 pos = b.origin + float3(p.px, p.py, p.pz);
+    float s = max(p.sx, max(p.sy, p.sz));
+    float r = m.radius * s;
+    float dist = length(pos - ubo.cam_pos_fov.xyz);
+    float px = r * ubo.cam_pos_fov.w * ubo.screen_params.y / max(dist - r, 0.5);
+    if (px < 1.6) return;
+    if (px < 26.0) m = meshes[(px < 8.0 ? 2u : 1u) * kMeshCount + mesh];
+    if (!in_frustum(pos, r) && !casts_into_view(pos, r)) return;
+    float cy = cos(p.yaw), sy = sin(p.yaw), cp = cos(p.pitch), sp = sin(p.pitch);
+    GpuVisInstance o;
+    if (p.style == 5u || p.style == 0u || p.style == 10u) { // spline masonry pitches along its length (X), rotation Y * Z
+        o.model_r0 = float4(cy * cp * p.sx, -cy * sp * p.sy, sy * p.sz, pos.x);
+        o.model_r1 = float4(sp * p.sx, cp * p.sy, 0.0, pos.y);
+        o.model_r2 = float4(-sy * cp * p.sx, sy * sp * p.sy, cy * p.sz, pos.z);
+    } else {
+        o.model_r0 = float4(cy * p.sx, sy * sp * p.sy, sy * cp * p.sz, pos.x);
+        o.model_r1 = float4(0.0, cp * p.sy, -sp * p.sz, pos.y);
+        o.model_r2 = float4(-sy * p.sx, cy * sp * p.sy, cy * cp * p.sz, pos.z);
+    }
+    float4 c = kPalette[min(p.palette, 5u)];
+    float t = unit(hash1(p.seed * 7919u + p.mesh)) - 0.5;
+    o.base_color = float4(c.rgb * (1.0 + t * 0.30), saturate(c.a + t * 0.08));
+    o.mat_extra = float4(p.style == 3u ? 0.75 : 0.0, 2.0 + float(mesh), /* shadow proxy index */ float(p.style), float(p.seed));
+    o.cluster_first = m.cluster_first; o.cluster_count = m.cluster_count;
+    o.radius_bits = asuint(r); o.max_scale = s;
+    emit(o);
+    InterlockedAdd(args[26], 1u);
+}
+
+void expand_foliage(WorldBatch b, uint i) {
+    FoliagePoint f = foliage[b.first + i];
+    uint species = f.packed & 15u;
+    float yaw = float((f.packed >> 4) & 1023u) * (6.28318530718 / 1024.0);
+    float tint = float((f.packed >> 14) & 255u) * (1.0 / 255.0);
+    float scale = float(f.packed >> 22) * (4.0 / 1023.0);
+    float3 pos = b.origin + float3(f.x, f.y, f.z);
+    uint h = hash1(f.packed ^ (asuint(f.x) * 3u) ^ (asuint(f.z) * 5u));
+    if (unit(h) >= wp.foliage.w) return;
+    float dist = length(pos - ubo.cam_pos_fov.xyz);
+    float jitter = unit(hash1(h + 1u));
+    float half_size = wp.card_extent[species].x * scale;
+    float3 centre = pos + float3(0.0, wp.card_extent[species].y * scale, 0.0);
+    // Gusts travel across the canopy; shear keeps every later stage consistent.
+    float gust = 0.55 + 0.45 * sin(wp.sun_dir.w * 0.55 + pos.x * 0.0245437 + pos.z * 0.0490874);
+    float sway = sin(wp.sun_dir.w * (1.3 + 0.7 * jitter) + jitter * 40.0) * gust;
+    bool grass = species == 3u;
+    float2 lean = float2(sway, sway * 0.6) * (grass ? 0.16 : 0.010);
+    bool visible = in_frustum(centre, half_size * 1.45);
+    if (grass) {
+        float reach = wp.foliage.z;
+        if (dist > reach * (0.55 + 0.45 * jitter) || !visible) return;
+        scale *= 1.0 - smoothstep(0.82, 1.0, dist / max(reach * (0.55 + 0.45 * jitter), 1.0));
+    } else {
+        float far_d = wp.foliage.y;
+        if (dist > far_d * (0.68 + 0.32 * jitter)) return;
+        bool caster = dist < wp.shadow.x && casts_into_view(centre, half_size);
+        bool near_mesh = dist < wp.foliage.x + jitter * 6.0 - 3.0;
+        WorldCard card;
+        card.pos_scale = float4(pos, scale);
+        card.species_tint = species | (uint(tint * 255.0) << 8);
+        card.yaw = yaw; card.lean_x = lean.x; card.lean_z = lean.y;
+        if (caster) { // near trees cast from geometry in the first cascade and from this card beyond it
+            uint slot; InterlockedAdd(args[9], 1u, slot);
+            card.species_tint |= near_mesh ? 0x10000u : 0u;
+            if (slot < wp.limits.z) shadow_cards[slot] = card;
+        }
+        card.species_tint &= 0xFFFFu;
+        if (!near_mesh) {
+            if (!visible) return;
+            uint slot; InterlockedAdd(args[5], 1u, slot);
+            if (slot < wp.limits.z) cards[slot] = card;
+            return;
+        }
+        if (!visible && !caster) return;
+    }
+    WorldMesh m = meshes[kMeshTree + species];
+    float cy = cos(yaw) * scale, sy = sin(yaw) * scale;
+    GpuVisInstance o;
+    o.model_r0 = float4(cy, lean.x * scale, sy, pos.x);
+    o.model_r1 = float4(0.0, scale, 0.0, pos.y);
+    o.model_r2 = float4(-sy, lean.y * scale, cy, pos.z);
+    o.base_color = float4(tint, 0.0, 0.0, grass ? 0.72 : 0.78);
+    o.mat_extra = float4(0.0, grass ? 0.0 : 1.0, 16.0 + float(species), 0.0);
+    o.cluster_first = m.cluster_first; o.cluster_count = m.cluster_count;
+    o.radius_bits = asuint(m.radius * scale); o.max_scale = scale;
+    emit(o);
+    InterlockedAdd(args[grass ? 25 : 24], 1u);
+}
+
+[shader("compute")]
+[numthreads(1, 1, 1)]
+void world_reset_main() {
+    for (uint i = 0u; i < 32u; ++i) args[i] = 0u;
+    args[1] = 1u; args[2] = 1u; args[3] = wp.limits.x;
+    args[4] = 6u; args[8] = 6u;
+    for (uint c = 0u; c < 3u; ++c) { args[12u + c * 4u] = 372u; args[15u + c * 4u] = c * wp.limits.w; }
+}
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void world_expand_main(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID) {
+    WorldChunk c = chunks[gid.x];
+    WorldBatch b = batches[c.batch];
+    uint i = c.offset + gtid.x;
+    if (i >= b.count) return;
+    if (b.kind == 0u) expand_prop(b, i); else expand_foliage(b, i);
+}
+[shader("compute")]
+[numthreads(1, 1, 1)]
+void world_args_main() {
+    args[0] = min(args[3], wp.limits.y);
+    args[5] = min(args[5], wp.limits.z);
+    args[9] = min(args[9], wp.limits.z);
+}
+
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void world_shadow_cull_main(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID) {
+    GpuVisInstance inst = instances[gid.x];
+    if (inst.mat_extra.y < 0.5) return;
+    uint cas = push.cascade;
+    float inv_r = length(wp.csm_vp_r[cas][0].xyz); // 1 / cascade radius
+    float bound = asfloat(inst.radius_bits);
+    if (cas > 0u && inst.mat_extra.z >= 16.0) return;
+    if (bound > 0.0) {
+        float4 q = mul_cascade(cas, float4(inst.model_r0.w, inst.model_r1.w, inst.model_r2.w, 1.0));
+        if (any(abs(q.xy) > 1.0 + bound * inv_r)) return;
+        float px = bound * inv_r * 1536.0;
+        if (px < 1.5) return;
+        float fine = cas == 0u ? 26.0 : 120.0; // far cascades are only seen from 20 m and beyond
+        if (inst.mat_extra.y > 1.5 && px < fine) {
+            WorldMesh m = meshes[(px < fine * 0.34 ? 2u : 1u) * kMeshCount + uint(inst.mat_extra.y - 1.5)];
+            inst.cluster_first = m.cluster_first; inst.cluster_count = m.cluster_count;
+        }
+    }
+    float error = 2.0 / (inv_r * 1536.0);
+    for (uint ci = gtid.x; ci < inst.cluster_count; ci += 64u) {
+        uint id = inst.cluster_first + ci;
+        GpuClusterDesc c = clusters[id];
+        float3 cc = transform_point(inst, c.sphere.xyz);
+        float cr = c.sphere.w * inst.max_scale;
+        // Error is compared with the shadow texel, not the screen: finer casters cannot be resolved.
+        if (c.parent_error * inst.max_scale <= error || c.cluster_error * inst.max_scale > error) continue;
+        float4 q = mul_cascade(cas, float4(cc, 1.0));
+        if (any(abs(q.xy) > 1.0 + cr * inv_r) || q.z < -0.02) continue;
+        uint slot_page = page_table[c.page_id];
+        if (slot_page == 0xFFFFFFFFu) continue;
+        uint slot; InterlockedAdd(args[13u + cas * 4u], 1u, slot);
+        if (slot >= wp.limits.w) { InterlockedAdd(args[13u + cas * 4u], 0xFFFFFFFFu); continue; }
+        GpuVisibleCluster v; v.instance_id = gid.x; v.cluster_id = id; v.physical_slot = slot_page; v.flags = 0u;
+        shadow_visible[cas * wp.limits.w + slot] = v;
+    }
+}
+#else
+[[vk::binding(7, 0)]] StructuredBuffer<GpuVisInstance> instances;
+[[vk::binding(9, 0)]] StructuredBuffer<WorldCard> cards;
+[[vk::binding(10, 0)]] StructuredBuffer<WorldCard> shadow_cards;
+[[vk::binding(11, 0)]] StructuredBuffer<GpuClusterDesc> clusters;
+[[vk::binding(13, 0)]] StructuredBuffer<uint> pool;
+[[vk::binding(14, 0)]] StructuredBuffer<GpuVisibleCluster> shadow_visible;
+[[vk::binding(15, 0)]] StructuredBuffer<uint> card_atlas;
+
+struct ShadowOut { float4 pos : SV_Position; };
+[shader("vertex")]
+ShadowOut world_shadow_vertex(uint vid : SV_VertexID, uint iid : SV_VulkanInstanceID) {
+    ShadowOut o; o.pos = float4(2.0, 2.0, 0.0, 1.0);
+    GpuVisibleCluster vc = shadow_visible[iid];
+    GpuClusterDesc c = clusters[vc.cluster_id];
+    uint tri = vid / 3u;
+    if (tri >= ((c.counts_and_lod >> 8) & 255u)) return o;
+    uint base = vc.physical_slot * 16384u;
+    uint v = (pool[base + c.tri_word_off + tri] >> ((vid - tri * 3u) * 8u)) & 255u;
+    uint a = base + c.vertex_word_off + v * 8u;
+    float3 p = transform_point(instances[vc.instance_id], float3(asfloat(pool[a]), asfloat(pool[a + 1u]), asfloat(pool[a + 2u])));
+    o.pos = mul_cascade(push.cascade, float4(p, 1.0));
+    o.pos.z = min(o.pos.z, 1.0); // pancake casters in front of the light's near plane
+    return o;
+}
+
+struct CardOut {
+    float4 pos : SV_Position;
+    float2 uv : TEXCOORD0;
+    nointerpolation uint view_base : TEXCOORD1;
+    nointerpolation uint id : TEXCOORD2;
+    nointerpolation float px : TEXCOORD3;
+};
+struct ShadowCardOut { // no id: a vertex output the fragment stage never reads is a validation warning
+    float4 pos : SV_Position;
+    float2 uv : TEXCOORD0;
+    nointerpolation uint view_base : TEXCOORD1;
+    nointerpolation float px : TEXCOORD2;
+};
+static const float2 kCorner[6] = { float2(-1, -1), float2(1, -1), float2(1, 1), float2(-1, -1), float2(1, 1), float2(-1, 1) };
+
+CardOut card_vertex(WorldCard c, uint vid, uint id, float3 to_eye, out float3 world) {
+    uint species = c.species_tint & 255u;
+    float3 right, up, facing; uint row;
+    card_basis(to_eye, right, up, facing, row);
+    float2 k = kCorner[vid];
+    float h = wp.card_extent[species].x * c.pos_scale.w;
+    world = c.pos_scale.xyz + float3(0.0, wp.card_extent[species].y * c.pos_scale.w, 0.0) + (right * k.x + up * k.y) * h;
+    float rise = max(world.y - c.pos_scale.y, 0.0);
+    world.xz += float2(c.lean_x, c.lean_z) * rise;
+    CardOut o;
+    o.uv = float2(k.x * 0.5 + 0.5, 0.5 - k.y * 0.5);
+    o.view_base = card_view_base(species, c.yaw, facing, row);
+    o.id = id; o.px = h;
+    return o;
+}
+[shader("vertex")]
+CardOut world_card_vertex(uint vid : SV_VertexID, uint iid : SV_VulkanInstanceID) {
+    WorldCard c = cards[iid];
+    uint species = c.species_tint & 255u;
+    float3 to_eye = ubo.cam_pos_fov.xyz - (c.pos_scale.xyz + float3(0.0, wp.card_extent[species].y * c.pos_scale.w, 0.0));
+    float3 world;
+    CardOut o = card_vertex(c, vid, 0x40000000u | iid, to_eye, world);
+    o.pos = mul_rows(ubo.vp_r, float4(world, 1.0));
+    o.px = o.px * ubo.cam_pos_fov.w * ubo.screen_params.y / max(length(to_eye), 1.0);
+    return o;
+}
+[shader("fragment")]
+float4 world_card_fragment(CardOut i) : SV_Target0 {
+    uint t = card_atlas[card_texel_index(i.view_base, i.uv, i.px)];
+    if ((t >> 24) < 96u) discard;
+    uint v = i.id;
+    return float4(float(v & 255u), float((v >> 8) & 255u), float((v >> 16) & 255u), float((v >> 24) & 255u)) * (1.0 / 255.0);
+}
+[shader("vertex")]
+ShadowCardOut world_card_shadow_vertex(uint vid : SV_VertexID, uint iid : SV_VulkanInstanceID) {
+    float3 world;
+    CardOut c = card_vertex(shadow_cards[iid], vid, 0u, wp.sun_dir.xyz, world);
+    ShadowCardOut o; o.uv = c.uv; o.view_base = c.view_base;
+    o.pos = mul_cascade(push.cascade, float4(world, 1.0));
+    if (push.cascade == 0u && (shadow_cards[iid].species_tint & 0x10000u) != 0u) o.pos = float4(2.0, 2.0, 0.0, 1.0);
+    o.pos.z = min(o.pos.z, 1.0);
+    o.px = c.px * length(wp.csm_vp_r[push.cascade][0].xyz) * 1536.0;
+    return o;
+}
+[shader("fragment")]
+void world_card_shadow_fragment(ShadowCardOut i) {
+    uint t = card_atlas[card_texel_index(i.view_base, i.uv, i.px)];
+    if ((t >> 24) < 96u) discard;
+}
+#endif

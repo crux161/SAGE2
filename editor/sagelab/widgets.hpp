@@ -14,6 +14,7 @@ class QButtonGroup;
 class QHBoxLayout;
 class QGridLayout;
 class QLabel;
+class QSlider;
 class QStackedWidget;
 class QTabBar;
 class QToolButton;
@@ -22,6 +23,8 @@ class QVBoxLayout;
 namespace lab {
 QToolButton* toolButton(Glyph glyph, const QString& tip, std::function<void()> onClick = {}, QWidget* parent = nullptr);
 QLabel* label(const QString& text, const char* objectName = nullptr, QWidget* parent = nullptr);
+// Lets the wheel scroll the panel unless the field has been clicked into.
+void quietWheel(QWidget* field);
 QWidget* hline(QWidget* parent = nullptr);
 
 // A dock whose title bar is a tab strip (one tab per page) with per-page
@@ -102,6 +105,23 @@ public:
 private:
     std::array<AxisField*, 3> fields_{};
     bool syncing_{};
+};
+
+// Slider with a numeric field. A deferred field reports only finished gestures,
+// for values that are expensive to apply (reallocations).
+class SliderField final : public QWidget {
+public:
+    SliderField(double min, double max, double step, int decimals, const QString& suffix, bool deferred = false, QWidget* parent = nullptr);
+    double value() const { return spin_->value(); }
+    void setValue(double v);  // never emits changed
+    void setSpec(double min, double max, double step, int decimals, const QString& suffix);
+    QDoubleSpinBox* spin() const { return spin_; }
+    std::function<void(double)> changed;
+private:
+    QSlider* slider_{};
+    QDoubleSpinBox* spin_{};
+    double step_{1};
+    bool deferred_{}, syncing_{};
 };
 
 // Small coloured dot + text, used for status and validation indicators.

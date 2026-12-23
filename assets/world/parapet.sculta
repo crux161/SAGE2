@@ -1,0 +1,17 @@
+# Stone balustrade for the road bridges. Runs along X with flat closed joints at +-4.0,
+# cut mid-panel so two neighbours read as one bay. Posts every 2 m.
+def run(p) = extrude2d(p, -4.0, 4.0) | rot(90,0,90)
+curb = run([(-0.190,-0.250),(0.190,-0.250),(0.190,0.150),(0.170,0.180),(-0.170,0.180),(-0.190,0.150)]) | mat("stone") | smooth(30)
+handrail = run([(-0.070,0.800),(0.070,0.800),(0.115,0.845),(0.115,0.915),(0.070,0.960),(-0.070,0.960),(-0.115,0.915),(-0.115,0.845)]) | mat("stone") | smooth(50)
+midrail = run([(-0.060,0.560),(0.060,0.560),(0.060,0.630),(-0.060,0.630)]) | mat("stone") | flat()
+
+# Lower slabs with a sunk field on both faces, cloud-shaped struts above them.
+_slab = box(1.720,0.110,0.400, at=(0,0,0.370)) | cut(box(1.480,0.060,0.250, at=(0,0.060,0.370))) | cut(box(1.480,0.060,0.250, at=(0,-0.060,0.370)))
+_half = box(0.900,0.110,0.400, at=(0,0,0.370)) | cut(box(0.780,0.060,0.250, at=(0.060,0.060,0.370))) | cut(box(0.780,0.060,0.250, at=(0.060,-0.060,0.370)))
+slabs = [_slab | move(-2,0,0), _slab, _slab | move(2,0,0), _half | move(3.550,0,0), _half | rot(0,0,180) | move(-3.550,0,0)] | mat("stone") | flat()
+_strut = extrude2d([(-0.060,0.615),(0.060,0.615),(0.045,0.680),(0.120,0.740),(0.150,0.815),(-0.150,0.815),(-0.120,0.740),(-0.045,0.680)], -0.045, 0.045) | rot(90,0,0)
+struts = [_strut | move(x,0,0) for x in [-2.35,-1.65,-0.35,0.35,1.65,2.35,-3.55,3.55]] | mat("stone") | smooth(30)
+
+# Square posts with a neck and a lotus-bud finial.
+posts = [box(0.280,0.300,1.330, at=(k,0,0.415)) | bevel(vertical,0.028) for k in [-3,-1,1,3]] | mat("stone") | smooth(70)
+buds = [revolve([(0,1.060),(0.150,1.060),(0.165,1.095),(0.110,1.125),(0.100,1.150),(0.142,1.205),(0.140,1.270),(0.085,1.350),(0,1.410)], segs=10) | move(k,0,0) for k in [-3,-1,1,3]] | mat("stone") | smooth(50)

@@ -1,0 +1,155 @@
+{
+    "biomes": {
+        "City": {
+            "dominant": 3,
+            "drawn_nodes": 270,
+            "ground_m": 270.9997849284591,
+            "resident_pages": 1575,
+            "weight": 1
+        },
+        "Coast": {
+            "dominant": 0,
+            "drawn_nodes": 278,
+            "ground_m": 9.205212645371011,
+            "resident_pages": 1238,
+            "weight": 1
+        },
+        "Forest": {
+            "dominant": 1,
+            "drawn_nodes": 294,
+            "ground_m": 41.73032344958171,
+            "resident_pages": 1374,
+            "weight": 1
+        },
+        "Islands": {
+            "dominant": 4,
+            "drawn_nodes": 380,
+            "ground_m": 22.75444656241817,
+            "resident_pages": 1533,
+            "weight": 1
+        },
+        "Mountain": {
+            "dominant": 2,
+            "drawn_nodes": 294,
+            "ground_m": 344.65415924044316,
+            "resident_pages": 1463,
+            "weight": 1
+        }
+    },
+    "camera_step_error_m": 7.075868779793382e-10,
+    "checks": {
+        "0.1 mm camera steps survive drawing at 10 km": true,
+        "a map click applies the armed brush": true,
+        "a missing effect is reported": true,
+        "a panel slider reaches the effect": true,
+        "a parameter resets to its default": true,
+        "a technique can be switched off": true,
+        "a viewport click applies the armed brush": true,
+        "added effects run": true,
+        "an override can be removed from the middle": true,
+        "bundled effects compile in the editor": true,
+        "camera pose": true,
+        "clear all restores the cooked terrain": true,
+        "clearing removes foliage": true,
+        "close is disabled without a world": true,
+        "closing restores the scene camera and renderer": true,
+        "controls are locked while cooking": true,
+        "cook reported nodes": true,
+        "each station lies in its biome": true,
+        "effects can be unloaded": true,
+        "extra focus keeps nodes of its own": true,
+        "extra focus reached the engine": true,
+        "flatten levels to the height at its target": true,
+        "map click teleports": true,
+        "overrides rebuild nodes from the generator": true,
+        "paint on click arms the brush": true,
+        "painting blends towards the biome": true,
+        "planting adds foliage": true,
+        "position field moves the 64-bit camera": true,
+        "raise lifts the terrain": true,
+        "redo raises it again": true,
+        "reopening layers the overrides again": true,
+        "residency stays inside the budget": true,
+        "right mouse and W fly the camera": true,
+        "settings reach the engine": true,
+        "settings reset to defaults": true,
+        "techniques can be reordered": true,
+        "the RT switch reaches the renderer": true,
+        "the brush disarms": true,
+        "the override layer is saved beside the world": true,
+        "the scene camera still answers the wheel": true,
+        "the target matches where the camera looks": true,
+        "the view centre finds terrain": true,
+        "undo restores the exact height": true,
+        "undoing a removal keeps the override order": true,
+        "wheel zooms about the cursor": true,
+        "world docks belong to the World workspace": true
+    },
+    "cook": {
+        "file_bytes": 166596838,
+        "nodes": 1677,
+        "seconds": 15.783434667000002,
+        "triangles": 13458492,
+        "volume_nodes": 225
+    },
+    "device": "Apple M4 Pro",
+    "effects": "tested",
+    "foliage_before": 798129,
+    "foliage_cleared": 795317,
+    "foliage_planted": 798244,
+    "frames": 934,
+    "nodes_for_extra_focus": 252,
+    "overrides_live": 4,
+    "scene_x": 0,
+    "seconds": 34.695,
+    "streaming": {
+        "budget_stalls": 0,
+        "bytes_read": 155974370,
+        "coarse_fallback_frames": 343,
+        "decode_failures": 0,
+        "io_max_ms": 0.20820799469947815,
+        "io_p50_ms": 0.029874999076128006,
+        "io_p95_ms": 0.0705839991569519,
+        "main_ms_max": 0.8838319778442383,
+        "main_ms_p50": 0.2544580101966858,
+        "main_ms_p95": 0.46845799684524536,
+        "main_ms_p99": 0.7313740253448486,
+        "nodes_evicted": 1174,
+        "nodes_generated": 52,
+        "nodes_streamed_in": 1720,
+        "origin_rebases": 7,
+        "page_budget": 2600,
+        "peak_resident_pages": 2399,
+        "resident_pages": 2191,
+        "total_nodes": 1677
+    },
+    "ui": {
+        "map_paint_ms": 0.9458329999999999,
+        "refresh_ms_max": 22.104125,
+        "refresh_ms_mean": 0.7087946255411296
+    },
+    "validation_errors": 0,
+    "validation_warnings": 0,
+    "windows": {
+        "window_1120x720": [
+            1120,
+            720
+        ],
+        "window_1440x900": [
+            1440,
+            900
+        ],
+        "window_cooking": [
+            1440,
+            900
+        ],
+        "window_effects": [
+            1440,
+            900
+        ],
+        "window_layout": [
+            1440,
+            900
+        ]
+    }
+}

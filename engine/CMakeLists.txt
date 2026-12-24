@@ -1,5 +1,5 @@
 add_library(sage2_engine SHARED src/engine.cpp src/physics.cpp src/core/jobs.cpp src/render/render_graph.cpp src/render/cluster_dag.cpp src/render/visbuf_pipeline.cpp src/render/hybrid_lighting.cpp src/render/world_renderer.cpp
-    src/world/lz4_block.cpp src/world/async_io.cpp src/world/terrain_maps.cpp src/world/erosion.cpp src/world/growth.cpp src/world/flora.cpp src/world/biome_graph.cpp src/render/color_lut.cpp src/world/generator.cpp src/world/prop_blob.cpp src/world/world.cpp)
+    src/world/lz4_block.cpp src/world/async_io.cpp src/world/terrain_maps.cpp src/world/erosion.cpp src/world/growth.cpp src/world/flora.cpp src/world/biome_graph.cpp src/world/river.cpp src/render/color_lut.cpp src/world/generator.cpp src/world/prop_blob.cpp src/world/world.cpp)
 include("${PROJECT_SOURCE_DIR}/cmake/Sage2WorldAssets.cmake")
 sage2_use_world_assets(sage2_engine)
 if(NOT MSVC) # cooking a world is numeric work that a debug build would stretch from seconds to a minute;

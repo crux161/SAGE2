@@ -711,12 +711,14 @@ void World::update(WorldPos camera, float dt) {
 }
 
 // ---- Surface clipmap -------------------------------------------------------------
+static std::int32_t surface_middle(double at, double tile) noexcept { return static_cast<std::int32_t>(std::floor(at / tile + 0.5)); }
 void World::update_surface(WorldPos camera) {
     if (!sink_) return; // only a renderer consumes tiles; set_sink() restarts the clipmap
+    surface_centre_ = camera;
     std::uint32_t issued = 0;
     for (std::uint32_t level = 0; level < kSurfaceLevels && issued < 4u; ++level) {
         const double tile = kSurfaceTexel[level] * kSurfaceTileTexels;
-        const auto cx = static_cast<std::int32_t>(std::floor(camera.x / tile + 0.5)), cz = static_cast<std::int32_t>(std::floor(camera.z / tile + 0.5));
+        const auto cx = surface_middle(camera.x, tile), cz = surface_middle(camera.z, tile);
         constexpr std::int32_t half = kSurfaceTiles / 2;
         for (std::int32_t dz = -half; dz < half && issued < 4u; ++dz) for (std::int32_t dx = -half; dx < half && issued < 4u; ++dx) {
             const std::int32_t x = cx + dx, z = cz + dz;
@@ -741,9 +743,14 @@ void World::update_surface(WorldPos camera) {
                 std::unique_ptr<SurfaceJob> j{static_cast<SurfaceJob*>(user)};
                 const double texel = kSurfaceTexel[j->tile.level];
                 j->tile.texels.resize(kSurfaceTileTexels * kSurfaceTileTexels);
-                for (std::uint32_t b = 0; b < kSurfaceTileTexels; ++b) for (std::uint32_t a = 0; a < kSurfaceTileTexels; ++a) {
-                    const auto p = j->world->generator_.sample((j->tile.x * 64.0 + a) * texel, (j->tile.z * 64.0 + b) * texel, *j->overrides);
-                    j->tile.texels[b * kSurfaceTileTexels + a] = {static_cast<float>(p.height), {pack4(p.splat, 0), pack4(p.splat, 4), pack4(p.splat, 8)}};
+                std::array<double, kSurfaceTileTexels> xs, zs;
+                std::array<SurfacePoint, kSurfaceTileTexels> row;
+                for (std::uint32_t a = 0; a < kSurfaceTileTexels; ++a) xs[a] = (j->tile.x * 64.0 + a) * texel;
+                for (std::uint32_t b = 0; b < kSurfaceTileTexels; ++b) {
+                    zs.fill((j->tile.z * 64.0 + b) * texel);
+                    j->world->generator_.sample_batch(xs, zs, *j->overrides, row);
+                    for (std::uint32_t a = 0; a < kSurfaceTileTexels; ++a)
+                        j->tile.texels[b * kSurfaceTileTexels + a] = {static_cast<float>(row[a].height), {pack4(row[a].splat, 0), pack4(row[a].splat, 4), pack4(row[a].splat, 8)}};
                 }
                 World* w = j->world;
                 {
@@ -773,7 +780,11 @@ std::vector<SurfaceTile> World::take_surface_tiles(std::uint32_t max) {
         auto& t = surface_done_[read];
         // The camera may have moved on (teleport) while this tile was being sampled.
         const auto& want = surface_want_[t.level * kSurfaceTiles * kSurfaceTiles + static_cast<std::uint32_t>(t.z & 7) * kSurfaceTiles + static_cast<std::uint32_t>(t.x & 7)];
-        if (want.serial == t.serial) out.push_back(std::move(t));
+        if (want.serial != t.serial) continue;
+        // Or its place is not even asked for anew yet, because the workers are busy.
+        const double tile = kSurfaceTexel[t.level] * kSurfaceTileTexels;
+        const auto inside = [](std::int32_t at, std::int32_t middle) { return at >= middle - static_cast<std::int32_t>(kSurfaceTiles / 2) && at < middle + static_cast<std::int32_t>(kSurfaceTiles / 2); };
+        if (inside(t.x, surface_middle(surface_centre_.x, tile)) && inside(t.z, surface_middle(surface_centre_.z, tile))) out.push_back(std::move(t));
     }
     surface_done_.erase(surface_done_.begin(), surface_done_.begin() + static_cast<std::ptrdiff_t>(read));
     surface_uploaded_ += static_cast<std::uint32_t>(out.size());

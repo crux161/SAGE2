@@ -62,6 +62,18 @@ steps a side, and the present pass blends the cubes by the camera's biome weight
 `Sage2WorldApi.grade_cube_set` replaces a biome's grade with an Adobe `.cube` file from a colour tool until
 the world closes. ReShade effects run after the grades.
 
+A `river NAME` cuts a bed into the blended ground before erosion. A world has at most 16.
+
+| Entry | Values |
+| --- | --- |
+| `width`, `depth`, `banks` | of the bed, 4 to 200 m; from its middle up to its edge, 1 to 50 m; from its edge to untouched ground, 8 to 600 m |
+| `point = x, z, bed;` | 2 to 64 of them from the source down, at least 32 m apart; `bed` is the height of its middle and never rises |
+
+The bed follows a smooth curve through the points and only ever lowers the ground. Erosion leaves it alone.
+The road crosses it on a bridge if the cut is deep enough. There is no moving water: a graph dresses the bed
+through the input `river`, the distance to the nearest bed's edge in metres, negative inside the bed and
+1000000 outside every valley.
+
 The graphs, all of which are needed. Every one also reads `x`, `z`, `height` and the five biome weights
 by name.
 
@@ -69,8 +81,8 @@ by name.
 | --- | --- | --- |
 | `land` | | `height`, the blended ground |
 | `weathering` | | `erosion` and `fertility`, 0..1 |
-| `surface` | `flow` (log2 of the cells that drain here), `soil` (m), `curvature` (1/m), `road` (distance, m), `bridge`, `eroded` | `sand grass litter rock snow paved dirt wet needles moss mud scree`, `moisture`, `cover`, 0..1 |
-| `growth` | the surface, `soil`, `road` | `wind`, and the affinity of `pine broadleaf cedar maple shrub`, 0..1 |
+| `surface` | `flow` (log2 of the cells that drain here), `soil` (m), `curvature` (1/m), `road` (distance, m), `bridge`, `river` (m), `eroded` | `sand grass litter rock snow paved dirt wet needles moss mud scree`, `moisture`, `cover`, 0..1 |
+| `growth` | the surface, `soil`, `road`, `river` | `wind`, and the affinity of `pine broadleaf cedar maple shrub`, 0..1 |
 | `scatter` | the same, `slope` and `light` (tussocks and dryness only) | the chance of `boulders logs stones tussocks`, and `dryness` of the grass |
 
 Results are limited to their range, and a result that is not a number counts as 0, so no file can break

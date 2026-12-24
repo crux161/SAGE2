@@ -46,7 +46,15 @@ void mistakes() {
     with("until = 1800; blend = 280;", "until = 1800; until = 280;", "set twice");
     with("biome forest {", "biome jungle {", "no biome 'jungle'");
     with("biome forest {", "biome coast {", "described twice");
-    with("middle = smooth(7.5, 10.0, road);", "tall = road;", "'tall' is set twice");
+    with("middle = smooth(7.5, 10.0, road) * smooth(0, 5, river);", "tall = road;", "'tall' is set twice");
+    refused(replaced(s, "width = 18; depth = 1.4; banks = 74;", "width = 18; depth = 1.4;"), "a river needs width, depth, banks", 0);
+    with("width = 18; depth = 1.4; banks = 74;", "width = 18; width = 18;", "set twice");
+    with("width = 18; depth = 1.4; banks = 74;", "width = 1800;", "width is 4 to 200 m");
+    with("width = 18; depth = 1.4; banks = 74;", "speed = 3;", "a river has no 'speed'");
+    with("point = 7000, 335, 122;", "point = 7000, 335, 153;", "cannot run uphill");
+    with("point = 7000, 335, 122;", "point = 6860, 400, 151;", "at least 32 m apart");
+    with("point = 7000, 335, 122;", "point = 7000, x, 122;", "unknown name 'x'");
+    with("river gorge {", "river mist {", "described twice");
     refused(replaced(s, "shrub = (1 - 0.85 * snow)", "bush = (1 - 0.85 * snow)"), "has to set 'shrub'", 0);
     refused(replaced(s, "until = 4200;", "until = 1200;"), "west to east", 0);
     refused(s.substr(0, s.find("graph scatter")), "a graph is missing", 0);
@@ -144,7 +152,7 @@ void meaning() {
         CHECK(p.soil == points[i].soil && p.moisture == points[i].moisture && p.cover == points[i].cover && heights[i] == p.height && g.height(xs[i], zs[i], edits) == p.height);
     }
     // An edited file makes a different world, and only where it says so.
-    const Generator other{5, {}, BiomeGraph::parse(replaced(standard(), "hills = 46 +", "hills = 96 +"), error)};
+    const Generator other{5, {}, BiomeGraph::parse(replaced(standard(), "height = 46 + 62", "height = 96 + 62"), error)};
     CHECK(other.landform(500, -300) == g.landform(500, -300) && other.landform(9500, 100) == g.landform(9500, 100));
     CHECK(std::abs(other.landform(3400, -400) - g.landform(3400, -400) - 50.0) < 1e-9);
     std::puts("ok meaning");

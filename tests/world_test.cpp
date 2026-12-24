@@ -233,15 +233,16 @@ void props() {
         return bad;
     };
     const auto word = [&](std::size_t at) { std::uint32_t w{}; std::memcpy(&w, blob.data() + at, 4); return w; };
-    const std::size_t first = kPropBlobHeaderBytes; // record 0 is "bridge", in alphabetical order
-    CHECK(decode_prop(signed_with(first + 60, 0u), "bridge"));
+    const std::size_t first = kPropBlobHeaderBytes; // record 0, whichever name sorts first
+    const std::string victim{reinterpret_cast<const char*>(blob.data() + first)};
+    CHECK(decode_prop(signed_with(first + 60, 0u), victim));
     for (const auto& [field, value] : {std::pair{40u, 0u}, {40u, ~3u}, {40u, 2u}, {44u, 65536u}, {44u, 0u}, {48u, ~3u}, {48u, 0u}, {52u, 4u}, {52u, ~0u - 3u}, {56u, 1u}, {16u, 0x7fc00000u}, {28u, 0xff800000u}})
-        CHECK(decode_prop(signed_with(first + field, value), "bridge").error() == PropBlobError::Record);
+        CHECK(decode_prop(signed_with(first + field, value), victim).error() == PropBlobError::Record);
     const std::size_t vertices = word(first + 40), indices = word(first + 48);
-    CHECK(decode_prop(signed_with(vertices + 10, std::uint8_t{200}), "bridge").error() == PropBlobError::Vertex);
-    CHECK(decode_prop(signed_with(vertices + 11, std::uint8_t{3}), "bridge").error() == PropBlobError::Vertex);
-    CHECK(decode_prop(signed_with(indices, std::uint16_t{65535}), "bridge").error() == PropBlobError::Index);
-    CHECK(decode_prop(signed_with(12, 0xffffffu), "bridge").error() == PropBlobError::Header);
+    CHECK(decode_prop(signed_with(vertices + 10, std::uint8_t{200}), victim).error() == PropBlobError::Vertex);
+    CHECK(decode_prop(signed_with(vertices + 11, std::uint8_t{3}), victim).error() == PropBlobError::Vertex);
+    CHECK(decode_prop(signed_with(indices, std::uint16_t{65535}), victim).error() == PropBlobError::Index);
+    CHECK(decode_prop(signed_with(12, 0xffffffu), victim).error() == PropBlobError::Header);
     for (int i = 0; i < 300; ++i) (void)decode_prop(signed_with(kPropBlobHeaderBytes + rng() % (blob.size() - kPropBlobHeaderBytes - 4), rng()), "finial");
     std::printf("ok props: %zu sculpted triangles, %zu bytes\n", total, blob.size());
 }
@@ -828,6 +829,39 @@ void water(const Generator& g) {
                 shaped, streams, 100.0 * low / streams, 100.0 * fed / streams, 100.0 * onward / streams);
     CHECK(shaped > 2000 && streams > 500 && low > streams * 0.80 && fed > streams * 0.97 && onward > streams * 0.95);
 }
+// Riverbeds run downhill from end to end, lie below their banks, and pass under the road.
+void rivers(const Generator& g) {
+    const auto& net = g.rivers();
+    CHECK(net.size() == 2);
+    std::uint32_t points = 0, under = 0, sunk = 0, looked = 0;
+    double rise = 0.0;
+    for (std::size_t r = 0; r < net.size(); ++r) {
+        const auto line = net.line(r);
+        CHECK(line.size() > 100);
+        double before = 1e9, cut = 0.0;
+        for (std::size_t i = 0; i < line.size(); ++i) {
+            const auto& p = line[i];
+            const auto s = g.sample(p.x, p.z, {});
+            CHECK(p.bed <= (i ? line[i - 1].bed : p.bed) && s.river_distance < 0.0f);
+            const auto bed = net.at(p.x, p.z);
+            CHECK(std::abs(bed.edge + bed.half) < 0.5 && std::abs(bed.height - p.bed) < 0.5);
+            ++points;
+            if (s.road_distance < 5.0f) { // only on a bridge, with room beneath
+                CHECK(g.standing_height(p.x, p.z, 1e9, {}) > s.height + 5.0);
+                ++under;
+            }
+            if (s.road_distance < 30.0f) { before = std::min(before, s.height); continue; } // abutments
+            CHECK(s.height <= p.bed + 0.6);
+            rise = std::max(rise, s.height - before); before = std::min(before, s.height);
+            if (i == 0 || i + 1 == line.size() || p.bed < 2.0) continue;
+            const double tx = line[i + 1].x - line[i - 1].x, tz = line[i + 1].z - line[i - 1].z, k = (bed.half + 0.9 * bed.banks) / std::hypot(tx, tz);
+            for (const double side : {-1.0, 1.0}) { const double h = g.height(p.x - tz * k * side, p.z + tx * k * side, {}); ++looked; sunk += h > s.height; cut = std::max(cut, h - s.height); }
+        }
+        CHECK(cut > 15.0); // a valley, not a painted stripe
+    }
+    std::printf("rivers: %u points, highest rise %.2f m, %.1f%% of banks above the bed, %u points under the road\n", points, rise, 100.0 * sunk / looked, under);
+    CHECK(rise < 0.5 && sunk > 0.90 * looked && under > 0);
+}
 // Edits: clearing empties its circle exactly and leaves everything else alone, planting fills it.
 void clearing(const Generator& g, core::JobSystem& jobs) {
     const auto count = [&](WorldPos middle, float strength, std::uint32_t kind, double radius, float then_add = 0.0f) {
@@ -971,6 +1005,7 @@ void ecology() {
     const Generator g = make_generator(1, &jobs);
     erosion(g, &jobs);
     water(g);
+    rivers(g);
     growth();
     forest(g, jobs);
     clearing(g, jobs);

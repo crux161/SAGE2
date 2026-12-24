@@ -22,7 +22,7 @@ float quantize(double v, double q) noexcept { return static_cast<float>(std::rou
 } // namespace
 
 Generator::Generator(std::uint64_t seed, std::shared_ptr<const TerrainMaps> maps, std::shared_ptr<const BiomeGraph> biomes)
-    : seed_{seed}, s_{mix(static_cast<std::uint32_t>(seed ^ (seed >> 32)) + 0x5a6e2u)}, maps_{std::move(maps)}, biomes_{biomes ? std::move(biomes) : BiomeGraph::standard()} {
+    : seed_{seed}, s_{mix(static_cast<std::uint32_t>(seed ^ (seed >> 32)) + 0x5a6e2u)}, maps_{std::move(maps)}, biomes_{biomes ? std::move(biomes) : BiomeGraph::standard()}, rivers_{std::make_shared<const RiverNet>(biomes_->rivers)} {
     // Road profile: heavily low-passed natural ground, so the terrain conforms to
     // the road on slopes and the road becomes a bridge across gaps.
     std::vector<Vec3> anchors;
@@ -184,7 +184,7 @@ std::array<float, kBiomes> Generator::biome_weights(double x, double z) const no
 }
 
 // Height before erosion, road and edits.
-Generator::Lane Generator::natural_heights(const Lane& x, const Lane& z, const Weights& w, std::size_t n) const noexcept {
+Generator::Lane Generator::natural_heights(const Lane& x, const Lane& z, const Weights& w, std::size_t n, Lane* river) const noexcept {
     Lane in[BiomeGraph::kLandIn], h;
     in[BiomeGraph::LX] = x; in[BiomeGraph::LZ] = z;
     std::copy(w.begin(), w.end(), in + BiomeGraph::LCoast);
@@ -196,7 +196,12 @@ Generator::Lane Generator::natural_heights(const Lane& x, const Lane& z, const W
         for (std::size_t i = 0; i < n; ++i) if (w[b][i] > 0) blended[i] += w[b][i] * h[i];
     }
     biomes_->land.run(in, &h, n, s_);
-    for (std::size_t i = 0; i < n; ++i) h[i] = std::isfinite(h[i]) ? std::clamp(h[i], -kHeightLimit, kHeightLimit) : 0.0; // whatever the file computes
+    for (std::size_t i = 0; i < n; ++i) {
+        h[i] = std::isfinite(h[i]) ? std::clamp(h[i], -kHeightLimit, kHeightLimit) : 0.0; // whatever the file computes
+        const auto bed = rivers_->at(x[i], z[i]);
+        h[i] = RiverNet::carve(h[i], bed);
+        if (river) (*river)[i] = bed.edge;
+    }
     return h;
 }
 double Generator::landform(double x, double z) const noexcept { return natural_heights({x}, {z}, weights({x}, {z}, 1), 1)[0]; }
@@ -222,6 +227,8 @@ ErosionInput Generator::erosion_input(core::JobSystem* jobs) const {
                 // The rock that arches and overhangs grow from stays as it is.
                 double strength = share(weather[0][k]);
                 for (const auto& is : g.islands_) if (is.kind != 0) strength *= smooth(is.radius * 1.3, is.radius * 2.2, std::hypot(x[k] - is.center.x, z[k] - is.center.z));
+                // So does a riverbed, or deposits would dam it. The height map spreads a cell over 12 m to either side.
+                if (const auto bed = g.rivers_->at(x[k], z[k]); bed.edge < bed.banks) strength *= smooth(std::max(0.0, 16.0 - bed.half), std::max(0.0, 16.0 - bed.half) + 0.5 * bed.banks, bed.edge);
                 const std::size_t cell = std::size_t{j} * kMapWidth + i + k;
                 in.height[cell] = static_cast<float>(h[k]);
                 in.strength[cell] = static_cast<float>(strength * smooth(-2.0, 6.0, h[k]));
@@ -282,12 +289,12 @@ SurfacePoint Generator::sample(double x, double z, const OverrideSet& overrides)
 void Generator::sample_batch(std::span<const double> x, std::span<const double> z, const OverrideSet& overrides, std::span<SurfacePoint> out) const {
     for (std::size_t first = 0; first < out.size(); first += kLanes) {
         const std::size_t n = std::min(kLanes, out.size() - first);
-        Lane in[BiomeGraph::kSurfaceIn], cover[BiomeGraph::kSurfaceOut], roads[2];
+        Lane in[BiomeGraph::kSurfaceIn], cover[BiomeGraph::kSurfaceOut], roads[3];
         std::copy_n(x.begin() + static_cast<std::ptrdiff_t>(first), n, in[BiomeGraph::SX].begin());
         std::copy_n(z.begin() + static_cast<std::ptrdiff_t>(first), n, in[BiomeGraph::SZ].begin());
         const auto w = weights(in[BiomeGraph::SX], in[BiomeGraph::SZ], n);
         in[BiomeGraph::SHeight] = finished_heights(in[BiomeGraph::SX], in[BiomeGraph::SZ], w, overrides, n, roads);
-        in[BiomeGraph::SRoad] = roads[0]; in[BiomeGraph::SBridge] = roads[1];
+        in[BiomeGraph::SRoad] = roads[0]; in[BiomeGraph::SBridge] = roads[1]; in[BiomeGraph::SRiver] = roads[2];
         for (std::size_t i = 0; i < n; ++i) {
             auto& p = out[first + i];
             const double px = in[BiomeGraph::SX][i], pz = in[BiomeGraph::SZ][i];
@@ -310,6 +317,7 @@ void Generator::sample_batch(std::span<const double> x, std::span<const double> 
             auto& p = out[first + i];
             p.height = in[BiomeGraph::SHeight][i];
             p.road_distance = static_cast<float>(std::min(roads[0][i], 1e6));
+            p.river_distance = static_cast<float>(roads[2][i]);
             for (std::size_t c = 0; c < kSurfaceChannels; ++c) p.splat[c] = static_cast<float>(share(cover[c][i]));
             p.soil = static_cast<float>(in[BiomeGraph::SSoil][i]);
             p.moisture = static_cast<float>(share(cover[BiomeGraph::OMoisture][i]));
@@ -323,7 +331,7 @@ void Generator::place(Lane* in, std::size_t i, double x, double z, const Surface
     for (std::uint32_t b = 0; b < kBiomes; ++b) in[BiomeGraph::PCoast + b][i] = p.biome[b];
     for (std::uint32_t c = 0; c < kSurfaceChannels; ++c) in[BiomeGraph::PSand + c][i] = p.splat[c];
     in[BiomeGraph::PSoil][i] = p.soil; in[BiomeGraph::PMoisture][i] = p.moisture; in[BiomeGraph::PCover][i] = p.cover;
-    in[BiomeGraph::PRoad][i] = p.road_distance; in[BiomeGraph::PSlope][i] = slope; in[BiomeGraph::PLight][i] = light;
+    in[BiomeGraph::PRoad][i] = p.road_distance; in[BiomeGraph::PRiver][i] = p.river_distance; in[BiomeGraph::PSlope][i] = slope; in[BiomeGraph::PLight][i] = light;
 }
 double Generator::chance(BiomeGraph::ScatterOut what, double x, double z, const SurfacePoint& p) const noexcept {
     Lane in[BiomeGraph::kPlaceIn], out;
@@ -375,22 +383,22 @@ double Generator::outlook(const NodeDesc& node) noexcept {
     return std::max(level_size(node.key.level) / kTerrainQuads + 2.0, near_city(node) ? kTowerReach + 24.0 : kGrowthApron + kGrowthLattice);
 }
 double Generator::height(double x, double z, const OverrideSet& overrides) const {
-    Lane roads[2];
+    Lane roads[3];
     return finished_heights({x}, {z}, weights({x}, {z}, 1), overrides, 1, roads)[0];
 }
 void Generator::height_batch(std::span<const double> x, std::span<const double> z, const OverrideSet& overrides, std::span<double> out) const {
     for (std::size_t first = 0; first < out.size(); first += kLanes) {
         const std::size_t n = std::min(kLanes, out.size() - first);
-        Lane lx, lz, roads[2];
+        Lane lx, lz, roads[3];
         std::copy_n(x.begin() + static_cast<std::ptrdiff_t>(first), n, lx.begin());
         std::copy_n(z.begin() + static_cast<std::ptrdiff_t>(first), n, lz.begin());
         const auto h = finished_heights(lx, lz, weights(lx, lz, n), overrides, n, roads);
         std::copy_n(h.begin(), n, out.begin() + static_cast<std::ptrdiff_t>(first));
     }
 }
-// Painting changes dressing (splat, foliage, sky), never the landform underneath. roads: distance and bridge.
+// Painting changes dressing (splat, foliage, sky), never the landform underneath. roads: distance, bridge, distance to a river.
 Generator::Lane Generator::finished_heights(const Lane& xs, const Lane& zs, const Weights& w, const OverrideSet& overrides, std::size_t n, Lane* roads) const noexcept {
-    Lane out = natural_heights(xs, zs, w, n);
+    Lane out = natural_heights(xs, zs, w, n, &roads[2]);
     for (std::size_t i = 0; i < n; ++i) {
         const double x = xs[i], z = zs[i];
         double h = out[i] + (maps_ ? maps_->height_at(x, z) : 0.0);

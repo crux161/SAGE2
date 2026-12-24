@@ -171,6 +171,7 @@ private:
     std::array<SurfaceTile, kSurfaceLevels * kSurfaceTiles * kSurfaceTiles> surface_want_{};
     std::uint32_t surface_revision_{0}, surface_in_flight_{0};
     std::uint64_t surface_serial_{0};
+    WorldPos surface_centre_{};
 
     std::shared_ptr<const OverrideSet> overrides_{std::make_shared<OverrideSet>()};
     std::uint64_t next_override_{1};

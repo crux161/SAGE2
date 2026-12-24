@@ -27,6 +27,19 @@ border {
 
 # Nothing finer than about 30 m belongs in a landform: erosion works on an 8 m grid,
 # and smaller bumps would bury its gullies.
+# Rivers are cut into the blended landform and leave their beds alone afterwards.
+river mist {       # from the forest hills under the road to the bay
+    width = 22; depth = 1.6; banks = 92;
+    point = 3060, -1480, 41; point = 2940, -1200, 35; point = 2836, -760, 27; point = 2905, -330, 20;
+    point = 3050, 0, 14; point = 3185, 310, 9; point = 3252, 700, 4; point = 3190, 1080, 0.5; point = 3120, 1290, -2.5;
+}
+river gorge {      # out of the mountains, below the seaward side of the city, into the islands' mist
+    width = 18; depth = 1.4; banks = 74;
+    point = 6850, 400, 152; point = 7000, 335, 122; point = 7180, 250, 115; point = 7480, 185, 109;
+    point = 7760, 165, 103; point = 8060, 205, 96; point = 8420, 300, 82; point = 8850, 360, 52;
+    point = 9100, 405, 38; point = 9400, 470, 32; point = 10000, 620, 20;
+}
+
 #   sun = elevation, azimuth, strength      air = rayleigh, mie, aerial haze
 #   tone = saturation, contrast             fog = range, top, falloff
 # The sun stands 15 to 25 degrees up, over the sea side of the route, so that a traveller sees
@@ -57,9 +70,7 @@ biome coast {      # bright sea haze
 biome forest {     # humid light over valley mist
     until = 4200; blend = 520;
     landform {
-        hills = 46 + 62 * fbm(x / 540, z / 540, 5, 31) + 9 * fbm(x / 60, z / 60, 2, 32);
-        river = abs(x - 3050 - 210 * sin(z / 460) - 60 * noise(z / 210, 1.7, 33));
-        height = mix(hills, 13, smooth(120, 24, river));  # carved riverbed crossed by a bridge
+        height = 46 + 62 * fbm(x / 540, z / 540, 5, 31) + 9 * fbm(x / 60, z / 60, 2, 32);
     }
     sun = 22, 18, 21; air = 1.00, 2.4, 1.10; exposure = 0.38;
     gain = 1.04, 1.01, 0.90; lift = 0.003, 0.004, 0.001; tone = 1.02, 1.03;
@@ -92,8 +103,7 @@ biome city {       # warm late afternoon in street haze
         r = city_reach(x, z);
         tier = floor(city_level(x, z));
         terraced = 17 * (tier + smooth(0.80, 1.0, city_level(x, z) - tier));   # retaining walls between flat tiers
-        ravine = 74 * smooth(46, 16, abs(z - city_z - 205 - 40 * sin(x / 230))) * smooth(900, 600, r);
-        height = 118 + terraced - ravine
+        height = 118 + terraced
                + (64 * fbm(x / 700, z / 700, 5, 52) + 90 * max(0, ridged(x / 900, z / 900, 5, 53) - 0.42)) * smooth(500, 1300, r);
     }
     sun = 16, 18, 23; air = 1.00, 1.8, 1.00; exposure = 0.42;
@@ -142,10 +152,14 @@ graph surface {
     # Stones that came down and stayed at the foot of a wall, in hollows too dry to wash them on. Little can root in them.
     fallen = select(eroded, smooth(0.12, 0.50, soil + 0.10 * n) * smooth(0.004, 0.022, curvature + 0.004 * n) * smooth(8.5, 6.0, flow)
                           * (0.5 * coast + 0.25 * forest + mountain + 0.3 * islands), 0);
-    moisture = ground_moisture(flow, curvature);
-    cover = stand_cover(plant_climate(coast, forest, mountain, city, islands, height), soil, moisture) * (1 - 0.75 * fallen);
+    moisture = max(ground_moisture(flow, curvature), 0.62 * smooth(34, 4, river));
+    cover = stand_cover(plant_climate(coast, forest, mountain, city, islands, height), soil, moisture) * (1 - 0.75 * fallen) * smooth(-2, 4, river);
 
-    sand = coast * smooth(7.5, 2.0, height + 3 * n);
+    # A riverbed: cobbles from bank to bank, wet along the middle where the water runs in season.
+    bed = smooth(1.5, -1.5, river + 4 * n);
+    gravel = bed * smooth(-2, 4, height);
+
+    sand = max(coast * smooth(7.5, 2.0, height + 3 * n), bed - gravel);
     snow_line = 330 + 70 * n + 45 * broad;
     snow = mountain * smooth(snow_line - 60, snow_line + 70, height)
          * (1 - 0.7 * fallen * smooth(snow_line + 220, snow_line, height));   # melts first between dark stones
@@ -155,21 +169,21 @@ graph surface {
     rock = clamp((1 - snow) * bare * (0.7 * coast + 0.8 * forest + mountain + 0.3 * city + 0.8 * islands), 0, 1);
     dirt = clamp(0.35 * smooth(0.05, 0.35, noise(x / 21, z / 21, 73)) + city * 0.25, 0, 1);
 
-    core = city * smooth(620, 420, hypot(x - city_x, z - city_z));
+    core = city * smooth(620, 420, hypot(x - city_x, z - city_z)) * smooth(24, 52, river);
     # An even ramp from the centre line outwards: the shader places slabs, gravel and wheel wear on it.
     ramp = max(1 - road / 9.6, 0) * (1 - bridge);
     # Retaining walls between the terraces are masonry even where the ground around them is not paved.
     step = city_level(x, z) - floor(city_level(x, z));
-    riser = select(city > 0.5, smooth(0.70, 0.78, step) * smooth(0.5, 0.8, city), 0);
+    riser = select(city > 0.5, smooth(0.70, 0.78, step) * smooth(0.5, 0.8, city) * smooth(24, 52, river), 0);
     paved = max(core * 0.72, riser * 0.72, ramp);
 
     open = smooth(8, 14, road) * (1 - core) * (1 - snow) * (1 - sand) * smooth(0.5, 3.0, height);
     stream = smooth(9.5, 13, flow + 0.8 * n);
-    wet = max(coast * smooth(5.0, 0.5, height), smooth(17, 13, height) * forest, 0.45 * stream * open);
+    wet = max(coast * smooth(5.0, 0.5, height), smooth(17, 13, height) * forest, max(0.45 * stream * open, 0.85 * gravel * smooth(-3, -7, river + 3 * n)));
     needles = shade * conifers(x, z, moisture, height) * (1 - snow);
     moss = open * smooth(0.18, 0.55, moisture + 0.18 * n) * smooth(0.15, 0.55, cover);
-    mud = open * smooth(8, 11.5, flow + 0.8 * n) * smooth(0.1, 0.4, soil) * (1 - 0.5 * cover);
-    scree = open * fallen;
+    mud = open * smooth(8, 11.5, flow + 0.8 * n) * smooth(0.1, 0.4, soil) * (1 - 0.5 * cover) * (1 - bed);
+    scree = max(open * fallen, gravel * (1 - snow) * smooth(8, 14, road * (1 - bridge) + 20 * bridge));
     grass = clamp(1 - sand - snow - round32(rock) * 0.8 - round32(scree) * 0.7, 0, 1) * verge(round32(paved));
 }
 
@@ -179,13 +193,13 @@ graph growth {
     conifer = conifers(x, z, moisture, height);
     warm = smooth(330, 200, height);
     damp = smooth(0.20, 0.34, moisture);
-    tall = smooth(9.5, 13.0, road);
-    middle = smooth(7.5, 10.0, road);
+    tall = smooth(9.5, 13.0, road) * smooth(2, 9, river);
+    middle = smooth(7.5, 10.0, road) * smooth(0, 5, river);
     pine = tall * (0.8 * coast + mountain + 0.5 * islands + forest * conifer * (1 - damp));
     broadleaf = tall * warm * (0.4 * coast + forest * (1 - 0.9 * conifer) + 0.2 * mountain + city + islands);
     cedar = tall * warm * damp * (forest * conifer + 0.5 * mountain + 0.2 * city);
     maple = middle * warm * (0.3 * coast + forest + 0.3 * mountain + city + 0.8 * islands);
-    shrub = (1 - 0.85 * snow) * (0.8 * coast + forest + 0.6 * mountain + 0.8 * city + islands);
+    shrub = (1 - 0.85 * snow) * smooth(-2, 3, river) * (0.8 * coast + forest + 0.6 * mountain + 0.8 * city + islands);
 }
 
 # Chance that a lattice point carries one: boulders every 23 m, dead wood every 19, stones every 6.5, tussocks every 0.9.

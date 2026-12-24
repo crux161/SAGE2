@@ -17,7 +17,7 @@
 
 namespace sage2::world {
 
-inline constexpr std::uint32_t kGeneratorVersion = 8;
+inline constexpr std::uint32_t kGeneratorVersion = 9;
 inline constexpr std::uint32_t kBiomes = SAGE2_BIOME_COUNT;
 inline constexpr double kWorldMinX = -2048.0, kWorldMaxX = 12288.0, kWorldMinZ = -4096.0, kWorldMaxZ = 4096.0;
 inline constexpr double kSeaLevel = 0.0;
@@ -30,6 +30,7 @@ struct SurfacePoint {
     std::array<float, kBiomes> biome{};
     std::array<float, kSurfaceChannels> splat{};
     float road_distance{1e6f};
+    float river_distance{1e6f}; // from the edge of the nearest bed, negative in it; 1e6 outside every valley
     float soil{}, moisture{}, cover{}; // metres; 0..1; share of the ground a mature stand would cover
 };
 
@@ -142,6 +143,7 @@ public:
     [[nodiscard]] const std::shared_ptr<const TerrainMaps>& maps() const noexcept { return maps_; }
     // How far beyond its edge a node looks at the ground: an edit within this distance can change it.
     [[nodiscard]] static double outlook(const NodeDesc& node) noexcept;
+    [[nodiscard]] const RiverNet& rivers() const noexcept { return *rivers_; }
     [[nodiscard]] double landform(double x, double z) const noexcept; // height before erosion, road and edits
     [[nodiscard]] std::vector<GrowthSite> growth_sites(std::int32_t tx, std::int32_t tz, const OverrideSet& overrides) const; // what the ground offers a growth tile
     [[nodiscard]] std::uint64_t seed() const noexcept { return seed_; }
@@ -168,11 +170,11 @@ private:
     using Lane = BiomeProgram::Lane;
     using Weights = std::array<Lane, kBiomes>; // rounded to float
     [[nodiscard]] Weights weights(const Lane& x, const Lane& z, std::size_t n) const noexcept;
-    [[nodiscard]] Lane natural_heights(const Lane& x, const Lane& z, const Weights& w, std::size_t n) const noexcept;
+    [[nodiscard]] Lane natural_heights(const Lane& x, const Lane& z, const Weights& w, std::size_t n, Lane* river = nullptr) const noexcept; // river: metres from the nearest bed
     [[nodiscard]] double ground(double x, double z) const noexcept; // landform and erosion
     struct RoadHit { double distance{1e9}, height{}, bridge{}; };
     [[nodiscard]] RoadHit road(double x, double z) const noexcept;
-    [[nodiscard]] Lane finished_heights(const Lane& x, const Lane& z, const Weights& w, const OverrideSet& overrides, std::size_t n, Lane* roads) const noexcept;
+    [[nodiscard]] Lane finished_heights(const Lane& x, const Lane& z, const Weights& w, const OverrideSet& overrides, std::size_t n, Lane* roads) const noexcept; // roads: distance, bridge, distance to a river
     static void place(Lane* in, std::size_t i, double x, double z, const SurfacePoint& p, double slope, double light) noexcept;
     [[nodiscard]] double chance(BiomeGraph::ScatterOut what, double x, double z, const SurfacePoint& p) const noexcept;
     void cook_terrain(const NodeDesc&, const OverrideSet&, NodeData&) const;
@@ -182,6 +184,7 @@ private:
     std::uint32_t s_{};
     std::shared_ptr<const TerrainMaps> maps_;
     std::shared_ptr<const BiomeGraph> biomes_;
+    std::shared_ptr<const RiverNet> rivers_;
     geom::BakedSpline route_;
     std::vector<float> route_bridge_; // per baked point: 1 where the deck leaves the ground
     std::vector<Island> islands_;

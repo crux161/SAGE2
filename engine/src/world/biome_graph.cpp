@@ -109,9 +109,9 @@ public:
             if (accept("graph")) {
                 const auto name = identifier();
                 static constexpr const char* kLand[] = {"x", "z", "height", "coast", "forest", "mountain", "city", "islands"};
-                static constexpr const char* kSurface[] = {"x", "z", "height", "coast", "forest", "mountain", "city", "islands", "flow", "soil", "curvature", "road", "bridge", "eroded"};
+                static constexpr const char* kSurface[] = {"x", "z", "height", "coast", "forest", "mountain", "city", "islands", "flow", "soil", "curvature", "road", "bridge", "river", "eroded"};
                 static constexpr const char* kPlace[] = {"x", "z", "height", "coast", "forest", "mountain", "city", "islands", "sand", "grass", "litter", "rock", "snow", "paved", "dirt", "wet",
-                                                         "needles", "moss", "mud", "scree", "soil", "moisture", "cover", "road", "slope", "light"};
+                                                         "needles", "moss", "mud", "scree", "soil", "moisture", "cover", "road", "river", "slope", "light"};
                 static_assert(std::size(kLand) == BiomeGraph::kLandIn && std::size(kSurface) == BiomeGraph::kSurfaceIn && std::size(kPlace) == BiomeGraph::kPlaceIn);
                 const std::array<const char*, 5> names{"land", "weathering", "surface", "growth", "scatter"};
                 std::size_t k = 0;
@@ -132,7 +132,8 @@ public:
                 program(&g->along, kBorder, {"along"});
                 continue;
             }
-            fail("expected const, fn, border, biome or graph");
+            if (accept("river")) { river(*g); continue; }
+            fail("expected const, fn, border, river, biome or graph");
         }
         if (!failed()) {
             for (std::size_t b = 0; b < seen.size(); ++b) if (!seen[b]) { fail(std::string{"biome '"} + kBiomeNames[b] + "' is missing"); break; }
@@ -436,6 +437,42 @@ private:
         if (high > BiomeProgram::kWork) fail("too many values at once in one graph");
         return out;
     }
+    void river(BiomeGraph& g) {
+        if (!rivers_.emplace(identifier(), true).second) fail("this river is described twice");
+        if (g.rivers.size() == 16) fail("a world has at most 16 rivers");
+        RiverDesc r;
+        expect("{");
+        while (!failed() && !is("}")) {
+            const auto name = identifier();
+            const auto metres = [&](double& to, double least, double most) {
+                if (to > 0) fail("this is set twice");
+                expect("=");
+                to = constant_value();
+                if (!failed() && !(to >= least && to <= most)) fail("a river's " + name + " is " + std::to_string(static_cast<int>(least)) + " to " + std::to_string(static_cast<int>(most)) + " m");
+                expect(";");
+            };
+            if (name == "width") metres(r.width, 4, 200);
+            else if (name == "depth") metres(r.depth, 1, 50);
+            else if (name == "banks") metres(r.banks, 8, 600);
+            else if (name == "point") {
+                expect("=");
+                const double x = constant_value(); expect(",");
+                const double z = constant_value(); expect(",");
+                const double bed = constant_value();
+                if (!failed()) {
+                    if (std::abs(x) > 2e4 || std::abs(z) > 2e4 || std::abs(bed) > 4000) fail("this point is outside the world");
+                    else if (r.points.size() == 64) fail("a river has at most 64 points");
+                    else if (!r.points.empty() && bed > r.points.back().bed) fail("a river cannot run uphill");
+                    else if (!r.points.empty() && std::hypot(x - r.points.back().x, z - r.points.back().z) < 32.0) fail("points of a river are at least 32 m apart");
+                    r.points.push_back({x, z, bed});
+                }
+                expect(";");
+            } else if (!failed()) fail("a river has no '" + name + "'");
+        }
+        expect("}");
+        if (!failed() && (r.width <= 0 || r.depth <= 0 || r.banks <= 0 || r.points.size() < 2)) fail("a river needs width, depth, banks and at least two points");
+        g.rivers.push_back(std::move(r));
+    }
     void values(float* to, std::size_t count) {
         for (std::size_t i = 0; i < count && !failed(); ++i) { if (i) expect(","); to[i] = static_cast<float>(constant_value()); }
     }
@@ -472,6 +509,7 @@ private:
     Token token_{End};
     double number_{};
     bool has_along_{};
+    std::map<std::string, bool, std::less<>> rivers_;
     std::map<std::string, double, std::less<>> constants_;
     std::map<std::string, Function, std::less<>> functions_;
     std::vector<Node> nodes_;

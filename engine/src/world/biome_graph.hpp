@@ -3,6 +3,7 @@
 // scatter and sky, compiled once into flat register programs. docs/BIOMES.md describes the language.
 #pragma once
 #include "world_types.hpp"
+#include "river.hpp"
 #include <sage2/sage2_world_abi.h>
 #include <array>
 #include <cstdint>
@@ -44,10 +45,10 @@ struct BiomeGraph {
     // What every program reads and writes, in the order of the lanes passed to run().
     enum BorderIn { BX, BZ, kBorderIn };
     enum LandIn { LX, LZ, LHeight, LCoast, LForest, LMountain, LCity, LIslands, kLandIn };
-    enum SurfaceIn { SX, SZ, SHeight, SCoast, SForest, SMountain, SCity, SIslands, SFlow, SSoil, SCurvature, SRoad, SBridge, SMapped, kSurfaceIn };
+    enum SurfaceIn { SX, SZ, SHeight, SCoast, SForest, SMountain, SCity, SIslands, SFlow, SSoil, SCurvature, SRoad, SBridge, SRiver, SMapped, kSurfaceIn };
     enum SurfaceOut { OSand, OGrass, OLitter, ORock, OSnow, OPaved, ODirt, OWet, ONeedles, OMoss, OMud, OScree, OMoisture, OCover, kSurfaceOut }; // the splat channels in order, then two more
     enum PlaceIn { PX, PZ, PHeight, PCoast, PForest, PMountain, PCity, PIslands, PSand, PGrass, PLitter, PRock, PSnow, PPaved, PDirt, PWet, PNeedles, PMoss, PMud, PScree,
-                   PSoil, PMoisture, PCover, PRoad, PSlope, PLight, kPlaceIn };
+                   PSoil, PMoisture, PCover, PRoad, PRiver, PSlope, PLight, kPlaceIn };
     enum GrowthOut { GWind, GPine, GBroadleaf, GCedar, GMaple, GShrub, kGrowthOut };
     enum ScatterOut { CBoulders, CLogs, CStones, CTussocks, CDryness, kScatterOut };
 
@@ -58,6 +59,7 @@ struct BiomeGraph {
     std::string text;
     std::array<double, SAGE2_BIOME_COUNT - 1> border{}, blend{}; // where the next biome takes over, and half the width of the change
     std::array<BiomeLook, SAGE2_BIOME_COUNT> look{};
+    std::vector<RiverDesc> rivers;                             // in the order of the file
     BiomeProgram along;                                        // position along the route, before the borders
     std::array<BiomeProgram, SAGE2_BIOME_COUNT> height;        // each biome's own landform
     std::array<BiomeProgram, SAGE2_BIOME_COUNT> grade;         // colours after tone mapping, where graded

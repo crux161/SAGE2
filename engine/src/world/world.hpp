@@ -47,7 +47,7 @@ protected:
 // ---- Surface clipmap ---------------------------------------------------------
 inline constexpr std::uint32_t kSurfaceLevels = 3, kSurfaceTiles = 8, kSurfaceTileTexels = 64;
 inline constexpr double kSurfaceTexel[kSurfaceLevels] = {1.0, 4.0, 16.0};
-struct SurfaceTexel { float height{}; std::uint32_t splat0{}, splat1{}; };
+struct SurfaceTexel { float height{}; std::uint32_t splat[3]{}; };
 struct SurfaceTile {
     std::uint32_t level{};
     std::int32_t x{INT32_MIN}, z{INT32_MIN};

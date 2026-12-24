@@ -466,9 +466,9 @@ bool world_trace(float3 ro, float3 rd, float t_max, float3 l, out float3 radianc
     bool box_hit = bvh_trace(ro + ws.bvh_offset.xyz, rd, 0.10, t_max, ht, hn, bx);
     if (surf_trace(ro, rd, box_hit ? ht : t_max, tt)) {
         float3 p = ro + rd * tt;
-        float4 a, b;
-        surf_splat(p.xz, 0u, a, b);
-        radiance = shade_world_hit(p, surf_normal(p.xz, 0u), splat_mean(a, b), 0.0, l);
+        Splat s;
+        surf_splat(p.xz, 0u, s);
+        radiance = shade_world_hit(p, surf_normal(p.xz, 0u), splat_mean(s), 0.0, l);
         return true;
     }
     if (box_hit) { radiance = shade_world_hit(ro + rd * ht, hn, bx.albedo_style.rgb, bx.emissive_pad.rgb, l); return true; }

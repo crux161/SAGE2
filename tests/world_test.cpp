@@ -4,6 +4,8 @@
 #include "world/world.hpp"
 #include "world/lz4_block.hpp"
 #include "world/prop_blob.hpp"
+#include <algorithm>
+#include <array>
 #include <cerrno>
 #include <chrono>
 #include <cstdio>
@@ -120,7 +122,8 @@ bool same(const NodeData& a, const NodeData& b) {
     return eq(a.pages, b.pages) && eq(a.clusters, b.clusters) && eq(a.props, b.props) && eq(a.foliage, b.foliage) && eq(a.heights, b.heights);
 }
 void generation() {
-    const Generator a{1}, b{1}, c{2};
+    core::JobSystem jobs{{4, 2048, 8192, 1}};
+    const Generator a = make_generator(1, &jobs), b = make_generator(1, nullptr), c = make_generator(2, &jobs);
     const OverrideSet none;
     const auto tree = a.build_tree();
     CHECK(tree.size() > 500 && tree.size() == b.build_tree().size());
@@ -172,7 +175,10 @@ void props() {
         {kPropShrine, "shrine", {-1.0f, -0.61f, -0.9f}, {1.0f, 2.8f, 1.2f}, 3000}, {kPropFinial, "finial", {-0.6f, -0.26f, -0.6f}, {0.6f, 4.03f, 0.6f}, 3000},
         {kPropSekisho, "sekisho", {-1.4f, -0.73f, -8.36f}, {3.3f, 6.1f, 8.36f}, 3000}, {kPropIchirizuka, "ichirizuka", {-4.9f, -0.91f, -4.9f}, {4.9f, 1.64f, 4.9f}, 3000},
         {kPropDohyo, "dohyo", {-0.52f, -0.22f, -0.48f}, {0.52f, 1.91f, 0.48f}, 3000}, {kPropJoyato, "joyato", {-0.63f, -0.29f, -0.63f}, {0.63f, 2.47f, 0.63f}, 3000},
-        {kPropIshigaki, "ishigaki", {-0.01f, -0.4f, -2.35f}, {6.01f, 4.01f, 0.32f}, 2500}, {kPropIshigakiCorner, "ishigaki_corner", {-0.3f, -0.4f, -4.01f}, {4.01f, 4.01f, 0.32f}, 2500}};
+        {kPropIshigaki, "ishigaki", {-0.01f, -0.4f, -2.35f}, {6.01f, 4.01f, 0.32f}, 2500}, {kPropIshigakiCorner, "ishigaki_corner", {-0.3f, -0.4f, -4.01f}, {4.01f, 4.01f, 0.32f}, 2500},
+        {kPropNurseLog, "nurse_log", {-3.1f, -0.2f, -0.8f}, {3.2f, 2.0f, 1.0f}, 3000}, {kPropSplitLog, "split_log", {-1.7f, -0.2f, -0.6f}, {2.0f, 1.0f, 1.4f}, 3000},
+        {kPropSnag, "snag", {-2.3f, -0.7f, -3.0f}, {2.0f, 5.0f, 2.7f}, 3000}, {kPropErratic, "erratic", {-1.8f, -1.1f, -1.3f}, {1.8f, 2.0f, 1.3f}, 500},
+        {kPropShelf, "shelf", {-2.2f, -0.4f, -1.0f}, {2.2f, 0.8f, 1.4f}, 900}, {kPropScree, "scree", {-0.9f, -0.4f, -0.6f}, {1.0f, 0.5f, 0.6f}, 2600}};
     static_assert(std::size(expect) == kPropMeshCount);
     const auto blob = embedded_props();
     std::size_t total = 0;
@@ -254,7 +260,7 @@ void look() {
         CHECK(l.sun_elevation >= 15.0f && l.sun_elevation <= 25.0f);
         CHECK(l.fog_density > 0.0f && l.fog_density < 1.0f / 1000.0f && l.fog_falloff > 10.0f && l.sun_intensity > 0.0f);
     }
-    const Generator g{1};
+    const Generator g{1}; // the light does not depend on erosion
     auto before = blend_look(g.biome_weights(0, g.route_point(0).z));
     for (double x = 10; x <= 10000; x += 10) {
         const auto now = blend_look(g.biome_weights(x, g.route_point(x).z));
@@ -266,10 +272,19 @@ void look() {
 }
 
 // What stands beside the road, for several worlds: on level ground, off the carriageway, and no torii without a shrine.
+std::vector<NodeData> cook_all(const Generator& g, const std::vector<NodeDesc>& nodes, const OverrideSet& overrides, core::JobSystem& jobs) {
+    struct { const Generator& g; const std::vector<NodeDesc>& nodes; const OverrideSet& overrides; std::vector<NodeData> out; } work{g, nodes, overrides, std::vector<NodeData>(nodes.size())};
+    CHECK(jobs.parallel_for(static_cast<std::uint32_t>(nodes.size()), 4, [](std::uint32_t begin, std::uint32_t end, std::uint32_t, void* user) noexcept {
+        auto& w = *static_cast<decltype(work)*>(user);
+        for (std::uint32_t i = begin; i < end; ++i) w.out[i] = w.g.cook(w.nodes[i], w.overrides);
+    }, &work) == SAGE2_OK);
+    return std::move(work.out);
+}
 void roadside() {
     const OverrideSet none;
+    core::JobSystem jobs{{4, 2048, 8192, 1}};
     for (std::uint64_t seed : {1ull, 2ull, 0x5A6E2ull}) {
-        const Generator g{seed};
+        const Generator g = make_generator(seed, &jobs);
         std::array<int, 4> kinds{};
         for (const auto& f : g.road_features()) {
             ++kinds[f.kind];
@@ -281,9 +296,9 @@ void roadside() {
         CHECK(kinds[RoadFeature::Milestone] % 2 == 0);
         CHECK(kinds[RoadFeature::Milestone] >= 4 && kinds[RoadFeature::Shrine] >= 4 && kinds[RoadFeature::Checkpoint] >= 2 && kinds[RoadFeature::Bridgehead] >= 4);
         std::array<std::vector<std::pair<WorldPos, PropInstance>>, kPropMeshCount> all;
-        for (const auto& node : g.build_tree()) {
-            if (node.key.kind != NodeKind::Terrain || node.key.level > 3) continue;
-            const auto data = g.cook(node, none);
+        auto tree = g.build_tree();
+        std::erase_if(tree, [](const NodeDesc& n) { return n.key.kind != NodeKind::Terrain || n.key.level > 3; });
+        for (const auto& data : cook_all(g, tree, none, jobs)) {
             for (const auto& p : data.props) all[p.mesh].push_back({{data.origin.x + p.px, data.origin.y + p.py, data.origin.z + p.pz}, p});
         }
         CHECK(static_cast<int>(all[kPropGate].size()) == kinds[RoadFeature::Shrine] && all[kPropGate].size() == all[kPropShrine].size());
@@ -578,7 +593,7 @@ void robust() {
     }
     // Neighbouring tiles up to two levels apart leave no see-through gap below the finer edge.
     {
-        const Generator g{1};
+        const Generator g = make_generator(1, &jobs);
         const auto tree = g.build_tree();
         std::map<std::array<std::int32_t, 3>, const NodeDesc*> tiles;
         for (const auto& n : tree) if (n.key.kind == NodeKind::Terrain) tiles[{static_cast<std::int32_t>(n.key.level), n.key.x, n.key.z}] = &n;
@@ -597,6 +612,323 @@ void robust() {
         CHECK(worst <= 0.0);
     }
     std::puts("ok robust");
+}
+
+// ---- Erosion and growth -----------------------------------------------------------
+void flora_meshes() {
+    constexpr std::size_t most[kFoliageSpeciesCount] = {5000, 5500, 5000, 90, 5500, 6200, 1000, 320};
+    for (std::uint32_t i = 0; i < kFoliageSpeciesCount; ++i) {
+        const auto species = static_cast<FoliageSpecies>(i);
+        const auto tris = make_tree_mesh(species);
+        const auto& form = kSpeciesForm[i];
+        CHECK(tris.size() >= 20 && tris.size() <= most[i]);
+        float low = 0.0f, high = 0.0f;
+        std::vector<float> reach;
+        for (const auto& t : tris) {
+            math::Vec3 p[3];
+            int k = 0;
+            for (const auto& [v, n] : {std::pair{t.v0, t.n0}, std::pair{t.v1, t.n1}, std::pair{t.v2, t.n2}}) {
+                p[k++] = {v[0], v[1], v[2]};
+                low = std::min(low, v[1]); high = std::max(high, v[1]);
+                CHECK(std::abs(math::length({n[0], n[1], n[2]}) - 1.0f) < 1e-3f);
+                if (n[3] >= 0.0f) reach.push_back(std::hypot(v[0], v[2])); // v < 0 is bark
+            }
+            CHECK(math::length(math::cross(p[1] - p[0], p[2] - p[0])) > 1e-9f);
+        }
+        std::sort(reach.begin(), reach.end());
+        const float crown = reach[reach.size() * 95 / 100];
+        CHECK(std::abs(high - form.height) < 0.03f * form.height);
+        CHECK(std::abs(crown - form.crown_radius) < 0.15f * form.crown_radius);
+        CHECK(form.stratum <= Stratum::SubCanopy ? low < -0.3f && low > -1.0f : low < -0.01f && low > -0.3f);
+        const auto again = make_tree_mesh(species);
+        CHECK(tris.size() == again.size() && std::memcmp(tris.data(), again.data(), tris.size() * sizeof tris[0]) == 0);
+    }
+}
+void erosion(const Generator& g, core::JobSystem* jobs) {
+    const auto in = Generator{1}.erosion_input(jobs);
+    const auto alone = erode(in, nullptr);
+    const auto& m = *g.maps();
+    CHECK(m.height_delta.size() == kMapCells && m.flow.size() == kMapCells && m.soil.size() == kMapCells && m.curvature.size() == kMapCells);
+    CHECK(alone.height_delta == m.height_delta && alone.flow == m.flow && alone.soil == m.soil && alone.curvature == m.curvature); // workers change nothing
+    std::size_t untouched = 0, cut = 0, laid = 0, rivers = 0;
+    for (std::size_t i = 0; i < kMapCells; ++i) {
+        if (in.strength[i] == 0.0f) { CHECK(m.height_delta[i] == 0); ++untouched; }
+        cut += m.height_delta[i] < -2 * 64; laid += m.height_delta[i] > 2 * 64; rivers += m.flow[i] > 10 * 12;
+    }
+    CHECK(untouched > 1000 && cut > kMapCells / 50 && laid > kMapCells / 200 && rivers > 1000);
+    // Nothing to do, and nothing sensible to do, both end.
+    ErosionInput flat{std::vector<float>(kMapCells, 40.0f), std::vector<float>(kMapCells, 1.0f), std::vector<float>(kMapCells, 1.0f)};
+    CHECK(erode(flat, jobs).height_delta.size() == kMapCells);
+    // A mountain with a deep crater on top: the crater's water gathers at its bottom and never crosses the rim.
+    ErosionInput crater = flat;
+    std::ranges::fill(crater.strength, 0.0f);
+    const auto from_top = [](std::size_t k) { return std::hypot(static_cast<double>(k % kMapWidth) - 896.0, static_cast<double>(k / kMapWidth) - 512.0); };
+    for (std::size_t k = 0; k < kMapCells; ++k) { const double r = from_top(k); crater.height[k] = static_cast<float>(r < 40.0 ? 216.0 + 1.5 * r : 300.0 - 0.6 * r); }
+    const auto drained = erode(crater, jobs);
+    for (std::size_t k = 0; k < kMapCells; ++k) if (const double r = from_top(k); r > 38.0 && r < 60.0) CHECK(drained.flow[k] < 7 * 12);
+    CHECK(*std::ranges::max_element(drained.flow) > 9 * 12);
+    std::ranges::fill(flat.height, -40.0f);
+    for (const auto d : erode(flat, jobs).height_delta) CHECK(d == 0);
+}
+std::vector<GrowthSite> plot(float cover, float soil, float moisture) {
+    GrowthSite site{};
+    site.soil = soil; site.moisture = moisture; site.cover = cover;
+    for (auto& w : site.wood) w = 1.0f;
+    return std::vector<GrowthSite>(std::size_t{kGrowthSide} * kGrowthSide, site);
+}
+void growth() {
+    CHECK(grow_tile(1, 0, 0, {}).plants.empty() && grow_tile(1, 0, 0, {}).light_at(5, 5) == 1.0f);
+    CHECK(grow_tile(1, 3, 4, plot(0.0f, 1.5f, 0.5f)).plants.empty());
+    const auto census = [](float cover, float soil, float moisture) {
+        struct { std::array<double, 4> stratum{}; std::array<double, kFoliageSpeciesCount> species{}; double height{}, light{}; } sum;
+        for (std::int32_t t = 0; t < 12; ++t) {
+            const auto tile = grow_tile(9, t * 3 - 5, t, plot(cover, soil, moisture));
+            const double x0 = (t * 3 - 5) * kGrowthTile, z0 = t * kGrowthTile;
+            for (const auto& p : tile.plants) {
+                CHECK(p.x >= x0 && p.x < x0 + kGrowthTile && p.z >= z0 && p.z < z0 + kGrowthTile);
+                CHECK(p.height > 0.0f && p.height < 4.01f * kSpeciesForm[p.species].height && p.traits.stress >= 0.0f && p.traits.stress <= 1.0f && p.traits.age > 0.0f && p.traits.age <= 1.0f);
+                CHECK(std::abs(p.traits.lean_x) <= kMaxLean && std::abs(p.traits.lean_z) <= kMaxLean);
+                ++sum.stratum[static_cast<std::size_t>(kSpeciesForm[p.species].stratum)]; ++sum.species[p.species];
+                if (kSpeciesForm[p.species].stratum == Stratum::Canopy) sum.height += p.height;
+            }
+            for (int i = 0; i < 256; ++i) sum.light += tile.light_at(x0 + (i % 16) * 8.0 + 3.0, z0 + (i / 16) * 8.0 + 3.0) / (256.0 * 12.0);
+        }
+        sum.height /= std::max(sum.stratum[0], 1.0);
+        return sum;
+    };
+    const auto closed = census(1.0f, 1.5f, 0.55f), sparse = census(0.3f, 1.5f, 0.55f), dry = census(1.0f, 1.5f, 0.10f), thin = census(1.0f, 0.3f, 0.30f), deep = census(1.0f, 2.0f, 0.30f);
+    for (const double n : closed.stratum) CHECK(n > 100.0); // all four strata, over 20 hectares
+    CHECK(sparse.stratum[0] < 0.6 * closed.stratum[0] && sparse.light > closed.light + 0.1);
+    CHECK(closed.light > 0.05 && closed.light < 0.5);
+    CHECK(closed.species[kFoliageCedar] > 2.0 * dry.species[kFoliageCedar] && closed.species[kFoliageFern] > 1.5 * dry.species[kFoliageFern]);
+    CHECK(deep.height > thin.height * 1.1);
+    const auto lean = [](float wind) { // trees on an exposed coast grow away from the wind
+        auto sites = plot(1.0f, 1.5f, 0.4f);
+        for (auto& s : sites) s.wind = wind;
+        double sum = 0, n = 0;
+        for (const auto& p : grow_tile(9, 0, 0, sites).plants) if (kSpeciesForm[p.species].stratum == Stratum::Canopy) { sum += p.traits.lean_z; ++n; }
+        return sum / std::max(n, 1.0);
+    };
+    CHECK(lean(1.0f) < -0.08 && std::abs(lean(0.0f)) < 0.03);
+    auto edge = plot(1.0f, 1.5f, 0.4f); // open ground in the west: the trees beside it reach for the light
+    for (std::size_t k = 0; k < edge.size(); ++k) if (k % kGrowthSide < kGrowthSide / 2) edge[k].cover = 0.0f;
+    double reach = 0, count = 0;
+    for (std::int32_t t = 0; t < 8; ++t) for (const auto& p : grow_tile(9, t, 0, edge).plants)
+        if (kSpeciesForm[p.species].stratum == Stratum::Canopy && p.x - t * kGrowthTile < 64.0) { reach += p.traits.lean_x; ++count; }
+    CHECK(count > 20 && reach / count < -0.04);
+    const auto a = grow_tile(9, 2, -7, plot(1.0f, 1.0f, 0.4f)), b = grow_tile(9, 2, -7, plot(1.0f, 1.0f, 0.4f));
+    CHECK(a.plants.size() == b.plants.size() && a.light == b.light);
+    for (std::size_t i = 0; i < a.plants.size(); ++i) CHECK(a.plants[i].x == b.plants[i].x && a.plants[i].height == b.plants[i].height && a.plants[i].hash == b.plants[i].hash);
+}
+// The maps shape the ground, and the water on them runs down that ground.
+void water(const Generator& g) {
+    const auto& m = *g.maps();
+    const auto at = [](std::uint32_t i, std::uint32_t j) { return WorldPos{kMapMinX + i * kMapCell, 0, kMapMinZ + j * kMapCell}; };
+    std::uint32_t shaped = 0, streams = 0, low = 0, fed = 0, onward = 0;
+    for (std::uint32_t j = 40; j < kMapDepth - 40; j += 3) for (std::uint32_t i = 40; i < kMapWidth - 40; i += 3) {
+        const auto p = at(i, j);
+        const std::size_t k = std::size_t{j} * kMapWidth + i;
+        const bool stream = m.flow[k] > 9 * 12;
+        if (!stream && (i * 7u + j) % 16u) continue;
+        const auto s = g.sample(p.x, p.z, {});
+        if (s.road_distance < 200.0f || s.biome[SAGE2_BIOME_CITY] > 0.0f || s.height < 2.0) continue; // roads and terraces have their own shape
+        CHECK(std::abs(s.height - g.landform(p.x, p.z) - m.height_at(p.x, p.z)) < 1e-6);
+        ++shaped;
+        if (!stream) continue;
+        // A stream lies lower than the ground around it, comes from above and goes on below. On a rim, water would leave both ways.
+        double around = 0.0;
+        for (int a = 0; a < 8; ++a) around += g.height(p.x + 32.0 * std::cos(a * 0.7854), p.z + 32.0 * std::sin(a * 0.7854), {}) / 8.0;
+        bool above = false, below = false;
+        for (std::uint32_t b = j - 3; b <= j + 3; ++b) for (std::uint32_t a = i - 3; a <= i + 3; ++a) {
+            const int f = m.flow[std::size_t{b} * kMapWidth + a], own = m.flow[k];
+            if (f < own - 24) continue;
+            const auto q = at(a, b);
+            const double rise = g.height(q.x, q.z, {}) - s.height;
+            above |= rise > 0.0; below |= rise < 0.0 && f >= own - 12;
+        }
+        ++streams; low += around > s.height; fed += above; onward += below;
+    }
+    std::printf("water: %u points shaped by the maps; of %u on streams %.1f%% lie below their surroundings, %.1f%% are fed from above, %.1f%% go on below\n",
+                shaped, streams, 100.0 * low / streams, 100.0 * fed / streams, 100.0 * onward / streams);
+    CHECK(shaped > 2000 && streams > 500 && low > streams * 0.80 && fed > streams * 0.97 && onward > streams * 0.95);
+}
+// Edits: clearing empties its circle exactly and leaves everything else alone, planting fills it.
+void clearing(const Generator& g, core::JobSystem& jobs) {
+    const auto count = [&](WorldPos middle, float strength, std::uint32_t kind, double radius, float then_add = 0.0f) {
+        std::vector<NodeDesc> nodes;
+        for (const auto& n : g.build_tree()) {
+            const double size = level_size(n.key.level);
+            if (n.key.kind == NodeKind::Terrain && n.key.level <= 2 && n.origin.x <= middle.x && n.origin.x + size > middle.x && n.origin.z <= middle.z && n.origin.z + size > middle.z) nodes.push_back(n);
+        }
+        CHECK(nodes.size() == 3);
+        OverrideSet edits;
+        if (strength > 0.0f) edits.push_back({1, {{middle.x, 0, middle.z}, static_cast<float>(radius), strength, kind, 0}});
+        if (then_add > 0.0f) edits.push_back({2, {{middle.x, 0, middle.z}, static_cast<float>(radius), then_add, SAGE2_WORLD_OVERRIDE_ADD_FOLIAGE, 0}});
+        struct { std::uint32_t inside{}, trees{}, grown{}, outside{}, wood{}; } n;
+        for (const auto& data : cook_all(g, nodes, edits, jobs)) {
+            for (const auto& f : data.foliage) {
+                const bool in = std::hypot(data.origin.x + foliage_x(f) - middle.x, data.origin.z + foliage_z(f) - middle.z) < radius - 0.05;
+                n.inside += in; n.outside += !in; n.grown += in && foliage_species(f) != kFoliageGrass; n.trees += in && kSpeciesForm[foliage_species(f)].stratum == Stratum::Canopy;
+            }
+            for (const auto& p : data.props) n.wood += (p.mesh == kPropNurseLog || p.mesh == kPropSplitLog || p.mesh == kPropSnag) && std::hypot(data.origin.x + p.px - middle.x, data.origin.z + p.pz - middle.z) < radius;
+        }
+        return n;
+    };
+    constexpr auto kClear = SAGE2_WORLD_OVERRIDE_CLEAR_FOLIAGE, kAdd = SAGE2_WORLD_OVERRIDE_ADD_FOLIAGE;
+    const WorldPos woods{3136.0, 0.0, 192.0};
+    const auto wild = count(woods, 0.0f, 0, 50.0), bare = count(woods, 1.0f, kClear, 50.0), half = count(woods, 0.5f, kClear, 50.0);
+    WorldPos poor{}; // the place in the forest's climate where least grows by itself
+    double least = 1.0;
+    for (double x = 2000.0; x < 5500.0; x += 32.0) for (double z = -320.0; z <= 320.0; z += 32.0) {
+        double cover = 0.0; bool good = true;
+        for (int k = 0; k < 9; ++k) { const auto s = g.sample(x + (k % 3 - 1) * 20.0, z + (k / 3 - 1) * 20.0, {}); cover += s.cover / 9.0; good = good && s.biome[1] > 0.8f && s.road_distance > 60.0f; }
+        if (good && cover < least) { least = cover; poor = {x, 0.0, z}; }
+    }
+    CHECK(least < 0.15);
+    const auto thin = count(poor, 0.0f, 0, 30.0), planted = count(poor, 1.0f, kAdd, 30.0);
+    std::printf("clearing: %u trees, %u at half strength, %u at full; planting: %u plants become %u\n", wild.trees, half.trees, bare.trees, thin.grown, planted.grown);
+    CHECK(wild.trees > 20 && bare.inside == 0 && bare.wood == 0 && std::abs(static_cast<double>(bare.outside) - wild.outside) <= 0.002 * wild.outside);
+    // Planting after a clearing gives what was planted, less only what grew there by itself before.
+    const auto again = count(poor, 1.0f, kClear, 30.0, 0.5f), sown = count(poor, 0.5f, kAdd, 30.0);
+    std::printf("planted at half strength: %u plants, %u after a clearing\n", sown.grown, again.grown);
+    CHECK(again.grown > 0.75 * sown.grown && again.grown <= sown.grown);
+    CHECK(half.trees > 0.3 * wild.trees && half.trees < 0.7 * wild.trees && planted.grown > 1.5 * thin.grown);
+}
+// What is placed keeps out of each other's way: stems out of towers, shrines, boulders and logs; road furniture on the ground.
+void placement(const Generator& g, core::JobSystem& jobs) {
+    auto nodes = g.build_tree();
+    std::erase_if(nodes, [](const NodeDesc& n) {
+        const bool city = n.origin.x >= 7168.0 && n.origin.x < 8192.0 && n.origin.z >= -1024.0 && n.origin.z < 1024.0, woods = n.origin.x >= 2048.0 && n.origin.x < 4096.0;
+        return n.key.kind != NodeKind::Terrain || n.key.level > 3 || !(city || (woods && (n.key.level == 1 || n.key.level == 2)));
+    });
+    struct Thing { WorldPos p; double yaw{}, size{}, height{}; std::uint32_t kind{}; };
+    std::vector<Thing> towers, boulders, logs;
+    std::map<std::pair<long, long>, std::vector<Thing>> stems; // by 16 m cell
+    const auto cell = [](double v) { return std::lround(std::floor(v / 16.0)); };
+    std::uint32_t furniture = 0, plants = 0;
+    for (const auto& data : cook_all(g, nodes, {}, jobs)) {
+        for (const auto& p : data.props) {
+            const Thing t{{data.origin.x + p.px, data.origin.y + p.py, data.origin.z + p.pz}, p.yaw, p.sx, p.sy, p.mesh};
+            if (p.mesh == kPropFacade) towers.push_back(t);
+            if (p.mesh == kPropErratic || p.mesh == kPropShelf || (p.mesh >= kPropRockA && p.mesh <= kPropRockC && p.sx >= 1.2f)) boulders.push_back(t);
+            if (p.mesh == kPropNurseLog || p.mesh == kPropSplitLog) logs.push_back(t);
+            if (p.mesh == kPropShrine || p.mesh == kPropGate || p.mesh == kPropLantern || p.mesh == kPropDohyo || p.mesh == kPropJoyato) { ++furniture; CHECK(std::abs(t.p.y - g.height(t.p.x, t.p.z, {})) < 0.3); }
+        }
+        for (const auto& f : data.foliage) {
+            const auto species = foliage_species(f);
+            if (species == kFoliageGrass) continue;
+            const Thing t{{data.origin.x + foliage_x(f), data.origin.y + f.y, data.origin.z + foliage_z(f)}, 0, 0, 0, species};
+            stems[{cell(t.p.x), cell(t.p.z)}].push_back(t); ++plants;
+        }
+    }
+    const auto near = [&](const Thing& t, auto&& visit) {
+        for (long j = -1; j <= 1; ++j) for (long i = -1; i <= 1; ++i)
+            if (const auto s = stems.find({cell(t.p.x) + i, cell(t.p.z) + j}); s != stems.end()) for (const auto& p : s->second) visit(p);
+    };
+    CHECK(towers.size() > 100 && boulders.size() > 500 && logs.size() > 200 && furniture > 20 && plants > 50000);
+    for (const auto& t : towers) near(t, [&](const Thing& p) { // inside a storey's walls
+        const double c = std::cos(t.yaw), s = std::sin(t.yaw), dx = p.p.x - t.p.x, dz = p.p.z - t.p.z;
+        CHECK(std::max(std::abs(c * dx - s * dz), std::abs(s * dx + c * dz)) > 0.5 * t.size || p.p.y > t.p.y + t.height || p.p.y < t.p.y - 0.5);
+    });
+    for (const auto& t : boulders) near(t, [&](const Thing& p) { CHECK(std::hypot(p.p.x - t.p.x, p.p.z - t.p.z) > 0.7 * t.size); });
+    for (const auto& t : logs) near(t, [&](const Thing& p) {
+        if (kSpeciesForm[p.kind].stratum > Stratum::SubCanopy) return;
+        const double ax = std::cos(t.yaw), az = -std::sin(t.yaw), dx = p.p.x - t.p.x, dz = p.p.z - t.p.z, along = std::clamp(dx * ax + dz * az, -3.0, 3.0);
+        CHECK(std::hypot(dx - ax * along, dz - az * along) > 1.25);
+    });
+    for (const auto& f : g.road_features()) near({{f.x, 0, f.z}}, [&](const Thing& p) {
+        if (f.kind == RoadFeature::Milestone && std::hypot(p.p.x - f.x, p.p.z - f.z) < 0.05) return; // the tree on the mound
+        CHECK(std::hypot(p.p.x - f.x, p.p.z - f.z) > f.clear_m - 0.05);
+    });
+    std::printf("placement: %zu storeys, %zu boulders, %zu logs and %u pieces of road furniture clear of %u plants\n", towers.size(), boulders.size(), logs.size(), furniture, plants);
+}
+// The forest of the real world: every stratum is there, and what grows follows the water and the soil.
+void forest(const Generator& g, core::JobSystem& jobs) {
+    std::array<std::uint32_t, 4> strata{};
+    double cedar_moisture = 0, cedars = 0, pine_moisture = 0, pines = 0, soil_under = 0, trees = 0, soil_all = 0, places = 0, needles_near = 0, needles_all = 0;
+    std::uint32_t logs = 0;
+    auto nodes = g.build_tree();
+    std::erase_if(nodes, [](const NodeDesc& n) { return n.key.kind != NodeKind::Terrain || n.key.level > 2 || n.origin.x < 1900.0 || n.origin.x > 5600.0 || (n.key.level == 0 && (n.key.x + n.key.z) % 4 != 0); });
+    const auto cooked = cook_all(g, nodes, {}, jobs);
+    for (std::size_t c = 0; c < nodes.size(); ++c) {
+        const auto& n = nodes[c];
+        const auto& data = cooked[c];
+        for (const auto& f : data.foliage) { // everything stands on the ground, and off the road
+            const auto s = g.sample(data.origin.x + foliage_x(f), data.origin.z + foliage_z(f), {});
+            const double over = data.origin.y + f.y - s.height;
+            CHECK(over < 0.05 && over > -1.2 && s.road_distance > 4.9f);
+        }
+        for (const auto& p : data.props) logs += p.mesh == kPropNurseLog || p.mesh == kPropSplitLog || p.mesh == kPropSnag;
+        for (const auto& f : data.foliage) {
+            const auto species = foliage_species(f);
+            const auto stratum = kSpeciesForm[species].stratum;
+            ++strata[static_cast<std::size_t>(stratum)];
+            CHECK(n.key.level == 2 ? stratum <= Stratum::SubCanopy : n.key.level == 1 ? stratum == Stratum::Shrub : stratum == Stratum::Ground);
+            if (stratum != Stratum::Canopy) continue;
+            const auto s = g.sample(data.origin.x + foliage_x(f), data.origin.z + foliage_z(f), {});
+            CHECK(s.road_distance > 6.0f && s.height > 1.0);
+            soil_under += s.soil; ++trees;
+            if (species == kFoliageCedar) { cedar_moisture += s.moisture; ++cedars; needles_near += s.splat[kNeedles]; }
+            if (species == kFoliagePine) { pine_moisture += s.moisture; ++pines; }
+        }
+        if (n.key.level == 2) for (double z = 16; z < 512; z += 32) for (double x = 16; x < 512; x += 32) {
+            const auto s = g.sample(n.origin.x + x, n.origin.z + z, {});
+            soil_all += s.soil; needles_all += s.splat[kNeedles]; ++places;
+        }
+    }
+    CHECK(cedars > 500 && pines > 500 && logs > 50);
+    for (const auto n : strata) CHECK(n > 1000);
+    for (std::int32_t t = 16; t < 44; t += 3) { // the simulation is given the ground as it is
+        const auto sites = g.growth_sites(t, t % 5 - 2, {});
+        for (std::uint32_t k = 0; k < sites.size(); k += 37) {
+            const auto s = g.sample(t * kGrowthTile - kGrowthApron + (k % kGrowthSide) * kGrowthLattice, (t % 5 - 2) * kGrowthTile - kGrowthApron + (k / kGrowthSide) * kGrowthLattice, {});
+            CHECK(sites[k].soil == s.soil && sites[k].moisture == s.moisture && sites[k].height == static_cast<float>(s.height) && (sites[k].cover == s.cover || sites[k].cover == 0.0f));
+        }
+    }
+    std::printf("forest: strata %u %u %u %u, %u logs and snags; moisture under cedar %.2f, pine %.2f; soil under trees %.2f m, everywhere %.2f m; needles under cedar %.2f, everywhere %.2f\n",
+                strata[0], strata[1], strata[2], strata[3], logs, cedar_moisture / cedars, pine_moisture / pines, soil_under / trees, soil_all / places, needles_near / cedars, needles_all / places);
+    CHECK(cedar_moisture / cedars > pine_moisture / pines + 0.05 && soil_under / trees > soil_all / places && needles_near / cedars > needles_all / places);
+}
+void ecology() {
+    core::JobSystem jobs{{4, 2048, 8192, 1}};
+    flora_meshes();
+    const Generator g = make_generator(1, &jobs);
+    erosion(g, &jobs);
+    water(g);
+    growth();
+    forest(g, jobs);
+    clearing(g, jobs);
+    placement(g, jobs);
+    // One seed gives one file, whoever cooks it, and the maps in it are the ones that shaped the ground.
+    const auto read = [](const std::string& path) {
+        std::vector<char> v(static_cast<std::size_t>(fs::file_size(path)));
+        std::FILE* f = std::fopen(path.c_str(), "rb"); CHECK(f && std::fread(v.data(), 1, v.size(), f) == v.size()); std::fclose(f);
+        return v;
+    };
+    const auto one = (root / "one.s2w").string(), two = (root / "two.s2w").string();
+    core::JobSystem more{{7, 2048, 8192, 1}};
+    CHECK(cook(one, {1, 0, 0}, &jobs) && cook(two, {1, 0, 0}, &more));
+    auto bytes = read(one);
+    CHECK(bytes == read(two));
+    const auto same_maps = [&](const char* path) {
+        auto w = World::open(path, &jobs, nullptr, nullptr);
+        CHECK(w);
+        const auto& m = *(*w)->generator().maps();
+        return m.height_delta == g.maps()->height_delta && m.flow == g.maps()->flow && m.soil == g.maps()->soil && m.curvature == g.maps()->curvature;
+    };
+    CHECK(same_maps(one.c_str()));
+    // Damaged maps are noticed and rebuilt from the seed; a size that does not add up is refused.
+    std::uint64_t index{}, maps{};
+    std::memcpy(&index, bytes.data() + 32, 8); std::memcpy(&maps, bytes.data() + 56, 8);
+    CHECK(maps > 100000 && maps < index);
+    const auto save = [&] { std::FILE* f = std::fopen(two.c_str(), "wb"); CHECK(f && std::fwrite(bytes.data(), 1, bytes.size(), f) == bytes.size()); std::fclose(f); };
+    bytes[index - maps / 2] ^= 0x10; save();
+    CHECK(same_maps(two.c_str()));
+    for (const std::uint64_t wrong : {std::uint64_t{0}, maps - 1, maps + 1, index, ~std::uint64_t{0}}) {
+        std::memcpy(bytes.data() + 56, &wrong, 8); save();
+        CHECK(!World::open(two, &jobs, nullptr, nullptr));
+    }
+    std::puts("ok ecology");
 }
 
 void precision() {
@@ -628,6 +960,7 @@ int main(int argc, char** argv) {
     const std::string part = argc == 2 ? argv[1] : "";
     if (part.empty() || part == "core") { lz4(); io(); precision(); props(); look(); generation(); }
     if (part.empty() || part == "roadside") roadside();
+    if (part.empty() || part == "ecology") ecology();
     if (part.empty() || part == "streaming") streaming();
     if (part.empty() || part == "corruption") corruption();
     if (part.empty() || part == "robust") robust();

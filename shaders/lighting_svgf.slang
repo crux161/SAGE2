@@ -302,7 +302,7 @@ void svgf_atrous_main(uint3 tid : SV_DispatchThreadID) {
         float min_c = min(c_alb.r, min(c_alb.g, c_alb.b));
         bool dielectric = (c_alb.a < 0.5);
         if (dielectric && max_c > 0.85) out_col = float3(0.98, 0.14, 0.12);
-        else if (dielectric && min_c < 0.025) out_col = float3(0.14, 0.32, 0.98);
+        else if (dielectric && min_c < (c_alb.a < -0.5 ? 0.004 : 0.025)) /* leaves carry the shade of their crown */ out_col = float3(0.14, 0.32, 0.98);
         else if (c_nrm.w < 0.04 || c_nrm.w > 0.99) out_col = float3(0.98, 0.85, 0.12);
         else out_col = float3(0.14, 0.82, 0.34);
     } else if (dbg == 7u) {

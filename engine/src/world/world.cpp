@@ -9,7 +9,7 @@ namespace sage2::world {
 namespace {
 constexpr std::size_t kChunkBytes = 65536;
 constexpr char kMagic[8] = {'S', 'A', 'G', 'E', '2', 'W', 'L', 'D'};
-constexpr std::uint32_t kFileVersion = 1;
+constexpr std::uint32_t kFileVersion = 2;
 constexpr std::uint32_t kStoredRaw = 0x80000000u;
 
 struct FileHeader {
@@ -17,7 +17,7 @@ struct FileHeader {
     std::uint32_t version{}, generator_version{};
     std::uint64_t seed{};
     std::uint32_t nodes{}, chunks{};
-    std::uint64_t index_offset{}, index_bytes{}, index_hash{}, reserved{};
+    std::uint64_t index_offset{}, index_bytes{}, index_hash{}, maps_bytes{}; // the terrain maps lie just before the index
 };
 static_assert(sizeof(FileHeader) == 64);
 struct FileNode {
@@ -51,6 +51,41 @@ template<class T> void append(std::vector<std::byte>& out, const std::vector<T>&
 }
 struct Cooked { FileNode node; std::vector<std::byte> stored; std::vector<FileChunk> chunks; };
 
+void compress(std::span<const std::byte> raw, std::vector<std::byte>& stored, std::vector<FileChunk>& chunks) {
+    std::vector<std::byte> shuffled(kChunkBytes), packed(lz4_bound(kChunkBytes));
+    for (std::size_t at = 0; at < raw.size(); at += kChunkBytes) {
+        const auto in = raw.subspan(at, std::min(kChunkBytes, raw.size() - at));
+        const std::span<std::byte> tmp{shuffled.data(), in.size()};
+        shuffle32(in, tmp);
+        const std::size_t size = lz4_compress(tmp, packed);
+        const bool use = size && size < in.size();
+        const std::byte* source = use ? packed.data() : in.data();
+        const std::size_t bytes = use ? size : in.size();
+        stored.insert(stored.end(), source, source + bytes);
+        chunks.push_back({static_cast<std::uint32_t>(bytes) | (use ? 0u : kStoredRaw), checksum(in)});
+    }
+}
+// `stored` holds exactly the bytes the chunks name; read_index() has checked every size.
+template<class C> bool decompress(std::span<const C> chunks, const std::byte* stored, std::span<std::byte> raw) {
+    std::vector<std::byte> tmp(kChunkBytes);
+    std::size_t out = 0;
+    for (const auto& chunk : chunks) {
+        const std::size_t bytes = chunk.stored & ~kStoredRaw, size = std::min(kChunkBytes, raw.size() - out);
+        const auto target = raw.subspan(out, size);
+        if (chunk.stored & kStoredRaw) {
+            if (bytes != size) return false;
+            std::memcpy(target.data(), stored, size);
+        } else {
+            if (!lz4_decompress({stored, bytes}, {tmp.data(), size})) return false;
+            unshuffle32({tmp.data(), size}, target);
+        }
+        if (checksum(target) != chunk.checksum) return false;
+        stored += bytes; out += size;
+    }
+    return true;
+}
+constexpr std::size_t kMapsRaw = kMapCells * (sizeof(std::int16_t) + 3), kMapsChunks = (kMapsRaw + kChunkBytes - 1) / kChunkBytes;
+
 Cooked encode(const NodeDesc& d, const NodeData& data) {
     Cooked out;
     auto& n = out.node;
@@ -65,18 +100,7 @@ Cooked encode(const NodeDesc& d, const NodeData& data) {
     std::vector<std::byte> raw;
     append(raw, data.pages); append(raw, data.clusters); append(raw, data.props); append(raw, data.foliage); append(raw, data.heights);
     n.raw = static_cast<std::uint32_t>(raw.size());
-    std::vector<std::byte> shuffled(kChunkBytes), packed(lz4_bound(kChunkBytes));
-    for (std::size_t at = 0; at < raw.size(); at += kChunkBytes) {
-        const std::span<const std::byte> in{raw.data() + at, std::min(kChunkBytes, raw.size() - at)};
-        const std::span<std::byte> tmp{shuffled.data(), in.size()};
-        shuffle32(in, tmp);
-        const std::size_t size = lz4_compress(tmp, packed);
-        const bool use = size && size < in.size();
-        const std::byte* source = use ? packed.data() : in.data();
-        const std::size_t bytes = use ? size : in.size();
-        out.stored.insert(out.stored.end(), source, source + bytes);
-        out.chunks.push_back({static_cast<std::uint32_t>(bytes) | (use ? 0u : kStoredRaw), checksum(in)});
-    }
+    compress(raw, out.stored, out.chunks);
     n.stored = static_cast<std::uint32_t>(out.stored.size());
     n.chunk_count = static_cast<std::uint32_t>(out.chunks.size());
     return out;
@@ -139,7 +163,7 @@ BiomeLook blend_look(const std::array<float, kBiomes>& w) noexcept {
 Result<Sage2WorldCookResult> cook_world(const std::string& path, const Sage2WorldCookDesc& desc, core::JobSystem* jobs) {
     if (desc.flags || desc.reserved || path.empty()) return std::unexpected(SAGE2_ERROR_ARGUMENT);
     const std::uint64_t start = steady_ns();
-    const Generator generator{desc.seed};
+    const Generator generator = make_generator(desc.seed, jobs);
     const auto nodes = generator.build_tree();
     std::vector<std::uint32_t> order(nodes.size());
     for (std::uint32_t i = 0; i < order.size(); ++i) order[i] = i;
@@ -205,6 +229,12 @@ Result<Sage2WorldCookResult> cook_world(const std::string& path, const Sage2Worl
     result.volume_nodes -= static_cast<std::uint32_t>(table.size() - kept.size());
     table = std::move(kept);
     header.nodes = static_cast<std::uint32_t>(table.size());
+    std::vector<std::byte> maps, stored_maps;
+    append(maps, generator.maps()->height_delta); append(maps, generator.maps()->flow); append(maps, generator.maps()->soil); append(maps, generator.maps()->curvature);
+    compress(maps, stored_maps, chunks);
+    header.maps_bytes = stored_maps.size();
+    ok = ok && std::fwrite(stored_maps.data(), 1, stored_maps.size(), file) == stored_maps.size();
+    offset += stored_maps.size(); result.raw_bytes += maps.size();
     std::vector<std::byte> index;
     append(index, table); append(index, chunks);
     header.chunks = static_cast<std::uint32_t>(chunks.size());
@@ -252,7 +282,8 @@ bool World::read_index(const std::string& path) {
     if (!file_.read_now(0, std::as_writable_bytes(std::span{&h, 1})) || std::memcmp(h.magic, kMagic, sizeof kMagic) != 0 ||
         h.version != kFileVersion || h.generator_version != kGeneratorVersion || h.nodes == 0 || h.nodes > 1u << 20 || h.chunks > 1u << 24 ||
         h.index_bytes != std::uint64_t{h.nodes} * sizeof(FileNode) + std::uint64_t{h.chunks} * sizeof(FileChunk) ||
-        h.index_offset > file_.size() || h.index_bytes != file_.size() - h.index_offset) return false;
+        h.index_offset > file_.size() || h.index_bytes != file_.size() - h.index_offset || h.chunks < kMapsChunks ||
+        h.index_offset < sizeof(FileHeader) || h.maps_bytes > h.index_offset - sizeof(FileHeader) || h.maps_bytes > kMapsRaw) return false;
     std::vector<std::byte> index(h.index_bytes);
     if (!file_.read_now(h.index_offset, index) || fnv64(index.data(), index.size()) != h.index_hash) return false;
     std::vector<FileNode> table(h.nodes);
@@ -260,7 +291,18 @@ bool World::read_index(const std::string& path) {
     chunks_.resize(h.chunks);
     static_assert(sizeof(Chunk) == sizeof(FileChunk));
     if (h.chunks) std::memcpy(chunks_.data(), index.data() + h.nodes * sizeof(FileNode), h.chunks * sizeof(FileChunk));
-    generator_ = Generator{h.seed};
+    std::vector<std::byte> stored_maps(h.maps_bytes);
+    std::uint64_t maps_total = 0;
+    const std::span<const Chunk> map_chunks{chunks_.data() + (h.chunks - kMapsChunks), kMapsChunks};
+    for (const auto& c : map_chunks) maps_total += c.stored & ~kStoredRaw;
+    if (maps_total != h.maps_bytes) return false;
+    auto maps = std::make_shared<TerrainMaps>();
+    if (std::vector<std::byte> raw(kMapsRaw); file_.read_now(h.index_offset - h.maps_bytes, stored_maps) && decompress(map_chunks, stored_maps.data(), raw)) {
+        const std::byte* p = raw.data();
+        const auto take = [&](auto& v) { v.resize(kMapCells); std::memcpy(v.data(), p, kMapCells * sizeof(v[0])); p += kMapCells * sizeof(v[0]); };
+        take(maps->height_delta); take(maps->flow); take(maps->soil); take(maps->curvature);
+        generator_ = Generator{h.seed, std::move(maps)};
+    } else generator_ = make_generator(h.seed, jobs_); // damaged like a node can be, and rebuilt like one
     std::uint64_t payload = 0, chunk_total = 0;
     for (std::uint32_t i = 0; i < h.nodes; ++i) {
         const auto& f = table[i];
@@ -293,7 +335,7 @@ bool World::read_index(const std::string& path) {
     // Every payload byte and chunk belongs to exactly one node, so a small file cannot claim
     // unbounded memory. The nodes form a strict tree: each child names its parent, sits one
     // level below it and is listed once, which bounds every walk by the level count.
-    if (payload != h.index_offset - sizeof(FileHeader) || chunk_total != h.chunks) return false;
+    if (payload != h.index_offset - sizeof(FileHeader) - h.maps_bytes || chunk_total + kMapsChunks != h.chunks) return false;
     std::uint32_t listed = 0;
     for (std::uint32_t i = 0; i < h.nodes; ++i) for (std::uint32_t c = 0; c < nodes_[i].child_count; ++c) {
         const auto& child = nodes_[nodes_[i].first_child + c];
@@ -328,23 +370,8 @@ bool World::decode(Load& load) const {
     if (load.generate) {
         load.data = std::make_unique<NodeData>(generator_.cook(nodes_[load.node], *load.overrides));
     } else {
-        std::vector<std::byte> raw(r.raw), tmp(kChunkBytes);
-        std::size_t in = 0, out = 0;
-        for (std::uint32_t c = 0; c < r.chunks; ++c) {
-            const auto& chunk = chunks_[r.first_chunk + c];
-            const std::size_t stored = chunk.stored & ~kStoredRaw, size = std::min<std::size_t>(kChunkBytes, r.raw - out);
-            const std::span<const std::byte> source{load.stored.get() + in, stored};
-            const std::span<std::byte> target{raw.data() + out, size};
-            if (chunk.stored & kStoredRaw) {
-                if (stored != size) return false;
-                std::memcpy(target.data(), source.data(), size);
-            } else {
-                if (!lz4_decompress(source, {tmp.data(), size})) return false;
-                unshuffle32({tmp.data(), size}, target);
-            }
-            if (checksum(target) != chunk.checksum) return false;
-            in += stored; out += size;
-        }
+        std::vector<std::byte> raw(r.raw);
+        if (!decompress(std::span<const Chunk>{chunks_.data() + r.first_chunk, r.chunks}, load.stored.get(), raw)) return false;
         auto data = std::make_unique<NodeData>();
         data->origin = nodes_[load.node].origin;
         data->triangles = r.triangles;
@@ -371,7 +398,7 @@ bool World::decode(Load& load) const {
         }
         for (const auto& i : data->props)
             if (i.mesh >= kPropMeshCount || !all_finite({i.px, i.py, i.pz, i.yaw, i.pitch}) || !all_finite({i.sx, i.sy, i.sz}) || std::min({i.sx, i.sy, i.sz}) <= 0.0f || std::max({i.sx, i.sy, i.sz}) > 1e3f) return false;
-        for (const auto& f : data->foliage) if ((f.packed & 15u) >= kFoliageSpeciesCount || !all_finite({f.x, f.y, f.z})) return false;
+        for (const auto& f : data->foliage) if (foliage_species(f) >= kFoliageSpeciesCount || !all_finite({f.y})) return false;
         for (float h : data->heights) if (!all_finite({h})) return false;
         load.data = std::move(data);
     }
@@ -704,7 +731,7 @@ void World::update_surface(WorldPos camera) {
                 j->tile.texels.resize(kSurfaceTileTexels * kSurfaceTileTexels);
                 for (std::uint32_t b = 0; b < kSurfaceTileTexels; ++b) for (std::uint32_t a = 0; a < kSurfaceTileTexels; ++a) {
                     const auto p = j->world->generator_.sample((j->tile.x * 64.0 + a) * texel, (j->tile.z * 64.0 + b) * texel, *j->overrides);
-                    j->tile.texels[b * kSurfaceTileTexels + a] = {static_cast<float>(p.height), pack4(p.splat, 0), pack4(p.splat, 4)};
+                    j->tile.texels[b * kSurfaceTileTexels + a] = {static_cast<float>(p.height), {pack4(p.splat, 0), pack4(p.splat, 4), pack4(p.splat, 8)}};
                 }
                 World* w = j->world;
                 {
@@ -744,7 +771,7 @@ std::vector<SurfaceTile> World::take_surface_tiles(std::uint32_t max) {
 // ---- Overrides --------------------------------------------------------------------
 bool World::touches(const NodeDesc& n, const Sage2WorldOverride& o) noexcept {
     if (n.key.kind != NodeKind::Terrain) return false; // islands are sculpted volumes, not heightfield
-    const double pad = level_size(n.key.level) / kTerrainQuads + 2.0; // normals sample one step outside
+    const double pad = Generator::outlook(n);
     const double dx = std::max({n.origin.x - pad - o.center.x, 0.0, o.center.x - n.origin.x - level_size(n.key.level) - pad});
     const double dz = std::max({n.origin.z - pad - o.center.z, 0.0, o.center.z - n.origin.z - level_size(n.key.level) - pad});
     return dx * dx + dz * dz < double{o.radius_m} * o.radius_m;

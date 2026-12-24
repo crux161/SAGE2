@@ -4,6 +4,8 @@
 // artist overrides. Every result is a pure function of (seed, overrides, position).
 #pragma once
 #include "world_types.hpp"
+#include "erosion.hpp"
+#include "growth.hpp"
 #include "../geom/spline.hpp"
 #include "../render/cluster_dag.hpp"
 #include <sage2/sage2_world_abi.h>
@@ -14,19 +16,20 @@
 
 namespace sage2::world {
 
-inline constexpr std::uint32_t kGeneratorVersion = 7;
+inline constexpr std::uint32_t kGeneratorVersion = 8;
 inline constexpr std::uint32_t kBiomes = SAGE2_BIOME_COUNT;
 inline constexpr double kWorldMinX = -2048.0, kWorldMaxX = 12288.0, kWorldMinZ = -4096.0, kWorldMaxZ = 4096.0;
 inline constexpr double kSeaLevel = 0.0;
 
 // Splat channels, also the byte order in the GPU surface clipmap.
-enum SurfaceChannel : std::uint32_t { kSand, kGrass, kForestFloor, kRock, kSnow, kPaved, kDirt, kWet, kSurfaceChannels };
+enum SurfaceChannel : std::uint32_t { kSand, kGrass, kForestFloor, kRock, kSnow, kPaved, kDirt, kWet, kNeedles, kMoss, kMud, kScree, kSurfaceChannels };
 
 struct SurfacePoint {
     double height{};
     std::array<float, kBiomes> biome{};
     std::array<float, kSurfaceChannels> splat{};
     float road_distance{1e6f};
+    float soil{}, moisture{}, cover{}; // metres; 0..1; share of the ground a mature stand would cover
 };
 
 struct Override {
@@ -40,7 +43,8 @@ enum PropMesh : std::uint32_t {
     kPropRoof, kPropPillar, kPropWall, kPropBridge, kPropLantern, kPropPier,
     kPropRockA, kPropRockB, kPropRockC, kPropPlatform, kPropFacade,
     kPropParapet, kPropGate, kPropShrine, kPropFinial,
-    kPropSekisho, kPropIchirizuka, kPropDohyo, kPropJoyato, kPropIshigaki, kPropIshigakiCorner, kPropMeshCount // count is also in shaders/world_geometry.slang
+    kPropSekisho, kPropIchirizuka, kPropDohyo, kPropJoyato, kPropIshigaki, kPropIshigakiCorner,
+    kPropNurseLog, kPropSplitLog, kPropSnag, kPropErratic, kPropShelf, kPropScree, kPropMeshCount // count is also in shaders/world_geometry.slang
 };
 // 48 bytes, position relative to the owning node's origin.
 struct PropInstance {
@@ -52,10 +56,6 @@ struct PropInstance {
     std::uint32_t seed{};
 };
 static_assert(sizeof(PropInstance) == 48);
-enum FoliageSpecies : std::uint32_t { kFoliagePine, kFoliageBroadleaf, kFoliageSnowPine, kFoliageGrass, kFoliageSpeciesCount };
-// 16 bytes, node relative. packed: species(4) | yaw(10) | tint(8) | scale(10)
-struct FoliagePoint { float x{}, y{}, z{}; std::uint32_t packed{}; };
-static_assert(sizeof(FoliagePoint) == 16);
 
 // Everything one streamed node owns once resident.
 struct NodeData {
@@ -95,7 +95,14 @@ struct Island {
 
 class Generator {
 public:
-    explicit Generator(std::uint64_t seed);
+    // Without maps this is the bare landform that erosion starts from; the world is Generator{seed, maps}.
+    explicit Generator(std::uint64_t seed, std::shared_ptr<const TerrainMaps> maps = {});
+    [[nodiscard]] ErosionInput erosion_input(core::JobSystem* jobs) const;
+    [[nodiscard]] const std::shared_ptr<const TerrainMaps>& maps() const noexcept { return maps_; }
+    // How far beyond its edge a node looks at the ground: an edit within this distance can change it.
+    [[nodiscard]] static double outlook(const NodeDesc& node) noexcept;
+    [[nodiscard]] double landform(double x, double z) const noexcept; // height before erosion, road and edits
+    [[nodiscard]] std::vector<GrowthSite> growth_sites(std::int32_t tx, std::int32_t tz, const OverrideSet& overrides) const; // what the ground offers a growth tile
     [[nodiscard]] std::uint64_t seed() const noexcept { return seed_; }
     [[nodiscard]] SurfacePoint sample(double x, double z, const OverrideSet& overrides) const;
     [[nodiscard]] double height(double x, double z, const OverrideSet& overrides) const;
@@ -114,15 +121,19 @@ public:
 
 private:
     [[nodiscard]] double natural_height(double x, double z, const std::array<float, kBiomes>& w) const noexcept;
+    [[nodiscard]] double ground(double x, double z) const noexcept; // landform and erosion
+    [[nodiscard]] double fertility(const std::array<float, kBiomes>& w, double height) const noexcept;
     struct Terrace { double base{}, step{}; };
     [[nodiscard]] Terrace terrace(double x, double z) const noexcept;
     struct RoadHit { double distance{1e9}, height{}, bridge{}; };
     [[nodiscard]] RoadHit road(double x, double z) const noexcept;
+    [[nodiscard]] double needle_stand(double x, double z, double moisture, double height) const noexcept;
     void cook_terrain(const NodeDesc&, const OverrideSet&, NodeData&) const;
     void cook_volume(const NodeDesc&, NodeData&) const;
     void scatter(const NodeDesc&, const OverrideSet&, NodeData&) const;
     std::uint64_t seed_{};
     std::uint32_t s_{};
+    std::shared_ptr<const TerrainMaps> maps_;
     geom::BakedSpline route_;
     std::vector<float> route_bridge_; // per baked point: 1 where the deck leaves the ground
     std::vector<Island> islands_;
@@ -132,7 +143,7 @@ private:
     [[nodiscard]] bool kept_clear(double x, double z) const noexcept;
 };
 
-[[nodiscard]] std::uint32_t hash_cell(std::uint32_t seed, std::int32_t x, std::int32_t y, std::int32_t z) noexcept;
+// The finished world of a seed: erodes its landform, which takes seconds without workers.
+[[nodiscard]] Generator make_generator(std::uint64_t seed, core::JobSystem* jobs);
 [[nodiscard]] std::vector<render::GpuTriangle> make_prop_mesh(PropMesh mesh);
-[[nodiscard]] std::vector<render::GpuTriangle> make_tree_mesh(FoliageSpecies species);
 } // namespace sage2::world

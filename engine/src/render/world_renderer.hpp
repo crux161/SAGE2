@@ -155,7 +155,7 @@ private:
     std::map<Sage2AssetHandle, SceneMesh> scene_meshes_;
     MeshRange mesh_ranges_[3 * kMeshCount]{}; // full, then two coarse proxies for props
     math::Vec3 mesh_min_[kMeshCount]{}, mesh_max_[kMeshCount]{};
-    float card_extent_[4][4]{};
+    float card_extent_[world::kFoliageSpeciesCount][4]{};
 
     std::vector<Copy> copies_;
     VkDeviceSize instance_bytes_{};

@@ -65,6 +65,20 @@ inline constexpr double kOriginHysteresis = 288.0;
            (morton_spread3(static_cast<std::uint64_t>(z + bias)) << 2);
 }
 
+// The one hash behind every random choice in the world: a well-mixed function of the seed and a lattice cell.
+[[nodiscard]] constexpr std::uint32_t mix(std::uint32_t h) noexcept {
+    h ^= h >> 16; h *= 0x85ebca6bu; h ^= h >> 13; h *= 0xc2b2ae35u; return h ^ (h >> 16);
+}
+[[nodiscard]] constexpr std::uint32_t hash_cell(std::uint32_t seed, std::int32_t x, std::int32_t y, std::int32_t z) noexcept {
+    std::uint32_t h = seed * 0x9e3779b1u;
+    h ^= static_cast<std::uint32_t>(x) * 0x8da6b343u;
+    h = (h << 13) | (h >> 19);
+    h ^= static_cast<std::uint32_t>(y) * 0xd8163841u;
+    h = (h << 13) | (h >> 19);
+    h ^= static_cast<std::uint32_t>(z) * 0xcb1ab31fu;
+    return mix(h);
+}
+
 enum class NodeKind : std::uint32_t { Terrain = 0, Volume = 1 };
 
 // Terrain nodes are quadtree tiles (iy = 0); volume nodes are true 3D cells.

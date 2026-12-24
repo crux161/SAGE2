@@ -1,7 +1,8 @@
 # Open-world look plan
 
 Status: Phase 1 done, 2026-12-23 ([report](evidence/OPEN-WORLD-LOOK-2026-12-23.md)).
-Phase 2 done, 2026-12-24 ([report](evidence/OPEN-WORLD-LOOK-PHASE2-2026-12-24.md)). Phase 3 is next.
+Phase 2 done, 2026-12-24 ([report](evidence/OPEN-WORLD-LOOK-PHASE2-2026-12-24.md)).
+Phase 3 done, 2026-12-24 ([report](evidence/M8-FOLLOWUPS-2026-12-24.md)). Phase 4 is M9.
 
 This plan adapts the proposal "Meiro Open-World Visual, Ecological &
 Architectural Considerations" to the engine as it exists. The proposal was
@@ -64,8 +65,9 @@ cliff sets per biome. The city is rebuilt in three tiers: landmarks; terraced
 housing, markets and stepped alleys; street clutter and overgrowth. Hero pieces
 are sculpted with `sculta`; broad surfaces share trim materials.
 
-**Exit:** the skyline no longer repeats one tower, and foundations meet slopes
-without gaps at every level of detail.
+**Exit** (passed, 2026-12-24): the skyline no longer repeats one tower, and foundations
+meet slopes without gaps at every level of detail. Cliff meshes per biome and stepped
+alleys beyond the grand stairs were not built.
 
 ### Phase 4: reactive world (M9)
 

@@ -420,25 +420,26 @@ to the massive, vertical, multi-biome open-world architecture required by
 
 1. **64-Bit Large-World Coordinates (LWC):**
    - [x] 64-bit scene transforms, streaming bounds, ray queries and Jolt (`JPH_DOUBLE_PRECISION`); GPU matrices, motion vectors and lighting stay in camera-relative `float32`.
-   - [ ] 64-bit viewport picking and gizmos.
+   - [x] 64-bit viewport picking and gizmos.
 2. **3D World Partition & Multi-Source Async Streaming:**
    - [x] Terrain quadtree plus 3D cells (floating islands, overhangs, city tiers) with a list of streaming foci, co-op ready.
    - [x] Locality-ordered 64 KiB LZ4 chunks read by worker threads under one deadline scheduler (`pread`; the Windows `ReadFile` path has not been compiled).
-   - [ ] `io_uring` on Linux, `IoRing` on Windows, and decoding straight into the Vulkan staging rings.
+   - [x] Workers decode straight into Vulkan staging memory.
+   - [ ] `io_uring` on Linux and `IoRing` on Windows. Waits for the Linux and Windows test machine.
 3. **Hybrid Terrain, Biome PCG & Spline Infrastructure:**
    - [x] Heightfield terrain paired with volumetric overhang and island meshes; biome splatting from a three-level surface cache; smooth per-biome atmosphere and parametric grading.
    - [x] Deterministic seeded generation of rocks, forests, snow lines and city, with non-destructive override layers.
    - [x] Terrain-conforming spline roads and bridges.
-   - [ ] Data-driven biome graphs, full runtime virtual texturing, colour-grading LUTs, city walls and spline riverbeds.
+   - [x] Data-driven biome graphs, runtime virtual texturing of the ground, colour-grading LUTs, city walls and spline riverbeds; [report](evidence/M8-FOLLOWUPS-2026-12-24.md).
 4. **GPU-Instanced Foliage & Impostors:**
    - [x] GPU-culled instanced vegetation with distance impostor cards.
-   - [ ] Per-biome asset libraries (today: 25 sculpted props shared by all biomes).
+   - [x] Per-biome asset libraries: rock sets named in the biome file, a building kit for the city, plants by biome and growth.
 5. **ReShade FX** (added during M8, see [RESHADE_FX.md](RESHADE_FX.md)):
    - [x] ReShade `.fx` effects compiled in the engine and run as render-graph passes, with presets, hot reload and an editor panel.
 6. **Open-world look** (added after the exit gate, see [OPEN_WORLD_LOOK.md](OPEN_WORLD_LOOK.md)):
    - [x] Phase 1: low sun and height fog, props and roads that meet the ground, secular road furniture, stone foundations; [report](evidence/OPEN-WORLD-LOOK-2026-12-23.md).
    - [x] Phase 2: erosion maps and four-stratum growth at cook time; [report](evidence/OPEN-WORLD-LOOK-PHASE2-2026-12-24.md).
-   - [ ] Phase 3: retaining-wall kits, per-biome rock sets and the city rebuild. Phase 4 is M9.
+   - [x] Phase 3: retaining walls, per-biome rock sets and the city rebuild; [report](evidence/M8-FOLLOWUPS-2026-12-24.md). Phase 4 is M9.
 
 **Exit:** Continuous 10 km multi-biome traversal spanning rocky coastline → dense forest → snowy mountain → vertical city → floating island with zero floating-point jitter, streaming main-thread cost ≤ 1 ms, bounded VRAM residency, and verified multi-focus streaming. *(Passed on macOS arm64, 2026-12-23.)*
 

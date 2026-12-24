@@ -1,0 +1,9 @@
+# Beach rock: a rounded head on a waist that the tides have cut, with smaller stones worn against its foot.
+_foot = icosphere(1.0, subdiv=3) | scale(1.06,0.92,0.42) | move(0,0,-0.42)
+_head = icosphere(0.90, subdiv=3) | scale(1.04,0.90,0.62) | rot(6,-5,20) | move(0.06,-0.02,0.30)
+_waist = cylinder(0.66, 0.70, segs=20) | move(0,0,-0.08)
+_side = icosphere(0.40, subdiv=2) | scale(1.10,0.90,0.80) | move(-0.72,0.42,-0.30)
+_chip = icosphere(0.32, subdiv=2) | scale(1.0,1.15,0.75) | move(0.70,-0.52,-0.34)
+_pot = icosphere(0.24, subdiv=2) | scale(1,1,0.55) | move(-0.18,0.14,0.86)
+_mass = union([_foot, _head, _waist, _side, _chip])
+rock = diff(_mass, _pot) | remesh(0.075) | subsurf(1) | decimate(0.060) | bisect(normal=(0,0,-1), offset=0.70, clear_inner=false) | mat("rock") | smooth(80)

@@ -45,6 +45,7 @@ river gorge {      # out of the mountains, below the seaward side of the city, i
 
 #   sun = elevation, azimuth, strength      air = rayleigh, mie, aerial haze
 #   tone = saturation, contrast             fog = range, top, falloff
+#   rocks = what boulders and stones are picked from; a name given twice comes twice as often
 # The sun stands 15 to 25 degrees up, over the sea side of the route, so that a traveller sees
 # side light in every biome. Neighbours differ by at most 6 degrees of height and 10 of azimuth.
 
@@ -61,6 +62,7 @@ biome coast {      # bright sea haze
         stacks = 46 * max(0, ridged(x / 88, z / 88, 3, 26) - 0.68) * 3 * smooth(160, 40, abs(-d - 85));
         height = beach + cliff + inland + sea + stacks;
     }
+    rocks = tidal, tidal, boulder, strata;
     sun = 24, 12, 21; air = 1.00, 1.5, 1.00; exposure = 0.10;
     gain = 1.04, 1.00, 0.96; lift = 0.001, 0.002, 0.003; tone = 0.99, 1.03;
     fog = 5200, 6, 45;
@@ -75,6 +77,7 @@ biome forest {     # humid light over valley mist
     landform {
         height = 46 + 62 * fbm(x / 540, z / 540, 5, 31) + 9 * fbm(x / 60, z / 60, 2, 32);
     }
+    rocks = tor, tor, boulder;
     sun = 22, 18, 21; air = 1.00, 2.4, 1.10; exposure = 0.38;
     gain = 1.04, 1.01, 0.90; lift = 0.003, 0.004, 0.001; tone = 1.02, 1.03;
     fog = 1500, 22, 16;
@@ -91,6 +94,7 @@ biome mountain {   # crisp, thin air
         range = 190 + 820 * ridged(x / 1250, z / 1250, 6, 41) * mix(0.36, 1.0, pass);
         height = range + 26 * fbm(x / 95, z / 95, 2, 42);
     }
+    rocks = slab, slab, shard, strata;
     sun = 18, 26, 23; air = 1.12, 0.7, 0.85; exposure = 0.05;
     gain = 1.02, 1.00, 0.97; lift = 0.001, 0.001, 0.003; tone = 0.90, 1.06;
     fog = 11000, 60, 160;
@@ -109,6 +113,7 @@ biome city {       # warm late afternoon in street haze
         height = 118 + terraced
                + (64 * fbm(x / 700, z / 700, 5, 52) + 90 * max(0, ridged(x / 900, z / 900, 5, 53) - 0.42)) * smooth(500, 1300, r);
     }
+    rocks = cut, cut, boulder;
     sun = 16, 18, 23; air = 1.00, 1.8, 1.00; exposure = 0.42;
     gain = 1.07, 1.00, 0.89; lift = 0.004, 0.002, 0.001; tone = 1.00, 1.04;
     fog = 2600, 118, 38;
@@ -123,6 +128,7 @@ biome islands {    # clear height above a layer of mist
         rim = smooth(140, 900, abs(z - route_z(x)));
         height = 24 + 210 * rim * ridged(x / 700, z / 700, 6, 61) + 14 * fbm(x / 130, z / 130, 3, 62);
     }
+    rocks = column, column, column, shard;
     sun = 20, 12, 22; air = 1.05, 1.1, 0.90; exposure = 0.22;
     gain = 1.05, 1.00, 0.93; lift = 0.002, 0.001, 0.002; tone = 1.02, 1.03;
     fog = 1400, 90, 40;

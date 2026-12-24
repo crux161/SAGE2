@@ -18,7 +18,7 @@
 
 namespace sage2::world {
 
-inline constexpr std::uint32_t kGeneratorVersion = 10;
+inline constexpr std::uint32_t kGeneratorVersion = 11;
 inline constexpr std::uint32_t kBiomes = SAGE2_BIOME_COUNT;
 inline constexpr double kWorldMinX = -2048.0, kWorldMaxX = 12288.0, kWorldMinZ = -4096.0, kWorldMaxZ = 4096.0;
 inline constexpr double kSeaLevel = 0.0;
@@ -50,6 +50,7 @@ enum PropMesh : std::uint32_t {
     kPropNurseLog, kPropSplitLog, kPropSnag, kPropErratic, kPropShelf, kPropScree,
     kPropKeep, kPropWaterTower, kPropMarket, kPropHoistDepot, kPropShopfront, kPropGranary, kPropRowHouse, kPropTenement, kPropCourtyard,
     kPropSlopeHouse, kPropDuplex, kPropStiltHouse, kPropCurtain, kPropBastion, kPropSpireTower, kPropPalace, kPropGrandStair, kPropCityGate, kPropTerraceWall,
+    kPropRockTidal, kPropRockSlab, kPropRockTor, kPropRockCut, kPropRockColumn,
     kPropMeshCount // count is also in shaders/world_geometry.slang
 };
 // 48 bytes, position relative to the owning node's origin.

@@ -54,6 +54,7 @@ A `biome` (coast, forest, mountain, city, islands, from west to east) has these 
 | `exposure` | stops |
 | `gain`, `lift`, `tone` | red, green, blue; the same; saturation and contrast |
 | `fog` | visual range m (at least 100), top m, falloff m |
+| `rocks` | optional: the set that boulders and stones are picked from, 1 to 16 of `strata boulder shard tidal slab tor cut column`. A name given twice is picked twice as often. Without it: `strata, boulder, shard` |
 | `grade { red = …; green = …; blue = …; }` | optional: the finished colour of a pixel, from `red`, `green` and `blue` |
 
 `gain`, `lift` and `tone` work on scene light, before tone mapping. A `grade` works after it, on the sRGB

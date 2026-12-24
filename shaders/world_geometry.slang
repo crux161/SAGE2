@@ -64,7 +64,7 @@ float3 transform_point(GpuVisInstance inst, float3 p) {
 [[vk::binding(12, 0)]] StructuredBuffer<uint> page_table;
 [[vk::binding(14, 0)]] RWStructuredBuffer<GpuVisibleCluster> shadow_visible;
 
-static const uint kMeshTree = 46u, kMeshCount = 54u; // meshes[lod * kMeshCount + mesh]; props carry two coarse proxies
+static const uint kMeshTree = 51u, kMeshCount = 59u; // meshes[lod * kMeshCount + mesh]; props carry two coarse proxies
 static const uint kMeshRubble = 19u; // kPropIshigaki and the corner after it: podium stones
 
 uint hash1(uint v) { v = (v ^ (v >> 16)) * 0x45d9f3bu; v = (v ^ (v >> 16)) * 0x45d9f3bu; return v ^ (v >> 16); }
@@ -92,9 +92,10 @@ void emit(GpuVisInstance inst) {
     if (slot < wp.limits.y) instances[slot] = inst;
 }
 
-static const float4 kPalette[6] = {
+static const float4 kPalette[8] = {
     float4(0.075, 0.105, 0.125, 0.42), float4(0.36, 0.075, 0.045, 0.50), float4(0.36, 0.345, 0.32, 0.80),
-    float4(0.125, 0.080, 0.052, 0.62), float4(0.42, 0.31, 0.15, 0.42), float4(0.30, 0.285, 0.265, 0.88) };
+    float4(0.125, 0.080, 0.052, 0.62), float4(0.42, 0.31, 0.15, 0.42), float4(0.30, 0.285, 0.265, 0.88),
+    float4(0.115, 0.112, 0.115, 0.82), float4(0.36, 0.325, 0.27, 0.86) }; // basalt, pale sandstone
 
 void expand_prop(WorldBatch b, uint i) {
     PropInstance p = props[b.first + i];
@@ -120,7 +121,7 @@ void expand_prop(WorldBatch b, uint i) {
         o.model_r1 = float4(0.0, cp * p.sy, -sp * p.sz, pos.y);
         o.model_r2 = float4(-sy * p.sx, cy * sp * p.sy, cy * cp * p.sz, pos.z);
     }
-    float4 c = kPalette[min(p.palette, 5u)];
+    float4 c = kPalette[min(p.palette, 7u)];
     float t = unit(hash1(p.seed * 7919u + p.mesh)) - 0.5;
     o.base_color = float4(c.rgb * (1.0 + t * 0.30), saturate(c.a + t * 0.08));
     o.mat_extra = float4(p.style == 3u ? 0.75 : 0.0, 2.0 + float(mesh), /* shadow proxy index */ float(p.style), float(p.seed));

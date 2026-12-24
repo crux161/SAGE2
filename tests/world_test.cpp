@@ -188,7 +188,10 @@ void props() {
         {kPropCurtain, "curtain", {-16.0f, -8.0f, -6.0f}, {16.0f, 25.4f, 6.3f}, 400}, {kPropBastion, "bastion", {-12.0f, -8.0f, -12.0f}, {12.0f, 37.4f, 12.0f}, 1500},
         {kPropSpireTower, "spire_tower", {-8.0f, -8.0f, -8.0f}, {8.0f, 41.1f, 8.0f}, 3000}, {kPropPalace, "palace", {-16.0f, -6.0f, -16.0f}, {16.0f, 49.7f, 16.0f}, 5000},
         {kPropGrandStair, "grand_stair", {-9.5f, -6.0f, -20.1f}, {9.5f, 20.5f, 20.1f}, 3000}, {kPropCityGate, "city_gate", {-16.0f, -16.0f, -9.4f}, {16.0f, 24.4f, 9.1f}, 500},
-        {kPropTerraceWall, "terrace_wall", {-4.0f, -20.0f, -1.21f}, {4.0f, 1.14f, 6.76f}, 300}};
+        {kPropTerraceWall, "terrace_wall", {-4.0f, -20.0f, -1.21f}, {4.0f, 1.14f, 6.76f}, 300},
+        {kPropRockTidal, "rock_tidal", {-1.25f, -0.9f, -1.2f}, {1.25f, 1.1f, 1.2f}, 1800}, {kPropRockSlab, "rock_slab", {-1.2f, -0.9f, -1.2f}, {1.2f, 1.2f, 1.2f}, 1800},
+        {kPropRockTor, "rock_tor", {-1.2f, -0.9f, -1.2f}, {1.2f, 1.1f, 1.2f}, 1900}, {kPropRockCut, "rock_cut", {-1.2f, -0.9f, -1.2f}, {1.2f, 1.1f, 1.2f}, 200},
+        {kPropRockColumn, "rock_column", {-1.2f, -0.9f, -1.2f}, {1.2f, 1.5f, 1.2f}, 500}};
     static_assert(std::size(expect) == kPropMeshCount);
     const auto blob = embedded_props();
     std::size_t total = 0;
@@ -212,7 +215,7 @@ void props() {
         for (int i = 0; i < 3; ++i) CHECK(lo[i] >= e.lo[i] - 1e-4f && hi[i] <= e.hi[i] + 1e-4f);
         if (e.name) { const auto d = decode_prop(blob, e.name); CHECK(d && d->size() == tris.size()); total += tris.size(); }
     }
-    CHECK(total <= 85000); // the whole set
+    CHECK(total <= 92000); // the whole set
     // Props collide with their own triangles: nothing of the checkpoint may reach into its 4.6 x 3.4 m passage.
     for (const auto& t : make_prop_mesh(kPropSekisho)) {
         const float near = std::min({t.v0[2], t.v1[2], t.v2[2]}), far = std::max({t.v0[2], t.v1[2], t.v2[2]});
@@ -1018,8 +1021,14 @@ void placement(const Generator& g, core::JobSystem& jobs) {
         for (const auto& p : data.props) {
             const Thing t{{data.origin.x + p.px, data.origin.y + p.py, data.origin.z + p.pz}, p.yaw, p.sx, p.sy, p.mesh};
             if (p.mesh == kPropFacade) towers.push_back(t);
+            if (p.style == 9u) { // rocks come from the set of the biome they lie in
+                const auto w = g.biome_weights(t.p.x, t.p.z);
+                const auto b = static_cast<std::size_t>(std::max_element(w.begin(), w.end()) - w.begin());
+                constexpr PropMesh meshes[]{kPropRockA, kPropRockB, kPropRockC, kPropRockTidal, kPropRockSlab, kPropRockTor, kPropRockCut, kPropRockColumn};
+                if (w[b] > 0.9999f) CHECK(std::any_of(g.biomes().rocks[b].begin(), g.biomes().rocks[b].end(), [&](Rock r) { return meshes[static_cast<std::size_t>(r)] == p.mesh; }));
+            }
             if (p.mesh >= kPropKeep && p.mesh <= kPropTerraceWall) ++buildings[p.mesh - kPropKeep];
-            if (p.mesh == kPropErratic || p.mesh == kPropShelf || (p.mesh >= kPropRockA && p.mesh <= kPropRockC && p.sx >= 1.2f)) boulders.push_back(t);
+            if (p.mesh == kPropErratic || p.mesh == kPropShelf || (p.style == 9u && p.sx >= 1.2f)) boulders.push_back(t);
             if (p.mesh == kPropNurseLog || p.mesh == kPropSplitLog) logs.push_back(t);
             if (p.mesh == kPropShrine || p.mesh == kPropGate || p.mesh == kPropLantern || p.mesh == kPropDohyo || p.mesh == kPropJoyato) { ++furniture; CHECK(std::abs(t.p.y - g.height(t.p.x, t.p.z, {})) < 0.3); }
         }

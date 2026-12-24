@@ -1034,6 +1034,17 @@ void Generator::scatter(const NodeDesc& node, const OverrideSet& overrides, Node
                 }
         return true;
     };
+    // A rock from the set of the biome here, or of one of its neighbours where they blend.
+    struct RockKind { PropMesh mesh; std::uint32_t palette; };
+    const auto rock = [&](const SurfacePoint& s, std::uint32_t h) {
+        double u = unit(mix(h + 33u));
+        std::uint32_t b = 0;
+        while (b + 1 < kBiomes && (u -= s.biome[b]) >= 0.0) ++b;
+        const auto& set = biomes_->rocks[b];
+        static constexpr RockKind kinds[]{{kPropRockA, 5}, {kPropRockB, 5}, {kPropRockC, 5}, {kPropRockTidal, 7}, {kPropRockSlab, 5}, {kPropRockTor, 5}, {kPropRockCut, 7}, {kPropRockColumn, 6}}; // in the order of Rock
+        static_assert(std::size(kinds) == std::size(kRockNames));
+        return kinds[static_cast<std::size_t>(set[mix(h + 34u) % set.size()])];
+    };
     if (level == 2) {
         // Boulders: fresh ones on scree and bare rock, mossy ones where water and shade reach them.
         lattice(23.0, 701u, [&](double x, double z, std::uint32_t h) {
@@ -1048,7 +1059,8 @@ void Generator::scatter(const NodeDesc& node, const OverrideSet& overrides, Node
                 return;
             }
             const auto k = static_cast<float>(1.2 + 3.8 * big);
-            prop(static_cast<PropMesh>(kPropRockA + h % 3u), {x, s.height - 0.25 * k, z}, unit(h) * 6.28, {k, k * 0.85f, k * 1.1f}, 5, 9);
+            const auto kind = rock(s, h);
+            prop(kind.mesh, {x, s.height - 0.25 * k, z}, unit(h) * 6.28, {k, k * 0.85f, k * 1.1f}, kind.palette, 9);
         });
     }
     if (level == 1) {
@@ -1079,7 +1091,8 @@ void Generator::scatter(const NodeDesc& node, const OverrideSet& overrides, Node
                 return;
             }
             const auto k = static_cast<float>(0.25 + 0.75 * std::pow(unit(mix(h + 42u)), 2.0));
-            prop(static_cast<PropMesh>(kPropRockA + h % 3u), {x, s.height - 0.2 * k, z}, unit(h) * 6.28, {k, k * 0.8f, k * 1.15f}, 5, 9);
+            const auto kind = rock(s, h);
+            prop(kind.mesh, {x, s.height - 0.2 * k, z}, unit(h) * 6.28, {k, k * 0.8f, k * 1.15f}, kind.palette, 9);
         });
         // Tussocks: many thousands of points, so they are looked up in batches, in lattice order.
         std::array<double, kLanes> xs, zs;
@@ -1117,7 +1130,8 @@ std::vector<render::GpuTriangle> make_prop_mesh(PropMesh mesh) {
         "parapet", "gate", "shrine", "finial", "sekisho", "ichirizuka", "dohyo", "joyato", "ishigaki", "ishigaki_corner",
         "nurse_log", "split_log", "snag", "erratic", "shelf", "scree",
         "keep", "water_tower", "market", "hoist_depot", "shopfront", "granary", "row_house", "tenement", "courtyard", "slope_house", "duplex", "stilt_house",
-        "curtain", "bastion", "spire_tower", "palace", "grand_stair", "city_gate", "terrace_wall"};
+        "curtain", "bastion", "spire_tower", "palace", "grand_stair", "city_gate", "terrace_wall",
+        "rock_tidal", "rock_slab", "rock_tor", "rock_cut", "rock_column"};
     if (mesh < kPropMeshCount && kSculpted[mesh]) return decode_prop(embedded_props(), kSculpted[mesh]).value_or(std::vector<GpuTriangle>{});
     std::vector<GpuTriangle> tris;
     auto quad = [&](Vec3 a, Vec3 b, Vec3 c, Vec3 d) {

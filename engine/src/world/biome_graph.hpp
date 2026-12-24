@@ -15,6 +15,9 @@
 
 namespace sage2::world {
 inline constexpr std::size_t kBiomeTextMax = 256u << 10;
+// Rocks that a biome's boulders and stones are picked from, as biome files name them.
+enum class Rock : std::uint8_t { Strata, Boulder, Shard, Tidal, Slab, Tor, Cut, Column };
+inline constexpr const char* kRockNames[] = {"strata", "boulder", "shard", "tidal", "slab", "tor", "cut", "column"};
 inline constexpr const char* kBiomeNames[SAGE2_BIOME_COUNT] = {"coast", "forest", "mountain", "city", "islands"};
 
 // Per-biome sky and grade, blended by the camera's smoothed biome weights.
@@ -59,6 +62,7 @@ struct BiomeGraph {
     std::string text;
     std::array<double, SAGE2_BIOME_COUNT - 1> border{}, blend{}; // where the next biome takes over, and half the width of the change
     std::array<BiomeLook, SAGE2_BIOME_COUNT> look{};
+    std::array<std::vector<Rock>, SAGE2_BIOME_COUNT> rocks;    // never empty; a name given twice is picked twice as often
     std::vector<RiverDesc> rivers;                             // in the order of the file
     BiomeProgram along;                                        // position along the route, before the borders
     std::array<BiomeProgram, SAGE2_BIOME_COUNT> height;        // each biome's own landform

@@ -490,6 +490,17 @@ private:
             else if (name == "blend" && !last) { once(2); expect("="); g.blend[b] = constant_value(); if (!failed() && !(g.blend[b] >= 1.0)) fail("a blend is at least 1 m"); expect(";"); }
             else if (name == "landform") { once(4); static constexpr const char* kIn[] = {"x", "z"}; program(&g.height[b], kIn, {"height"}); }
             else if (name == "grade") { once(1024); g.graded[b] = true; static constexpr const char* kIn[] = {"red", "green", "blue"}; program(&g.grade[b], kIn, {"red", "green", "blue"}); }
+            else if (name == "rocks") {
+                once(2048); expect("=");
+                do {
+                    const auto rock = identifier();
+                    const auto k = std::find(std::begin(kRockNames), std::end(kRockNames), rock) - std::begin(kRockNames);
+                    if (!failed() && k == static_cast<std::ptrdiff_t>(std::size(kRockNames))) fail("there is no rock '" + rock + "'");
+                    if (!failed() && g.rocks[b].size() == 16) fail("a biome has at most 16 rocks");
+                    g.rocks[b].push_back(static_cast<Rock>(k));
+                } while (!failed() && accept(","));
+                expect(";");
+            }
             else if (name == "sun") { once(8); expect("="); float s[3]{}; values(s, 3); expect(";"); l.sun_elevation = s[0]; l.sun_azimuth = s[1]; l.sun_intensity = s[2]; }
             else if (name == "air") { once(16); expect("="); float s[3]{}; values(s, 3); expect(";"); l.rayleigh = s[0]; l.mie = s[1]; l.aerial = s[2]; }
             else if (name == "exposure") { once(32); expect("="); values(&l.exposure_ev, 1); expect(";"); }
@@ -500,6 +511,7 @@ private:
             else if (!failed()) fail("a biome has no '" + name + "'");
         }
         expect("}");
+        if (g.rocks[b].empty()) g.rocks[b] = {Rock::Strata, Rock::Boulder, Rock::Shard};
         if (!failed() && (seen & 1023u) != (last ? 1020u : 1023u)) fail(std::string{"biome '"} + kBiomeNames[b] + "' needs until, blend, landform, sun, air, exposure, gain, lift, tone and fog");
     }
 

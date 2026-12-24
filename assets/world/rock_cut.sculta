@@ -1,0 +1,3 @@
+# Quarry waste: squared blocks left over from the terrace walls, each with one wedge-split face.
+_blocks = [box(1.30,0.78,0.72, at=(0,0,0)) | rot(3,-5,8) | move(-0.16,0.06,-0.30), box(0.86,0.66,0.56, at=(0,0,0)) | rot(-4,7,-31) | move(0.18,-0.02,0.34), box(0.62,0.54,0.50, at=(0,0,0)) | rot(8,24,47) | move(0.68,-0.50,-0.44), box(0.46,0.40,0.36, at=(0,0,0)) | rot(-17,9,70) | move(-0.62,-0.66,-0.50)]
+rock = [(b | bisect(normal=(0.66,0.30,0.68), offset=0.92, clear_inner=false)) for b in _blocks] | mat("rock") | smooth(35)

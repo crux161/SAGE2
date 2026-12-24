@@ -692,7 +692,7 @@ void WorldRenderer::gather_lights_and_proxies(world::World& world, WorldPos came
     camera = proxy_center_;
     std::uint32_t& boxes = build->boxes;
     const std::uint64_t begin = now_ns();
-    static constexpr math::Vec3 palette[6] = {{0.075f, 0.105f, 0.125f}, {0.36f, 0.075f, 0.045f}, {0.36f, 0.345f, 0.32f}, {0.125f, 0.080f, 0.052f}, {0.42f, 0.31f, 0.15f}, {0.30f, 0.285f, 0.265f}};
+    static constexpr math::Vec3 palette[8] = {{0.075f, 0.105f, 0.125f}, {0.36f, 0.075f, 0.045f}, {0.36f, 0.345f, 0.32f}, {0.125f, 0.080f, 0.052f}, {0.42f, 0.31f, 0.15f}, {0.30f, 0.285f, 0.265f}, {0.115f, 0.112f, 0.115f}, {0.36f, 0.325f, 0.27f}};
     while (build->next < build->pending.size()) {
         const std::uint32_t node = build->pending[build->next];
         const auto* data = world.resident(node); // may have been evicted or rebuilt since the last slice
@@ -729,7 +729,7 @@ void WorldRenderer::gather_lights_and_proxies(world::World& world, WorldPos came
                 const float hx = long_x ? ex.x / static_cast<float>(parts) : ex.x, hz = long_x ? ex.z : ex.z / static_cast<float>(parts);
                 const math::Vec3 c{shift.x + p.px + cy * lx + sy * lz, shift.y + p.py + mid.y, shift.z + p.pz - sy * lx + cy * lz};
                 const math::Vec3 h{std::abs(cy) * hx + std::abs(sy) * hz, ex.y + std::abs(std::sin(p.pitch)) * hx, std::abs(sy) * hx + std::abs(cy) * hz};
-                build->bvh.add_box(c - h, c + h, palette[std::min(p.palette, 5u)], 0.7f, 0.0f, static_cast<float>(p.style));
+                build->bvh.add_box(c - h, c + h, palette[std::min(p.palette, 7u)], 0.7f, 0.0f, static_cast<float>(p.style));
                 ++boxes;
             }
         }

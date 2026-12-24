@@ -1,0 +1,8 @@
+# Basalt: a bundle of six-sided columns, broken off at different heights, two of them fallen.
+def rnd(k) = abs(sin(k*12.9898+3.911)*437.585)%1
+def hexcol(k, r) = [(cos((i+0.18*rnd(k*9+i))*pi/3)*r*(0.94+0.10*rnd(k*5+i*3)), sin((i+0.18*rnd(k*9+i))*pi/3)*r*(0.94+0.10*rnd(k*7+i*3))) for i in range(6)]
+# (seed, x, y, top)
+_cols = [(0,0,0,1.42),(1,0.5,0.03,1.02),(2,-0.5,0.05,0.86),(3,0.25,0.46,0.62),(4,-0.26,0.45,1.14),(5,0.27,-0.43,0.34),(6,-0.25,-0.44,0.52),(7,0.76,0.44,0.1),(8,-0.74,-0.4,-0.08)]
+_up = [extrude2d(hexcol(k, 0.275), -0.86, t) | bisect(normal=(0.35*(rnd(k+40)-0.5),0.35*(rnd(k+50)-0.5),1), offset=t-0.05, clear_inner=false) | rot(3,-4,0) | move(x,y,0) for (k,x,y,t) in _cols]
+_down = [extrude2d(hexcol(20, 0.23), -0.60, 0.50) | rot(84,0,58) | move(0.52,-0.74,-0.42), extrude2d(hexcol(21, 0.20), -0.42, 0.40) | rot(96,0,-22) | move(-0.78,0.52,-0.46)]
+rock = _up + _down | mat("rock") | flat()

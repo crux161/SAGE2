@@ -44,6 +44,8 @@ void mistakes() {
     with("fog = 1500, 22, 16;", "fog = 1500, 22;", "expected ','");
     with("until = 1800; blend = 280;", "until = 1800; blend = 0;", "at least 1 m");
     with("until = 1800; blend = 280;", "until = 1800; until = 280;", "set twice");
+    with("rocks = tor, tor, boulder;", "rocks = tor, pebble;", "there is no rock 'pebble'");
+    with("rocks = tor, tor, boulder;", "rocks = tor; rocks = tor;", "set twice");
     with("biome forest {", "biome jungle {", "no biome 'jungle'");
     with("biome forest {", "biome coast {", "described twice");
     with("middle = smooth(7.5, 10.0, road) * smooth(0, 5, river);", "tall = road;", "'tall' is set twice");

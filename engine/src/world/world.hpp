@@ -106,6 +106,7 @@ public:
     // Extra main-thread streaming work done by the renderer on this frame's behalf.
     void account_main_ns(std::uint64_t ns) noexcept { frame_ns_ += ns; }
     void set_draw_counters(std::uint32_t meshes, std::uint32_t impostors, std::uint32_t grass) noexcept { meshes_drawn_ = meshes; impostors_drawn_ = impostors; grass_drawn_ = grass; }
+    void set_ground_counters(std::uint64_t composed, std::uint32_t resident, std::uint32_t waiting) noexcept { ground_composed_ = composed; ground_resident_ = resident; ground_waiting_ = waiting; }
 
 private:
     enum class Phase : std::uint8_t { Unloaded, Loading, Resident };
@@ -191,7 +192,8 @@ private:
 
     std::uint32_t resident_{}, pages_{}, peak_pages_{}, colliders_{}, rebases_{}, surface_uploaded_{};
     std::uint32_t meshes_drawn_{}, impostors_drawn_{}, grass_drawn_{}, prop_count_{}, foliage_count_{};
-    std::uint64_t streamed_{}, evicted_{}, generated_{}, stalls_{}, failures_{}, fallback_frames_{}, pages_direct_{}, pages_copied_{};
+    std::uint64_t streamed_{}, evicted_{}, generated_{}, stalls_{}, failures_{}, fallback_frames_{}, pages_direct_{}, pages_copied_{}, ground_composed_{};
+    std::uint32_t ground_resident_{}, ground_waiting_{};
     std::uint64_t frame_ns_{};
     std::vector<float> main_ms_;
     std::size_t main_head_{};

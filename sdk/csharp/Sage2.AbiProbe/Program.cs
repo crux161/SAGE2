@@ -511,7 +511,7 @@ internal static unsafe class Program {
         Emit("offset.Sage2WorldSettings.vram_page_budget", (ulong)((byte*)&vWorldSettings.vram_page_budget - (byte*)&vWorldSettings));
         Emit("offset.Sage2WorldSettings.biome_atmosphere", (ulong)((byte*)&vWorldSettings.biome_atmosphere - (byte*)&vWorldSettings));
         Emit("offset.Sage2WorldSettings.terrain_sun_shadows", (ulong)((byte*)&vWorldSettings.terrain_sun_shadows - (byte*)&vWorldSettings));
-        Emit("offset.Sage2WorldSettings.reserved", (ulong)((byte*)&vWorldSettings.reserved - (byte*)&vWorldSettings));
+        Emit("offset.Sage2WorldSettings.terrain_direct", (ulong)((byte*)&vWorldSettings.terrain_direct - (byte*)&vWorldSettings));
         Emit("size.Sage2WorldStats", (ulong)sizeof(Sage2WorldStats)); Emit("align.Sage2WorldStats", Align<Sage2WorldStats>());
         Sage2WorldStats vWorldStats = default;
         Emit("offset.Sage2WorldStats.bytes_read", (ulong)((byte*)&vWorldStats.bytes_read - (byte*)&vWorldStats));
@@ -548,6 +548,9 @@ internal static unsafe class Program {
         Emit("offset.Sage2WorldStats.io_max_ms", (ulong)((byte*)&vWorldStats.io_max_ms - (byte*)&vWorldStats));
         Emit("offset.Sage2WorldStats.pages_decoded_in_place", (ulong)((byte*)&vWorldStats.pages_decoded_in_place - (byte*)&vWorldStats));
         Emit("offset.Sage2WorldStats.pages_copied", (ulong)((byte*)&vWorldStats.pages_copied - (byte*)&vWorldStats));
+        Emit("offset.Sage2WorldStats.ground_pages_composed", (ulong)((byte*)&vWorldStats.ground_pages_composed - (byte*)&vWorldStats));
+        Emit("offset.Sage2WorldStats.ground_pages_resident", (ulong)((byte*)&vWorldStats.ground_pages_resident - (byte*)&vWorldStats));
+        Emit("offset.Sage2WorldStats.ground_pages_waiting", (ulong)((byte*)&vWorldStats.ground_pages_waiting - (byte*)&vWorldStats));
         Emit("size.Sage2WorldSurfaceSample", (ulong)sizeof(Sage2WorldSurfaceSample)); Emit("align.Sage2WorldSurfaceSample", Align<Sage2WorldSurfaceSample>());
         Sage2WorldSurfaceSample vWorldSurfaceSample = default;
         Emit("offset.Sage2WorldSurfaceSample.height", (ulong)((byte*)&vWorldSurfaceSample.height - (byte*)&vWorldSurfaceSample));

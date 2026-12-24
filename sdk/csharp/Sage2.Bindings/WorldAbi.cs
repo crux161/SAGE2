@@ -73,7 +73,7 @@ public struct Sage2WorldSettings
     public uint vram_page_budget;
     public uint biome_atmosphere;
     public uint terrain_sun_shadows;
-    public uint reserved;
+    public uint terrain_direct;
 }
 
 [StructLayout(LayoutKind.Sequential)]
@@ -111,7 +111,8 @@ public struct Sage2WorldStats
     public float io_p50_ms;
     public float io_p95_ms;
     public float io_max_ms;
-    public ulong pages_decoded_in_place, pages_copied;
+    public ulong pages_decoded_in_place, pages_copied, ground_pages_composed;
+    public uint ground_pages_resident, ground_pages_waiting;
 }
 
 [StructLayout(LayoutKind.Sequential)]

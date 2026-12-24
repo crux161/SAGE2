@@ -126,7 +126,7 @@ bool valid_world_settings(const Sage2WorldSettings& s) noexcept {
     return in(s.detail, 0.5f, 2.0f) && in(s.commit_budget_ms, 0.1f, 4.0f) && in(s.foliage_density, 0.0f, 1.0f) &&
            in(s.foliage_mesh_distance_m, 0.0f, 400.0f) && in(s.foliage_far_distance_m, 10.0f, 4000.0f) && in(s.grass_distance_m, 0.0f, 200.0f) &&
            s.max_inflight_nodes >= 1 && s.max_inflight_nodes <= 64 && s.vram_page_budget >= 256 && s.vram_page_budget <= 3500 &&
-           s.biome_atmosphere <= 1 && s.terrain_sun_shadows <= 1 && s.reserved == 0;
+           s.biome_atmosphere <= 1 && s.terrain_sun_shadows <= 1 && s.terrain_direct <= 1;
 }
 bool valid_override(const Sage2WorldOverride& o) noexcept {
     if (!finite({o.center.x, o.center.y, o.center.z}) || !std::isfinite(o.radius_m) || !std::isfinite(o.strength) ||
@@ -922,6 +922,7 @@ Sage2WorldStats World::stats() const {
         o.main_ms_p50 = at(0.50); o.main_ms_p95 = at(0.95); o.main_ms_p99 = at(0.99);
     }
     o.pages_decoded_in_place = pages_direct_; o.pages_copied = pages_copied_;
+    o.ground_pages_composed = ground_composed_; o.ground_pages_resident = ground_resident_; o.ground_pages_waiting = ground_waiting_;
     o.main_ms_last = main_last_; o.main_ms_max = main_max_;
     o.io_p50_ms = io.p50_ms; o.io_p95_ms = io.p95_ms; o.io_max_ms = io.max_ms;
     return o;

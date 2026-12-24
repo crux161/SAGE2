@@ -209,8 +209,8 @@ void run_shots(Tour& tour, const std::string& list, const std::filesystem::path&
         for (int i = 0; i < 6; ++i) { (void)tour.draw(); (void)tour.sample_passes(); }
         (void)tour.shoot(dir / (s.name + ".ppm"));
         const auto w = tour.stats();
-        std::printf("SHOT %s eye=%.1f,%.1f,%.1f settle=%d/%.1fs drawn=%u pages=%u trees=%u cards=%u grass=%u errors=%llu\n", s.name.c_str(), tour.eye.x, tour.eye.y, tour.eye.z,
-                    frames, since(t), w.drawn_nodes, w.resident_pages, w.foliage_meshes_drawn, w.impostors_drawn, w.grass_drawn,
+        std::printf("SHOT %s eye=%.1f,%.1f,%.1f settle=%d/%.1fs drawn=%u pages=%u trees=%u cards=%u grass=%u ground=%u+%u errors=%llu\n", s.name.c_str(), tour.eye.x, tour.eye.y, tour.eye.z,
+                    frames, since(t), w.drawn_nodes, w.resident_pages, w.foliage_meshes_drawn, w.impostors_drawn, w.grass_drawn, w.ground_pages_resident, w.ground_pages_waiting,
                     static_cast<unsigned long long>(tour.session.info().validation_errors));
         float total = 0;
         for (const auto& [name, ms] : tour.passes) { const float p = percentile(ms, 0.5); total += p; if (p > 0.3f) std::printf("  %s %.2f", name.c_str(), static_cast<double>(p)); }
@@ -564,7 +564,7 @@ void self_test(Tour& tour, const std::filesystem::path& captures, const Sage2Wor
       t.count("peak_pages", flight.peak_pages); t.count("peak_inflight", flight.peak_inflight); t.count("coarse_fallback_frames", flight.fallback_frames);
       t.raw("gpu_passes", pass_json(flight_passes)); j.raw("traversal", t.done()); }
     { Json w; w.count("total_nodes", world.total_nodes); w.count("nodes_streamed_in", world.nodes_streamed_in); w.count("nodes_evicted", world.nodes_evicted);
-      w.count("bytes_read", world.bytes_read); w.count("pages_decoded_in_place", world.pages_decoded_in_place); w.count("pages_copied", world.pages_copied); w.num("io_p50_ms", world.io_p50_ms); w.num("io_p95_ms", world.io_p95_ms); w.num("io_max_ms", world.io_max_ms);
+      w.count("bytes_read", world.bytes_read); w.count("pages_decoded_in_place", world.pages_decoded_in_place); w.count("pages_copied", world.pages_copied); w.count("ground_pages_composed", world.ground_pages_composed); w.num("io_p50_ms", world.io_p50_ms); w.num("io_p95_ms", world.io_p95_ms); w.num("io_max_ms", world.io_max_ms);
       w.count("io_deadline_missed", world.io_deadline_missed); w.count("budget_stalls", world.budget_stalls); w.count("decode_failures", world.decode_failures);
       w.count("peak_resident_pages", world.peak_resident_pages); w.count("page_budget", world.page_budget); w.count("origin_rebases", world.origin_rebases);
       w.count("surface_tiles_uploaded", world.surface_tiles_uploaded); w.num("main_ms_p99_run", world.main_ms_p99); w.num("main_ms_max_run", world.main_ms_max); j.raw("world", w.done()); }
@@ -602,6 +602,7 @@ int run_world_tour(int argc, char** argv) {
     double speed = 120.0;
     std::string shots, fx;
     std::filesystem::path captures = "captures/m8", file, biomes;
+    bool direct_ground = false; // no virtual texture: every pixel works out the ground
     for (int i = 1; i < argc; ++i) {
         const std::string arg{argv[i]};
         const bool more = i + 1 < argc;
@@ -611,6 +612,7 @@ int run_world_tour(int argc, char** argv) {
         else if (arg == "--validation") validation = true;
         else if (arg == "--no-validation") validation = false;
         else if (arg == "--world-shots" && more) shots = argv[++i];
+        else if (arg == "--direct-ground") direct_ground = true;
         else if (arg == "--fx" && more) fx = argv[++i];
         else if (arg == "--world-file" && more) file = argv[++i];
         else if (arg == "--capture-dir" && more) captures = argv[++i];
@@ -636,6 +638,12 @@ int run_world_tour(int argc, char** argv) {
         Tour tour{window, validation};
         Sage2WorldCookResult cooked{};
         open_world(tour, file, cook || test, biomes, cooked);
+        if (direct_ground) {
+            Sage2WorldSettings look{};
+            tour.session.check(tour.session.world.settings_get(tour.session.engine, &look), "world settings");
+            look.terrain_direct = 1u;
+            tour.session.check(tour.session.world.settings_set(tour.session.engine, &look), "world settings");
+        }
         if (!fx.empty()) sage2::window::enable_fx(tour.session, fx);
         if (test) self_test(tour, captures, cooked, speed);
         else if (!shots.empty()) run_shots(tour, shots, captures);

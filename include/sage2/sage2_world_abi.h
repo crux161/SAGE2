@@ -63,7 +63,7 @@ typedef struct Sage2WorldSettings {
     uint32_t vram_page_budget;       /* 64 KiB pages reserved for streamed nodes */
     uint32_t biome_atmosphere;       /* 1 = blend sky, haze and grade per biome */
     uint32_t terrain_sun_shadows;    /* long-range heightfield shadows (both RT modes) */
-    uint32_t reserved;
+    uint32_t terrain_direct;         /* 1 = shade the ground from scratch in every pixel, 0 = from cached pages */
 } Sage2WorldSettings;
 
 typedef struct Sage2WorldStats {
@@ -101,6 +101,9 @@ typedef struct Sage2WorldStats {
     float io_max_ms;
     uint64_t pages_decoded_in_place; /* 64 KiB pages workers wrote straight into GPU staging memory */
     uint64_t pages_copied;           /* pages that needed a main-thread copy instead */
+    uint64_t ground_pages_composed;  /* pages of the ground's virtual texture the GPU has made */
+    uint32_t ground_pages_resident;
+    uint32_t ground_pages_waiting;   /* in view but not made yet */
 } Sage2WorldStats;
 
 typedef struct Sage2WorldSurfaceSample {

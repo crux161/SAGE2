@@ -449,7 +449,7 @@ int main(void) {
     printf("offset.Sage2WorldSettings.vram_page_budget\t%zu\n", offsetof(Sage2WorldSettings, vram_page_budget));
     printf("offset.Sage2WorldSettings.biome_atmosphere\t%zu\n", offsetof(Sage2WorldSettings, biome_atmosphere));
     printf("offset.Sage2WorldSettings.terrain_sun_shadows\t%zu\n", offsetof(Sage2WorldSettings, terrain_sun_shadows));
-    printf("offset.Sage2WorldSettings.reserved\t%zu\n", offsetof(Sage2WorldSettings, reserved));
+    printf("offset.Sage2WorldSettings.terrain_direct\t%zu\n", offsetof(Sage2WorldSettings, terrain_direct));
     printf("size.Sage2WorldStats\t%zu\nalign.Sage2WorldStats\t%zu\n", sizeof(Sage2WorldStats), _Alignof(Sage2WorldStats));
     printf("offset.Sage2WorldStats.bytes_read\t%zu\n", offsetof(Sage2WorldStats, bytes_read));
     printf("offset.Sage2WorldStats.nodes_streamed_in\t%zu\n", offsetof(Sage2WorldStats, nodes_streamed_in));
@@ -485,6 +485,9 @@ int main(void) {
     printf("offset.Sage2WorldStats.io_max_ms\t%zu\n", offsetof(Sage2WorldStats, io_max_ms));
     printf("offset.Sage2WorldStats.pages_decoded_in_place\t%zu\n", offsetof(Sage2WorldStats, pages_decoded_in_place));
     printf("offset.Sage2WorldStats.pages_copied\t%zu\n", offsetof(Sage2WorldStats, pages_copied));
+    printf("offset.Sage2WorldStats.ground_pages_composed\t%zu\n", offsetof(Sage2WorldStats, ground_pages_composed));
+    printf("offset.Sage2WorldStats.ground_pages_resident\t%zu\n", offsetof(Sage2WorldStats, ground_pages_resident));
+    printf("offset.Sage2WorldStats.ground_pages_waiting\t%zu\n", offsetof(Sage2WorldStats, ground_pages_waiting));
     printf("size.Sage2WorldSurfaceSample\t%zu\nalign.Sage2WorldSurfaceSample\t%zu\n", sizeof(Sage2WorldSurfaceSample), _Alignof(Sage2WorldSurfaceSample));
     printf("offset.Sage2WorldSurfaceSample.height\t%zu\n", offsetof(Sage2WorldSurfaceSample, height));
     printf("offset.Sage2WorldSurfaceSample.standing_height\t%zu\n", offsetof(Sage2WorldSurfaceSample, standing_height));

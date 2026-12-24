@@ -270,168 +270,72 @@ void apply_decals(float2 uv_screen, float view_z, float3 wp, float3 wn,
 }
 
 #ifdef SAGE2_WORLD
-struct Surface { float3 albedo; float rough; float metal; float3 n; float puddle; };
-
 float detail_fade(float view_z, float feature_m) { // 1 while a feature spans more than ~2 pixels
     float px = view_z * 2.0 / (vubo.cam_pos_fov.w * vubo.screen_params.y);
     return saturate(feature_m / max(px * 2.0, 1e-4) - 0.5);
 }
-float ground_bump(float2 p, int cells) { return wnoise(p, cells) * 0.62 + wnoise(p + 53.0, cells * 2) * 0.38; }
-float3 bump_normal(float3 n, float2 p, int cells, float amount) {
-    float e = 128.0 / float(cells);
-    float c = ground_bump(p, cells);
-    return normalize(n + float3(c - ground_bump(p + float2(e, 0.0), cells), 0.0, c - ground_bump(p + float2(0.0, e), cells)) * amount);
-}
-// Rock reads as fractured strata: warped bedding planes, joints and grain on three axes.
-float3 rock_color(float3 wp, float3 n, float view_z, float3 base, out float height) {
-    float3 w = pow(abs(n), 4.0); w /= max(w.x + w.y + w.z, 1e-4);
-    float broad = w.x * wfbm(wp.zy, 48) + w.y * wfbm(wp.xz, 48) + w.z * wfbm(wp.xy, 48);
-    float grain = w.x * wfbm(wp.zy, 640) + w.y * wfbm(wp.xz, 640) + w.z * wfbm(wp.xy, 640);
-    float warp = wfbm(wp.xz, 24) * 9.0 + broad * 2.0;
-    float bed = wnoise(float2(wp.y + warp, 7.0), 192) * 0.65 + wnoise(float2(wp.y * 1.0 + warp, 71.0), 768) * 0.35;
-    float joint = smoothstep(0.0, 0.10, abs(wnoise(wp.xz + float2(warp, 0.0), 128) - 0.5));
-    float f = detail_fade(view_z, 0.4);
-    height = bed * 0.6 + grain * 0.4;
-    float3 c = base * lerp(0.62, 1.34, bed) * lerp(1.0, lerp(0.75, 1.22, grain), f);
-    c = lerp(c, c * float3(1.10, 0.98, 0.84), smoothstep(0.42, 0.72, broad));
-    return c * lerp(1.0, lerp(0.70, 1.0, joint), smoothstep(0.50, 0.25, n.y)); // joints are upright: on slopes they would draw rings
-}
-// Coursed paving, 0.5 x 1 m slabs. 512 columns and 256 rows make up one 256 m lattice cell.
-float slab_hash(float2 q, int salt) { return wfrac_hash(int2(int(floor(q.x)) & 511, (int(floor(q.y)) & 255) + salt * 256), 1024); } // salt 0 to 3
-float2 slab_cell(float2 p) {
-    float2 q = p * float2(2.0, 1.0);
-    q.x += (int(floor(q.y)) & 1) != 0 ? 0.5 : 0.0;
-    return q;
-}
-float3 paving_color(float2 p, float view_z, float fine) {
-    float2 q = slab_cell(p);
-    // Joints are 2 cm on every side of a slab, whichever way it runs.
-    float2 g = abs(frac(q) - 0.5);
-    float joint = lerp(1.0, smoothstep(0.5, 0.455, max(g.x, 0.5 - (0.5 - g.y) * 2.0)), detail_fade(view_z, 0.05));
-    float slab = lerp(0.5, slab_hash(q, 0), detail_fade(view_z, 0.8));
-    float3 c = kSplatColor[5] * lerp(0.74, 1.14, slab) * lerp(float3(1.04, 1.0, 0.94), float3(0.95, 1.0, 1.05), slab_hash(q, 1));
-    return c * lerp(0.42, 1.0, joint) * lerp(0.85, 1.12, fine);
-}
-// Retaining walls: battered courses of roughly 1.1 x 0.75 m blocks, projected along the face.
-// Returns the bulge of a block (0 in the joint, 1 on its face); tint and slope come along.
-float wall_block(float2 p, float view_z, out float tint, out float2 slope) {
-    p += (float2(wnoise(p, 200), wnoise(p.yx + 71.0, 200)) - 0.5) * float2(0.25, 0.34); // hand-laid: courses rise and sag
-    float2 q = p * float2(240.0 / 256.0, 340.0 / 256.0);
-    int row = ((int(floor(q.y)) % 340) + 340) % 340;
-    q.x += wfrac_hash(int2(row, 17), 340);
-    float i = floor(q.x), f = q.x - i;
-    int col = ((int(i) % 240) + 240) % 240;
-    float a = 0.66 * (wfrac_hash(int2(col, row + 400), 4096) - 0.5), b = 1.0 + 0.66 * (wfrac_hash(int2((col + 1) % 240, row + 400), 4096) - 0.5);
-    if (f < a) { b = a; a = -1.0 + 0.66 * (wfrac_hash(int2((col + 239) % 240, row + 400), 4096) - 0.5); col = (col + 239) % 240; }
-    else if (f > b) { a = b; b = 2.0 + 0.66 * (wfrac_hash(int2((col + 2) % 240, row + 400), 4096) - 0.5); col = (col + 1) % 240; }
-    float2 d = float2(min(f - a, b - f) * 1.07, min(frac(q.y), 1.0 - frac(q.y)) * 0.75); // metres to the nearest joint
-    float near = detail_fade(view_z, 0.12);
-    tint = lerp(0.5, wfrac_hash(int2(col, row + 900), 4096), detail_fade(view_z, 1.2));
-    float2 face = smoothstep(0.015, 0.11, d);
-    slope = float2(f - a < b - f ? -1.0 : 1.0, frac(q.y) < 0.5 ? -1.0 : 1.0) * (1.0 - face) * near;
-    return lerp(0.86, face.x * face.y, near);
-}
-float3 wall_color(float3 wp, inout float3 n, float view_z, float damp) {
-    float2 side = pow(abs(n.xz), 8.0); side /= max(side.x + side.y, 1e-6);
-    float3 c = 0.0, bend = 0.0;
-    float broad = wfbm(wp.xz + wp.y, 40), fine = wfbm(float2(wp.x + wp.z, wp.y), 900);
-    [unroll] for (int k = 0; k < 2; ++k) {
-        float weight = k == 0 ? side.x : side.y;
-        if (weight < 0.02) continue;
-        float tint; float2 slope;
-        float bulge = wall_block(float2(k == 0 ? wp.z : wp.x, wp.y), view_z, tint, slope);
-        float3 stone = lerp(float3(0.112, 0.106, 0.098), float3(0.215, 0.200, 0.176), tint) * lerp(0.72, 1.20, broad) * lerp(0.74, 1.20, fine);
-        c += stone * lerp(0.26, 1.0, bulge) * weight;
-        bend += float3(k == 0 ? 0.0 : slope.x, slope.y, k == 0 ? slope.x : 0.0) * weight;
-    }
-    n = normalize(n + bend * 0.55);
-    // Rain carries soil down the face; moss takes the damp courses and joints.
-    float streak = smoothstep(0.45, 0.75, wnoise(float2(wp.x + wp.z, wp.y * 0.12), 420));
-    c *= lerp(1.0, 0.72, streak);
-    return lerp(c, float3(0.060, 0.078, 0.028), smoothstep(0.52, 0.74, broad) * 0.55 * damp);
-}
+#include "terrain_material.slangh"
 
-Surface terrain_material(float3 wp, float3 n, float view_z, bool island) {
-    Splat splat;
+// The ground from its virtual texture (ground_pages.hpp). Pages hold what the material works out where the ground
+// is nearly level: albedo as square roots with roughness, and the slope that its detail adds to the normal.
+static const float kGroundPageTexels = 128.0, kGroundPitch = 132.0, kGroundAtlas = 24.0;
+bool ground_tap(uint level, float2 xz, bool mark, out float2 uv) {
+    float2 p = xz * exp2(-float(level)); // in pages
+    int2 page = int2(floor(p));
+    int4 window = ws.ground[level];
+    uv = 0.0;
+    if (any(abs(page - window.zw) > 14)) return false;
+    int2 at = (page + window.xy) & 31;
+    uint entry = level * 1024u + uint(at.y) * 32u + uint(at.x);
+    if (mark) ground_marks[entry] = 1u;
+    uint slot = ground_table[entry];
+    if (slot == 0u) return false;
+    --slot;
+    uv = (float2(float(slot % 24u), float(slot / 24u)) * kGroundPitch + 2.0 + frac(p) * kGroundPageTexels) / (kGroundAtlas * kGroundPitch);
+    return true;
+}
+// Up to four taps along the longer axis of the pixel's footprint; false if one of them has no page yet.
+bool ground_level(uint level, float2 xz, float2 along, uint taps, bool mark, inout float4 color, inout float2 tilt, float weight) {
+    float4 c = 0.0; float2 t = 0.0;
+    bool whole = true;
+    for (uint i = 0u; i < taps; ++i) {
+        float2 uv;
+        if (!ground_tap(level, xz + along * ((float(i) + 0.5) / float(taps) - 0.5), mark, uv)) { whole = false; continue; }
+        c += ground_color.SampleLevel(ground_sampler, uv, 0.0);
+        t += ground_tilt.SampleLevel(ground_sampler, uv, 0.0);
+    }
+    color += c * (weight / float(taps)); tilt += t * (weight / float(taps));
+    return whole;
+}
+bool ground_cached(uint2 pixel, float3 wp, float3 n, float3 ray_d, float view_z, out Surface s) {
+    s.albedo = 0.0; s.rough = 1.0; s.metal = 0.0; s.n = n; s.puddle = 0.0;
+    float px = view_z * 2.0 / (vubo.cam_pos_fov.w * vubo.screen_params.y);
+    float stretch = min(rcp(max(dot(n, -ray_d), 0.02)), 50.0);
+    float across = px * max(stretch * 0.125, 1.0); // grazing pixels longer than 8 texels go to a coarser level
+    float lod = clamp(log2(across) + 7.0 + ws.ground_info.x, 0.0, 8.0);
+    uint taps = uint(clamp(ceil(stretch * 0.5), 1.0, 4.0));
+    float2 along = normalize(ray_d.xz + 1e-5) * px * stretch;
+    uint tick = uint(ws.ground_info.y);
+    bool mark = all((pixel & 7u) == uint2(tick & 7u, (tick >> 3) & 7u));
+    uint l0 = min(uint(lod), 8u), l1 = min(l0 + 1u, 8u);
+    float blend = lod - float(l0);
+    float4 color = 0.0; float2 tilt = 0.0;
+    bool found = ground_level(l0, wp.xz, along, taps, mark, color, tilt, 1.0 - blend);
+    if (l1 != l0) { if (!ground_level(l1, wp.xz, along, taps, mark, color, tilt, blend)) found = false; }
+    if (!found) return false;
+    s.albedo = color.rgb * color.rgb; s.rough = color.a;
+    s.n = normalize(n / max(n.y, 0.1) + float3(tilt.x, 0.0, tilt.y));
+    return true;
+}
+Surface ground_material(uint2 pixel, float3 wp, float3 n, float3 ray_d, float view_z, bool island) {
+    // Banks, cliffs and walls depend on the slope of the mesh itself and are worked out per pixel.
+    float level = !island && ws.ground_info.z > 0.5 ? smoothstep(0.84, 0.90, n.y) : 0.0;
     uint first = view_z > 700.0 ? 2u : view_z > 170.0 ? 1u : 0u;
-    if (island || !surf_splat(wp.xz, first, splat)) {
-        float top = smoothstep(0.60, 0.80, n.y);
-        splat = splat_of(float4(0.0, top, 0.0, 1.0 - top), 0.0);
-    }
-    float4 a = splat.a, b = splat.b, over = splat.c;
-    // The paved channel falls evenly from 1 on the road's centre line to 0 at 9.6 m; a town square is 0.72.
-    float edge = b.y + (wfbm(wp.xz, 220) - 0.5) * 0.20;
-    float2 slab_q = slab_cell(wp.xz);
-    float kept = smoothstep(0.50, 0.53, b.y + (slab_hash(slab_q, 2) - 0.62) * 0.16 + (wnoise(wp.xz, 96) - 0.5) * 0.07); // whole slabs are missing at the rim
-    float shoulder = smoothstep(0.10, 0.34, edge);
-    float masonry = smoothstep(0.90, 0.78, n.y) * smoothstep(0.42, 0.62, b.y);
-    a *= 1.0 - shoulder * 0.94; b.x *= 1.0 - shoulder * 0.75;
-    float gravel = (1.0 - kept) * smoothstep(0.22, 0.46, edge);
-    b.z = max(b.z * (1.0 - shoulder), shoulder * (1.0 - kept) * (1.0 - gravel * 0.75));
-    float centre_m = (1.0 - b.y) * 9.6; // metres from the centre line
-    float wear = (exp(-pow((centre_m - 1.7) / 0.42, 2.0)) + exp(-pow((centre_m - 3.2) / 0.42, 2.0))) * saturate(b.y * 4.0) * lerp(0.4, 1.0, wfbm(wp.xz, 60));
-    float paved = b.y;
-    b.y = kept;
-    // Slope overrides the blurred splat so cliffs stay rock right up to the edge.
-    float steep = smoothstep(0.80, 0.62, n.y) * (1.0 - smoothstep(0.42, 0.62, paved));
-    b.y *= 1.0 - steep; gravel *= 1.0 - steep;
-    // Where the ground beside is deep soil, a bank up to about 50 degrees is a cut through that soil, not a cliff.
-    float earth = steep * smoothstep(0.52, 0.66, n.y) * saturate(1.0 - a.w * 1.5) * (1.0 - b.x) * smoothstep(0.35, 0.75, a.y + a.z);
-    a.xyz *= 1.0 - steep; b.xz *= 1.0 - steep; a.w = max(a.w, steep - earth);
-    b.z = max(b.z, earth * 0.75); a.y = max(a.y, earth * lerp(0.25, 0.95, wfbm(wp.xz, 90)));
-    over *= float4(1.0 - steep, 1.0 - steep * 0.6, 1.0 - steep, 1.0 - steep) * (1.0 - shoulder);
-
-    float macro = wfbm(wp.xz, 12), meso = wfbm(wp.xz, 160), fine = wfbm(wp.xz, 1536);
-    float f1 = detail_fade(view_z, 0.8), f2 = detail_fade(view_z, 0.10);
-    meso = lerp(0.5, meso, f1); fine = lerp(0.5, fine, f2);
-    // Height-aware blend: each material's own relief decides where it wins.
-    float h[7] = { 0.35 + fine * 0.3, 0.40 + meso * 0.6, 0.35 + fine * 0.5, 0.45 + meso * 0.5, 0.50 + meso * 0.35, 0.40 + fine * 0.2, 0.30 + fine * 0.35 };
-    float w[7] = { a.x, a.y, a.z, a.w, b.x, b.y, b.z };
-    float top = 0.0, sum = 0.0;
-    for (uint i = 0u; i < 7u; ++i) if (w[i] > 0.004) top = max(top, w[i] + h[i] * 0.45);
-    for (uint j = 0u; j < 7u; ++j) { w[j] = w[j] > 0.004 ? max(w[j] + h[j] * 0.45 - top + 0.22, 0.0) : 0.0; sum += w[j]; }
-
-    float rock_h;
-    float3 c[7];
-    c[0] = kSplatColor[0] * lerp(0.80, 1.15, meso) * lerp(0.86, 1.12, fine);
-    c[1] = lerp(kSplatColor[1] * float3(0.72, 0.86, 0.80), float3(0.175, 0.160, 0.058), smoothstep(0.38, 0.72, macro * 0.6 + meso * 0.4)) * lerp(0.62, 1.30, fine);
-    c[2] = lerp(kSplatColor[2], kNeedleColor, saturate(over.x * 1.2 - 0.1)) * lerp(0.80, 1.12, meso) * lerp(0.50, 1.45, fine); // broad litter or needles
-    c[3] = w[3] > 0.0 ? rock_color(wp, n, view_z, kSplatColor[3] * lerp(0.80, 1.18, macro), rock_h) : kSplatColor[3];
-    c[4] = kSplatColor[4] * lerp(0.93, 1.03, meso);
-    c[6] = kSplatColor[6] * lerp(0.72, 1.20, meso) * lerp(0.72, 1.25, fine);
-    c[5] = paving_color(wp.xz, view_z, fine) * lerp(1.0, 0.76, wear);
-
-    float rough_k[7] = { 0.88, 0.92, 0.94, 0.86, 0.62, 0.78, 0.95 };
-    Surface s; s.albedo = 0.0; s.rough = 0.0; s.metal = 0.0; s.puddle = 0.0;
-    for (uint k = 0u; k < 7u; ++k) { s.albedo += c[k] * w[k]; s.rough += rough_k[k] * w[k]; }
-    s.albedo /= max(sum, 1e-4); s.rough /= max(sum, 1e-4);
-    float soft = (w[4] + w[0] + w[5] * 1.25) / max(sum, 1e-4); // sand, snow and dressed slabs
-    // Crushed stone between the slabs and the verge.
-    float3 pebble = lerp(kSplatColor[6], kSplatColor[5], 0.45 + 0.4 * lerp(0.5, wnoise(wp.xz, 2900), f2)) * lerp(0.70, 1.10, meso);
-    s.albedo = lerp(s.albedo, pebble, gravel * 0.85) * lerp(1.0, 0.88, wear * (1.0 - kept));
-    // Scree: angular stones of a hand to a head in size, small soil between them.
-    float stones = 0.0;
-    if (over.w > 0.01) {
-        stones = smoothstep(0.30, 0.62, over.w + (meso - 0.5) * 0.8);
-        float block = lerp(0.5, wnoise(wp.xz + 17.0, 900), detail_fade(view_z, 0.3)), chip = lerp(0.5, wnoise(wp.xz + 5.0, 2600), f2);
-        float3 rubble = kSplatColor[3] * lerp(0.62, 1.22, block) * lerp(0.72, 1.20, chip) * lerp(0.86, 1.10, macro);
-        s.albedo = lerp(s.albedo, rubble, stones * 0.92); s.rough = lerp(s.rough, 0.90, stones); soft *= 1.0 - stones;
-    }
-    // Moss swells over damp ground in cushions; mud lies in the lowest places.
-    float moss = smoothstep(0.40, 0.66, over.y + (meso - 0.5) * 0.9 + (macro - 0.5) * 0.5) * (1.0 - b.x);
-    s.albedo = lerp(s.albedo, kMossColor * lerp(0.62, 1.30, fine) * lerp(0.80, 1.20, meso), moss * 0.88); s.rough = lerp(s.rough, 0.95, moss);
-    float mud = smoothstep(0.28, 0.55, over.z + (0.5 - meso) * 0.7);
-    s.albedo = lerp(s.albedo, kMudColor * lerp(0.80, 1.15, meso), mud * 0.9); s.rough = lerp(s.rough, 0.72, mud); soft = max(soft, mud * 0.5);
-    s.n = n;
-    if (stones > 0.0) s.n = bump_normal(s.n, wp.xz, 1100, 0.9 * stones * detail_fade(view_z, 0.3));
-    if (f1 > 0.0) s.n = bump_normal(s.n, wp.xz, 512, lerp(0.75, 0.22, soft) * f1);
-    if (f2 > 0.0) s.n = bump_normal(s.n, wp.xz, 4096, lerp(0.42, 0.12, soft) * f2);
-    s.albedo *= 1.0 - 0.45 * b.w; s.rough = lerp(s.rough, 0.30, b.w * 0.8);
-    if (masonry > 0.01) {
-        float3 wall_n = n;
-        float3 wall = wall_color(wp, wall_n, view_z, 0.55 + 0.45 * b.w);
-        s.albedo = lerp(s.albedo, wall, masonry); s.n = normalize(lerp(s.n, wall_n, masonry)); s.rough = lerp(s.rough, 0.88, masonry);
-    }
+    Surface kept;
+    if (level > 0.0 && !ground_cached(pixel, wp, n, ray_d, view_z, kept)) level = 0.0;
+    if (level >= 1.0) return kept;
+    Surface s = terrain_material(wp, n, view_z, first, island);
+    if (level > 0.0) { s.albedo = lerp(s.albedo, kept.albedo, level); s.rough = lerp(s.rough, kept.rough, level); s.n = normalize(lerp(s.n, kept.n, level)); }
     return s;
 }
 
@@ -622,9 +526,9 @@ Surface prop_material(GpuVisInstance inst, float3 wp, float3 wn, float3 lp, floa
     eval_material(inst, op, wn, uv, 0.0, 0.0, s.albedo, s.rough, s.metal, s.n, s.puddle);
     return s;
 }
-Surface world_material(GpuVisInstance inst, float3 wp, float3 wn, float3 lp, float3 ln, float2 uv, float view_z) {
+Surface world_material(GpuVisInstance inst, uint2 pixel, float3 wp, float3 wn, float3 ray_d, float3 lp, float3 ln, float2 uv, float view_z) {
     uint style = uint(inst.mat_extra.z);
-    if (style == 8u) return terrain_material(wp, wn, view_z, inst.mat_extra.w > 0.5);
+    if (style == 8u) return ground_material(pixel, wp, wn, ray_d, view_z, inst.mat_extra.w > 0.5);
     bool grounded = view_z < 260.0 && (style == 0u || style == 5u || style == 9u || style == 10u || style == 12u);
     Splat splat = splat_of(float4(0.0, 0.0, 0.0, 1.0), 0.0);
     if (grounded || style == 9u || (style >= 16u && uv.y < 0.0)) (void)surf_splat(wp.xz, view_z > 170.0 ? 1u : 0u, splat);
@@ -746,7 +650,7 @@ void gbuffer_main(uint3 tid : SV_DispatchThreadID) {
             if (dot(gn, -ray_d) < 0.0) wn = -wn; // a real back face, not an interpolated grazing normal
         }
         float vz = max(-mul_rows(lubo.view_r, float4(wp, 1.0)).z, 0.05);
-        s = world_material(inst, wp, wn, lp, ln, uv0 * b0 + uv1 * b1 + uv2 * b2, vz);
+        s = world_material(inst, tid.xy, wp, wn, ray_d, lp, ln, uv0 * b0 + uv1 * b1 + uv2 * b2, vz);
     }
     // What real surfaces reflect, a little inside the limits so that half floats cannot round out of them.
     // Leaves (-1) are left alone: their colour includes the shade of the crown.

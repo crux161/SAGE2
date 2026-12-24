@@ -1,0 +1,118 @@
+{
+  "asset": {
+    "version": "2.0",
+    "generator": "Meiro Iso"
+  },
+  "scene": 0,
+  "scenes": [
+    {
+      "name": "dune_grass_lod1",
+      "nodes": [
+        0
+      ]
+    }
+  ],
+  "nodes": [
+    {
+      "mesh": 0,
+      "name": "dune_grass_lod1.leaf"
+    }
+  ],
+  "meshes": [
+    {
+      "name": "leaf",
+      "primitives": [
+        {
+          "attributes": {
+            "POSITION": 0,
+            "NORMAL": 1,
+            "COLOR_0": 2,
+            "_WEATHER": 3
+          },
+          "indices": 4,
+          "material": 0
+        }
+      ]
+    }
+  ],
+  "materials": [
+    {
+      "name": "leaf",
+      "pbrMetallicRoughness": {
+        "metallicFactor": 0,
+        "roughnessFactor": 0.62
+      },
+      "doubleSided": true
+    }
+  ],
+  "accessors": [
+    {
+      "bufferView": 0,
+      "byteOffset": 0,
+      "componentType": 5126,
+      "type": "VEC3",
+      "count": 1605,
+      "min": [
+        -0.28618027485349495,
+        -0.019,
+        -0.4655169404975143
+      ],
+      "max": [
+        0.8763643847580835,
+        0.7629393128193787,
+        0.5080742277505318
+      ]
+    },
+    {
+      "bufferView": 0,
+      "byteOffset": 12,
+      "componentType": 5126,
+      "type": "VEC3",
+      "count": 1605
+    },
+    {
+      "bufferView": 0,
+      "byteOffset": 24,
+      "componentType": 5121,
+      "type": "VEC4",
+      "count": 1605,
+      "normalized": true
+    },
+    {
+      "bufferView": 0,
+      "byteOffset": 28,
+      "componentType": 5121,
+      "type": "VEC4",
+      "count": 1605,
+      "normalized": true
+    },
+    {
+      "bufferView": 1,
+      "byteOffset": 0,
+      "componentType": 5123,
+      "type": "SCALAR",
+      "count": 3327
+    }
+  ],
+  "bufferViews": [
+    {
+      "buffer": 0,
+      "byteLength": 51360,
+      "byteOffset": 0,
+      "target": 34962,
+      "byteStride": 32
+    },
+    {
+      "buffer": 0,
+      "byteLength": 6654,
+      "byteOffset": 51360,
+      "target": 34963
+    }
+  ],
+  "buffers": [
+    {
+      "uri": "dune_grass_lod1.bin",
+      "byteLength": 58014
+    }
+  ]
+}

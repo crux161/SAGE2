@@ -1,0 +1,118 @@
+{
+  "asset": {
+    "version": "2.0",
+    "generator": "Meiro Iso"
+  },
+  "scene": 0,
+  "scenes": [
+    {
+      "name": "anemone_lod1",
+      "nodes": [
+        0
+      ]
+    }
+  ],
+  "nodes": [
+    {
+      "mesh": 0,
+      "name": "anemone_lod1.anemone"
+    }
+  ],
+  "meshes": [
+    {
+      "name": "anemone",
+      "primitives": [
+        {
+          "attributes": {
+            "POSITION": 0,
+            "NORMAL": 1,
+            "COLOR_0": 2,
+            "_WEATHER": 3
+          },
+          "indices": 4,
+          "material": 0
+        }
+      ]
+    }
+  ],
+  "materials": [
+    {
+      "name": "anemone",
+      "pbrMetallicRoughness": {
+        "metallicFactor": 0,
+        "roughnessFactor": 0.32
+      },
+      "doubleSided": true
+    }
+  ],
+  "accessors": [
+    {
+      "bufferView": 0,
+      "byteOffset": 0,
+      "componentType": 5126,
+      "type": "VEC3",
+      "count": 659,
+      "min": [
+        -0.14158619491023916,
+        -0.02337,
+        -0.13377516616752844
+      ],
+      "max": [
+        0.16025703879475778,
+        0.160016562885586,
+        0.14780603734091508
+      ]
+    },
+    {
+      "bufferView": 0,
+      "byteOffset": 12,
+      "componentType": 5126,
+      "type": "VEC3",
+      "count": 659
+    },
+    {
+      "bufferView": 0,
+      "byteOffset": 24,
+      "componentType": 5121,
+      "type": "VEC4",
+      "count": 659,
+      "normalized": true
+    },
+    {
+      "bufferView": 0,
+      "byteOffset": 28,
+      "componentType": 5121,
+      "type": "VEC4",
+      "count": 659,
+      "normalized": true
+    },
+    {
+      "bufferView": 1,
+      "byteOffset": 0,
+      "componentType": 5123,
+      "type": "SCALAR",
+      "count": 3330
+    }
+  ],
+  "bufferViews": [
+    {
+      "buffer": 0,
+      "byteLength": 21088,
+      "byteOffset": 0,
+      "target": 34962,
+      "byteStride": 32
+    },
+    {
+      "buffer": 0,
+      "byteLength": 6660,
+      "byteOffset": 21088,
+      "target": 34963
+    }
+  ],
+  "buffers": [
+    {
+      "uri": "anemone_lod1.bin",
+      "byteLength": 27748
+    }
+  ]
+}

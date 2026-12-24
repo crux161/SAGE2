@@ -1,0 +1,206 @@
+{
+  "asset": {
+    "version": "2.0",
+    "generator": "Meiro Iso"
+  },
+  "scene": 0,
+  "scenes": [
+    {
+      "name": "seaside_daisy_lod1",
+      "nodes": [
+        0,
+        1
+      ]
+    }
+  ],
+  "nodes": [
+    {
+      "mesh": 0,
+      "name": "seaside_daisy_lod1.leaf"
+    },
+    {
+      "mesh": 1,
+      "name": "seaside_daisy_lod1.petal"
+    }
+  ],
+  "meshes": [
+    {
+      "name": "leaf",
+      "primitives": [
+        {
+          "attributes": {
+            "POSITION": 0,
+            "NORMAL": 1,
+            "COLOR_0": 2,
+            "_WEATHER": 3
+          },
+          "indices": 4,
+          "material": 0
+        }
+      ]
+    },
+    {
+      "name": "petal",
+      "primitives": [
+        {
+          "attributes": {
+            "POSITION": 5,
+            "NORMAL": 6,
+            "COLOR_0": 7,
+            "_WEATHER": 8
+          },
+          "indices": 9,
+          "material": 1
+        }
+      ]
+    }
+  ],
+  "materials": [
+    {
+      "name": "leaf",
+      "pbrMetallicRoughness": {
+        "metallicFactor": 0,
+        "roughnessFactor": 0.62
+      },
+      "doubleSided": true
+    },
+    {
+      "name": "petal",
+      "pbrMetallicRoughness": {
+        "metallicFactor": 0,
+        "roughnessFactor": 0.68
+      },
+      "doubleSided": true
+    }
+  ],
+  "accessors": [
+    {
+      "bufferView": 0,
+      "byteOffset": 0,
+      "componentType": 5126,
+      "type": "VEC3",
+      "count": 1104,
+      "min": [
+        -0.3373985922245346,
+        -0.002645899924076228,
+        -0.2564716018456931
+      ],
+      "max": [
+        0.25518491892312034,
+        0.2797850289840734,
+        0.3249957031282595
+      ]
+    },
+    {
+      "bufferView": 0,
+      "byteOffset": 12,
+      "componentType": 5126,
+      "type": "VEC3",
+      "count": 1104
+    },
+    {
+      "bufferView": 0,
+      "byteOffset": 24,
+      "componentType": 5121,
+      "type": "VEC4",
+      "count": 1104,
+      "normalized": true
+    },
+    {
+      "bufferView": 0,
+      "byteOffset": 28,
+      "componentType": 5121,
+      "type": "VEC4",
+      "count": 1104,
+      "normalized": true
+    },
+    {
+      "bufferView": 1,
+      "byteOffset": 0,
+      "componentType": 5123,
+      "type": "SCALAR",
+      "count": 1932
+    },
+    {
+      "bufferView": 2,
+      "byteOffset": 0,
+      "componentType": 5126,
+      "type": "VEC3",
+      "count": 1836,
+      "min": [
+        -0.2960780105398056,
+        0.12740876622167274,
+        -0.27050644474401236
+      ],
+      "max": [
+        0.264774042943551,
+        0.2870278619147429,
+        0.33905992170909754
+      ]
+    },
+    {
+      "bufferView": 2,
+      "byteOffset": 12,
+      "componentType": 5126,
+      "type": "VEC3",
+      "count": 1836
+    },
+    {
+      "bufferView": 2,
+      "byteOffset": 24,
+      "componentType": 5121,
+      "type": "VEC4",
+      "count": 1836,
+      "normalized": true
+    },
+    {
+      "bufferView": 2,
+      "byteOffset": 28,
+      "componentType": 5121,
+      "type": "VEC4",
+      "count": 1836,
+      "normalized": true
+    },
+    {
+      "bufferView": 3,
+      "byteOffset": 0,
+      "componentType": 5123,
+      "type": "SCALAR",
+      "count": 3366
+    }
+  ],
+  "bufferViews": [
+    {
+      "buffer": 0,
+      "byteLength": 35328,
+      "byteOffset": 0,
+      "target": 34962,
+      "byteStride": 32
+    },
+    {
+      "buffer": 0,
+      "byteLength": 3864,
+      "byteOffset": 35328,
+      "target": 34963
+    },
+    {
+      "buffer": 0,
+      "byteLength": 58752,
+      "byteOffset": 39192,
+      "target": 34962,
+      "byteStride": 32
+    },
+    {
+      "buffer": 0,
+      "byteLength": 6732,
+      "byteOffset": 97944,
+      "target": 34963
+    }
+  ],
+  "buffers": [
+    {
+      "uri": "seaside_daisy_lod1.bin",
+      "byteLength": 104676
+    }
+  ]
+}

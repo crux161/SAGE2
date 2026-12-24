@@ -1,0 +1,363 @@
+{
+  "asset": {
+    "version": "2.0",
+    "generator": "Meiro Iso"
+  },
+  "scene": 0,
+  "scenes": [
+    {
+      "name": "flag_pine_lod1",
+      "nodes": [
+        0,
+        1,
+        2
+      ]
+    }
+  ],
+  "nodes": [
+    {
+      "mesh": 0,
+      "name": "flag_pine_lod1.pine"
+    },
+    {
+      "mesh": 1,
+      "name": "flag_pine_lod1.heartwood"
+    },
+    {
+      "mesh": 2,
+      "name": "flag_pine_lod1.spray"
+    }
+  ],
+  "meshes": [
+    {
+      "name": "pine",
+      "primitives": [
+        {
+          "attributes": {
+            "POSITION": 0,
+            "NORMAL": 1,
+            "COLOR_0": 2,
+            "_WEATHER": 3,
+            "TANGENT": 4,
+            "TEXCOORD_0": 5
+          },
+          "indices": 6,
+          "material": 0
+        }
+      ]
+    },
+    {
+      "name": "heartwood",
+      "primitives": [
+        {
+          "attributes": {
+            "POSITION": 7,
+            "NORMAL": 8,
+            "COLOR_0": 9,
+            "_WEATHER": 10
+          },
+          "indices": 11,
+          "material": 1
+        }
+      ]
+    },
+    {
+      "name": "spray",
+      "primitives": [
+        {
+          "attributes": {
+            "POSITION": 12,
+            "NORMAL": 13,
+            "COLOR_0": 14,
+            "_WEATHER": 15,
+            "TEXCOORD_0": 16
+          },
+          "indices": 17,
+          "material": 2
+        }
+      ]
+    }
+  ],
+  "materials": [
+    {
+      "name": "pine",
+      "pbrMetallicRoughness": {
+        "metallicFactor": 0,
+        "roughnessFactor": 1,
+        "baseColorTexture": {
+          "index": 0
+        },
+        "metallicRoughnessTexture": {
+          "index": 1
+        }
+      },
+      "occlusionTexture": {
+        "index": 1,
+        "strength": 0.48
+      },
+      "normalTexture": {
+        "index": 2,
+        "scale": 0.82
+      }
+    },
+    {
+      "name": "heartwood",
+      "pbrMetallicRoughness": {
+        "metallicFactor": 0,
+        "roughnessFactor": 0.88
+      }
+    },
+    {
+      "name": "spray",
+      "pbrMetallicRoughness": {
+        "metallicFactor": 0,
+        "roughnessFactor": 0.64,
+        "baseColorTexture": {
+          "index": 3
+        }
+      },
+      "alphaMode": "MASK",
+      "alphaCutoff": 0.39,
+      "doubleSided": true
+    }
+  ],
+  "accessors": [
+    {
+      "bufferView": 0,
+      "byteOffset": 0,
+      "componentType": 5126,
+      "type": "VEC3",
+      "count": 2407,
+      "min": [
+        -1.068194921159477,
+        -0.24,
+        -1.6739964255424742
+      ],
+      "max": [
+        4.543134536077129,
+        3.5757708913464556,
+        1.7181369686418777
+      ]
+    },
+    {
+      "bufferView": 0,
+      "byteOffset": 12,
+      "componentType": 5126,
+      "type": "VEC3",
+      "count": 2407
+    },
+    {
+      "bufferView": 0,
+      "byteOffset": 48,
+      "componentType": 5121,
+      "type": "VEC4",
+      "count": 2407,
+      "normalized": true
+    },
+    {
+      "bufferView": 0,
+      "byteOffset": 52,
+      "componentType": 5121,
+      "type": "VEC4",
+      "count": 2407,
+      "normalized": true
+    },
+    {
+      "bufferView": 0,
+      "byteOffset": 24,
+      "componentType": 5126,
+      "type": "VEC4",
+      "count": 2407
+    },
+    {
+      "bufferView": 0,
+      "byteOffset": 40,
+      "componentType": 5126,
+      "type": "VEC2",
+      "count": 2407
+    },
+    {
+      "bufferView": 1,
+      "byteOffset": 0,
+      "componentType": 5123,
+      "type": "SCALAR",
+      "count": 9216
+    },
+    {
+      "bufferView": 2,
+      "byteOffset": 0,
+      "componentType": 5126,
+      "type": "VEC3",
+      "count": 1293,
+      "min": [
+        -1.068194921159477,
+        -0.08591930272775536,
+        -1.6739964255424742
+      ],
+      "max": [
+        4.543134536077129,
+        3.5757708913464556,
+        1.7181369686418777
+      ]
+    },
+    {
+      "bufferView": 2,
+      "byteOffset": 12,
+      "componentType": 5126,
+      "type": "VEC3",
+      "count": 1293
+    },
+    {
+      "bufferView": 2,
+      "byteOffset": 24,
+      "componentType": 5121,
+      "type": "VEC4",
+      "count": 1293,
+      "normalized": true
+    },
+    {
+      "bufferView": 2,
+      "byteOffset": 28,
+      "componentType": 5121,
+      "type": "VEC4",
+      "count": 1293,
+      "normalized": true
+    },
+    {
+      "bufferView": 3,
+      "byteOffset": 0,
+      "componentType": 5123,
+      "type": "SCALAR",
+      "count": 1293
+    },
+    {
+      "bufferView": 4,
+      "byteOffset": 0,
+      "componentType": 5126,
+      "type": "VEC3",
+      "count": 2304,
+      "min": [
+        0.4351499000405373,
+        1.0110116189013023,
+        -2.074982724487121
+      ],
+      "max": [
+        5.132963897190372,
+        4.196605710048844,
+        2.190806009213758
+      ]
+    },
+    {
+      "bufferView": 4,
+      "byteOffset": 12,
+      "componentType": 5126,
+      "type": "VEC3",
+      "count": 2304
+    },
+    {
+      "bufferView": 4,
+      "byteOffset": 32,
+      "componentType": 5121,
+      "type": "VEC4",
+      "count": 2304,
+      "normalized": true
+    },
+    {
+      "bufferView": 4,
+      "byteOffset": 36,
+      "componentType": 5121,
+      "type": "VEC4",
+      "count": 2304,
+      "normalized": true
+    },
+    {
+      "bufferView": 4,
+      "byteOffset": 24,
+      "componentType": 5126,
+      "type": "VEC2",
+      "count": 2304
+    },
+    {
+      "bufferView": 5,
+      "byteOffset": 0,
+      "componentType": 5123,
+      "type": "SCALAR",
+      "count": 3456
+    }
+  ],
+  "bufferViews": [
+    {
+      "buffer": 0,
+      "byteLength": 134792,
+      "byteOffset": 0,
+      "target": 34962,
+      "byteStride": 56
+    },
+    {
+      "buffer": 0,
+      "byteLength": 18432,
+      "byteOffset": 134792,
+      "target": 34963
+    },
+    {
+      "buffer": 0,
+      "byteLength": 41376,
+      "byteOffset": 153224,
+      "target": 34962,
+      "byteStride": 32
+    },
+    {
+      "buffer": 0,
+      "byteLength": 2586,
+      "byteOffset": 194600,
+      "target": 34963
+    },
+    {
+      "buffer": 0,
+      "byteLength": 92160,
+      "byteOffset": 197188,
+      "target": 34962,
+      "byteStride": 40
+    },
+    {
+      "buffer": 0,
+      "byteLength": 6912,
+      "byteOffset": 289348,
+      "target": 34963
+    }
+  ],
+  "buffers": [
+    {
+      "uri": "flag_pine_lod1.bin",
+      "byteLength": 296260
+    }
+  ],
+  "images": [
+    {
+      "uri": "maps/pine_bark_diff_1k.jpg"
+    },
+    {
+      "uri": "maps/pine_bark_arm_1k.jpg"
+    },
+    {
+      "uri": "maps/pine_bark_nor_gl_1k.jpg"
+    },
+    {
+      "uri": "maps/shoots.png"
+    }
+  ],
+  "textures": [
+    {
+      "source": 0
+    },
+    {
+      "source": 1
+    },
+    {
+      "source": 2
+    },
+    {
+      "source": 3
+    }
+  ]
+}

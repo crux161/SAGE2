@@ -1,0 +1,6 @@
+numpy==2.5.5
+scipy==1.18.1
+scikit-image==0.26.0
+trimesh==5.2.6
+pymeshlab==2025.7.post1
+Pillow==13.0.0

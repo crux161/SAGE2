@@ -95,6 +95,7 @@ struct ClusterCookOptions {
     bool displaceable{false};
     std::uint32_t material_hint{0};
     float weld_epsilon{1e-5f};
+    bool keep_uv{false}; // uv is a material, not a position on a texture: vertices that differ in it stay apart
 };
 
 // Cooks arbitrary triangle geometry into a monotonic multi-LOD Cluster-DAG packed into

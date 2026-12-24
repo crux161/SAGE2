@@ -301,6 +301,13 @@ int main(void) {
     printf("offset.Sage2ViewportApi.overlay_get\t%zu\n", offsetof(Sage2ViewportApi, overlay_get));
     printf("offset.Sage2ViewportApi.pick_ray\t%zu\n", offsetof(Sage2ViewportApi, pick_ray));
     printf("offset.Sage2ViewportApi.gizmo_drag\t%zu\n", offsetof(Sage2ViewportApi, gizmo_drag));
+    printf("offset.Sage2ViewportApi.pick_ray_world\t%zu\n", offsetof(Sage2ViewportApi, pick_ray_world));
+    printf("offset.Sage2ViewportApi.gizmo_drag_world\t%zu\n", offsetof(Sage2ViewportApi, gizmo_drag_world));
+    printf("size.Sage2WorldPickResult\t%zu\nalign.Sage2WorldPickResult\t%zu\n", sizeof(Sage2WorldPickResult), _Alignof(Sage2WorldPickResult));
+    printf("offset.Sage2WorldPickResult.position\t%zu\n", offsetof(Sage2WorldPickResult, position));
+    printf("offset.Sage2WorldPickResult.distance\t%zu\n", offsetof(Sage2WorldPickResult, distance));
+    printf("offset.Sage2WorldPickResult.gizmo_axis\t%zu\n", offsetof(Sage2WorldPickResult, gizmo_axis));
+    printf("offset.Sage2WorldPickResult.hit\t%zu\n", offsetof(Sage2WorldPickResult, hit));
     printf("constant.viewport_version\t%u\n", SAGE2_VIEWPORT_ABI_VERSION);
     printf("size.Sage2AtmosphereSettings\t%zu\nalign.Sage2AtmosphereSettings\t%zu\n", sizeof(Sage2AtmosphereSettings), _Alignof(Sage2AtmosphereSettings));
     printf("offset.Sage2AtmosphereSettings.sun_elevation_deg\t%zu\n", offsetof(Sage2AtmosphereSettings, sun_elevation_deg));
@@ -420,6 +427,7 @@ int main(void) {
     printf("offset.Sage2WorldCookDesc.seed\t%zu\n", offsetof(Sage2WorldCookDesc, seed));
     printf("offset.Sage2WorldCookDesc.flags\t%zu\n", offsetof(Sage2WorldCookDesc, flags));
     printf("offset.Sage2WorldCookDesc.reserved\t%zu\n", offsetof(Sage2WorldCookDesc, reserved));
+    printf("offset.Sage2WorldCookDesc.utf8_biomes\t%zu\n", offsetof(Sage2WorldCookDesc, utf8_biomes));
     printf("size.Sage2WorldCookResult\t%zu\nalign.Sage2WorldCookResult\t%zu\n", sizeof(Sage2WorldCookResult), _Alignof(Sage2WorldCookResult));
     printf("offset.Sage2WorldCookResult.raw_bytes\t%zu\n", offsetof(Sage2WorldCookResult, raw_bytes));
     printf("offset.Sage2WorldCookResult.file_bytes\t%zu\n", offsetof(Sage2WorldCookResult, file_bytes));
@@ -441,7 +449,7 @@ int main(void) {
     printf("offset.Sage2WorldSettings.vram_page_budget\t%zu\n", offsetof(Sage2WorldSettings, vram_page_budget));
     printf("offset.Sage2WorldSettings.biome_atmosphere\t%zu\n", offsetof(Sage2WorldSettings, biome_atmosphere));
     printf("offset.Sage2WorldSettings.terrain_sun_shadows\t%zu\n", offsetof(Sage2WorldSettings, terrain_sun_shadows));
-    printf("offset.Sage2WorldSettings.reserved\t%zu\n", offsetof(Sage2WorldSettings, reserved));
+    printf("offset.Sage2WorldSettings.terrain_direct\t%zu\n", offsetof(Sage2WorldSettings, terrain_direct));
     printf("size.Sage2WorldStats\t%zu\nalign.Sage2WorldStats\t%zu\n", sizeof(Sage2WorldStats), _Alignof(Sage2WorldStats));
     printf("offset.Sage2WorldStats.bytes_read\t%zu\n", offsetof(Sage2WorldStats, bytes_read));
     printf("offset.Sage2WorldStats.nodes_streamed_in\t%zu\n", offsetof(Sage2WorldStats, nodes_streamed_in));
@@ -475,6 +483,11 @@ int main(void) {
     printf("offset.Sage2WorldStats.io_p50_ms\t%zu\n", offsetof(Sage2WorldStats, io_p50_ms));
     printf("offset.Sage2WorldStats.io_p95_ms\t%zu\n", offsetof(Sage2WorldStats, io_p95_ms));
     printf("offset.Sage2WorldStats.io_max_ms\t%zu\n", offsetof(Sage2WorldStats, io_max_ms));
+    printf("offset.Sage2WorldStats.pages_decoded_in_place\t%zu\n", offsetof(Sage2WorldStats, pages_decoded_in_place));
+    printf("offset.Sage2WorldStats.pages_copied\t%zu\n", offsetof(Sage2WorldStats, pages_copied));
+    printf("offset.Sage2WorldStats.ground_pages_composed\t%zu\n", offsetof(Sage2WorldStats, ground_pages_composed));
+    printf("offset.Sage2WorldStats.ground_pages_resident\t%zu\n", offsetof(Sage2WorldStats, ground_pages_resident));
+    printf("offset.Sage2WorldStats.ground_pages_waiting\t%zu\n", offsetof(Sage2WorldStats, ground_pages_waiting));
     printf("size.Sage2WorldSurfaceSample\t%zu\nalign.Sage2WorldSurfaceSample\t%zu\n", sizeof(Sage2WorldSurfaceSample), _Alignof(Sage2WorldSurfaceSample));
     printf("offset.Sage2WorldSurfaceSample.height\t%zu\n", offsetof(Sage2WorldSurfaceSample, height));
     printf("offset.Sage2WorldSurfaceSample.standing_height\t%zu\n", offsetof(Sage2WorldSurfaceSample, standing_height));
@@ -532,6 +545,9 @@ int main(void) {
     printf("offset.Sage2WorldRayHit.reserved\t%zu\n", offsetof(Sage2WorldRayHit, reserved));
     printf("offset.Sage2WorldApi.overrides_snapshot\t%zu\n", offsetof(Sage2WorldApi, overrides_snapshot));
     printf("offset.Sage2WorldApi.raycast\t%zu\n", offsetof(Sage2WorldApi, raycast));
+    printf("offset.Sage2WorldApi.biomes_check\t%zu\n", offsetof(Sage2WorldApi, biomes_check));
+    printf("offset.Sage2WorldApi.biomes_text\t%zu\n", offsetof(Sage2WorldApi, biomes_text));
+    printf("offset.Sage2WorldApi.grade_cube_set\t%zu\n", offsetof(Sage2WorldApi, grade_cube_set));
     printf("constant.world_version\t%u\n", SAGE2_WORLD_ABI_VERSION);
     printf("size.Sage2SceneNode\t%zu\nalign.Sage2SceneNode\t%zu\n",sizeof(Sage2SceneNode),_Alignof(Sage2SceneNode));
     printf("offset.Sage2SceneNode.entity\t%zu\n",offsetof(Sage2SceneNode,entity));

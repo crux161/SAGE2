@@ -96,7 +96,7 @@ constexpr const char* kWorkspaceNames[] = {"Layout", "Look-Dev", "Sculpt", "Worl
 constexpr int kWorkspaces = 4;
 constexpr const char* kSettingsVersion = "layout/v1";
 
-bool same(const Sage2Transform& a, const Sage2Transform& b) {
+bool same(const Pose& a, const Pose& b) {
     return a.position.x == b.position.x && a.position.y == b.position.y && a.position.z == b.position.z &&
            a.rotation.x == b.rotation.x && a.rotation.y == b.rotation.y && a.rotation.z == b.rotation.z &&
            a.rotation.w == b.rotation.w && a.scale.x == b.scale.x && a.scale.y == b.scale.y && a.scale.z == b.scale.z;
@@ -247,8 +247,8 @@ public:
             else console_->append(SAGE2_LOG_WARNING, "The brush needs terrain under the cursor.");
             return;
         }
-        Sage2PickResult hit{};
-        if (session_->viewport.pick_ray(session_->engine, nx, ny, aspect, &hit) != SAGE2_OK) return;
+        Sage2WorldPickResult hit{};
+        if (session_->viewport.pick_ray_world(session_->engine, nx, ny, aspect, &hit) != SAGE2_OK) return;
         if (hit.gizmo_axis != SAGE2_GIZMO_AXIS_NONE && selected_) {
             activeAxis_ = hit.gizmo_axis;
             hoveredAxis_ = hit.gizmo_axis;
@@ -271,8 +271,8 @@ public:
         if (activeAxis_ != SAGE2_GIZMO_AXIS_NONE && selected_) {
             const std::uint32_t gmode = currentGizmoMode();
             if (gmode != SAGE2_GIZMO_MODE_NONE) {
-                Sage2Transform next{};
-                if (session_->viewport.gizmo_drag(session_->engine, selected_, gmode, activeAxis_,
+                Pose next{};
+                if (session_->viewport.gizmo_drag_world(session_->engine, selected_, gmode, activeAxis_,
                                                   gizmoPrevNx_, gizmoPrevNy_, nx, ny, aspect, &next) == SAGE2_OK) {
                     gizmoPrevNx_ = nx;
                     gizmoPrevNy_ = ny;
@@ -282,8 +282,8 @@ public:
             return;
         }
         if (selected_ && currentGizmoMode() != SAGE2_GIZMO_MODE_NONE) {
-            Sage2PickResult hit{};
-            if (session_->viewport.pick_ray(session_->engine, nx, ny, aspect, &hit) == SAGE2_OK &&
+            Sage2WorldPickResult hit{};
+            if (session_->viewport.pick_ray_world(session_->engine, nx, ny, aspect, &hit) == SAGE2_OK &&
                 hit.gizmo_axis != hoveredAxis_) {
                 hoveredAxis_ = hit.gizmo_axis;
                 syncViewportOverlay();
@@ -305,14 +305,14 @@ private:
     // --------------------------------------------------------- undo commands
     class TransformCommand final : public QUndoCommand {
     public:
-        TransformCommand(Lab& lab, Sage2Entity entity, Sage2Transform before, Sage2Transform after, const QString& text)
+        TransformCommand(Lab& lab, Sage2Entity entity, Pose before, Pose after, const QString& text)
             : QUndoCommand(text), lab_{lab}, entity_{entity}, before_{before}, after_{after} {}
         void undo() override { lab_.applyTransform(entity_, before_); }
         void redo() override { if (applied_) lab_.applyTransform(entity_, after_); applied_ = true; }
     private:
         Lab& lab_;
         Sage2Entity entity_;
-        Sage2Transform before_, after_;
+        Pose before_, after_;
         bool applied_{}; // the edit was already applied live when pushed
     };
     class RenderableCommand final : public QUndoCommand {
@@ -641,9 +641,9 @@ private:
         outliner_->addRenderable = [this] { addEntity(true); };
         outliner_->duplicate = [this] { duplicateSelected(); };
         outliner_->remove = [this] { removeSelected(); };
-        inspector_->transformEdited = [this](Sage2Entity e, Sage2Transform t) { editTransform(e, t); };
+        inspector_->transformEdited = [this](Sage2Entity e, Pose t) { editTransform(e, t); };
         inspector_->transformCommitted = [this] { commitEdit(); };
-        inspector_->transformReset = [this](Sage2Entity e, Sage2Transform t) {
+        inspector_->transformReset = [this](Sage2Entity e, Pose t) {
             commitEdit();
             if (auto before = cached(e)) undo_.push(new TransformCommand(*this, e, before->transform, t, "Reset transform"));
             applyTransform(e, t);
@@ -1180,7 +1180,7 @@ private:
         auto t = view->transform;
         QString text;
         if (tool_ == Tool::Move || tool_ == Tool::Select) {
-            const float step = coarse ? 0.25f : 0.05f;
+            const double step = coarse ? 0.25 : 0.05;
             t.position.x += dx * step;
             t.position.y += dy * step;
             text = "Move";
@@ -1243,8 +1243,8 @@ private:
     }
 
     // ------------------------------------------------------- engine edits
-    void applyTransform(Sage2Entity entity, const Sage2Transform& t) {
-        if (session_->core.transform_set(session_->engine, entity, &t) != SAGE2_OK) {
+    void applyTransform(Sage2Entity entity, const Pose& t) {
+        if (session_->world.entity_transform_set(session_->engine, entity, &t) != SAGE2_OK) {
             console_->append(SAGE2_LOG_WARNING, QString("Entity #%1 no longer exists; transform not applied.").arg(entity));
             return;
         }
@@ -1274,14 +1274,14 @@ private:
         QTimer::singleShot(0, this, [this, entity, old, name] { undo_.push(new RenameCommand(*this, entity, old, name)); });
     }
 
-    void editTransform(Sage2Entity entity, const Sage2Transform& t) {
+    void editTransform(Sage2Entity entity, const Pose& t) {
         auto view = cached(entity);
         if (!view) return;
         if (!edit_.active || edit_.entity != entity) {
             commitEdit();
             edit_ = {entity, view->transform, true};
         }
-        if (session_->core.transform_set(session_->engine, entity, &t) == SAGE2_OK) view->transform = t;
+        if (session_->world.entity_transform_set(session_->engine, entity, &t) == SAGE2_OK) view->transform = t;
     }
 
     void commitEdit() {
@@ -1290,6 +1290,16 @@ private:
         auto view = cached(edit_.entity);
         if (view && !same(view->transform, edit_.before))
             undo_.push(new TransformCommand(*this, edit_.entity, edit_.before, view->transform, "Edit transform"));
+    }
+
+    // Where a new entity goes in an open world: on whatever the view centre looks at, else 10 m ahead.
+    std::optional<Sage2WorldPosition> placement() const {
+        Sage2WorldPosition eye{}; Sage2Camera lens{};
+        if (!worldPose(eye, lens)) return {};
+        Sage2WorldPickResult hit{};
+        if (session_->viewport.pick_ray_world(session_->engine, 0.5f, 0.5f, 1.0f, &hit) == SAGE2_OK && hit.hit != SAGE2_PICK_NOTHING && hit.distance < 500.0f) return hit.position;
+        const auto a = worldAxes(lens);
+        return Sage2WorldPosition{eye.x + a.fx * 10.0, eye.y + a.fy * 10.0, eye.z + a.fz * 10.0};
     }
 
     void addEntity(bool renderable) {
@@ -1302,11 +1312,12 @@ private:
         }
         ++created_;
         if (renderable) {
-            Sage2Transform t{};
-            session_->core.transform_get(session_->engine, entity, &t);
-            t.position = {-0.55f + 0.2f * static_cast<float>(created_ % 6), 0.45f, 0.5f};
+            Pose t{};
+            t.rotation.w = 1.0f;
+            t.position = {-0.55 + 0.2 * (created_ % 6), 0.45, 0.5};
             t.scale = {0.35f, 0.35f, 1.0f};
-            session_->core.transform_set(session_->engine, entity, &t);
+            if (const auto at = placement()) { t.position = *at; t.position.y += 0.5; t.scale = {1, 1, 1}; }
+            session_->world.entity_transform_set(session_->engine, entity, &t);
             Sage2Renderable r{};
             for (const auto& a : assets_) {
                 if (a.info.type == SAGE2_ASSET_MESH && !r.mesh) r.mesh = a.info.handle;
@@ -1328,9 +1339,9 @@ private:
         Sage2Entity entity{};
         if (session_->core.entity_create(session_->engine, &entity) != SAGE2_OK) return;
         auto t = source.transform;
-        t.position.x += 0.1f;
-        t.position.y -= 0.1f;
-        session_->core.transform_set(session_->engine, entity, &t);
+        t.position.x += 0.1;
+        t.position.y -= 0.1;
+        session_->world.entity_transform_set(session_->engine, entity, &t);
         if (source.hasRenderable) session_->core.renderable_set(session_->engine, entity, &source.renderable);
         names_[entity] = source.name + " Copy";
         console_->append(SAGE2_LOG_INFO, QString("Duplicated %1 → %2").arg(source.name, names_[entity]));
@@ -1406,7 +1417,9 @@ private:
                                     : item.has_renderable && z == .25f ? QString("Far Triangle")
                                     : QString("Entity %1").arg(++created_);
             }
-            EntityView view{item.entity, names_[item.entity], item.transform, item.has_renderable != 0, item.renderable,
+            Pose pose{};
+            s.check(s.world.entity_transform_get(s.engine, item.entity, &pose), "entity pose");
+            EntityView view{item.entity, names_[item.entity], pose, item.has_renderable != 0, item.renderable,
                             parents.value(item.entity,SAGE2_INVALID_ENTITY),{}};
             std::uint32_t metadataSize{};
             if (s.scene.metadata_read(s.engine,item.entity,nullptr,0,&metadataSize)==SAGE2_OK && metadataSize>0) {
@@ -1522,7 +1535,7 @@ private:
                     // Rotate Dragon ~65 deg around Y so its profile faces the camera clearly.
                     auto xf = e.transform;
                     xf.rotation = {0.0f, 0.5373f, 0.0f, 0.8434f};
-                    (void)session_->core.transform_set(session_->engine, e.id, &xf);
+                    (void)session_->world.entity_transform_set(session_->engine, e.id, &xf);
                     e.transform = xf;
                     names_[e.id] = "Glass Dragon (80K OBJ)";
                     e.name = "Glass Dragon (80K OBJ)";
@@ -1616,7 +1629,7 @@ private:
             std::error_code ignored;
             const auto bytes = path.toUtf8();
             std::filesystem::create_directories(std::filesystem::path{path.toStdString()}.parent_path(), ignored);
-            const Sage2WorldCookDesc desc{seed, 0, 0};
+            const Sage2WorldCookDesc desc{seed, 0, 0, {}};
             cooked_ = {};
             const auto result = session_->world.cook(session_->engine, utf8(bytes), &desc, &cooked_);
             QApplication::restoreOverrideCursor();
@@ -2050,6 +2063,7 @@ private:
         std::filesystem::create_directories(path.parent_path());
         std::ostringstream out;
         if (!out) return false;
+        out.precision(17); // 64-bit positions survive a save
         out << "SAGE2SCENE " << (imports_.isEmpty() ? 1 : 2) << "\n";
         QSet<Sage2Entity> importedEntities;
         for (auto it=imports_.cbegin();it!=imports_.cend();++it) {
@@ -2131,11 +2145,11 @@ private:
                 for (auto it=bundle.names.cbegin();it!=bundle.names.cend();++it) names_[it.key()]=it.value();
             } else if (tag == "ENTITY") {
                 Sage2Entity id{};
-                Sage2Transform t{};
+                Pose t{};
                 if (in >> id >> t.position.x >> t.position.y >> t.position.z
                        >> t.rotation.x >> t.rotation.y >> t.rotation.z >> t.rotation.w
                        >> t.scale.x >> t.scale.y >> t.scale.z) {
-                    (void)session_->core.transform_set(session_->engine, id, &t);
+                    (void)session_->world.entity_transform_set(session_->engine, id, &t);
                 }
             } else if (tag == "MATERIAL") {
                 Sage2Entity id{};
@@ -2246,7 +2260,7 @@ private:
         playing_ = false;
         // Restore authored pre-Play transforms cleanly.
         for (const auto& [id, xf] : prePlaySnapshot_) {
-            (void)session_->core.transform_set(session_->engine, id, &xf);
+            (void)session_->world.entity_transform_set(session_->engine, id, &xf);
         }
         prePlaySnapshot_.clear();
         gameplayPanel_->setPlaying(false, playRevision_);
@@ -2619,7 +2633,8 @@ private:
             if (test_ && ticks_ == 60) showMinimized();
             if (test_ && ticks_ == 67) showNormal();
             if (test_ && ticks_ == 90) replace_viewport();
-            if (!viewport_->isExposed()) {
+            // Another window may cover this one while the world self-test runs: it draws all the same.
+            if (!viewport_->isExposed() && !(m8Test_ && attached_ && !isMinimized())) {
                 if (attached_) {
                     Sage2GraphicsFrame frame{};
                     session_->check(session_->graphics.draw(session_->engine, 0, 0, 0, &frame), "Qt hidden suspension");
@@ -2940,17 +2955,17 @@ private:
                 if (ticks_ == 30) captureRequested_ = true; // gizmo_translate.ppm
                 if (ticks_ == 33) {
                     // Verify 3D Gizmo X-axis drag math + QUndoStack undo round-trip!
-                    Sage2Transform before{}, dragged{}, afterUndo{};
-                    session_->check(session_->core.transform_get(session_->engine, selected_, &before), "M3 before drag");
-                    session_->check(session_->viewport.gizmo_drag(session_->engine, selected_,
+                    Pose before{}, dragged{}, afterUndo{};
+                    session_->check(session_->world.entity_transform_get(session_->engine, selected_, &before), "M3 before drag");
+                    session_->check(session_->viewport.gizmo_drag_world(session_->engine, selected_,
                         SAGE2_GIZMO_MODE_TRANSLATE, SAGE2_GIZMO_AXIS_X, 0.50f, 0.50f, 0.62f, 0.50f, aspect, &dragged), "M3 gizmo drag");
-                    if (dragged.position.x <= before.position.x + 0.15f)
+                    if (dragged.position.x <= before.position.x + 0.15)
                         throw std::runtime_error("M3 gizmo X-axis drag did not translate entity +X");
                     editTransform(selected_, dragged);
                     commitEdit();
                     undo_.undo();
-                    session_->check(session_->core.transform_get(session_->engine, selected_, &afterUndo), "M3 after undo");
-                    if (std::abs(afterUndo.position.x - before.position.x) > 1e-4f)
+                    session_->check(session_->world.entity_transform_get(session_->engine, selected_, &afterUndo), "M3 after undo");
+                    if (afterUndo.position.x != before.position.x)
                         throw std::runtime_error("M3 undo did not restore pre-gizmo-drag transform");
                     hoveredAxis_ = SAGE2_GIZMO_AXIS_Y;
                     setTool(Tool::Rotate);
@@ -3224,7 +3239,7 @@ private:
 #ifdef SAGE2_WITH_SCRIPTING
     std::unique_ptr<sage2::player::CoreClrHost> scriptHost_;
 #endif
-    std::vector<std::pair<Sage2Entity, Sage2Transform>> prePlaySnapshot_;
+    std::vector<std::pair<Sage2Entity, Pose>> prePlaySnapshot_;
     QLibrary loader_;
     QVulkanInstance instance_;
     std::unique_ptr<Session> session_;
@@ -3248,7 +3263,7 @@ private:
     std::vector<float> lookdevFrameMs_;
     QHash<Sage2Entity, QString> names_;
     QUndoStack undo_;
-    struct { Sage2Entity entity{}; Sage2Transform before{}; bool active{}; } edit_;
+    struct { Sage2Entity entity{}; Pose before{}; bool active{}; } edit_;
     Tool tool_{Tool::Select};
     int workspace_{Layout};
     QHash<int, QByteArray> states_;

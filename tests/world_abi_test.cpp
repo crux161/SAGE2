@@ -35,11 +35,37 @@ int main(int argc, char** argv) {
     const std::string missing = path + ".missing";
     check(world.open(engine, text(missing)) != SAGE2_OK, "missing file is refused");
 
-    const Sage2WorldCookDesc desc{42, 0, 0};
+    // The world is cooked from a biome file of our own: the built-in one with thicker forest mist.
+    std::uint32_t length{};
+    ok(world.biomes_text(engine, nullptr, 0, &length), "biome text length");
+    std::string biomes(length, '\0');
+    check(world.biomes_text(engine, biomes.data(), length - 1, &length) == SAGE2_ERROR_CAPACITY, "biome text needs room");
+    ok(world.biomes_text(engine, biomes.data(), length, &length), "biome text");
+    const std::string from = "fog = 1500, 22, 16;";
+    check(biomes.find(from) != std::string::npos, "built-in forest fog");
+    std::string broken = biomes;
+    biomes.replace(biomes.find(from), from.size(), "fog = 900, 22, 16;");
+    broken.replace(broken.find(from), from.size(), "fog = thick;");
+    char why[128]{};
+    ok(world.biomes_check(text(biomes), why, sizeof why), "biome check");
+    check(why[0] == '\0', "no message for a good biome file");
+    check(world.biomes_check(text(broken), why, sizeof why) == SAGE2_ERROR_ARGUMENT && std::strstr(why, "unknown name 'thick'") && std::strncmp(why, "line ", 5) == 0, "a bad biome file is explained");
+    check(world.biomes_check(text(broken), why, 5) == SAGE2_ERROR_ARGUMENT && std::strcmp(why, "line") == 0, "the message is cut to fit");
+    Sage2WorldCookDesc desc{42, 0, 0, text(broken)};
     Sage2WorldCookResult cooked{};
+    check(world.cook(engine, view, &desc, &cooked) == SAGE2_ERROR_ARGUMENT, "a bad biome file is not cooked");
+    desc.utf8_biomes = text(biomes);
     ok(world.cook(engine, view, &desc, &cooked), "cook");
     check(cooked.nodes > 1000 && cooked.volume_nodes > 0 && cooked.file_bytes < cooked.raw_bytes, "cook result");
     ok(world.open(engine, view), "open");
+    std::string kept(biomes.size(), '\0');
+    ok(world.biomes_text(engine, kept.data(), static_cast<std::uint32_t>(kept.size()), &length), "biome text of the world");
+    check(kept == biomes && length == biomes.size(), "the world file keeps its biomes");
+    const std::string cube = "LUT_3D_SIZE 2\n0 0 0\n1 0 0\n0 1 0\n1 1 0\n0 0 1\n1 0 1\n0 1 1\n1 1 1\n";
+    ok(world.grade_cube_set(engine, SAGE2_BIOME_CITY, text(cube), why, sizeof why), "grade cube");
+    check(world.grade_cube_set(engine, SAGE2_BIOME_CITY, text(cube.substr(0, 38)), why, sizeof why) == SAGE2_ERROR_ARGUMENT && std::strstr(why, "fewer colours"), "a short cube is explained");
+    check(world.grade_cube_set(engine, SAGE2_BIOME_COUNT, text(cube), why, sizeof why) == SAGE2_ERROR_ARGUMENT, "grade biome range");
+    ok(world.grade_cube_set(engine, SAGE2_BIOME_CITY, Sage2StringView{}, nullptr, 0), "the file's own grade again");
 
     // 64-bit entity round trip far beyond float precision.
     Sage2Entity ball{};

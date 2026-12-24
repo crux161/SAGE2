@@ -407,6 +407,78 @@
             return true;
         });
         add("settle", [this] { return worldSettled(); });
+        // Entities in the world: placed on the ground 7.5 km out, clicked, dragged by a handle and undone, all in 64 bits.
+        add("entity", [this] {
+            worldClick("Teleport to City");
+            wt_->frames = 0;
+            return true;
+        });
+        add("entity settle", [this] { return worldSettled(30); });
+        add("entity drag", [this] {
+            Sage2WorldPosition eye{}; Sage2Camera lens{};
+            worldExpect(worldPose(eye, lens), "the world camera is readable");
+            lens.pitch_deg = -14.0f;
+            setWorldPose(eye, lens);
+            const auto place = placement();
+            addEntity(true);
+            Pose start = cached(selected_)->transform;
+            worldExpect(selected_ && place && start.position.x == place->x && start.position.z == place->z, "a new entity lands where the view looks");
+            Sage2AssetHandle sphere{};
+            session_->check(session_->lookdev.create_primitive_mesh(session_->engine, 0x4D385445535401ULL, SAGE2_PRIMITIVE_SPHERE, &sphere), "M8 Qt sphere");
+            auto look = cached(selected_)->renderable;
+            look.mesh = sphere;
+            applyRenderable(selected_, look);
+            const auto ball = selected_;
+            const float aspect = static_cast<float>(viewport_->width()) / static_cast<float>(std::max(1, viewport_->height()));
+            const auto scan = [&](auto&& wanted, float& u, float& v) {
+                for (v = 0.2f; v < 0.9f; v += 0.01f)
+                    for (u = 0.2f; u < 0.8f; u += 0.01f) {
+                        Sage2WorldPickResult hit{};
+                        session_->check(session_->viewport.pick_ray_world(session_->engine, u, v, aspect, &hit), "M8 Qt pick");
+                        if (wanted(hit)) return true;
+                    }
+                return false;
+            };
+            float u{}, v{};
+            select(0);
+            worldExpect(scan([&](const auto& h) { return h.hit == SAGE2_PICK_ENTITY && h.entity == ball; }, u, v), "the entity can be found by its pixels");
+            viewportLeftPress(u, v, aspect);
+            viewportLeftRelease();
+            worldExpect(selected_ == ball && currentGizmoMode() == SAGE2_GIZMO_MODE_TRANSLATE, "a click selects it and shows the handles");
+            worldExpect(scan([&](const auto& h) { return h.gizmo_axis == SAGE2_GIZMO_AXIS_X; }, u, v), "its X handle can be found by its pixels");
+            viewportLeftPress(u, v, aspect);
+            worldExpect(gizmoDragging(), "pressing the handle starts a drag");
+            for (int i = 1; i <= 8; ++i) viewportMouseMoveNorm(u + 0.01f * static_cast<float>(i), v, aspect);
+            viewportLeftRelease();
+            const auto moved = cached(ball)->transform;
+            Pose actual{};
+            session_->check(session_->world.entity_transform_get(session_->engine, ball, &actual), "M8 Qt pose");
+            worldExpect(same(actual, moved) && std::abs(moved.position.x - start.position.x) > 0.05, "the drag moved it");
+            worldExpect(moved.position.y == start.position.y && moved.position.z == start.position.z, "only along the dragged axis, to the last bit");
+            undo_.undo();
+            session_->check(session_->world.entity_transform_get(session_->engine, ball, &actual), "M8 Qt pose");
+            worldExpect(same(actual, start), "undo restores all 64 bits");
+            undo_.redo();
+            inspector_->positionField(1)->setValue(inspector_->positionField(1)->value() + 0.5);
+            commitEdit();
+            session_->check(session_->world.entity_transform_get(session_->engine, ball, &actual), "M8 Qt pose");
+            worldExpect(actual.position.x == moved.position.x && actual.position.z == moved.position.z && actual.position.y > start.position.y + 0.49, "editing one field leaves the others exact");
+            hoveredAxis_ = SAGE2_GIZMO_AXIS_NONE;
+            syncViewportOverlay();
+            wt_->frames = 0;
+            return true;
+        });
+        add("entity frames", [this] { return ++wt_->frames > 40; });
+        add("entity capture", [this] {
+            if (!worldShot("editor_gizmo")) return false;
+            // The red X handle is saturated far beyond anything in the city.
+            int red = 0;
+            for (int y = 0; y < wt_->view.height(); ++y)
+                for (int x = 0; x < wt_->view.width(); ++x) { const QColor c = wt_->view.pixelColor(x, y); red += c.red() > 170 && c.green() < 90 && c.blue() < 100; }
+            worldExpect(red > 40, "the gizmo is drawn over the streamed world");
+            removeSelected();
+            return true;
+        });
         add("workspaces", [this] {
             for (int ws : {Layout, WorldEdit, LookDev, Layout, WorldEdit}) {
                 workspaces_->setCurrent(ws);

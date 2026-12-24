@@ -14,6 +14,8 @@ struct PresentPush {
     uint fx_stage;    // 0 = tonemap, gizmo and encode; 1 = tonemap only; 2 = gizmo over the finished effects image; 3 = the same, image still sRGB-encoded
     float4 gain_sat;  // rgb gain, saturation
     float4 lift_con;  // rgb lift, contrast
+    float4 cubes0;    // how much of each biome's colour cube: coast, forest, mountain, city
+    float4 cubes1;    // islands
 };
 
 struct GizmoOverlay {
@@ -32,6 +34,8 @@ struct GizmoOverlay {
 [[vk::binding(0, 0)]] Texture2D<float4> hdr_image;
 [[vk::binding(1, 0)]] SamplerState linear_sampler;
 [[vk::binding(2, 0)]] ConstantBuffer<GizmoOverlay> gizmo;
+[[vk::binding(3, 0)]] Texture3D<float4> color_cubes; // five cubes of 32^3 stacked along z
+
 
 struct VsOut {
     float4 pos : SV_Position;
@@ -247,6 +251,18 @@ void eval_gizmo_overlay(float2 uv, inout float3 color) {
     }
 }
 
+// Encoded sRGB in and out. Texel centres are 0 and 1, so filtering never reaches the next cube.
+float3 apply_cubes(float3 color) {
+    const float3 at = saturate(color) * 31.0 + 0.5;
+    float3 graded = 0.0;
+    for (uint b = 0u; b < 5u; ++b) {
+        const float share = b < 4u ? push.cubes0[b] : push.cubes1.x;
+        if (share > 0.002) graded += share * color_cubes.SampleLevel(linear_sampler, float3(at.xy / 32.0, (at.z + 32.0 * b) / 160.0), 0.0).rgb;
+        else graded += share * color;
+    }
+    return graded;
+}
+
 [shader("fragment")]
 float4 fragment_main(VsOut input) : SV_Target0 {
     float3 color = hdr_image.SampleLevel(linear_sampler, input.uv, 0.0).rgb;
@@ -263,6 +279,7 @@ float4 fragment_main(VsOut input) : SV_Target0 {
         else if (push.tonemap_mode == 1u) color = tonemap_aces(color);
         else if (push.tonemap_mode == 2u) color = tonemap_reinhard(color);
         else color = saturate(color);
+        if (push.grade != 0u) color = srgb_to_linear(apply_cubes(linear_to_srgb(color)));
     } else {
         color = saturate(color);
     }

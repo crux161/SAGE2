@@ -157,11 +157,21 @@ public:
             const auto m = local_matrix(a);
             const auto o = position(a);
             const PrecisePosition q = *p;
-            p->x = double{m.m[0]} * q.x + double{m.m[4]} * q.y + double{m.m[8]} * q.z + (registry_.all_of<LocalMatrix>(a) ? double{m.m[12]} : o->x);
-            p->y = double{m.m[1]} * q.x + double{m.m[5]} * q.y + double{m.m[9]} * q.z + (registry_.all_of<LocalMatrix>(a) ? double{m.m[13]} : o->y);
-            p->z = double{m.m[2]} * q.x + double{m.m[6]} * q.y + double{m.m[10]} * q.z + (registry_.all_of<LocalMatrix>(a) ? double{m.m[14]} : o->z);
+            p->x = double{m.m[0]} * q.x + double{m.m[4]} * q.y + double{m.m[8]} * q.z + o->x;
+            p->y = double{m.m[1]} * q.x + double{m.m[5]} * q.y + double{m.m[9]} * q.z + o->y;
+            p->z = double{m.m[2]} * q.x + double{m.m[6]} * q.y + double{m.m[10]} * q.z + o->z;
         }
         return p;
+    }
+    // World matrix translated by -eye in doubles, so nothing is lost far from the origin.
+    [[nodiscard]] math::Mat4 relative_matrix(Sage2Entity entity, const PrecisePosition& eye) const {
+        auto m = world_matrix(entity);
+        if (const auto p = world_position(entity)) {
+            m.m[12] = static_cast<float>(p->x - eye.x);
+            m.m[13] = static_cast<float>(p->y - eye.y);
+            m.m[14] = static_cast<float>(p->z - eye.z);
+        }
+        return m;
     }
     [[nodiscard]] Result<Renderable> renderable(Sage2Entity entity) const {
         if (!registry_.valid(entity)) { return std::unexpected(SAGE2_ERROR_HANDLE); }

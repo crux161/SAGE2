@@ -110,12 +110,15 @@ public:
     // M3 Viewport Picking, Selection Outline & 3D Transform Gizmo API
     Sage2ViewportOverlay viewport_overlay() const noexcept;
     Result<void> set_viewport_overlay(const Sage2ViewportOverlay& overlay);
-    Result<Sage2PickResult> pick_ray(const Assets& assets, Scene& scene,
-                                     float norm_x, float norm_y, float aspect) const;
-    Result<Sage2Transform> gizmo_drag(const Scene& scene, Sage2Entity entity,
-                                      std::uint32_t gizmo_mode, std::uint32_t gizmo_axis,
-                                      float prev_nx, float prev_ny,
-                                      float cur_nx, float cur_ny, float aspect) const;
+    // The 64-bit eye, whichever camera call set it last, and the unit view ray through a pixel.
+    PrecisePosition eye() const noexcept;
+    math::Vec3 view_ray(float norm_x, float norm_y, float aspect) const noexcept;
+    Result<Sage2WorldPickResult> pick_ray(const Assets& assets, Scene& scene,
+                                          float norm_x, float norm_y, float aspect) const;
+    Result<Sage2WorldTransform> gizmo_drag(const Assets& assets, const Scene& scene, Sage2Entity entity,
+                                           std::uint32_t gizmo_mode, std::uint32_t gizmo_axis,
+                                           float prev_nx, float prev_ny,
+                                           float cur_nx, float cur_ny, float aspect) const;
 private:
     void release_material_texture(std::uint32_t);
     std::shared_ptr<VulkanState> state_;

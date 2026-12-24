@@ -29,7 +29,7 @@ evidence rather than unchecked feature breadth.
 | M5 — engine scale, Render Graph, profiler & cross-platform qualification | Passed on macOS arm64, 2026-12-22 *(Linux/Windows host runs pending)* | 50/50 `m03` CTests + 13/13 ASan/UBSan + 13/13 TSan; Chase-Lev work-stealing C++23 `JobSystem` + `EcsPhaseScheduler` (`Authoritative`/`Cosmetic`) + Jolt `Sage2JoltJobSystem` bridge, Vulkan 1.3+ Sync2 `RenderGraph` with VMA transient aliasing, capability-gated async queue probing, `VkPipelineCache`, `StagingRingBuffer`, `DeferredDestructionQueue`, `VK_EXT_device_fault`, `VkQueryPool` hardware GPU pass timestamps, Chrome Trace JSON & C11 `Sage2TelemetryApi` (408-check C11/C# parity, live SDL3 & Qt6 SAGE·Lab Telemetry dock, 0 validation errors/warnings); [report](evidence/M5-2026-12-22.md) |
 | M6 — GPU-driven Visibility Buffer, virtualized geometry & micro-displacement | Passed on macOS arm64, 2026-12-22 | Cluster-DAG 64 KiB page cooker, two-pass Hi-Z culling, hybrid visibility buffer, VRAM page eviction, compute micro-displacement, clustered decals; 20M-triangle courtyard; [report](evidence/M6-2026-12-22.md) |
 | M7 — toggleable hybrid lighting, shadows, temporal pipeline & RT GI | Passed on macOS arm64, 2026-12-22 *(correction: its cascaded shadow maps were computed but never drawn; see the M8 report)* | 70/70 CTests; clustered lights, GTAO/SSGI/SSR/DDGI with RT off, compute-BVH shadows, reflections and GI with RT on, SVGF, TAA, ACEScg, path-tracer reference; [report](evidence/M7-2026-12-22.md) |
-| M8 — 64-bit large-world 3D partition, async I/O & biome PCG | Exit gate passed on macOS arm64, 2026-12-23; follow-ups open | 101/101 CTests, 22/22 ASan/UBSan, 22/22 TSan; 10.6 km flight across five biomes, streaming p99 0.73 ms, no hitches, 2,270 of 2,600 pages; [report](evidence/M8-2026-12-23.md). ReShade FX added alongside; [report](evidence/RESHADE-FX-2026-12-23.md). Open-world look Phase 1 done, 102/102, 23/23, 23/23; [report](evidence/OPEN-WORLD-LOOK-2026-12-23.md). Phase 2 done, 103/103, @ASAN@, @TSAN@; [report](evidence/OPEN-WORLD-LOOK-PHASE2-2026-12-24.md) |
+| M8 — 64-bit large-world 3D partition, async I/O & biome PCG | Exit gate passed on macOS arm64, 2026-12-23; follow-ups open | 101/101 CTests, 22/22 ASan/UBSan, 22/22 TSan; 10.6 km flight across five biomes, streaming p99 0.73 ms, no hitches, 2,270 of 2,600 pages; [report](evidence/M8-2026-12-23.md). ReShade FX added alongside; [report](evidence/RESHADE-FX-2026-12-23.md). Open-world look Phase 1 done, 102/102, 23/23, 23/23; [report](evidence/OPEN-WORLD-LOOK-2026-12-23.md). Phase 2 done, 103/103, 24/24, 24/24; [report](evidence/OPEN-WORLD-LOOK-PHASE2-2026-12-24.md) |
 | M9 — unified world field bus, reactive fog, 3-tier water & XPBD cloth/hair | Planned | Shared 3D Wind/Velocity & Surface Wetness/Snow clipmaps, Temporal Froxel fog + local GPU Eulerian velocity advection + volumetric clouds, 3-tier water (FFT Ocean + GPU SWE shoreline + proximity-activated GPU FLIP bubble), GPU XPBD cloth & strand hair + Marschner/sheen shading |
 | M10 — characters, animation, spatial audio, GPU VFX & 3D crowd AI | Planned | GPU skeletal skinning + IK + Motion Matching + Jolt active ragdoll, spatial 3D audio + occlusion + FDN reverb + stems, modular GPU compute VFX, tiled + 3D volumetric navmesh & tiered crowd/battlefield LOD |
 | M11 — production authoring scale, DDC, prefabs, saves, DCC & packaging | Planned | Content-addressed DDC, nested prefabs/variants + One-File-Per-Actor world layering in SAGE·Lab, versioned atomic saves, OpenUSD/Alembic/Blender live-link, offline PSO precompile manifests & zero-stutter Native AOT shipping export |
@@ -420,25 +420,26 @@ to the massive, vertical, multi-biome open-world architecture required by
 
 1. **64-Bit Large-World Coordinates (LWC):**
    - [x] 64-bit scene transforms, streaming bounds, ray queries and Jolt (`JPH_DOUBLE_PRECISION`); GPU matrices, motion vectors and lighting stay in camera-relative `float32`.
-   - [ ] 64-bit viewport picking and gizmos.
+   - [x] 64-bit viewport picking and gizmos.
 2. **3D World Partition & Multi-Source Async Streaming:**
    - [x] Terrain quadtree plus 3D cells (floating islands, overhangs, city tiers) with a list of streaming foci, co-op ready.
    - [x] Locality-ordered 64 KiB LZ4 chunks read by worker threads under one deadline scheduler (`pread`; the Windows `ReadFile` path has not been compiled).
-   - [ ] `io_uring` on Linux, `IoRing` on Windows, and decoding straight into the Vulkan staging rings.
+   - [x] Workers decode straight into Vulkan staging memory.
+   - [ ] `io_uring` on Linux and `IoRing` on Windows. Waits for the Linux and Windows test machine.
 3. **Hybrid Terrain, Biome PCG & Spline Infrastructure:**
    - [x] Heightfield terrain paired with volumetric overhang and island meshes; biome splatting from a three-level surface cache; smooth per-biome atmosphere and parametric grading.
    - [x] Deterministic seeded generation of rocks, forests, snow lines and city, with non-destructive override layers.
    - [x] Terrain-conforming spline roads and bridges.
-   - [ ] Data-driven biome graphs, full runtime virtual texturing, colour-grading LUTs, city walls and spline riverbeds.
+   - [x] Data-driven biome graphs, runtime virtual texturing of the ground, colour-grading LUTs, city walls and spline riverbeds; [report](evidence/M8-FOLLOWUPS-2026-12-24.md).
 4. **GPU-Instanced Foliage & Impostors:**
    - [x] GPU-culled instanced vegetation with distance impostor cards.
-   - [ ] Per-biome asset libraries (today: 25 sculpted props shared by all biomes).
+   - [x] Per-biome asset libraries: rock sets named in the biome file, a building kit for the city, plants by biome and growth.
 5. **ReShade FX** (added during M8, see [RESHADE_FX.md](RESHADE_FX.md)):
    - [x] ReShade `.fx` effects compiled in the engine and run as render-graph passes, with presets, hot reload and an editor panel.
 6. **Open-world look** (added after the exit gate, see [OPEN_WORLD_LOOK.md](OPEN_WORLD_LOOK.md)):
    - [x] Phase 1: low sun and height fog, props and roads that meet the ground, secular road furniture, stone foundations; [report](evidence/OPEN-WORLD-LOOK-2026-12-23.md).
    - [x] Phase 2: erosion maps and four-stratum growth at cook time; [report](evidence/OPEN-WORLD-LOOK-PHASE2-2026-12-24.md).
-   - [ ] Phase 3: retaining-wall kits, per-biome rock sets and the city rebuild. Phase 4 is M9.
+   - [x] Phase 3: retaining walls, per-biome rock sets and the city rebuild; [report](evidence/M8-FOLLOWUPS-2026-12-24.md). Phase 4 is M9.
 
 **Exit:** Continuous 10 km multi-biome traversal spanning rocky coastline → dense forest → snowy mountain → vertical city → floating island with zero floating-point jitter, streaming main-thread cost ≤ 1 ms, bounded VRAM residency, and verified multi-focus streaming. *(Passed on macOS arm64, 2026-12-23.)*
 

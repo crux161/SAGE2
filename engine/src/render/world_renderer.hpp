@@ -8,6 +8,7 @@
 #include "../core/jobs.hpp"
 #include "../world/world.hpp"
 #include "atmosphere.hpp"
+#include "ground_pages.hpp"
 #include "hybrid_lighting.hpp"
 #include "visbuf_pipeline.hpp"
 #include <atomic>
@@ -18,7 +19,7 @@
 namespace sage2::render {
 
 struct WorldShadersSpv {
-    std::span<const std::uint32_t> reset_cs, expand_cs, args_cs, shadow_cull_cs;
+    std::span<const std::uint32_t> reset_cs, expand_cs, args_cs, shadow_cull_cs, ground_page_cs;
     std::span<const std::uint32_t> shadow_vs, card_vs, card_fs, card_shadow_vs, card_shadow_fs;
     VisBufShadersSpv visbuf;
     LightingShadersSpv lighting;
@@ -40,6 +41,7 @@ struct WorldLook {
     bool grade{};
     float gain_sat[4]{1, 1, 1, 1};
     float lift_con[4]{0, 0, 0, 1};
+    float cubes[8]{}; // how much of each biome's colour cube
     HeightFog fog{};
 };
 [[nodiscard]] WorldLook world_look(const world::World& world, const Sage2AtmosphereSettings& user, world::WorldPos camera) noexcept;
@@ -72,7 +74,8 @@ public:
     void destroy() noexcept;
     [[nodiscard]] std::uint32_t page_budget() const noexcept { return page_budget_; }
 
-    bool commit_node(std::uint32_t node, const world::NodeData& data) override;
+    bool commit_node(std::uint32_t node, world::NodeData& data) override;
+    std::shared_ptr<world::PageArena> arena() override;
     void release_node(std::uint32_t node) override;
     [[nodiscard]] float usage() const override;
 
@@ -108,13 +111,17 @@ private:
         SceneProxyBvh bvh; world::WorldPos origin{}; std::atomic<bool> done{false};
         std::vector<std::uint32_t> pending; std::size_t next{}, item{}; std::uint32_t boxes{}; std::vector<Lamp> lamps; bool submitted{};
     };
-    struct Upload { std::uint32_t node{}, slot{}; const std::uint32_t* words{}; };
+    struct Upload { std::uint32_t node{}, slot{}; const std::uint32_t* words{}; bool staged{}; };
+    struct Held { std::uint32_t node{}; std::vector<std::uint32_t> heap; world::StagedPages staged; }; // page words until the GPU has them
+    class StagingPages;
     struct Copy { VkBuffer src{}; VkDeviceSize src_offset{}, dst_offset{}, bytes{}; };
 
     [[nodiscard]] bool make_buffer(Buf& b, VkDeviceSize bytes, VkBufferUsageFlags usage, Memory memory);
     void free_buffer(Buf& b) noexcept;
     [[nodiscard]] bool make_pipelines(const WorldShadersSpv& spv);
     [[nodiscard]] bool make_shadow_map();
+    [[nodiscard]] bool make_ground(std::span<const std::uint32_t> spv);
+    void plan_ground(world::WorldPos eye, world::WorldPos origin);
     [[nodiscard]] bool cook_meshes();
     [[nodiscard]] SceneMesh add_mesh(const CookedClusterMesh& mesh);
     void trim_scene_meshes();
@@ -140,6 +147,18 @@ private:
     VkSampler csm_sampler_{};
     bool csm_ready_{};
 
+    struct Image { VkImage image{}; VmaAllocation alloc{}; VkImageView view{}; };
+    GroundPages ground_;
+    Image ground_color_, ground_tilt_;
+    Buf ground_table_, ground_marks_, ground_work_;
+    VkSampler ground_sampler_{};
+    VkDescriptorSetLayout ground_layout_{};
+    VkPipelineLayout ground_pl_{};
+    VkDescriptorSet ground_set_{};
+    VkPipeline ground_pipe_{};
+    std::uint32_t ground_count_{};
+    bool ground_ready_{}, ground_was_ready_{}; // the atlas holds pages; what that was before the last recorded frame
+
     VkDescriptorSetLayout set_layout_{}, light_layout_{};
     VkDescriptorPool pool_desc_{};
     VkDescriptorSet set_{}, light_set_{};
@@ -150,6 +169,8 @@ private:
     Ranges cluster_ranges_, prop_ranges_, foliage_ranges_, static_ranges_;
     std::vector<NodeGpu> nodes_;
     std::vector<Upload> uploads_, recorded_; // recorded_ waits for proof that its frame was submitted
+    std::vector<Held> held_, recorded_held_;
+    std::shared_ptr<StagingPages> staging_pages_;
     std::uint64_t recorded_serial_{}, frame_{};
     std::vector<MeshPages> mesh_pages_; // source words, kept so an unsubmitted upload can be repeated
     std::map<Sage2AssetHandle, SceneMesh> scene_meshes_;

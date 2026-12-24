@@ -363,7 +363,7 @@ endif()
 
 # M8 large world: codec, deadline I/O, generation, partition, overrides, precision
 add_executable(world_test world_test.cpp
-    "${PROJECT_SOURCE_DIR}/engine/src/world/world.cpp" "${PROJECT_SOURCE_DIR}/engine/src/world/generator.cpp"
+    "${PROJECT_SOURCE_DIR}/engine/src/world/world.cpp" "${PROJECT_SOURCE_DIR}/engine/src/world/generator.cpp" "${PROJECT_SOURCE_DIR}/engine/src/world/biome_graph.cpp" "${PROJECT_SOURCE_DIR}/engine/src/world/river.cpp" "${PROJECT_SOURCE_DIR}/engine/src/world/city.cpp" "${PROJECT_SOURCE_DIR}/engine/src/render/color_lut.cpp"
     "${PROJECT_SOURCE_DIR}/engine/src/world/terrain_maps.cpp" "${PROJECT_SOURCE_DIR}/engine/src/world/erosion.cpp" "${PROJECT_SOURCE_DIR}/engine/src/world/growth.cpp" "${PROJECT_SOURCE_DIR}/engine/src/world/flora.cpp"
     "${PROJECT_SOURCE_DIR}/engine/src/world/async_io.cpp" "${PROJECT_SOURCE_DIR}/engine/src/world/lz4_block.cpp" "${PROJECT_SOURCE_DIR}/engine/src/world/prop_blob.cpp"
     "${PROJECT_SOURCE_DIR}/engine/src/render/cluster_dag.cpp" "${PROJECT_SOURCE_DIR}/engine/src/core/jobs.cpp")
@@ -382,6 +382,29 @@ add_test(NAME m8.world-ecology COMMAND world_test ecology)
 add_test(NAME m8.world-streaming COMMAND world_test streaming)
 add_test(NAME m8.world-corruption COMMAND world_test corruption)
 add_test(NAME m8.world-robust COMMAND world_test robust)
+add_executable(biome_graph_test biome_graph_test.cpp
+    "${PROJECT_SOURCE_DIR}/engine/src/world/generator.cpp" "${PROJECT_SOURCE_DIR}/engine/src/world/biome_graph.cpp" "${PROJECT_SOURCE_DIR}/engine/src/world/river.cpp" "${PROJECT_SOURCE_DIR}/engine/src/world/city.cpp" "${PROJECT_SOURCE_DIR}/engine/src/render/color_lut.cpp" "${PROJECT_SOURCE_DIR}/engine/src/world/terrain_maps.cpp"
+    "${PROJECT_SOURCE_DIR}/engine/src/world/erosion.cpp" "${PROJECT_SOURCE_DIR}/engine/src/world/growth.cpp" "${PROJECT_SOURCE_DIR}/engine/src/world/flora.cpp"
+    "${PROJECT_SOURCE_DIR}/engine/src/world/prop_blob.cpp" "${PROJECT_SOURCE_DIR}/engine/src/render/cluster_dag.cpp" "${PROJECT_SOURCE_DIR}/engine/src/core/jobs.cpp")
+target_include_directories(biome_graph_test PRIVATE "${PROJECT_SOURCE_DIR}/engine/src" "${PROJECT_SOURCE_DIR}/include")
+target_link_libraries(biome_graph_test PRIVATE Threads::Threads)
+sage2_use_world_assets(biome_graph_test)
+if(MSVC)
+    target_compile_options(biome_graph_test PRIVATE /W4 /WX)
+else()
+    target_compile_options(biome_graph_test PRIVATE -Wall -Wextra -Wpedantic -Werror -O2 -ffp-contract=off)
+endif()
+sage2_sanitize(biome_graph_test)
+add_test(NAME m8.biome-graph COMMAND biome_graph_test)
+add_executable(ground_pages_test ground_pages_test.cpp "${PROJECT_SOURCE_DIR}/engine/src/render/ground_pages.cpp")
+target_include_directories(ground_pages_test PRIVATE "${PROJECT_SOURCE_DIR}/engine/src")
+if(MSVC)
+    target_compile_options(ground_pages_test PRIVATE /W4 /WX)
+else()
+    target_compile_options(ground_pages_test PRIVATE -Wall -Wextra -Wpedantic -Werror)
+endif()
+sage2_sanitize(ground_pages_test)
+add_test(NAME m8.ground-pages COMMAND ground_pages_test)
 add_executable(world_abi_test world_abi_test.cpp)
 target_link_libraries(world_abi_test PRIVATE SAGE2::Engine Threads::Threads)
 if(MSVC)
@@ -391,7 +414,7 @@ else()
 endif()
 sage2_sanitize(world_abi_test)
 add_test(NAME m8.world-abi COMMAND world_abi_test "${CMAKE_CURRENT_BINARY_DIR}/world_abi_test.sageworld")
-set_tests_properties(m8.world-core m8.world-roadside m8.world-ecology m8.world-streaming m8.world-corruption m8.world-robust m8.world-abi PROPERTIES LABELS m8 TIMEOUT 1800) # ten times slower under the thread sanitizer
+set_tests_properties(m8.biome-graph m8.ground-pages m8.world-core m8.world-roadside m8.world-ecology m8.world-streaming m8.world-corruption m8.world-robust m8.world-abi PROPERTIES LABELS m8 TIMEOUT 1800) # ten times slower under the thread sanitizer
 
 # M7 Toggleable Hybrid Lighting, Shadows, Temporal Pipeline (SVGF + TAA/TAAU) & RT GI tests
 add_executable(hybrid_lighting_test hybrid_lighting_test.cpp "${PROJECT_SOURCE_DIR}/engine/src/render/hybrid_lighting.cpp")
@@ -430,6 +453,16 @@ if(SAGE2_BUILD_GRAPHICS AND SAGE2_BUILD_EDITOR)
 endif()
 
 if(SAGE2_BUILD_GRAPHICS)
+    add_executable(viewport_world_test viewport_world_test.cpp)
+    target_link_libraries(viewport_world_test PRIVATE SAGE2::Engine ${CMAKE_DL_LIBS} Threads::Threads)
+    target_compile_definitions(viewport_world_test PRIVATE SAGE2_VULKAN_LIBRARY="${SAGE2_VULKAN_LIBRARY}")
+    if(MSVC)
+        target_compile_options(viewport_world_test PRIVATE /W4 /WX)
+    else()
+        target_compile_options(viewport_world_test PRIVATE -Wall -Wextra -Wpedantic -Werror)
+    endif()
+    add_test(NAME m8.picking-gizmo-64 COMMAND viewport_world_test "${CMAKE_CURRENT_BINARY_DIR}/viewport_world_test.sageworld")
+    set_tests_properties(m8.picking-gizmo-64 PROPERTIES LABELS m8 ENVIRONMENT "${SAGE2_WINDOW_ENV}" TIMEOUT 300)
     add_test(NAME m8.player-world
         COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tools/check_m8_player.py"
             --player "$<TARGET_FILE:sage2_player>"

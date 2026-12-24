@@ -104,6 +104,7 @@ public:
     std::function<void()> committed; // edit gesture finished
 private:
     std::array<AxisField*, 3> fields_{};
+    std::array<double, 3> exact_{}, shown_{}; // last value set, and how the field rounded it
     bool syncing_{};
 };
 

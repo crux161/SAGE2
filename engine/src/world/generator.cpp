@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "generator.hpp"
+#include "noise.hpp"
 #include "prop_blob.hpp"
 #include <cstring>
 #include <limits>
@@ -9,73 +10,19 @@ namespace {
 using math::Vec3;
 constexpr double kPiD = 3.14159265358979323846;
 
-double unit(std::uint32_t h) noexcept { return static_cast<double>(h) * (1.0 / 4294967296.0); }
-double smooth(double a, double b, double x) noexcept {
-    const double t = std::clamp((x - a) / (b - a), 0.0, 1.0);
-    return t * t * (3.0 - 2.0 * t);
-}
-double lerp(double a, double b, double t) noexcept { return a + (b - a) * t; }
-// How freely plants grow beside paving: not at all between slabs, untouched beyond the gravel.
-double verge(double paved) noexcept { return smooth(0.62, 0.15, paved); }
-double fade(double t) noexcept { return t * t * t * (t * (t * 6.0 - 15.0) + 10.0); }
-
-// Gradient noise, roughly [-1, 1]. Lattice cells are integers, fractions double.
-double noise2(double x, double z, std::uint32_t seed) noexcept {
-    const double fx = std::floor(x), fz = std::floor(z);
-    const auto ix = static_cast<std::int32_t>(fx), iz = static_cast<std::int32_t>(fz);
-    const double tx = x - fx, tz = z - fz;
-    auto g = [&](std::int32_t ox, std::int32_t oz) {
-        const std::uint32_t h = hash_cell(seed, ix + ox, 0, iz + oz) & 7u;
-        const double a = tx - ox, b = tz - oz;
-        constexpr double d = 0.70710678;
-        switch (h) {
-        case 0: return a; case 1: return -a; case 2: return b; case 3: return -b;
-        case 4: return (a + b) * d; case 5: return (a - b) * d; case 6: return (b - a) * d; default: return (-a - b) * d;
-        }
-    };
-    const double u = fade(tx), v = fade(tz);
-    return 1.5 * lerp(lerp(g(0, 0), g(1, 0), u), lerp(g(0, 1), g(1, 1), u), v);
-}
-double noise3(double x, double y, double z, std::uint32_t seed) noexcept {
-    const double fx = std::floor(x), fy = std::floor(y), fz = std::floor(z);
-    const auto ix = static_cast<std::int32_t>(fx), iy = static_cast<std::int32_t>(fy), iz = static_cast<std::int32_t>(fz);
-    const double u = fade(x - fx), v = fade(y - fy), w = fade(z - fz);
-    auto h = [&](int a, int b, int c) { return unit(hash_cell(seed, ix + a, iy + b, iz + c)) * 2.0 - 1.0; };
-    return lerp(lerp(lerp(h(0,0,0), h(1,0,0), u), lerp(h(0,1,0), h(1,1,0), u), v),
-                lerp(lerp(h(0,0,1), h(1,0,1), u), lerp(h(0,1,1), h(1,1,1), u), v), w);
-}
-double fbm(double x, double z, int octaves, std::uint32_t seed) noexcept {
-    double sum = 0, amp = 0.5;
-    for (int i = 0; i < octaves; ++i) {
-        sum += amp * noise2(x, z, seed + static_cast<std::uint32_t>(i) * 101u);
-        const double nx = 1.6 * x + 1.2 * z; // rotate octaves, lacunarity 2
-        z = -1.2 * x + 1.6 * z; x = nx; amp *= 0.5;
-    }
-    return sum;
-}
-double ridged(double x, double z, int octaves, std::uint32_t seed) noexcept {
-    double sum = 0, amp = 0.55, prev = 1;
-    for (int i = 0; i < octaves; ++i) {
-        double r = 1.0 - std::abs(noise2(x, z, seed + static_cast<std::uint32_t>(i) * 131u));
-        r *= r;
-        sum += r * amp * prev; prev = std::min(1.0, r * 1.4);
-        const double nx = 1.6 * x + 1.2 * z;
-        z = -1.2 * x + 1.6 * z; x = nx; amp *= 0.5;
-    }
-    return sum;
-}
-double route_z(double x) noexcept { return 90.0 * std::sin(x * 0.00115) + 55.0 * std::sin(x * 0.0031 + 1.3); }
-constexpr double kBiomeEdges[4] = {1800.0, 4200.0, 6800.0, 8800.0};
-constexpr double kCityX = 7750.0, kCityZ = -170.0;
+using namespace noise;
 constexpr double kTowerReach = 24.0; // from the middle of a tower to the corner of its lowest visible stones
-bool near_city(const NodeDesc& node) noexcept {
+bool near_city(const NodeDesc& node, double reach = CityPlan::kReach) noexcept {
     const double size = level_size(node.key.level);
-    return std::hypot(std::clamp(kCityX, node.origin.x, node.origin.x + size) - kCityX, std::clamp(kCityZ, node.origin.z, node.origin.z + size) - kCityZ) < 700.0;
+    return std::hypot(std::clamp(kCityX, node.origin.x, node.origin.x + size) - kCityX, std::clamp(kCityZ, node.origin.z, node.origin.z + size) - kCityZ) < reach;
 }
+constexpr double kHeightLimit = 4000.0; // of a landform, either way
+double share(double v) noexcept { return v > 0.0 ? std::min(v, 1.0) : 0.0; } // 0..1, and 0 for whatever is not a number
 float quantize(double v, double q) noexcept { return static_cast<float>(std::round(v * q) / q); }
 } // namespace
 
-Generator::Generator(std::uint64_t seed, std::shared_ptr<const TerrainMaps> maps) : seed_{seed}, s_{mix(static_cast<std::uint32_t>(seed ^ (seed >> 32)) + 0x5a6e2u)}, maps_{std::move(maps)} {
+Generator::Generator(std::uint64_t seed, std::shared_ptr<const TerrainMaps> maps, std::shared_ptr<const BiomeGraph> biomes)
+    : seed_{seed}, s_{mix(static_cast<std::uint32_t>(seed ^ (seed >> 32)) + 0x5a6e2u)}, maps_{std::move(maps)}, biomes_{biomes ? std::move(biomes) : BiomeGraph::standard()}, rivers_{std::make_shared<const RiverNet>(biomes_->rivers)} {
     // Road profile: heavily low-passed natural ground, so the terrain conforms to
     // the road on slopes and the road becomes a bridge across gaps.
     std::vector<Vec3> anchors;
@@ -116,6 +63,7 @@ Generator::Generator(std::uint64_t seed, std::shared_ptr<const TerrainMaps> maps
         add(x, z, y, r, r * 1.15, 0);
     }
     place_road_features();
+    city_ = maps_ ? std::make_shared<const CityPlan>(*this) : std::make_shared<const CityPlan>();
 }
 
 // Offset from the route in the ground plane: the baked frame's normal points right, its binormal up.
@@ -212,75 +160,52 @@ bool Generator::kept_clear(double x, double z) const noexcept {
     return false;
 }
 
-std::array<float, kBiomes> Generator::biome_weights(double x, double z) const noexcept {
-    const double w = x + 170.0 * noise2(x / 610.0, z / 610.0, s_ + 11u) + 60.0 * noise2(x / 170.0, z / 170.0, s_ + 12u);
-    std::array<float, kBiomes> out{};
-    double left = 1.0;
-    for (std::uint32_t b = 0; b < 4; ++b) {
-        constexpr double half_width[4] = {280.0, 520.0, 320.0, 240.0};
-        const double half = half_width[b];
-        const double t = smooth(kBiomeEdges[b] - half, kBiomeEdges[b] + half, w);
-        out[b] = static_cast<float>(left * (1.0 - t));
-        left *= t;
+// The generator works on up to kLanes points at a time; one point is a short batch.
+Generator::Weights Generator::weights(const Lane& x, const Lane& z, std::size_t n) const noexcept {
+    const Lane in[BiomeGraph::kBorderIn]{x, z};
+    Lane along;
+    biomes_->along.run(in, &along, n, s_);
+    Weights out;
+    for (std::size_t i = 0; i < n; ++i) {
+        double left = 1.0;
+        for (std::uint32_t b = 0; b + 1 < kBiomes; ++b) {
+            const double half = biomes_->blend[b], t = smooth(biomes_->border[b] - half, biomes_->border[b] + half, along[i]);
+            out[b][i] = static_cast<float>(left * (1.0 - t));
+            left *= t;
+        }
+        out[kBiomes - 1][i] = static_cast<float>(left);
     }
-    out[4] = static_cast<float>(left);
+    return out;
+}
+std::array<float, kBiomes> Generator::biome_weights(double x, double z) const noexcept {
+    const auto w = weights({x}, {z}, 1);
+    std::array<float, kBiomes> out{};
+    for (std::uint32_t b = 0; b < kBiomes; ++b) out[b] = static_cast<float>(w[b][0]);
     return out;
 }
 
-// The city hill: whole tiers below a point, and how far it is towards the next one.
-Generator::Terrace Generator::terrace(double x, double z) const noexcept {
-    const double r = std::hypot(x - kCityX, (z - kCityZ) * 1.25);
-    const double level = 205.0 * smooth(860.0, 60.0, r + 60.0 * noise2(x / 190.0, z / 190.0, s_ + 51u)) / 17.0, base = std::floor(level);
-    return {base, level - base};
-}
-
-// Nothing finer than about 30 m: the erosion works on an 8 m grid, and smaller bumps would bury its gullies.
-double Generator::natural_height(double x, double z, const std::array<float, kBiomes>& w) const noexcept {
-    double h = 0;
-    if (w[0] > 0) {
-        const double shore = 118.0 + 85.0 * noise2(x / 420.0, 3.1, s_ + 21u) + 34.0 * noise2(x / 95.0, z / 160.0, s_ + 22u);
-        const double d = shore - z + 11.0 * noise2(x / 23.0, z / 23.0, s_ + 23u); // + is inland
-        const double cliffs = smooth(-0.15, 0.2, noise2(x / 520.0, 9.7, s_ + 24u) + 0.12);
-        const double cliff = 27.0 * smooth(-6.0, 9.0, d) * cliffs;
-        const double beach = lerp(-7.0, 7.0, smooth(-90.0, 70.0, d));
-        const double inland = 16.0 * smooth(20.0, 420.0, d) + 9.0 * fbm(x / 210.0, z / 210.0, 5, s_ + 25u) * smooth(5.0, 140.0, d);
-        const double sea = -34.0 * smooth(20.0, 420.0, -d);
-        const double stacks = 46.0 * std::max(0.0, ridged(x / 88.0, z / 88.0, 3, s_ + 26u) - 0.68) * 3.0 * smooth(160.0, 40.0, std::abs(-d - 85.0));
-        h += w[0] * (beach + cliff + inland + sea + stacks);
+// Height before erosion, road and edits.
+Generator::Lane Generator::natural_heights(const Lane& x, const Lane& z, const Weights& w, std::size_t n, Lane* river) const noexcept {
+    Lane in[BiomeGraph::kLandIn], h;
+    in[BiomeGraph::LX] = x; in[BiomeGraph::LZ] = z;
+    std::copy(w.begin(), w.end(), in + BiomeGraph::LCoast);
+    auto& blended = in[BiomeGraph::LHeight];
+    std::fill_n(blended.begin(), n, 0.0);
+    for (std::uint32_t b = 0; b < kBiomes; ++b) {
+        if (std::none_of(w[b].begin(), w[b].begin() + static_cast<std::ptrdiff_t>(n), [](double v) { return v > 0; })) continue;
+        biomes_->height[b].run(in, &h, n, s_); // reads x and z
+        for (std::size_t i = 0; i < n; ++i) if (w[b][i] > 0) blended[i] += w[b][i] * h[i];
     }
-    if (w[1] > 0) {
-        double f = 46.0 + 62.0 * fbm(x / 540.0, z / 540.0, 5, s_ + 31u) + 9.0 * fbm(x / 60.0, z / 60.0, 2, s_ + 32u);
-        const double river = std::abs(x - 3050.0 - 210.0 * std::sin(z / 460.0) - 60.0 * noise2(z / 210.0, 1.7, s_ + 33u));
-        f = lerp(f, 13.0, smooth(120.0, 24.0, river)); // carved riverbed crossed by a bridge
-        h += w[1] * f;
-    }
-    if (w[2] > 0) {
-        const double pass = smooth(40.0, 620.0, std::abs(z - route_z(x)));
-        const double range = 190.0 + 820.0 * ridged(x / 1250.0, z / 1250.0, 6, s_ + 41u) * lerp(0.36, 1.0, pass);
-        h += w[2] * (range + 26.0 * fbm(x / 95.0, z / 95.0, 2, s_ + 42u));
-    }
-    if (w[3] > 0) {
-        const double r = std::hypot(x - kCityX, (z - kCityZ) * 1.25);
-        const Terrace tier = terrace(x, z);
-        const double terraced = 17.0 * (tier.base + smooth(0.80, 1.0, tier.step)); // retaining walls between flat tiers
-        const double ravine = 74.0 * smooth(46.0, 16.0, std::abs(z - kCityZ - 205.0 - 40.0 * std::sin(x / 230.0))) * smooth(900.0, 600.0, r);
-        h += w[3] * (118.0 + terraced - ravine + (64.0 * fbm(x / 700.0, z / 700.0, 5, s_ + 52u) + 90.0 * std::max(0.0, ridged(x / 900.0, z / 900.0, 5, s_ + 53u) - 0.42)) * smooth(500.0, 1300.0, r));
-    }
-    if (w[4] > 0) {
-        const double rim = smooth(140.0, 900.0, std::abs(z - route_z(x)));
-        h += w[4] * (24.0 + 210.0 * rim * ridged(x / 700.0, z / 700.0, 6, s_ + 61u) + 14.0 * fbm(x / 130.0, z / 130.0, 3, s_ + 62u));
-    }
-    // The bay closes gradually past the coast instead of stopping at the biome edge.
-    if (x > 900.0 && x < 4200.0) {
-        const double shore = 150.0 + 60.0 * noise2(x / 420.0, 3.1, s_ + 21u) + 0.00032 * std::pow(std::max(x - 1250.0, 0.0), 2.0) + 40.0 * noise2(x / 130.0, z / 130.0, s_ + 27u)
-                           + 1700.0 * smooth(3300.0, 4200.0, x); // and leaves the map before the mountains
-        const double out = smooth(0.0, 260.0, z - shore) * (1.0 - w[0]);
-        if (out > 0) h = lerp(h, std::min(h, -30.0), out);
+    biomes_->land.run(in, &h, n, s_);
+    for (std::size_t i = 0; i < n; ++i) {
+        h[i] = std::isfinite(h[i]) ? std::clamp(h[i], -kHeightLimit, kHeightLimit) : 0.0; // whatever the file computes
+        const auto bed = rivers_->at(x[i], z[i]);
+        h[i] = RiverNet::carve(h[i], bed);
+        if (river) (*river)[i] = bed.edge;
     }
     return h;
 }
-
-double Generator::landform(double x, double z) const noexcept { return natural_height(x, z, biome_weights(x, z)); }
+double Generator::landform(double x, double z) const noexcept { return natural_heights({x}, {z}, weights({x}, {z}, 1), 1)[0]; }
 double Generator::ground(double x, double z) const noexcept { return landform(x, z) + (maps_ ? maps_->height_at(x, z) : 0.0); }
 
 // Where erosion may work and where plants could live, before anything has been carved.
@@ -290,27 +215,34 @@ ErosionInput Generator::erosion_input(core::JobSystem* jobs) const {
     struct Job { const Generator& g; ErosionInput& in; } job{*this, in};
     const auto rows = [](std::uint32_t begin, std::uint32_t end, std::uint32_t, void* user) noexcept {
         auto& [g, in] = *static_cast<Job*>(user);
-        for (std::uint32_t j = begin; j < end; ++j) for (std::uint32_t i = 0; i < kMapWidth; ++i) {
-            const double x = kMapMinX + i * kMapCell, z = kMapMinZ + j * kMapCell;
-            const auto w = g.biome_weights(x, z);
-            const double h = g.natural_height(x, z, w), city = std::hypot(x - kCityX, z - kCityZ);
-            // The city's terraces and the rock that arches and overhangs grow from are built, not weathered.
-            double strength = 0.40 * w[0] + 0.85 * w[1] + w[2] + 0.70 * w[3] * smooth(900.0, 1300.0, city) + 0.80 * w[4];
-            for (const auto& is : g.islands_) if (is.kind != 0) strength *= smooth(is.radius * 1.3, is.radius * 2.2, std::hypot(x - is.center.x, z - is.center.z));
-            const std::size_t k = std::size_t{j} * kMapWidth + i;
-            in.height[k] = static_cast<float>(h);
-            in.strength[k] = static_cast<float>(strength * smooth(-2.0, 6.0, h));
-            in.fertility[k] = static_cast<float>(g.fertility(w, h));
+        for (std::uint32_t j = begin; j < end; ++j) for (std::uint32_t i = 0; i < kMapWidth; i += kLanes) {
+            const std::size_t n = std::min<std::size_t>(kLanes, kMapWidth - i);
+            Lane at[BiomeGraph::kLandIn], weather[2]; // erosion, fertility
+            auto &x = at[BiomeGraph::LX], &z = at[BiomeGraph::LZ], &h = at[BiomeGraph::LHeight];
+            for (std::size_t k = 0; k < n; ++k) { x[k] = kMapMinX + static_cast<double>(i + k) * kMapCell; z[k] = kMapMinZ + j * kMapCell; }
+            const auto w = g.weights(x, z, n);
+            h = g.natural_heights(x, z, w, n);
+            std::copy(w.begin(), w.end(), at + BiomeGraph::LCoast);
+            g.biomes_->weathering.run(at, weather, n, g.s_);
+            for (std::size_t k = 0; k < n; ++k) {
+                // The rock that arches and overhangs grow from stays as it is.
+                double strength = share(weather[0][k]);
+                for (const auto& is : g.islands_) if (is.kind != 0) strength *= smooth(is.radius * 1.3, is.radius * 2.2, std::hypot(x[k] - is.center.x, z[k] - is.center.z));
+                // So does a riverbed, or deposits would dam it. The height map spreads a cell over 12 m to either side.
+                if (const auto bed = g.rivers_->at(x[k], z[k]); bed.edge < bed.banks) strength *= smooth(std::max(0.0, 16.0 - bed.half), std::max(0.0, 16.0 - bed.half) + 0.5 * bed.banks, bed.edge);
+                const std::size_t cell = std::size_t{j} * kMapWidth + i + k;
+                in.height[cell] = static_cast<float>(h[k]);
+                in.strength[cell] = static_cast<float>(strength * smooth(-2.0, 6.0, h[k]));
+                in.fertility[cell] = static_cast<float>(share(weather[1][k]));
+            }
         }
     };
     if (!jobs || jobs->parallel_for(kMapDepth, 8, rows, &job) != SAGE2_OK) rows(0, kMapDepth, 0, &job);
     return in;
 }
-Generator make_generator(std::uint64_t seed, core::JobSystem* jobs) {
-    return Generator{seed, std::make_shared<const TerrainMaps>(erode(Generator{seed}.erosion_input(jobs), jobs))};
-}
-double Generator::fertility(const std::array<float, kBiomes>& w, double h) const noexcept {
-    return (0.35 * w[0] + 1.0 * w[1] + 0.60 * w[2] * smooth(470.0, 290.0, h) + 0.30 * w[3] + 0.45 * w[4]) * smooth(1.5, 4.0, h);
+Generator make_generator(std::uint64_t seed, core::JobSystem* jobs, std::shared_ptr<const BiomeGraph> biomes) {
+    const Generator bare{seed, {}, biomes};
+    return Generator{seed, std::make_shared<const TerrainMaps>(erode(bare.erosion_input(jobs), jobs)), std::move(biomes)};
 }
 
 Generator::RoadHit Generator::road(double x, double z) const noexcept {
@@ -352,95 +284,93 @@ WorldPos Generator::route_point(double x) const noexcept {
 
 SurfacePoint Generator::sample(double x, double z, const OverrideSet& overrides) const {
     SurfacePoint out;
-    out.biome = biome_weights(x, z);
-    for (const auto& o : overrides) {
-        if (o.desc.kind != SAGE2_WORLD_OVERRIDE_PAINT_BIOME) continue;
-        const double d = std::hypot(x - o.desc.center.x, z - o.desc.center.z);
-        const auto t = static_cast<float>(o.desc.strength * smooth(o.desc.radius_m, o.desc.radius_m * 0.6, d));
-        for (std::uint32_t b = 0; b < kBiomes; ++b) out.biome[b] = out.biome[b] * (1 - t) + (b == o.desc.biome ? t : 0.0f);
-    }
-    // Painting changes dressing (splat, foliage, sky), never the landform underneath.
-    double h = ground(x, z);
-    const RoadHit r = road(x, z);
-    out.road_distance = static_cast<float>(std::min(r.distance, 1e6));
-    if (r.distance < 60.0) {
-        const double conform = smooth(26.0, 6.5, r.distance) * (1.0 - r.bridge);
-        h = lerp(h, r.height, conform);
-    }
-    for (const auto& o : overrides) {
-        if (o.desc.kind > SAGE2_WORLD_OVERRIDE_FLATTEN) continue;
-        const double d = std::hypot(x - o.desc.center.x, z - o.desc.center.z);
-        if (d >= o.desc.radius_m) continue;
-        const double t = smooth(o.desc.radius_m, o.desc.kind == SAGE2_WORLD_OVERRIDE_FLATTEN ? o.desc.radius_m * 0.65 : 0.0, d);
-        h = o.desc.kind == SAGE2_WORLD_OVERRIDE_RAISE ? h + o.desc.strength * t : lerp(h, o.desc.strength, t);
-    }
-    out.height = h;
-
-    const auto& b = out.biome;
-    const double n = fbm(x / 47.0, z / 47.0, 3, s_ + 71u), broad = noise2(x / 260.0, z / 260.0, s_ + 72u);
-    // The maps say where water runs, where soil lies and what slid down there.
-    const double flow = maps_ ? maps_->flow_at(x, z) : 0.0, soil = maps_ ? maps_->soil_at(x, z) : 1.0; const double curvature = maps_ ? maps_->curvature_at(x, z) : 0.0;
-    // Scree: stones that came down and stayed at the foot of a wall, in hollows too dry to wash them on. Little can root in it.
-    const double scree = maps_ ? smooth(0.12, 0.50, soil + 0.10 * n) * smooth(0.004, 0.022, curvature + 0.004 * n) * smooth(8.5, 6.0, flow) * (0.5 * b[0] + 0.25 * b[1] + b[2] + 0.3 * b[4]) : 0.0;
-    const double moisture = ground_moisture(flow, curvature), cover = stand_cover(fertility(b, h), soil, moisture) * (1.0 - 0.75 * scree);
-    out.soil = static_cast<float>(soil); out.moisture = static_cast<float>(moisture); out.cover = static_cast<float>(cover);
-    auto& s = out.splat;
-    const double sand = b[0] * smooth(7.5, 2.0, h + 3.0 * n);
-    const double snow_line = 330.0 + 70.0 * n + 45.0 * broad;
-    const double snow = b[2] * smooth(snow_line - 60.0, snow_line + 70.0, h) * (1.0 - 0.7 * scree * smooth(snow_line + 220.0, snow_line, h)); // melts first between dark stones
-    const double bare = smooth(0.42, 0.08, soil + 0.12 * n) * (1.0 - sand);
-    const double shade = smooth(0.22, 0.62, cover + 0.12 * n);
-    s[kSand] = static_cast<float>(sand);
-    s[kSnow] = static_cast<float>(snow);
-    s[kForestFloor] = static_cast<float>(shade * (1.0 - snow));
-    s[kRock] = static_cast<float>(std::clamp((1.0 - snow) * bare * (0.7 * b[0] + 0.8 * b[1] + b[2] + 0.3 * b[3] + 0.8 * b[4]), 0.0, 1.0));
-    s[kDirt] = static_cast<float>(std::clamp(0.35 * smooth(0.05, 0.35, noise2(x / 21.0, z / 21.0, s_ + 73u)) + b[3] * 0.25, 0.0, 1.0));
-    const double city_core = b[3] * smooth(620.0, 420.0, std::hypot(x - kCityX, z - kCityZ));
-    // An even ramp from the centre line outwards: the shader places slabs, gravel and wheel wear on it.
-    const double road_ramp = std::max(1.0 - r.distance / 9.6, 0.0) * (1.0 - r.bridge);
-    // Retaining walls between the terraces are masonry even where the ground around them is not paved.
-    const double riser = b[3] > 0.5f ? smooth(0.70, 0.78, terrace(x, z).step) * smooth(0.5, 0.8, b[3]) : 0.0;
-    s[kPaved] = static_cast<float>(std::max({city_core * 0.72, riser * 0.72, road_ramp}));
-    const double open = smooth(8.0, 14.0, r.distance) * (1.0 - city_core) * (1.0 - snow) * (1.0 - sand) * smooth(0.5, 3.0, h);
-    const double stream = smooth(9.5, 13.0, flow + 0.8 * n);
-    s[kWet] = static_cast<float>(std::max({b[0] * smooth(5.0, 0.5, h), smooth(17.0, 13.0, h) * b[1], 0.45 * stream * open}));
-    s[kNeedles] = static_cast<float>(shade * needle_stand(x, z, moisture, h) * (1.0 - snow));
-    s[kMoss] = static_cast<float>(open * smooth(0.18, 0.55, moisture + 0.18 * n) * smooth(0.15, 0.55, cover));
-    s[kMud] = static_cast<float>(open * smooth(8.0, 11.5, flow + 0.8 * n) * smooth(0.1, 0.4, soil) * (1.0 - 0.5 * cover));
-    s[kScree] = static_cast<float>(open * scree);
-    s[kGrass] = static_cast<float>(std::clamp(1.0 - sand - snow - s[kRock] * 0.8 - s[kScree] * 0.7, 0.0, 1.0) * verge(s[kPaved]));
+    sample_batch({&x, 1}, {&z, 1}, overrides, {&out, 1});
     return out;
 }
-// Share of conifers in a stand, 0..1: cedar in wet ground, pine where it is dry or high, mixed in patches.
-double Generator::needle_stand(double x, double z, double moisture, double h) const noexcept {
-    const double patch = 0.5 * fbm(x / 75.0, z / 75.0, 2, s_ + 603u);
-    return std::clamp(std::max({smooth(0.26, 0.42, moisture + patch), smooth(0.17, 0.10, moisture + 0.5 * patch), smooth(190.0, 290.0, h)}), 0.0, 1.0);
+void Generator::sample_batch(std::span<const double> x, std::span<const double> z, const OverrideSet& overrides, std::span<SurfacePoint> out) const {
+    for (std::size_t first = 0; first < out.size(); first += kLanes) {
+        const std::size_t n = std::min(kLanes, out.size() - first);
+        Lane in[BiomeGraph::kSurfaceIn], cover[BiomeGraph::kSurfaceOut], roads[3];
+        std::copy_n(x.begin() + static_cast<std::ptrdiff_t>(first), n, in[BiomeGraph::SX].begin());
+        std::copy_n(z.begin() + static_cast<std::ptrdiff_t>(first), n, in[BiomeGraph::SZ].begin());
+        const auto w = weights(in[BiomeGraph::SX], in[BiomeGraph::SZ], n);
+        in[BiomeGraph::SHeight] = finished_heights(in[BiomeGraph::SX], in[BiomeGraph::SZ], w, overrides, n, roads);
+        in[BiomeGraph::SRoad] = roads[0]; in[BiomeGraph::SBridge] = roads[1]; in[BiomeGraph::SRiver] = roads[2];
+        for (std::size_t i = 0; i < n; ++i) {
+            auto& p = out[first + i];
+            const double px = in[BiomeGraph::SX][i], pz = in[BiomeGraph::SZ][i];
+            for (std::uint32_t b = 0; b < kBiomes; ++b) p.biome[b] = static_cast<float>(w[b][i]);
+            for (const auto& o : overrides) {
+                if (o.desc.kind != SAGE2_WORLD_OVERRIDE_PAINT_BIOME) continue;
+                const double d = std::hypot(px - o.desc.center.x, pz - o.desc.center.z);
+                const auto t = static_cast<float>(o.desc.strength * smooth(o.desc.radius_m, o.desc.radius_m * 0.6, d));
+                for (std::uint32_t b = 0; b < kBiomes; ++b) p.biome[b] = p.biome[b] * (1 - t) + (b == o.desc.biome ? t : 0.0f);
+            }
+            for (std::uint32_t b = 0; b < kBiomes; ++b) in[BiomeGraph::SCoast + b][i] = p.biome[b];
+            // The maps say where water runs, where soil lies and what slid down there.
+            in[BiomeGraph::SFlow][i] = maps_ ? maps_->flow_at(px, pz) : 0.0;
+            in[BiomeGraph::SSoil][i] = maps_ ? maps_->soil_at(px, pz) : 1.0;
+            in[BiomeGraph::SCurvature][i] = maps_ ? maps_->curvature_at(px, pz) : 0.0;
+            in[BiomeGraph::SMapped][i] = maps_ ? 1.0 : 0.0;
+        }
+        biomes_->surface.run(in, cover, n, s_);
+        for (std::size_t i = 0; i < n; ++i) {
+            auto& p = out[first + i];
+            p.height = in[BiomeGraph::SHeight][i];
+            p.road_distance = static_cast<float>(std::min(roads[0][i], 1e6));
+            p.river_distance = static_cast<float>(roads[2][i]);
+            for (std::size_t c = 0; c < kSurfaceChannels; ++c) p.splat[c] = static_cast<float>(share(cover[c][i]));
+            p.soil = static_cast<float>(in[BiomeGraph::SSoil][i]);
+            p.moisture = static_cast<float>(share(cover[BiomeGraph::OMoisture][i]));
+            p.cover = static_cast<float>(share(cover[BiomeGraph::OCover][i]));
+        }
+    }
+}
+// What a growth or scatter graph knows about a place.
+void Generator::place(Lane* in, std::size_t i, double x, double z, const SurfacePoint& p, double slope, double light) noexcept {
+    in[BiomeGraph::PX][i] = x; in[BiomeGraph::PZ][i] = z; in[BiomeGraph::PHeight][i] = p.height;
+    for (std::uint32_t b = 0; b < kBiomes; ++b) in[BiomeGraph::PCoast + b][i] = p.biome[b];
+    for (std::uint32_t c = 0; c < kSurfaceChannels; ++c) in[BiomeGraph::PSand + c][i] = p.splat[c];
+    in[BiomeGraph::PSoil][i] = p.soil; in[BiomeGraph::PMoisture][i] = p.moisture; in[BiomeGraph::PCover][i] = p.cover;
+    in[BiomeGraph::PRoad][i] = p.road_distance; in[BiomeGraph::PRiver][i] = p.river_distance; in[BiomeGraph::PSlope][i] = slope; in[BiomeGraph::PLight][i] = light;
+}
+double Generator::chance(BiomeGraph::ScatterOut what, double x, double z, const SurfacePoint& p) const noexcept {
+    Lane in[BiomeGraph::kPlaceIn], out;
+    place(in, 0, x, z, p, 0.0, 1.0);
+    biomes_->scatter[what].run(in, &out, 1, s_);
+    return share(out[0]);
 }
 // The ground as the growth simulation sees it: one tile and its apron, every kGrowthLattice metres.
 std::vector<GrowthSite> Generator::growth_sites(std::int32_t tx, std::int32_t tz, const OverrideSet& overrides) const {
     std::vector<GrowthSite> sites(std::size_t{kGrowthSide} * kGrowthSide);
     const double x0 = tx * kGrowthTile - kGrowthApron, z0 = tz * kGrowthTile - kGrowthApron;
-    for (std::uint32_t j = 0; j < kGrowthSide; ++j) for (std::uint32_t i = 0; i < kGrowthSide; ++i) {
-        const double x = x0 + i * kGrowthLattice, z = z0 + j * kGrowthLattice;
-        const auto p = sample(x, z, overrides);
-        auto& g = sites[std::size_t{j} * kGrowthSide + i];
-        g.height = static_cast<float>(p.height); g.soil = p.soil; g.moisture = p.moisture; g.snow = p.splat[kSnow];
-        double cover = p.cover;
-        // Planting changes how the stand grows. Clearing takes plants away afterwards, one by one, in scatter().
-        for (const auto& o : overrides)
-            if (o.desc.kind == SAGE2_WORLD_OVERRIDE_ADD_FOLIAGE && std::hypot(x - o.desc.center.x, z - o.desc.center.z) < o.desc.radius_m) cover = std::min(1.0, cover + o.desc.strength);
-        if (p.height < 2.0 || p.road_distance < 6.0f || p.splat[kPaved] > 0.4f || kept_clear(x, z)) cover = 0.0;
-        g.cover = static_cast<float>(cover);
-        const auto& b = p.biome;
-        g.wind = static_cast<float>(0.8 * b[0] + 0.35 * b[2] * smooth(200.0, 380.0, p.height) + 0.15 * b[4]);
-        const double needles = needle_stand(x, z, p.moisture, p.height), warm = smooth(330.0, 200.0, p.height), wet = smooth(0.20, 0.34, p.moisture);
-        // Tall trees keep off the road, lower strata close in on it.
-        const double tall = smooth(9.5, 13.0, p.road_distance), middle = smooth(7.5, 10.0, p.road_distance);
-        g.wood[0] = static_cast<float>(tall * (0.8 * b[0] + b[2] + 0.5 * b[4] + b[1] * needles * (1.0 - wet)));
-        g.wood[1] = static_cast<float>(tall * warm * (0.4 * b[0] + b[1] * (1.0 - 0.9 * needles) + 0.2 * b[2] + b[3] + b[4]));
-        g.wood[2] = static_cast<float>(tall * warm * wet * (b[1] * needles + 0.5 * b[2] + 0.2 * b[3]));
-        g.wood[3] = static_cast<float>(middle * warm * (0.3 * b[0] + b[1] + 0.3 * b[2] + b[3] + 0.8 * b[4]));
-        g.wood[4] = static_cast<float>((1.0 - 0.85 * p.splat[kSnow]) * (0.8 * b[0] + b[1] + 0.6 * b[2] + 0.8 * b[3] + b[4]));
+    std::array<double, kGrowthSide> xs, zs;
+    std::array<SurfacePoint, kGrowthSide> row;
+    for (std::uint32_t i = 0; i < kGrowthSide; ++i) xs[i] = x0 + i * kGrowthLattice;
+    for (std::uint32_t j = 0; j < kGrowthSide; ++j) {
+        const double z = z0 + j * kGrowthLattice;
+        zs.fill(z);
+        sample_batch(xs, zs, overrides, row);
+        for (std::uint32_t first = 0; first < kGrowthSide; first += kLanes) {
+            const std::size_t n = std::min<std::size_t>(kLanes, kGrowthSide - first);
+            Lane in[BiomeGraph::kPlaceIn], grown[BiomeGraph::kGrowthOut];
+            for (std::size_t k = 0; k < n; ++k) place(in, k, xs[first + k], z, row[first + k], 0.0, 1.0); // slope and light are not known yet
+            biomes_->growth.run(in, grown, n, s_);
+            for (std::size_t k = 0; k < n; ++k) {
+                const double x = xs[first + k];
+                const auto& p = row[first + k];
+                auto& g = sites[std::size_t{j} * kGrowthSide + first + k];
+                g.height = static_cast<float>(p.height); g.soil = p.soil; g.moisture = p.moisture; g.snow = p.splat[kSnow];
+                double cover = p.cover;
+                // Planting changes how the stand grows. Clearing takes plants away afterwards, one by one, in scatter().
+                for (const auto& o : overrides)
+                    if (o.desc.kind == SAGE2_WORLD_OVERRIDE_ADD_FOLIAGE && std::hypot(x - o.desc.center.x, z - o.desc.center.z) < o.desc.radius_m) cover = std::min(1.0, cover + o.desc.strength);
+                if (p.height < 2.0 || p.road_distance < 6.0f || p.splat[kPaved] > 0.4f || kept_clear(x, z)) cover = 0.0;
+                g.cover = static_cast<float>(cover);
+                g.wind = static_cast<float>(share(grown[BiomeGraph::GWind][k]));
+                for (std::size_t w = 0; w < 5; ++w) g.wood[w] = static_cast<float>(share(grown[BiomeGraph::GPine + w][k]));
+            }
+        }
     }
     for (std::uint32_t j = 0; j < kGrowthSide; ++j) for (std::uint32_t i = 0; i < kGrowthSide; ++i) {
         const auto at = [&](std::uint32_t a, std::uint32_t b) { return sites[std::size_t{b} * kGrowthSide + a].height; };
@@ -453,7 +383,43 @@ std::vector<GrowthSite> Generator::growth_sites(std::int32_t tx, std::int32_t tz
 double Generator::outlook(const NodeDesc& node) noexcept {
     return std::max(level_size(node.key.level) / kTerrainQuads + 2.0, near_city(node) ? kTowerReach + 24.0 : kGrowthApron + kGrowthLattice);
 }
-double Generator::height(double x, double z, const OverrideSet& o) const { return sample(x, z, o).height; }
+double Generator::height(double x, double z, const OverrideSet& overrides) const {
+    Lane roads[3];
+    return finished_heights({x}, {z}, weights({x}, {z}, 1), overrides, 1, roads)[0];
+}
+void Generator::height_batch(std::span<const double> x, std::span<const double> z, const OverrideSet& overrides, std::span<double> out) const {
+    for (std::size_t first = 0; first < out.size(); first += kLanes) {
+        const std::size_t n = std::min(kLanes, out.size() - first);
+        Lane lx, lz, roads[3];
+        std::copy_n(x.begin() + static_cast<std::ptrdiff_t>(first), n, lx.begin());
+        std::copy_n(z.begin() + static_cast<std::ptrdiff_t>(first), n, lz.begin());
+        const auto h = finished_heights(lx, lz, weights(lx, lz, n), overrides, n, roads);
+        std::copy_n(h.begin(), n, out.begin() + static_cast<std::ptrdiff_t>(first));
+    }
+}
+// Painting changes dressing (splat, foliage, sky), never the landform underneath. roads: distance, bridge, distance to a river.
+Generator::Lane Generator::finished_heights(const Lane& xs, const Lane& zs, const Weights& w, const OverrideSet& overrides, std::size_t n, Lane* roads) const noexcept {
+    Lane out = natural_heights(xs, zs, w, n, &roads[2]);
+    for (std::size_t i = 0; i < n; ++i) {
+        const double x = xs[i], z = zs[i];
+        double h = out[i] + (maps_ ? maps_->height_at(x, z) : 0.0);
+        const RoadHit r = road(x, z);
+        roads[0][i] = r.distance; roads[1][i] = r.bridge;
+        if (r.distance < 60.0) {
+            const double conform = smooth(26.0, 6.5, r.distance) * (1.0 - r.bridge);
+            h = lerp(h, r.height, conform);
+        }
+        for (const auto& o : overrides) {
+            if (o.desc.kind > SAGE2_WORLD_OVERRIDE_FLATTEN) continue;
+            const double d = std::hypot(x - o.desc.center.x, z - o.desc.center.z);
+            if (d >= o.desc.radius_m) continue;
+            const double t = smooth(o.desc.radius_m, o.desc.kind == SAGE2_WORLD_OVERRIDE_FLATTEN ? o.desc.radius_m * 0.65 : 0.0, d);
+            h = o.desc.kind == SAGE2_WORLD_OVERRIDE_RAISE ? h + o.desc.strength * t : lerp(h, o.desc.strength, t);
+        }
+        out[i] = h;
+    }
+    return out;
+}
 
 double Generator::volume_sdf(const Island& is, WorldPos p) const noexcept {
     const WorldPos q = p - is.center;
@@ -590,12 +556,17 @@ NodeData Generator::cook(const NodeDesc& node, const OverrideSet& overrides) con
 }
 
 void Generator::cook_terrain(const NodeDesc& node, const OverrideSet& overrides, NodeData& out) const {
-    constexpr std::uint32_t side = kTerrainQuads + 1u, pad = side + 2u;
-    const double size = level_size(node.key.level), step = size / kTerrainQuads;
-    std::vector<double> h(pad * pad);
-    for (std::uint32_t j = 0; j < pad; ++j) for (std::uint32_t i = 0; i < pad; ++i)
-        h[j * pad + i] = height(node.origin.x + (static_cast<double>(i) - 1.0) * step, node.origin.z + (static_cast<double>(j) - 1.0) * step, overrides);
-    std::vector<render::ClusterVertex> grid(side * side);
+    // Terraces keep their edges from afar: a quad of the coarse levels is as large there as one of level 1.
+    const std::uint32_t patches = 9u * (node.key.level >= 2 && node.key.level <= 3 && near_city(node, CityPlan::kTerraces) ? 1u << (node.key.level - 1u) : 1u);
+    const std::uint32_t quads = patches * 7u, side = quads + 1u, pad = side + 2u;
+    const double size = level_size(node.key.level), step = size / quads;
+    std::vector<double> h(std::size_t{pad} * pad), xs(pad), zs(pad);
+    for (std::uint32_t i = 0; i < pad; ++i) xs[i] = node.origin.x + (static_cast<double>(i) - 1.0) * step;
+    for (std::uint32_t j = 0; j < pad; ++j) {
+        std::fill(zs.begin(), zs.end(), node.origin.z + (static_cast<double>(j) - 1.0) * step);
+        height_batch(xs, zs, overrides, std::span{h}.subspan(j * pad, pad));
+    }
+    std::vector<render::ClusterVertex> grid(std::size_t{side} * side);
     for (std::uint32_t j = 0; j < side; ++j) for (std::uint32_t i = 0; i < side; ++i) {
         const auto at = [&](std::uint32_t a, std::uint32_t b) { return h[b * pad + a]; };
         const Vec3 n = math::normalize({static_cast<float>(at(i, j + 1) - at(i + 2, j + 1)), static_cast<float>(2.0 * step), static_cast<float>(at(i + 1, j) - at(i + 1, j + 2))});
@@ -603,7 +574,7 @@ void Generator::cook_terrain(const NodeDesc& node, const OverrideSet& overrides,
         v.px = static_cast<float>(i * step); v.pz = static_cast<float>(j * step);
         v.py = quantize(at(i + 1, j + 1), 256.0);
         v.nx = quantize(n.x, 1024.0); v.ny = quantize(n.y, 1024.0); v.nz = quantize(n.z, 1024.0);
-        v.u = quantize(i / 63.0, 4096.0); v.v = quantize(j / 63.0, 4096.0);
+        v.u = quantize(static_cast<double>(i) / quads, 4096.0); v.v = quantize(static_cast<double>(j) / quads, 4096.0);
     }
     if (node.key.level == 0) { out.heights.reserve(side * side); for (const auto& v : grid) out.heights.push_back(v.py); }
 
@@ -636,7 +607,7 @@ void Generator::cook_terrain(const NodeDesc& node, const OverrideSet& overrides,
     const auto tri = [](std::uint32_t a, std::uint32_t b, std::uint32_t c) { return a | (b << 8) | (c << 16); };
     std::vector<render::ClusterVertex> verts;
     std::vector<std::uint32_t> tris;
-    for (std::uint32_t mj = 0; mj < 9; ++mj) for (std::uint32_t mi = 0; mi < 9; ++mi) {
+    for (std::uint32_t mj = 0; mj < patches; ++mj) for (std::uint32_t mi = 0; mi < patches; ++mi) {
         verts.clear(); tris.clear();
         for (std::uint32_t j = 0; j < 8; ++j) for (std::uint32_t i = 0; i < 8; ++i) verts.push_back(grid[(mj * 7 + j) * side + mi * 7 + i]);
         for (std::uint32_t j = 0; j < 7; ++j) for (std::uint32_t i = 0; i < 7; ++i) {
@@ -646,8 +617,8 @@ void Generator::cook_terrain(const NodeDesc& node, const OverrideSet& overrides,
         push(verts, tris);
     }
     // Skirts hide T-junctions against neighbours that are one or more levels coarser.
-    const auto drop = static_cast<float>(3.0 + step * 8.0);
-    for (int edge = 0; edge < 4; ++edge) for (std::uint32_t part = 0; part < 3; ++part) {
+    const auto drop = static_cast<float>(3.0 + size / kTerrainQuads * 8.0);
+    for (int edge = 0; edge < 4; ++edge) for (std::uint32_t part = 0; part < quads / 21u; ++part) {
         verts.clear(); tris.clear();
         for (std::uint32_t k = 0; k <= 21; ++k) {
             const std::uint32_t t = part * 21 + k;
@@ -746,10 +717,10 @@ void Generator::scatter(const NodeDesc& node, const OverrideSet& overrides, Node
     // side, so the one below is 2.8 m wider and meets its toe.
     const auto podium_side = [](double width) { return std::max(width * 0.72 + 0.5, 8.6); };
     // Tiers needed until the toe is in the ground all the way round; 0 where the slope outruns the batter.
-    const auto podium_tiers = [&](WorldPos p, double width, double yaw, auto&& ground_at) {
+    const auto podium_tiers = [&](WorldPos p, double top_side, double yaw, auto&& ground_at) {
         const double c = std::cos(yaw), k = std::sin(yaw);
         for (int tier = 0; tier < 6; ++tier) {
-            const double half = 0.5 * podium_side(width) + 1.4 * (tier + 1), toe = p.y + 0.1 - 4.0 * (tier + 1);
+            const double half = 0.5 * top_side + 1.4 * (tier + 1), toe = p.y + 0.1 - 4.0 * (tier + 1);
             bool buried = true;
             for (int e = 0; e < 16 && buried; ++e) {
                 const double along = half * (0.5 * (e % 4) - 1.0), sign = e & 4 ? -1.0 : 1.0; // round the square, corner first
@@ -822,7 +793,7 @@ void Generator::scatter(const NodeDesc& node, const OverrideSet& overrides, Node
         const double y = top_at(is.center.x, is.center.z);
         const WorldPos summit{is.center.x, y - 0.3, is.center.z};
         const double keep = 9.0 + is.radius * 0.07, turn = unit(is.seed) * kPiD;
-        if (y > -1e8) if (const int tiers = podium_tiers(summit, keep, turn, top_at)) tower(summit, 3 + static_cast<int>(is.seed % 4u), keep, turn, is.seed % 2u ? 1u : 3u, tiers, top_at);
+        if (y > -1e8) if (const int tiers = podium_tiers(summit, podium_side(keep), turn, top_at)) tower(summit, 3 + static_cast<int>(is.seed % 4u), keep, turn, is.seed % 2u ? 1u : 3u, tiers, top_at);
         const auto reach = static_cast<std::int32_t>(is.radius / 5.0);
         for (std::int32_t j = -reach; j <= reach; ++j) for (std::int32_t i = -reach; i <= reach; ++i) {
             const std::uint32_t h = hash_cell(is.seed, i, 7, j);
@@ -866,53 +837,64 @@ void Generator::scatter(const NodeDesc& node, const OverrideSet& overrides, Node
         return density;
     };
 
-    // A plot of the city is a pure function of its cell, so a bridge or a tree can look up the tower beside it
-    // without asking another node.
-    struct Plot { WorldPos p; double width{}, yaw{}, centre{}; int tiers{}; std::uint32_t h{}; int podium{}; };
-    constexpr double pitch_m = 54.0;
     const auto ground = [&](double x, double z) { return height(x, z, overrides); };
-    const auto plot = [&](std::int32_t i, std::int32_t j) {
-        const std::uint32_t h = hash_cell(s_ + 501u, i, 0, j);
-        const double x = (i + 0.95 * unit(mix(h + 11u))) * pitch_m, z = (j + 0.95 * unit(mix(h + 12u))) * pitch_m; // as in lattice()
-        const double r = std::hypot(x - kCityX, (z - kCityZ) * 1.15);
-        if (r > 640.0) return Plot{};
-        const auto s = sample(x, z, overrides);
-        if (s.biome[SAGE2_BIOME_CITY] < 0.7f || s.road_distance < 24.0f || unit(mix(h + 5u)) > 0.90) return Plot{};
-        const double centre = smooth(620.0, 40.0, r);
-        Plot t{{x, s.height + 0.3, z}, 11.0 + 9.0 * unit(mix(h + 6u)) + 12.0 * centre * unit(mix(h + 7u)), std::floor(unit(mix(h + 9u)) * 4.0) * kPiD * 0.5 + 0.12,
-                    centre, 2 + static_cast<int>(3.0 * unit(mix(h + 8u)) + 5.0 * centre), h};
-        t.podium = podium_tiers(t.p, t.width, t.yaw, ground);
-        return t.podium ? t : Plot{};
+    // A piece of the city where this ground puts it. Buildings that an edit has left hanging get a podium;
+    // where even that does not reach the ground, nothing is built.
+    struct Standing { CitySite site; int podium{}; double side{}; };
+    const auto settle = [&](const CityPiece& p) {
+        Standing out{CityPlan::settle(p, *this, overrides), 0, 0.0};
+        const bool tower = p.footing == CityPiece::Tower;
+        if (!tower && (out.site.built || p.footing != CityPiece::Floor)) return out;
+        out.side = tower ? podium_side(p.sx) : 2.0 * std::max(p.hx, p.hz) + 0.6;
+        out.podium = podium_tiers(out.site.p, out.side, p.yaw, ground);
+        out.site.built = out.podium > 0;
+        return out;
     };
     if (level == 3) {
-        // City: towers on a rotated plot grid, taller near the summit, with sky bridges between neighbours.
+        // The city: what stands on this node, and the bridges between its pairs of pagodas.
         // Doorway of the storey nearest to a height, on the wall facing `toward`.
-        const auto doorway = [&](const Plot& t, double level_y, WorldPos toward) {
-            double y = t.p.y + 0.4, w = t.width;
-            for (int k = 0; k + 1 < t.tiers; ++k) {
+        const auto doorway = [&](const CityPiece& t, WorldPos at, double level_y, WorldPos toward) {
+            double y = at.y + 0.4, w = t.sx;
+            for (std::uint32_t k = 0; k + 1 < t.storeys; ++k) {
                 const double next = y + tier_rise(w);
                 if (k > 0 && std::abs(next - level_y) > std::abs(y - level_y)) break;
                 y = next; w *= 0.90;
             }
-            const double dx = toward.x - t.p.x, dz = toward.z - t.p.z, d = std::max(std::hypot(dx, dz), 1e-6);
+            const double dx = toward.x - at.x, dz = toward.z - at.z, d = std::max(std::hypot(dx, dz), 1e-6);
             const double c = std::cos(t.yaw), k = std::sin(t.yaw), lx = std::abs(dx * c - dz * k) / d, lz = std::abs(dx * k + dz * c) / d;
             const double reach = 0.31 * w / std::max(lx, lz) - 0.4;
-            return WorldPos{t.p.x + dx / d * reach, y + 0.1, t.p.z + dz / d * reach};
+            return WorldPos{at.x + dx / d * reach, y + 0.1, at.z + dz / d * reach};
         };
-        lattice(pitch_m, 501u, [&](double x, double z, std::uint32_t) {
-            const auto i = static_cast<std::int32_t>(std::floor(x / pitch_m)), j = static_cast<std::int32_t>(std::floor(z / pitch_m));
-            const Plot t = plot(i, j);
-            if (!t.tiers) return;
-            tower(t.p, t.tiers, t.width, t.yaw, t.h % 3u == 0 ? 3u : 1u, t.podium, ground);
-            if (t.centre < 0.25 || t.h % 3u == 1u) return;
-            const Plot other = t.h & 8u ? plot(i + 1, j) : plot(i, j + 1);
-            if (!other.tiers) return;
-            const double level_y = std::max(t.p.y, other.p.y) + 14.0;
-            const WorldPos a = doorway(t, level_y, other.p), b = doorway(other, level_y, t.p), d = b - a;
-            const double len = length(d), rise = std::abs(d.y) / std::max(len, 1e-6);
-            if (len < 14.0 || len > 64.0 || rise > 0.17) return;
-            prop(kPropBridge, (a + b) * 0.5, std::atan2(-d.z, d.x), {static_cast<float>(len / 11.0), 1.4f, 1.3f}, 1, 10, std::asin(d.y / len));
-        });
+        for (const auto& c : city_->between(node.origin.x, node.origin.x + size)) {
+            if (c.z < node.origin.z || c.z >= node.origin.z + size) continue;
+            const auto [at, tiers, side] = settle(c);
+            if (!at.built) continue;
+            const Vec3 scale{static_cast<float>(c.sx), static_cast<float>(at.sy), static_cast<float>(c.sz)};
+            switch (c.footing) {
+            case CityPiece::Tree: // its share after clearing, like every other plant
+                if (unit(mix(c.seed + 83u)) < mask(c.x, c.z, 1.0)) plant(static_cast<FoliageSpecies>(c.mesh), {c.x, at.p.y - 0.12, c.z}, mix(c.seed + 84u), c.height, {0.6f, 0.15f, 0.0f, 0.0f});
+                break;
+            case CityPiece::Lamp:
+                prop(static_cast<PropMesh>(c.mesh), {c.x, at.p.y - 0.10, c.z}, c.yaw, scale, c.palette, 10);
+                break;
+            case CityPiece::Tower:
+                tower(at.p, static_cast<int>(c.storeys), c.sx, c.yaw, c.palette, tiers, ground);
+                for (const auto& o : city_->between(c.x, c.x + 40.0)) { // its twin to the east, or due south
+                    if (o.footing != CityPiece::Tower || (o.x == c.x && o.z <= c.z) || std::hypot(o.x - c.x, o.z - c.z) > 40.0) continue;
+                    const auto twin = settle(o);
+                    if (!twin.site.built) continue;
+                    const double level_y = std::max(at.p.y, twin.site.p.y) + 14.0;
+                    const WorldPos a = doorway(c, at.p, level_y, twin.site.p), b = doorway(o, twin.site.p, level_y, at.p), d = b - a;
+                    const double len = length(d);
+                    if (len < 8.0 || std::abs(d.y) > 0.17 * len) continue;
+                    prop(kPropBridge, (a + b) * 0.5, std::atan2(-d.z, d.x), {static_cast<float>(len / 11.0), 1.4f, 1.3f}, 1, 10, std::asin(d.y / len));
+                }
+                break;
+            default:
+                if (tiers) podium({at.p.x, at.p.y, at.p.z}, side, c.yaw, tiers, ground);
+                prop(static_cast<PropMesh>(c.mesh), at.p, c.yaw, scale, c.palette, 10, at.pitch);
+            }
+        }
         // Spline-driven masonry. Wall segments span between shared offset points, so
         // neighbours meet exactly on bends and grades.
         const auto segment = [&](PropMesh mesh, float native, WorldPos p, WorldPos q, float sy, float sz) {
@@ -942,12 +924,12 @@ void Generator::scatter(const NodeDesc& node, const OverrideSet& overrides, Node
                 continue;
             }
             if (city) for (double s : {-1.0, 1.0}) {
-                if (k % 12 != 7) { // side streets
-                    WorldPos p = beside(i, 9.0 * s), q = beside(i + 2, 9.0 * s);
+                WorldPos p = beside(i, 9.0 * s), q = beside(i + 2, 9.0 * s);
+                if (k % 12 != 7 && !city_->covers(0.5 * (p.x + q.x), 0.5 * (p.z + q.z), 1.2)) { // side streets; shops and gates close the gap themselves
                     p.y = height(p.x, p.z, overrides) - 0.4; q.y = height(q.x, q.z, overrides) - 0.4;
                     segment(kPropWall, 7.95f, p, q, 0.75f, 1.0f);
                 }
-                if (k % 3 == 0) { const auto p = beside(i, 7.2 * s); prop(kPropLantern, {p.x, height(p.x, p.z, overrides) - 0.12, p.z}, yaw, {1.5f, 1.5f, 1.5f}, 2, 10); }
+                if (const auto p = beside(i, 7.2 * s); k % 3 == 0 && !city_->covers(p.x, p.z, 1.0)) prop(kPropLantern, {p.x, height(p.x, p.z, overrides) - 0.12, p.z}, yaw, {1.5f, 1.5f, 1.5f}, 2, 10);
             }
         }
         for (const auto& f : features_) {
@@ -989,18 +971,23 @@ void Generator::scatter(const NodeDesc& node, const OverrideSet& overrides, Node
         }
     }
     if (level > 2) return;
-    std::vector<Plot> towers; // that may reach into this node
-    if (near_city(node)) {
-        const auto cell = [](double v) { return static_cast<std::int32_t>(std::floor(v / pitch_m)); };
-        for (std::int32_t j = cell(node.origin.z - kTowerReach); j <= cell(node.origin.z + size + kTowerReach); ++j)
-            for (std::int32_t i = cell(node.origin.x - kTowerReach); i <= cell(node.origin.x + size + kTowerReach); ++i)
-                if (const Plot t = plot(i, j); t.tiers) towers.push_back(t);
-    }
-    const auto built_on = [&](double x, double y, double z) { // inside a tower or behind the stones of its podium
-        for (const auto& t : towers) {
-            const double c = std::cos(t.yaw), k = std::sin(t.yaw), dx = x - t.p.x, dz = z - t.p.z;
-            const double out_by = std::max(std::abs(c * dx - k * dz), std::abs(k * dx + c * dz)) - 0.5 * podium_side(t.width) - 0.5;
-            for (int tier = 0; tier <= t.podium; ++tier) if (out_by < 1.4 * tier && y < t.p.y + 4.5 - 4.0 * tier) return true;
+    std::vector<std::pair<const CityPiece*, Standing>> built; // that may reach into this node
+    if (near_city(node))
+        for (const auto& c : city_->between(node.origin.x - kTowerReach, node.origin.x + size + kTowerReach)) {
+            if (c.z < node.origin.z - kTowerReach || c.z > node.origin.z + size + kTowerReach) continue;
+            // Only a podium needs the ground, and without edits only a pagoda has one.
+            Standing s;
+            if (c.footing == CityPiece::Tower || (c.footing == CityPiece::Floor && !overrides.empty())) s = settle(c); else s.site.built = true;
+            if (s.site.built) built.emplace_back(&c, s);
+        }
+    const auto built_on = [&](double x, double y, double z) { // inside something, or behind the stones of its podium
+        for (const auto& [c, at] : built) {
+            if (std::abs(x - c->x) > kTowerReach || std::abs(z - c->z) > kTowerReach) continue;
+            if (CityPlan::covers(*c, x, z, 0.5)) return true;
+            if (!at.podium) continue;
+            const double cy = std::cos(c->yaw), sy = std::sin(c->yaw), dx = x - c->x, dz = z - c->z;
+            const double out_by = std::max(std::abs(cy * dx - sy * dz), std::abs(sy * dx + cy * dz)) - 0.5 * at.side - 0.5;
+            for (int tier = 0; tier <= at.podium; ++tier) if (out_by < 1.4 * tier && y < at.site.p.y + 4.5 - 4.0 * tier) return true;
         }
         return false;
     };
@@ -1047,12 +1034,22 @@ void Generator::scatter(const NodeDesc& node, const OverrideSet& overrides, Node
                 }
         return true;
     };
+    // A rock from the set of the biome here, or of one of its neighbours where they blend.
+    struct RockKind { PropMesh mesh; std::uint32_t palette; };
+    const auto rock = [&](const SurfacePoint& s, std::uint32_t h) {
+        double u = unit(mix(h + 33u));
+        std::uint32_t b = 0;
+        while (b + 1 < kBiomes && (u -= s.biome[b]) >= 0.0) ++b;
+        const auto& set = biomes_->rocks[b];
+        static constexpr RockKind kinds[]{{kPropRockA, 5}, {kPropRockB, 5}, {kPropRockC, 5}, {kPropRockTidal, 7}, {kPropRockSlab, 5}, {kPropRockTor, 5}, {kPropRockCut, 7}, {kPropRockColumn, 6}}; // in the order of Rock
+        static_assert(std::size(kinds) == std::size(kRockNames));
+        return kinds[static_cast<std::size_t>(set[mix(h + 34u) % set.size()])];
+    };
     if (level == 2) {
         // Boulders: fresh ones on scree and bare rock, mossy ones where water and shade reach them.
         lattice(23.0, 701u, [&](double x, double z, std::uint32_t h) {
             const auto s = sample(x, z, overrides);
-            const double density = 0.30 * s.biome[0] + 0.10 * s.biome[1] + 0.30 * s.biome[2] + 0.18 * s.biome[4] + 0.45 * s.splat[kScree] + 0.15 * s.splat[kRock];
-            if (s.road_distance < 9.0f || unit(mix(h + 31u)) > density || kept_clear(x, z)) return;
+            if (s.road_distance < 9.0f || unit(mix(h + 31u)) > chance(BiomeGraph::CBoulders, x, z, s) || kept_clear(x, z)) return;
             const double big = std::pow(unit(mix(h + 32u)), 3.0);
             const bool mossy = s.splat[kMoss] > 0.35f;
             if (built_on(x, s.height, z) || !clear_of_stems(x, z, 1.0, 0.0, 0.0, 0.3 + (mossy ? 1.3 * (0.7 + 0.9 * big) : 0.75 * (1.2 + 3.8 * big)), Stratum::Shrub)) return;
@@ -1062,14 +1059,15 @@ void Generator::scatter(const NodeDesc& node, const OverrideSet& overrides, Node
                 return;
             }
             const auto k = static_cast<float>(1.2 + 3.8 * big);
-            prop(static_cast<PropMesh>(kPropRockA + h % 3u), {x, s.height - 0.25 * k, z}, unit(h) * 6.28, {k, k * 0.85f, k * 1.1f}, 5, 9);
+            const auto kind = rock(s, h);
+            prop(kind.mesh, {x, s.height - 0.25 * k, z}, unit(h) * 6.28, {k, k * 0.85f, k * 1.1f}, kind.palette, 9);
         });
     }
     if (level == 1) {
         // Fallen and standing dead wood in old stands. Logs lie along the contour, clear of living stems.
         lattice(19.0, 751u, [&](double x, double z, std::uint32_t h) {
             const auto s = sample(x, z, overrides);
-            if (s.road_distance < 11.0f || s.splat[kSnow] > 0.3f || kept_clear(x, z) || unit(mix(h + 61u)) >= mask(x, z, 1.0) * 0.55 * smooth(0.35, 0.8, s.cover) * (s.biome[1] + 0.3 * s.biome[2])) return;
+            if (s.road_distance < 11.0f || s.splat[kSnow] > 0.3f || kept_clear(x, z) || unit(mix(h + 61u)) >= mask(x, z, 1.0) * chance(BiomeGraph::CLogs, x, z, s)) return;
             const double gx = (height(x + 2.0, z, overrides) - height(x - 2.0, z, overrides)) * 0.25, gz = (height(x, z + 2.0, overrides) - height(x, z - 2.0, overrides)) * 0.25;
             const double slope = std::hypot(gx, gz), pick = unit(mix(h + 62u));
             if (slope > 0.6) return;
@@ -1086,26 +1084,40 @@ void Generator::scatter(const NodeDesc& node, const OverrideSet& overrides, Node
         const auto& tile = grown.front();
         lattice(6.5, 801u, [&](double x, double z, std::uint32_t h) {
             const auto s = sample(x, z, overrides);
-            const double density = 0.16 * s.biome[0] + 0.06 * s.biome[1] + 0.12 * s.biome[2] + 0.10 * s.biome[4] + 0.02 + 0.40 * s.splat[kScree] + 0.20 * s.splat[kMud];
-            if (s.road_distance < 5.5f || s.splat[kPaved] > 0.4f || unit(mix(h + 41u)) > density) return;
+            if (s.road_distance < 5.5f || s.splat[kPaved] > 0.4f || unit(mix(h + 41u)) > chance(BiomeGraph::CStones, x, z, s)) return;
             if (s.splat[kScree] + s.splat[kMoss] > 0.5f && h & 128u) {
                 const auto k = static_cast<float>(0.7 + 0.6 * unit(mix(h + 42u)));
                 prop(kPropScree, {x, s.height - 0.06 * k, z}, unit(h) * 6.28, {k, k, k}, 5, 10);
                 return;
             }
             const auto k = static_cast<float>(0.25 + 0.75 * std::pow(unit(mix(h + 42u)), 2.0));
-            prop(static_cast<PropMesh>(kPropRockA + h % 3u), {x, s.height - 0.2 * k, z}, unit(h) * 6.28, {k, k * 0.8f, k * 1.15f}, 5, 9);
+            const auto kind = rock(s, h);
+            prop(kind.mesh, {x, s.height - 0.2 * k, z}, unit(h) * 6.28, {k, k * 0.8f, k * 1.15f}, kind.palette, 9);
         });
-        lattice(0.9, 901u, [&](double x, double z, std::uint32_t h) {
-            const double roll = unit(mix(h + 51u)), light = tile.light_at(x, z);
-            const auto s = sample(x, z, overrides);
-            if (s.height < 1.5 || s.road_distance < 5.0f) return;
-            double density = s.splat[kGrass] * (0.85 - 0.35 * s.splat[kDirt]) * (1.0 - s.splat[kMud]) * (1.0 - s.splat[kScree]) * smooth(0.10, 0.60, light);
-            const double slope = sites[static_cast<std::size_t>((z - node.origin.z + kGrowthApron) / kGrowthLattice + 0.5) * kGrowthSide + static_cast<std::size_t>((x - node.origin.x + kGrowthApron) / kGrowthLattice + 0.5)].slope;
-            density = mask(x, z, density * verge(s.splat[kPaved]) * (1.0 - s.splat[kSnow]) * smooth(1.25, 0.80, slope));
-            if (roll >= density) return;
-            plant(kFoliageGrass, {x, s.height - 0.04, z}, h, 0.55 + 0.60 * unit(mix(h + 52u)), {0.5f, static_cast<float>(smooth(0.145, 0.120, s.moisture)), 0.0f, 0.0f});
-        });
+        // Tussocks: many thousands of points, so they are looked up in batches, in lattice order.
+        std::array<double, kLanes> xs, zs;
+        std::array<std::uint32_t, kLanes> hashes;
+        std::array<SurfacePoint, kLanes> points;
+        std::size_t n = 0;
+        const auto flush = [&] {
+            sample_batch({xs.data(), n}, {zs.data(), n}, overrides, {points.data(), n});
+            Lane in[BiomeGraph::kPlaceIn], density, dryness;
+            for (std::size_t k = 0; k < n; ++k) {
+                const double slope = sites[static_cast<std::size_t>((zs[k] - node.origin.z + kGrowthApron) / kGrowthLattice + 0.5) * kGrowthSide + static_cast<std::size_t>((xs[k] - node.origin.x + kGrowthApron) / kGrowthLattice + 0.5)].slope;
+                place(in, k, xs[k], zs[k], points[k], slope, tile.light_at(xs[k], zs[k]));
+            }
+            biomes_->scatter[BiomeGraph::CTussocks].run(in, &density, n, s_);
+            biomes_->scatter[BiomeGraph::CDryness].run(in, &dryness, n, s_);
+            for (std::size_t k = 0; k < n; ++k) {
+                const auto& s = points[k];
+                const std::uint32_t h = hashes[k];
+                if (s.height < 1.5 || s.road_distance < 5.0f || unit(mix(h + 51u)) >= mask(xs[k], zs[k], share(density[k]))) continue;
+                plant(kFoliageGrass, {xs[k], s.height - 0.04, zs[k]}, h, 0.55 + 0.60 * unit(mix(h + 52u)), {0.5f, static_cast<float>(share(dryness[k])), 0.0f, 0.0f});
+            }
+            n = 0;
+        };
+        lattice(0.9, 901u, [&](double x, double z, std::uint32_t h) { xs[n] = x; zs[n] = z; hashes[n] = h; if (++n == kLanes) flush(); });
+        flush();
     }
 }
 
@@ -1116,7 +1128,10 @@ std::vector<render::GpuTriangle> make_prop_mesh(PropMesh mesh) {
     static constexpr const char* kSculpted[kPropMeshCount] = {
         nullptr, "pillar", "wall", "bridge", "lantern", "pier", "rock_strata", "rock_boulder", "rock_shard", nullptr, "facade",
         "parapet", "gate", "shrine", "finial", "sekisho", "ichirizuka", "dohyo", "joyato", "ishigaki", "ishigaki_corner",
-        "nurse_log", "split_log", "snag", "erratic", "shelf", "scree"};
+        "nurse_log", "split_log", "snag", "erratic", "shelf", "scree",
+        "keep", "water_tower", "market", "hoist_depot", "shopfront", "granary", "row_house", "tenement", "courtyard", "slope_house", "duplex", "stilt_house",
+        "curtain", "bastion", "spire_tower", "palace", "grand_stair", "city_gate", "terrace_wall",
+        "rock_tidal", "rock_slab", "rock_tor", "rock_cut", "rock_column"};
     if (mesh < kPropMeshCount && kSculpted[mesh]) return decode_prop(embedded_props(), kSculpted[mesh]).value_or(std::vector<GpuTriangle>{});
     std::vector<GpuTriangle> tris;
     auto quad = [&](Vec3 a, Vec3 b, Vec3 c, Vec3 d) {

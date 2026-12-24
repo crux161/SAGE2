@@ -1,0 +1,4 @@
+# Woodland tor: weathered cushions of granite still lying as they were jointed, the top one loose.
+_c = [(0.00,0.00,-0.46,1.04,0.88,0.40,0),(0.10,-0.06,0.12,0.86,0.80,0.33,28),(-0.12,0.08,0.58,0.70,0.58,0.27,-17),(0.62,0.40,-0.40,0.46,0.42,0.36,50),(-0.70,-0.42,-0.42,0.42,0.38,0.32,10)]
+_pile = [icosphere(1.0, subdiv=3) | scale(a,b,c) | bisect(normal=(0,0,1), offset=0.86*c, clear_inner=false) | bisect(normal=(0.8,0.6,0), offset=0.80*b, clear_inner=false) | rot(0,0,r) | move(x,y,z) for (x,y,z,a,b,c,r) in _c]
+rock = _pile | remesh(0.070) | subsurf(1) | decimate(0.058) | bisect(normal=(0,0,-1), offset=0.72, clear_inner=false) | mat("rock") | smooth(75)

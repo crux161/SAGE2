@@ -178,7 +178,20 @@ void props() {
         {kPropIshigaki, "ishigaki", {-0.01f, -0.4f, -2.35f}, {6.01f, 4.01f, 0.32f}, 2500}, {kPropIshigakiCorner, "ishigaki_corner", {-0.3f, -0.4f, -4.01f}, {4.01f, 4.01f, 0.32f}, 2500},
         {kPropNurseLog, "nurse_log", {-3.1f, -0.2f, -0.8f}, {3.2f, 2.0f, 1.0f}, 3000}, {kPropSplitLog, "split_log", {-1.7f, -0.2f, -0.6f}, {2.0f, 1.0f, 1.4f}, 3000},
         {kPropSnag, "snag", {-2.3f, -0.7f, -3.0f}, {2.0f, 5.0f, 2.7f}, 3000}, {kPropErratic, "erratic", {-1.8f, -1.1f, -1.3f}, {1.8f, 2.0f, 1.3f}, 500},
-        {kPropShelf, "shelf", {-2.2f, -0.4f, -1.0f}, {2.2f, 0.8f, 1.4f}, 900}, {kPropScree, "scree", {-0.9f, -0.4f, -0.6f}, {1.0f, 0.5f, 0.6f}, 2600}};
+        {kPropShelf, "shelf", {-2.2f, -0.4f, -1.0f}, {2.2f, 0.8f, 1.4f}, 900}, {kPropScree, "scree", {-0.9f, -0.4f, -0.6f}, {1.0f, 0.5f, 0.6f}, 2600},
+        {kPropKeep, "keep", {-7.0f, -6.0f, -7.0f}, {7.0f, 22.8f, 8.7f}, 4500}, {kPropWaterTower, "water_tower", {-4.7f, -5.0f, -5.3f}, {4.7f, 13.3f, 4.9f}, 2000},
+        {kPropMarket, "market", {-6.8f, -2.0f, -5.0f}, {6.8f, 7.1f, 5.0f}, 1200}, {kPropHoistDepot, "hoist_depot", {-5.9f, -6.0f, -5.4f}, {5.9f, 13.4f, 7.4f}, 3500},
+        {kPropShopfront, "shopfront", {-2.2f, -1.2f, -4.8f}, {2.2f, 6.9f, 4.8f}, 1200}, {kPropGranary, "granary", {-5.0f, -4.0f, -4.0f}, {5.0f, 10.1f, 4.0f}, 1500},
+        {kPropRowHouse, "row_house", {-2.2f, -1.2f, -3.7f}, {2.2f, 6.9f, 3.7f}, 1200}, {kPropTenement, "tenement", {-4.2f, -1.6f, -3.8f}, {4.2f, 13.9f, 4.1f}, 3000},
+        {kPropCourtyard, "courtyard", {-5.7f, -1.6f, -5.8f}, {5.7f, 7.5f, 5.6f}, 2500}, {kPropSlopeHouse, "slope_house", {-3.8f, -6.0f, -3.9f}, {3.8f, 10.0f, 4.8f}, 3600},
+        {kPropDuplex, "duplex", {-4.6f, -6.0f, -4.8f}, {4.6f, 9.7f, 4.8f}, 2600}, {kPropStiltHouse, "stilt_house", {-3.8f, -6.0f, -4.0f}, {3.8f, 10.0f, 4.1f}, 2600},
+        {kPropCurtain, "curtain", {-16.0f, -8.0f, -6.0f}, {16.0f, 25.4f, 6.3f}, 400}, {kPropBastion, "bastion", {-12.0f, -8.0f, -12.0f}, {12.0f, 37.4f, 12.0f}, 1500},
+        {kPropSpireTower, "spire_tower", {-8.0f, -8.0f, -8.0f}, {8.0f, 41.1f, 8.0f}, 3000}, {kPropPalace, "palace", {-16.0f, -6.0f, -16.0f}, {16.0f, 49.7f, 16.0f}, 5000},
+        {kPropGrandStair, "grand_stair", {-9.5f, -6.0f, -20.1f}, {9.5f, 20.5f, 20.1f}, 3000}, {kPropCityGate, "city_gate", {-16.0f, -16.0f, -9.4f}, {16.0f, 24.4f, 9.1f}, 500},
+        {kPropTerraceWall, "terrace_wall", {-4.0f, -20.0f, -1.21f}, {4.0f, 1.14f, 6.76f}, 300},
+        {kPropRockTidal, "rock_tidal", {-1.25f, -0.9f, -1.2f}, {1.25f, 1.1f, 1.2f}, 1800}, {kPropRockSlab, "rock_slab", {-1.2f, -0.9f, -1.2f}, {1.2f, 1.2f, 1.2f}, 1800},
+        {kPropRockTor, "rock_tor", {-1.2f, -0.9f, -1.2f}, {1.2f, 1.1f, 1.2f}, 1900}, {kPropRockCut, "rock_cut", {-1.2f, -0.9f, -1.2f}, {1.2f, 1.1f, 1.2f}, 200},
+        {kPropRockColumn, "rock_column", {-1.2f, -0.9f, -1.2f}, {1.2f, 1.5f, 1.2f}, 500}};
     static_assert(std::size(expect) == kPropMeshCount);
     const auto blob = embedded_props();
     std::size_t total = 0;
@@ -202,7 +215,7 @@ void props() {
         for (int i = 0; i < 3; ++i) CHECK(lo[i] >= e.lo[i] - 1e-4f && hi[i] <= e.hi[i] + 1e-4f);
         if (e.name) { const auto d = decode_prop(blob, e.name); CHECK(d && d->size() == tris.size()); total += tris.size(); }
     }
-    CHECK(total <= 60000); // the whole set
+    CHECK(total <= 92000); // the whole set
     // Props collide with their own triangles: nothing of the checkpoint may reach into its 4.6 x 3.4 m passage.
     for (const auto& t : make_prop_mesh(kPropSekisho)) {
         const float near = std::min({t.v0[2], t.v1[2], t.v2[2]}), far = std::max({t.v0[2], t.v1[2], t.v2[2]});
@@ -210,7 +223,7 @@ void props() {
         CHECK(near > 2.3f || far < -2.3f || low > 3.4f || high < 0.0f);
     }
     // Segments must still tile: joints lie on the nominal planes.
-    for (const auto& [mesh, half] : {std::pair{kPropWall, 3.975f}, std::pair{kPropParapet, 4.0f}, std::pair{kPropBridge, 5.5f}}) {
+    for (const auto& [mesh, half] : {std::pair{kPropWall, 3.975f}, std::pair{kPropParapet, 4.0f}, std::pair{kPropBridge, 5.5f}, std::pair{kPropCurtain, 16.0f}, std::pair{kPropTerraceWall, 4.0f}}) {
         float lo = 0, hi = 0;
         for (const auto& t : make_prop_mesh(mesh)) for (const float* v : {t.v0, t.v1, t.v2}) { lo = std::min(lo, v[0]); hi = std::max(hi, v[0]); }
         CHECK(std::abs(lo + half) < 1e-4f && std::abs(hi - half) < 1e-4f);
@@ -233,15 +246,16 @@ void props() {
         return bad;
     };
     const auto word = [&](std::size_t at) { std::uint32_t w{}; std::memcpy(&w, blob.data() + at, 4); return w; };
-    const std::size_t first = kPropBlobHeaderBytes; // record 0 is "bridge", in alphabetical order
-    CHECK(decode_prop(signed_with(first + 60, 0u), "bridge"));
+    const std::size_t first = kPropBlobHeaderBytes; // record 0, whichever name sorts first
+    const std::string victim{reinterpret_cast<const char*>(blob.data() + first)};
+    CHECK(decode_prop(signed_with(first + 60, 0u), victim));
     for (const auto& [field, value] : {std::pair{40u, 0u}, {40u, ~3u}, {40u, 2u}, {44u, 65536u}, {44u, 0u}, {48u, ~3u}, {48u, 0u}, {52u, 4u}, {52u, ~0u - 3u}, {56u, 1u}, {16u, 0x7fc00000u}, {28u, 0xff800000u}})
-        CHECK(decode_prop(signed_with(first + field, value), "bridge").error() == PropBlobError::Record);
+        CHECK(decode_prop(signed_with(first + field, value), victim).error() == PropBlobError::Record);
     const std::size_t vertices = word(first + 40), indices = word(first + 48);
-    CHECK(decode_prop(signed_with(vertices + 10, std::uint8_t{200}), "bridge").error() == PropBlobError::Vertex);
-    CHECK(decode_prop(signed_with(vertices + 11, std::uint8_t{3}), "bridge").error() == PropBlobError::Vertex);
-    CHECK(decode_prop(signed_with(indices, std::uint16_t{65535}), "bridge").error() == PropBlobError::Index);
-    CHECK(decode_prop(signed_with(12, 0xffffffu), "bridge").error() == PropBlobError::Header);
+    CHECK(decode_prop(signed_with(vertices + 10, std::uint8_t{200}), victim).error() == PropBlobError::Vertex);
+    CHECK(decode_prop(signed_with(vertices + 11, std::uint8_t{3}), victim).error() == PropBlobError::Vertex);
+    CHECK(decode_prop(signed_with(indices, std::uint16_t{65535}), victim).error() == PropBlobError::Index);
+    CHECK(decode_prop(signed_with(12, 0xffffffu), victim).error() == PropBlobError::Header);
     for (int i = 0; i < 300; ++i) (void)decode_prop(signed_with(kPropBlobHeaderBytes + rng() % (blob.size() - kPropBlobHeaderBytes - 4), rng()), "finial");
     std::printf("ok props: %zu sculpted triangles, %zu bytes\n", total, blob.size());
 }
@@ -325,10 +339,52 @@ void roadside() {
     }
 }
 
+// Staging memory as a renderer lends it: a small pool, poisoned whenever a block changes hands.
+struct TestArena final : PageArena {
+    static constexpr std::uint32_t kPages = 48, kPoison = 0xdeadbeefu;
+    std::mutex mutex;
+    std::vector<std::uint32_t> words = std::vector<std::uint32_t>(std::size_t{kPages} * render::kClusterPageWords, kPoison);
+    std::vector<std::uint8_t> used = std::vector<std::uint8_t>(kPages);
+    std::uint32_t handed_out{}, refused{}, held{};
+    std::uint32_t* acquire(std::uint32_t pages) noexcept override {
+        const std::lock_guard lock{mutex};
+        std::uint32_t run = 0;
+        for (std::uint32_t i = 0; i < kPages; ++i) {
+            run = used[i] ? 0u : run + 1u;
+            if (run < pages) continue;
+            const std::uint32_t first = i + 1u - pages;
+            std::fill_n(used.begin() + first, pages, std::uint8_t{1});
+            for (std::uint32_t w = 0; w < pages * render::kClusterPageWords; w += 97) CHECK(words[std::size_t{first} * render::kClusterPageWords + w] == kPoison); // nobody wrote after letting go
+            ++handed_out; held += pages;
+            return words.data() + std::size_t{first} * render::kClusterPageWords;
+        }
+        ++refused;
+        return nullptr;
+    }
+    void release(std::uint32_t* at, std::uint32_t pages) noexcept override {
+        const std::lock_guard lock{mutex};
+        const auto first = static_cast<std::size_t>(at - words.data()) / render::kClusterPageWords;
+        for (std::uint32_t i = 0; i < pages; ++i) { CHECK(used[first + i]); used[first + i] = 0; }
+        std::fill_n(at, std::size_t{pages} * render::kClusterPageWords, kPoison);
+        held -= pages;
+    }
+};
 struct Sink final : NodeSink {
-    std::vector<std::uint8_t> live; std::uint32_t commits{}, releases{};
-    bool commit_node(std::uint32_t n, const NodeData&) override { if (live.size() <= n) live.resize(n + 1); CHECK(!live[n]); live[n] = 1; ++commits; return true; }
-    void release_node(std::uint32_t n) override { CHECK(live[n]); live[n] = 0; ++releases; }
+    std::vector<std::uint8_t> live; std::uint32_t commits{}, releases{}, staged{};
+    std::vector<std::vector<std::uint32_t>> pages; // as the GPU would hold them after its copy
+    std::shared_ptr<TestArena> memory = std::make_shared<TestArena>();
+    std::shared_ptr<PageArena> arena() override { return memory; }
+    bool commit_node(std::uint32_t n, NodeData& d) override {
+        if (live.size() <= n) { live.resize(n + 1); pages.resize(n + 1); }
+        CHECK(!live[n]); live[n] = 1; ++commits;
+        staged += static_cast<bool>(d.staged);
+        pages[n].assign(d.page_words(), d.page_words() + std::size_t{d.page_count()} * render::kClusterPageWords);
+        d.staged = {}; d.pages = {};
+        return true;
+    }
+    void release_node(std::uint32_t n) override { CHECK(live[n]); live[n] = 0; pages[n] = {}; ++releases; }
+    // The node as the generator makes it, put together from what the CPU and the GPU each keep.
+    bool holds(World& w, std::uint32_t n, const NodeData& want) const { NodeData cpu; cpu.clusters = w.resident(n)->clusters; cpu.props = w.resident(n)->props; cpu.foliage = w.resident(n)->foliage; cpu.heights = w.resident(n)->heights; cpu.pages = pages[n]; return w.resident(n)->page_count() == 0 && same(cpu, want); }
     std::uint32_t count() const { std::uint32_t c = 0; for (auto v : live) c += v; return c; }
 };
 void settle(World& w, WorldPos p, int frames = 4000) {
@@ -352,7 +408,7 @@ void streaming() {
     core::JobSystem jobs{{4, 2048, 8192, 1}};
     const auto path = (root / "world.s2w").string();
     CHECK(!World::open(path, &jobs, nullptr, nullptr));
-    const auto cooked = cook(path, {1, 0, 0}, &jobs);
+    const auto cooked = cook(path, {1, 0, 0, {}}, &jobs);
     CHECK(cooked);
     std::printf("cook: %u nodes, %u chunks, %.1f -> %.1f MiB, %llu tris, %.2f s\n", cooked->nodes, cooked->chunks, static_cast<double>(cooked->raw_bytes) / 1048576.0,
                 static_cast<double>(cooked->file_bytes) / 1048576.0, static_cast<unsigned long long>(cooked->triangles), cooked->seconds);
@@ -367,7 +423,7 @@ void streaming() {
         CHECK(s.decode_failures == 0 && s.nodes_generated == 0 && s.bytes_read > 0 && s.resident_nodes == sink.count());
         CHECK(s.resident_pages <= s.page_budget);
         // Streamed bytes reproduce the generator exactly.
-        for (const auto& d : w.draw_list()) CHECK(same(*w.resident(d.node), w.generator().cook(w.desc(d.node), {})));
+        for (const auto& d : w.draw_list()) CHECK(sink.holds(w, d.node, w.generator().cook(w.desc(d.node), {})));
         // Second focus 8.5 km away keeps fine cells there while the camera stays put.
         auto fine_near = [&](WorldPos p) {
             std::uint32_t n = 0;
@@ -395,12 +451,12 @@ void streaming() {
         settle(w, a);
         CHECK(w.stats().nodes_generated > 0);
         bool changed = false;
-        for (const auto& d : w.draw_list()) changed = changed || !same(*w.resident(d.node), w.generator().cook(w.desc(d.node), {}));
+        for (const auto& d : w.draw_list()) changed = changed || !sink.holds(w, d.node, w.generator().cook(w.desc(d.node), {}));
         CHECK(changed);
         CHECK(w.remove_override(id) && !w.remove_override(id));
         CHECK(w.sample_surface(a).height == before);
         settle(w, a);
-        for (const auto& d : w.draw_list()) CHECK(same(*w.resident(d.node), w.generator().cook(w.desc(d.node), {})));
+        for (const auto& d : w.draw_list()) CHECK(sink.holds(w, d.node, w.generator().cook(w.desc(d.node), {})));
         // Far too small a budget degrades detail but still settles with full cover.
         auto tight = w.settings();
         tight.vram_page_budget = 600;
@@ -424,6 +480,34 @@ void streaming() {
                     static_cast<unsigned long long>(s.coarse_fallback_frames), static_cast<unsigned long long>(s.budget_stalls));
     }
     CHECK(sink.count() == 0 && sink.commits == sink.releases);
+    std::printf("staging: %u of %u nodes decoded in place, %u times the pool was full\n", sink.staged, sink.commits, sink.memory->refused);
+    CHECK(sink.staged > sink.commits / 4 && sink.memory->refused > 0 && sink.memory->held == 0); // both ways in are used
+    // The graphics side goes away and comes back while nodes are streaming: nothing may touch the
+    // old memory afterwards, colliders and queries stay, and the new owner gets every node again.
+    {
+        auto first = std::make_unique<Sink>();
+        auto opened = World::open(path, &jobs, nullptr, first.get());
+        CHECK(opened);
+        auto& w = **opened;
+        const auto a = w.generator().route_point(500), b = w.generator().route_point(3000);
+        for (int round = 0; round < 6; ++round) {
+            for (int i = 0; i < 6 + round * 3; ++i) { w.update(round % 2 ? a : b, 1.0f / 60.0f); std::this_thread::sleep_for(std::chrono::milliseconds{1}); }
+            const std::weak_ptr<TestArena> old = first->memory;
+            w.set_sink(nullptr);
+            CHECK(first->memory->held == 0);
+            first = std::make_unique<Sink>();
+            CHECK(old.expired()); // not even a finished load points at it
+            for (int i = 0; i < round; ++i) w.update(a, 1.0f / 60.0f); // some frames without any owner
+            w.set_sink(first.get());
+        }
+        const auto resident = w.stats().resident_nodes;
+        settle(w, a);
+        CHECK(resident > 0 && first->count() == w.stats().resident_nodes && !w.draw_list().empty());
+        for (const auto& d : w.draw_list()) CHECK(first->holds(w, d.node, w.generator().cook(w.desc(d.node), {})));
+        CHECK(w.stats().pages_decoded_in_place > 0);
+        opened->reset();
+        CHECK(first->count() == 0 && first->memory->held == 0);
+    }
     // Destruction with reads and decodes in flight must be clean.
     { auto w = World::open(path, &jobs, nullptr, nullptr); CHECK(w); for (int i = 0; i < 3; ++i) (*w)->update({4000, 100, 0}, 0.016f); }
 
@@ -433,7 +517,7 @@ void streaming() {
 void corruption() {
     core::JobSystem jobs{{4, 2048, 8192, 1}};
     const auto path = (root / "world.s2w").string();
-    CHECK(cook(path, {1, 0, 0}, &jobs));
+    CHECK(cook(path, {1, 0, 0, {}}, &jobs));
     // Corruption: damaged index is refused; damaged payload is counted, never committed.
     std::vector<char> bytes(static_cast<std::size_t>(fs::file_size(path)));
     std::FILE* f = std::fopen(path.c_str(), "rb"); CHECK(f && std::fread(bytes.data(), 1, bytes.size(), f) == bytes.size()); std::fclose(f);
@@ -442,6 +526,11 @@ void corruption() {
     CHECK(!World::open(write(bytes, 40), &jobs, nullptr, nullptr));
     auto index_bad = bytes; index_bad[bytes.size() - 9] ^= 1;
     CHECK(!World::open(write(index_bad, bytes.size()), &jobs, nullptr, nullptr));
+    // Nothing can be rebuilt without the biomes, so damage to their text is refused too.
+    const std::string_view all{bytes.data(), bytes.size()}, biomes{BiomeGraph::standard()->text};
+    const auto text = all.find(biomes);
+    CHECK(text != std::string_view::npos);
+    for (std::size_t i : {std::size_t{0}, biomes.size() / 2, biomes.size() - 1}) { auto bad = bytes; bad[text + i] ^= 4; CHECK(!World::open(write(bad, bytes.size()), &jobs, nullptr, nullptr)); }
     auto payload_bad = bytes; for (std::size_t i = 64 + 20; i < bytes.size() / 2; i += 4096) payload_bad[i] ^= 0x55;
     auto damaged = World::open(write(payload_bad, bytes.size()), &jobs, nullptr, nullptr);
     CHECK(damaged);
@@ -471,7 +560,7 @@ struct WorldFile { // edits the index of a cooked file and re-signs it, as an at
 };
 struct SmallSink final : NodeSink { // a GPU whose foliage pool is far too small
     std::vector<std::uint32_t> held; std::uint32_t used{}, capacity{}; std::uint64_t refused{};
-    bool commit_node(std::uint32_t n, const NodeData& d) override {
+    bool commit_node(std::uint32_t n, NodeData& d) override {
         if (held.size() <= n) held.resize(n + 1);
         const auto need = static_cast<std::uint32_t>(d.foliage.size());
         if (used + need > capacity) { ++refused; return false; }
@@ -483,7 +572,7 @@ struct SmallSink final : NodeSink { // a GPU whose foliage pool is far too small
 void robust() {
     core::JobSystem jobs{{4, 2048, 8192, 1}};
     const auto path = (root / "world.s2w").string();
-    CHECK(cook(path, {1, 0, 0}, &jobs));
+    CHECK(cook(path, {1, 0, 0, {}}, &jobs));
     { WorldFile f{path}; CHECK(World::open(f.save("same.s2w"), &jobs, nullptr, nullptr)); }
     const auto refused = [&](const char* what, auto&& edit) { WorldFile f{path}; edit(f); if (World::open(f.save("bad.s2w"), &jobs, nullptr, nullptr)) { std::fprintf(stderr, "accepted: %s\n", what); CHECK(false); } };
     std::uint32_t inner = 0;
@@ -497,6 +586,7 @@ void robust() {
     refused("no payload", [&](WorldFile& f) { f.node(inner).rest[0] = 0; });
     refused("huge raw size", [&](WorldFile& f) { f.node(inner).rest[4] = 65000; f.node(inner).rest[1] += 65000u * 65536u; });
 
+    Sink whole; // outlives the world below
     std::unique_ptr<World> opened;
     const auto open = [&](const std::string& p, NodeSink* sink) -> World& { auto w = World::open(p, &jobs, nullptr, sink); CHECK(w); opened = std::move(*w); return *opened; };
     // Damaged payload near the camera: healthy nodes still load, the damaged ones come back from the generator.
@@ -512,11 +602,11 @@ void robust() {
             CHECK(at >= 64 && at < f.index());
             for (int b = 0; b < 40; ++b) f.bytes[at + 100 + static_cast<std::size_t>(b)] ^= std::byte{0x5a};
         }
-        auto& d = open(f.save("damaged.s2w"), nullptr);
+        auto& d = open(f.save("damaged.s2w"), &whole);
         settle(d, a);
         const auto s = d.stats();
         CHECK(s.decode_failures >= 12 && s.decode_failures <= 60 && s.nodes_generated >= 12 && s.bytes_read < 120u << 20);
-        for (const auto& n : d.draw_list()) CHECK(same(*d.resident(n.node), d.generator().cook(d.desc(n.node), {})));
+        for (const auto& n : d.draw_list()) CHECK(whole.holds(d, n.node, d.generator().cook(d.desc(n.node), {})));
     }
     // A full GPU pool costs detail, never progress, and detail does not bounce.
     {
@@ -752,6 +842,39 @@ void water(const Generator& g) {
                 shaped, streams, 100.0 * low / streams, 100.0 * fed / streams, 100.0 * onward / streams);
     CHECK(shaped > 2000 && streams > 500 && low > streams * 0.80 && fed > streams * 0.97 && onward > streams * 0.95);
 }
+// Riverbeds run downhill from end to end, lie below their banks, and pass under the road.
+void rivers(const Generator& g) {
+    const auto& net = g.rivers();
+    CHECK(net.size() == 2);
+    std::uint32_t points = 0, under = 0, sunk = 0, looked = 0;
+    double rise = 0.0;
+    for (std::size_t r = 0; r < net.size(); ++r) {
+        const auto line = net.line(r);
+        CHECK(line.size() > 100);
+        double before = 1e9, cut = 0.0;
+        for (std::size_t i = 0; i < line.size(); ++i) {
+            const auto& p = line[i];
+            const auto s = g.sample(p.x, p.z, {});
+            CHECK(p.bed <= (i ? line[i - 1].bed : p.bed) && s.river_distance < 0.0f);
+            const auto bed = net.at(p.x, p.z);
+            CHECK(std::abs(bed.edge + bed.half) < 0.5 && std::abs(bed.height - p.bed) < 0.5);
+            ++points;
+            if (s.road_distance < 5.0f) { // only on a bridge, with room beneath
+                CHECK(g.standing_height(p.x, p.z, 1e9, {}) > s.height + 5.0);
+                ++under;
+            }
+            if (s.road_distance < 30.0f) { before = std::min(before, s.height); continue; } // abutments
+            CHECK(s.height <= p.bed + 0.6);
+            rise = std::max(rise, s.height - before); before = std::min(before, s.height);
+            if (i == 0 || i + 1 == line.size() || p.bed < 2.0) continue;
+            const double tx = line[i + 1].x - line[i - 1].x, tz = line[i + 1].z - line[i - 1].z, k = (bed.half + 0.9 * bed.banks) / std::hypot(tx, tz);
+            for (const double side : {-1.0, 1.0}) { const double h = g.height(p.x - tz * k * side, p.z + tx * k * side, {}); ++looked; sunk += h > s.height; cut = std::max(cut, h - s.height); }
+        }
+        CHECK(cut > 15.0); // a valley, not a painted stripe
+    }
+    std::printf("rivers: %u points, highest rise %.2f m, %.1f%% of banks above the bed, %u points under the road\n", points, rise, 100.0 * sunk / looked, under);
+    CHECK(rise < 0.5 && sunk > 0.90 * looked && under > 0);
+}
 // Edits: clearing empties its circle exactly and leaves everything else alone, planting fills it.
 void clearing(const Generator& g, core::JobSystem& jobs) {
     const auto count = [&](WorldPos middle, float strength, std::uint32_t kind, double radius, float then_add = 0.0f) {
@@ -794,6 +917,91 @@ void clearing(const Generator& g, core::JobSystem& jobs) {
     CHECK(again.grown > 0.75 * sown.grown && again.grown <= sown.grown);
     CHECK(half.trees > 0.3 * wild.trees && half.trees < 0.7 * wild.trees && planted.grown > 1.5 * thin.grown);
 }
+// The city's walls go down into the ground at every level of detail at which they are drawn: checked on the
+// meshes that were cooked, on both sides of every house and wall, not on the height function.
+void foundations(const Generator& g, const std::vector<NodeDesc>& nodes, const std::vector<NodeData>& cooked) {
+    std::array<std::uint32_t, 4> checked{};
+    std::array<double, 4> least{1e9, 1e9, 1e9, 1e9};
+    for (std::size_t i = 0; i < nodes.size(); ++i) {
+        const auto& n = nodes[i];
+        const double size = level_size(n.key.level);
+        if (n.origin.x + size <= 7168.0 || n.origin.x >= 8192.0) continue;
+        // The mesh's own vertices back on their grid; a skirt hangs below the edge it shares.
+        std::map<std::pair<long, long>, float> at;
+        double step = 1e9;
+        for (const auto& c : cooked[i].clusters) {
+            const auto* words = cooked[i].page_words() + std::size_t{c.page_id} * render::kClusterPageWords + c.vertex_word_off;
+            for (std::uint32_t v = 0; v < (c.counts_and_lod & 255u); ++v) {
+                render::ClusterVertex w;
+                std::memcpy(&w, words + v * 8u, sizeof w);
+                if (w.px > 0.01f) step = std::min(step, double{w.px});
+                auto& h = at.try_emplace({std::lround(w.px * 1000.0f), std::lround(w.pz * 1000.0f)}, w.py).first->second;
+                h = std::max(h, w.py);
+            }
+        }
+        const auto quads = std::lround(size / step);
+        CHECK(static_cast<long>(at.size()) == (quads + 1) * (quads + 1));
+        std::vector<float> h;
+        h.reserve(at.size());
+        for (const auto& [k, y] : at) h.push_back(y); // x first, then z
+        const auto ground = [&](double x, double z) { // the triangle under the point
+            const double a = std::clamp((x - n.origin.x) / step, 0.0, quads - 1e-6), b = std::clamp((z - n.origin.z) / step, 0.0, quads - 1e-6);
+            const long ia = static_cast<long>(a), ib = static_cast<long>(b);
+            const double u = a - ia, v = b - ib;
+            const auto y = [&](long p, long q) { return double{h[static_cast<std::size_t>((ia + p) * (quads + 1) + ib + q)]}; };
+            return u + v < 1.0 ? y(0, 0) + u * (y(1, 0) - y(0, 0)) + v * (y(0, 1) - y(0, 0)) : y(1, 1) + (1.0 - u) * (y(0, 1) - y(1, 1)) + (1.0 - v) * (y(1, 0) - y(1, 1));
+        };
+        for (const auto& c : g.city().between(n.origin.x - 24.0, n.origin.x + size + 24.0)) {
+            if (c.footing >= CityPiece::Lamp || c.footing == CityPiece::Tower) continue; // pagodas stand on podiums, checked at the roadside
+            const auto s = CityPlan::settle(c, g, {});
+            CHECK(s.built);
+            const double depth = c.mesh == kPropTerraceWall ? 20.0 : CityPlan::skirt(c.mesh) * s.sy;
+            const double toe = s.p.y - (c.footing == CityPiece::Stair ? 6.0 : c.footing == CityPiece::Gate ? 16.0 : depth);
+            const double cy = std::cos(c.yaw), sy = std::sin(c.yaw);
+            for (int e = 0; e < 16; ++e) {
+                const double along = 0.5 * (e % 4) - 1.0, sign = e & 4 ? -1.0 : 1.0;
+                const double u = (e & 8 ? sign : sign * along) * c.hx;
+                double v = (e & 8 ? -sign * along : sign) * c.hz;
+                if (c.footing == CityPiece::Retaining) v = std::max(v, -1.2);
+                const double x = c.x + cy * u + sy * v, z = c.z - sy * u + cy * v;
+                if (x < n.origin.x || x >= n.origin.x + size || z < n.origin.z || z >= n.origin.z + size) continue;
+                const double under = ground(x, z) - toe;
+                least[n.key.level] = std::min(least[n.key.level], under);
+                ++checked[n.key.level];
+                if (under <= 0.0) std::fprintf(stderr, "level %u: mesh %u at %.1f %.1f hangs %.2f m\n", n.key.level, c.mesh, x, z, -under);
+                CHECK(under > 0.0);
+            }
+        }
+    }
+    std::printf("foundations: %u %u %u %u points at levels 0 to 3; the shallowest %.2f %.2f %.2f %.2f m deep\n", checked[0], checked[1], checked[2], checked[3], least[0], least[1], least[2], least[3]);
+    for (const auto n : checked) CHECK(n > 20000);
+}
+// An artist digs and heaps up ground under the houses: they follow it, on podiums where it got steep, and none is left hanging.
+void earthworks(const Generator& g) {
+    const auto tree = g.build_tree();
+    const auto node = std::find_if(tree.begin(), tree.end(), [](const NodeDesc& n) { return n.key.kind == NodeKind::Terrain && n.key.level == 3 && n.origin.x == 7168.0 && n.origin.z == -1024.0; });
+    CHECK(node != tree.end());
+    const OverrideSet edits{{1, {{7600, 0, -330}, 70.0f, 14.0f, SAGE2_WORLD_OVERRIDE_RAISE, 0}}, {2, {{7800, 0, -300}, 60.0f, -9.0f, SAGE2_WORLD_OVERRIDE_RAISE, 0}}};
+    const auto before = g.cook(*node, {}), after = g.cook(*node, edits);
+    std::map<std::tuple<std::uint32_t, float, float>, float> was;
+    for (const auto& p : before.props) if (p.mesh >= kPropKeep && p.mesh < kPropCurtain) was[{p.mesh, p.px, p.pz}] = p.py;
+    std::uint32_t houses = 0, moved = 0, raised = 0, podiums = 0, stones = 0;
+    for (const auto& p : after.props) {
+        stones += p.mesh == kPropIshigakiCorner;
+        if (p.mesh < kPropKeep || p.mesh >= kPropCurtain) continue;
+        const auto old = was.find({p.mesh, p.px, p.pz});
+        CHECK(old != was.end()); // up or down, never along
+        const auto pieces = g.city().between(node->origin.x + p.px - 0.01, node->origin.x + p.px + 0.01);
+        const auto piece = std::find_if(pieces.begin(), pieces.end(), [&](const CityPiece& c) { return std::abs(c.z - node->origin.z - p.pz) < 0.01; });
+        CHECK(piece != pieces.end());
+        const auto s = CityPlan::settle(*piece, g, edits);
+        CHECK(std::abs(s.p.y - p.py) < 0.01 && s.p.y >= s.high);
+        ++houses; moved += std::abs(old->second - p.py) > 0.05f; raised += p.py > old->second + 1.0f; podiums += !s.built;
+    }
+    for (const auto& p : before.props) stones -= p.mesh == kPropIshigakiCorner;
+    std::printf("earthworks: of %zu houses %u remain, %u moved, %u on new podiums\n", was.size(), houses, moved, podiums);
+    CHECK(houses > 0.9 * was.size() && moved > 20 && raised > 10 && podiums > 0 && stones > 0);
+}
 // What is placed keeps out of each other's way: stems out of towers, shrines, boulders and logs; road furniture on the ground.
 void placement(const Generator& g, core::JobSystem& jobs) {
     auto nodes = g.build_tree();
@@ -806,11 +1014,21 @@ void placement(const Generator& g, core::JobSystem& jobs) {
     std::map<std::pair<long, long>, std::vector<Thing>> stems; // by 16 m cell
     const auto cell = [](double v) { return std::lround(std::floor(v / 16.0)); };
     std::uint32_t furniture = 0, plants = 0;
-    for (const auto& data : cook_all(g, nodes, {}, jobs)) {
+    std::array<std::uint32_t, kPropTerraceWall - kPropKeep + 1> buildings{};
+    const auto cooked = cook_all(g, nodes, {}, jobs);
+    foundations(g, nodes, cooked);
+    for (const auto& data : cooked) {
         for (const auto& p : data.props) {
             const Thing t{{data.origin.x + p.px, data.origin.y + p.py, data.origin.z + p.pz}, p.yaw, p.sx, p.sy, p.mesh};
             if (p.mesh == kPropFacade) towers.push_back(t);
-            if (p.mesh == kPropErratic || p.mesh == kPropShelf || (p.mesh >= kPropRockA && p.mesh <= kPropRockC && p.sx >= 1.2f)) boulders.push_back(t);
+            if (p.style == 9u) { // rocks come from the set of the biome they lie in
+                const auto w = g.biome_weights(t.p.x, t.p.z);
+                const auto b = static_cast<std::size_t>(std::max_element(w.begin(), w.end()) - w.begin());
+                constexpr PropMesh meshes[]{kPropRockA, kPropRockB, kPropRockC, kPropRockTidal, kPropRockSlab, kPropRockTor, kPropRockCut, kPropRockColumn};
+                if (w[b] > 0.9999f) CHECK(std::any_of(g.biomes().rocks[b].begin(), g.biomes().rocks[b].end(), [&](Rock r) { return meshes[static_cast<std::size_t>(r)] == p.mesh; }));
+            }
+            if (p.mesh >= kPropKeep && p.mesh <= kPropTerraceWall) ++buildings[p.mesh - kPropKeep];
+            if (p.mesh == kPropErratic || p.mesh == kPropShelf || (p.style == 9u && p.sx >= 1.2f)) boulders.push_back(t);
             if (p.mesh == kPropNurseLog || p.mesh == kPropSplitLog) logs.push_back(t);
             if (p.mesh == kPropShrine || p.mesh == kPropGate || p.mesh == kPropLantern || p.mesh == kPropDohyo || p.mesh == kPropJoyato) { ++furniture; CHECK(std::abs(t.p.y - g.height(t.p.x, t.p.z, {})) < 0.3); }
         }
@@ -825,11 +1043,17 @@ void placement(const Generator& g, core::JobSystem& jobs) {
         for (long j = -1; j <= 1; ++j) for (long i = -1; i <= 1; ++i)
             if (const auto s = stems.find({cell(t.p.x) + i, cell(t.p.z) + j}); s != stems.end()) for (const auto& p : s->second) visit(p);
     };
-    CHECK(towers.size() > 100 && boulders.size() > 500 && logs.size() > 200 && furniture > 20 && plants > 50000);
+    // Every kind of building is used, and none makes the skyline: at most a quarter of the houses are alike.
+    std::uint32_t houses = 0;
+    for (std::uint32_t m = 0; m < kPropCurtain - kPropKeep; ++m) houses += buildings[m];
+    for (std::uint32_t m = 0; m < buildings.size(); ++m) CHECK(buildings[m] > 0 && (m >= kPropCurtain - kPropKeep || buildings[m] < houses / 4));
+    CHECK(houses > 1000 && buildings[kPropPalace - kPropKeep] == 1 && buildings[kPropCityGate - kPropKeep] == 2 && buildings[kPropCurtain - kPropKeep] > 30);
+    CHECK(towers.size() > 20 && boulders.size() > 500 && logs.size() > 200 && furniture > 20 && plants > 50000);
     for (const auto& t : towers) near(t, [&](const Thing& p) { // inside a storey's walls
         const double c = std::cos(t.yaw), s = std::sin(t.yaw), dx = p.p.x - t.p.x, dz = p.p.z - t.p.z;
         CHECK(std::max(std::abs(c * dx - s * dz), std::abs(s * dx + c * dz)) > 0.5 * t.size || p.p.y > t.p.y + t.height || p.p.y < t.p.y - 0.5);
     });
+    for (const auto& c : g.city().pieces()) if (c.footing != CityPiece::Tree) near({{c.x, 0, c.z}}, [&](const Thing& p) { CHECK(!CityPlan::covers(c, p.p.x, p.p.z, 0.0)); });
     for (const auto& t : boulders) near(t, [&](const Thing& p) { CHECK(std::hypot(p.p.x - t.p.x, p.p.z - t.p.z) > 0.7 * t.size); });
     for (const auto& t : logs) near(t, [&](const Thing& p) {
         if (kSpeciesForm[p.kind].stratum > Stratum::SubCanopy) return;
@@ -840,7 +1064,7 @@ void placement(const Generator& g, core::JobSystem& jobs) {
         if (f.kind == RoadFeature::Milestone && std::hypot(p.p.x - f.x, p.p.z - f.z) < 0.05) return; // the tree on the mound
         CHECK(std::hypot(p.p.x - f.x, p.p.z - f.z) > f.clear_m - 0.05);
     });
-    std::printf("placement: %zu storeys, %zu boulders, %zu logs and %u pieces of road furniture clear of %u plants\n", towers.size(), boulders.size(), logs.size(), furniture, plants);
+    std::printf("placement: %u houses, %zu storeys, %zu boulders, %zu logs and %u pieces of road furniture clear of %u plants\n", houses, towers.size(), boulders.size(), logs.size(), furniture, plants);
 }
 // The forest of the real world: every stratum is there, and what grows follows the water and the soil.
 void forest(const Generator& g, core::JobSystem& jobs) {
@@ -895,10 +1119,12 @@ void ecology() {
     const Generator g = make_generator(1, &jobs);
     erosion(g, &jobs);
     water(g);
+    rivers(g);
     growth();
     forest(g, jobs);
     clearing(g, jobs);
     placement(g, jobs);
+    earthworks(g);
     // One seed gives one file, whoever cooks it, and the maps in it are the ones that shaped the ground.
     const auto read = [](const std::string& path) {
         std::vector<char> v(static_cast<std::size_t>(fs::file_size(path)));
@@ -907,7 +1133,7 @@ void ecology() {
     };
     const auto one = (root / "one.s2w").string(), two = (root / "two.s2w").string();
     core::JobSystem more{{7, 2048, 8192, 1}};
-    CHECK(cook(one, {1, 0, 0}, &jobs) && cook(two, {1, 0, 0}, &more));
+    CHECK(cook(one, {1, 0, 0, {}}, &jobs) && cook(two, {1, 0, 0, {}}, &more));
     auto bytes = read(one);
     CHECK(bytes == read(two));
     const auto same_maps = [&](const char* path) {

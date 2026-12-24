@@ -18,8 +18,9 @@ struct FileHeader {
     std::uint64_t seed{};
     std::uint32_t nodes{}, chunks{};
     std::uint64_t index_offset{}, index_bytes{}, index_hash{}, maps_bytes{}; // the terrain maps lie just before the index
+    std::uint64_t biomes_bytes{}, biomes_hash{};                             // and the biome file, as text, before them
 };
-static_assert(sizeof(FileHeader) == 64);
+static_assert(sizeof(FileHeader) == 80);
 struct FileNode {
     double min[3]{}, max[3]{}, origin[3]{};
     std::uint32_t kind{}, level{};
@@ -65,8 +66,8 @@ void compress(std::span<const std::byte> raw, std::vector<std::byte>& stored, st
         chunks.push_back({static_cast<std::uint32_t>(bytes) | (use ? 0u : kStoredRaw), checksum(in)});
     }
 }
-// `stored` holds exactly the bytes the chunks name; read_index() has checked every size.
-template<class C> bool decompress(std::span<const C> chunks, const std::byte* stored, std::span<std::byte> raw) {
+// `stored` holds exactly the bytes the chunks name; read_index() has checked every size. It moves past them.
+template<class C> bool decompress(std::span<const C> chunks, const std::byte*& stored, std::span<std::byte> raw) {
     std::vector<std::byte> tmp(kChunkBytes);
     std::size_t out = 0;
     for (const auto& chunk : chunks) {
@@ -125,7 +126,7 @@ bool valid_world_settings(const Sage2WorldSettings& s) noexcept {
     return in(s.detail, 0.5f, 2.0f) && in(s.commit_budget_ms, 0.1f, 4.0f) && in(s.foliage_density, 0.0f, 1.0f) &&
            in(s.foliage_mesh_distance_m, 0.0f, 400.0f) && in(s.foliage_far_distance_m, 10.0f, 4000.0f) && in(s.grass_distance_m, 0.0f, 200.0f) &&
            s.max_inflight_nodes >= 1 && s.max_inflight_nodes <= 64 && s.vram_page_budget >= 256 && s.vram_page_budget <= 3500 &&
-           s.biome_atmosphere <= 1 && s.terrain_sun_shadows <= 1 && s.reserved == 0;
+           s.biome_atmosphere <= 1 && s.terrain_sun_shadows <= 1 && s.terrain_direct <= 1;
 }
 bool valid_override(const Sage2WorldOverride& o) noexcept {
     if (!finite({o.center.x, o.center.y, o.center.z}) || !std::isfinite(o.radius_m) || !std::isfinite(o.strength) ||
@@ -134,36 +135,13 @@ bool valid_override(const Sage2WorldOverride& o) noexcept {
     return o.strength >= 0.0f && o.strength <= 1.0f;
 }
 
-BiomeLook blend_look(const std::array<float, kBiomes>& w) noexcept {
-    // The sun stands 15 to 25 degrees up, over the sea side of the route, so that a traveller sees
-    // side light in every biome. Neighbours differ by at most 6 degrees of height and 10 of azimuth.
-    static constexpr BiomeLook looks[kBiomes] = {
-        // coast: bright sea haze; forest: humid light over valley mist; mountain: crisp, thin air;
-        // city: warm late afternoon in street haze; islands: clear height above a layer of mist.
-        {24, 12, 21, 1.00f, 1.5f, 1.00f, 0.10f, {1.04f, 1.00f, 0.96f}, {0.001f, 0.002f, 0.003f}, 0.99f, 1.03f, 1.0f / 5200, 6, 45},
-        {22, 18, 21, 1.00f, 2.4f, 1.10f, 0.38f, {1.04f, 1.01f, 0.90f}, {0.003f, 0.004f, 0.001f}, 1.02f, 1.03f, 1.0f / 1500, 22, 16},
-        {18, 26, 23, 1.12f, 0.7f, 0.85f, 0.05f, {1.02f, 1.00f, 0.97f}, {0.001f, 0.001f, 0.003f}, 0.90f, 1.06f, 1.0f / 11000, 60, 160},
-        {16, 18, 23, 1.00f, 1.8f, 1.00f, 0.42f, {1.07f, 1.00f, 0.89f}, {0.004f, 0.002f, 0.001f}, 1.00f, 1.04f, 1.0f / 2600, 118, 38},
-        {20, 12, 22, 1.05f, 1.1f, 0.90f, 0.22f, {1.05f, 1.00f, 0.93f}, {0.002f, 0.001f, 0.002f}, 1.02f, 1.03f, 1.0f / 1400, 90, 40}};
-    BiomeLook out{};
-    constexpr std::size_t n = sizeof(BiomeLook) / sizeof(float);
-    float sum[n]{}, total = 1e-6f;
-    for (std::uint32_t b = 0; b < kBiomes; ++b) {
-        float v[n];
-        std::memcpy(v, &looks[b], sizeof v);
-        for (std::size_t i = 0; i < n; ++i) sum[i] += v[i] * w[b];
-        total += w[b];
-    }
-    for (float& v : sum) v /= total;
-    std::memcpy(&out, sum, sizeof out);
-    return out;
-}
-
 // ---- Cooking -----------------------------------------------------------------
 Result<Sage2WorldCookResult> cook_world(const std::string& path, const Sage2WorldCookDesc& desc, core::JobSystem* jobs) {
-    if (desc.flags || desc.reserved || path.empty()) return std::unexpected(SAGE2_ERROR_ARGUMENT);
+    if (desc.flags || desc.reserved || desc.utf8_biomes.reserved || path.empty()) return std::unexpected(SAGE2_ERROR_ARGUMENT);
     const std::uint64_t start = steady_ns();
-    const Generator generator = make_generator(desc.seed, jobs);
+    std::shared_ptr<const BiomeGraph> biomes = BiomeGraph::standard();
+    if (std::string error; desc.utf8_biomes.len && !(biomes = BiomeGraph::parse({desc.utf8_biomes.data, desc.utf8_biomes.len}, error))) return std::unexpected(SAGE2_ERROR_ARGUMENT);
+    const Generator generator = make_generator(desc.seed, jobs, biomes);
     const auto nodes = generator.build_tree();
     std::vector<std::uint32_t> order(nodes.size());
     for (std::uint32_t i = 0; i < order.size(); ++i) order[i] = i;
@@ -229,6 +207,9 @@ Result<Sage2WorldCookResult> cook_world(const std::string& path, const Sage2Worl
     result.volume_nodes -= static_cast<std::uint32_t>(table.size() - kept.size());
     table = std::move(kept);
     header.nodes = static_cast<std::uint32_t>(table.size());
+    header.biomes_bytes = biomes->text.size(); header.biomes_hash = fnv64(reinterpret_cast<const std::byte*>(biomes->text.data()), biomes->text.size());
+    ok = ok && std::fwrite(biomes->text.data(), 1, biomes->text.size(), file) == biomes->text.size();
+    offset += biomes->text.size(); result.raw_bytes += biomes->text.size();
     std::vector<std::byte> maps, stored_maps;
     append(maps, generator.maps()->height_delta); append(maps, generator.maps()->flow); append(maps, generator.maps()->soil); append(maps, generator.maps()->curvature);
     compress(maps, stored_maps, chunks);
@@ -283,7 +264,14 @@ bool World::read_index(const std::string& path) {
         h.version != kFileVersion || h.generator_version != kGeneratorVersion || h.nodes == 0 || h.nodes > 1u << 20 || h.chunks > 1u << 24 ||
         h.index_bytes != std::uint64_t{h.nodes} * sizeof(FileNode) + std::uint64_t{h.chunks} * sizeof(FileChunk) ||
         h.index_offset > file_.size() || h.index_bytes != file_.size() - h.index_offset || h.chunks < kMapsChunks ||
-        h.index_offset < sizeof(FileHeader) || h.maps_bytes > h.index_offset - sizeof(FileHeader) || h.maps_bytes > kMapsRaw) return false;
+        h.index_offset < sizeof(FileHeader) || h.maps_bytes > h.index_offset - sizeof(FileHeader) || h.maps_bytes > kMapsRaw ||
+        h.biomes_bytes == 0 || h.biomes_bytes > kBiomeTextMax || h.biomes_bytes > h.index_offset - sizeof(FileHeader) - h.maps_bytes) return false;
+    // Without its biomes nothing in the file can be judged or rebuilt, so any damage there is final.
+    std::string text(h.biomes_bytes, '\0'), error;
+    if (!file_.read_now(h.index_offset - h.maps_bytes - h.biomes_bytes, std::as_writable_bytes(std::span{text})) ||
+        fnv64(reinterpret_cast<const std::byte*>(text.data()), text.size()) != h.biomes_hash) return false;
+    const auto biomes = text == BiomeGraph::standard()->text ? BiomeGraph::standard() : BiomeGraph::parse(text, error);
+    if (!biomes) return false;
     std::vector<std::byte> index(h.index_bytes);
     if (!file_.read_now(h.index_offset, index) || fnv64(index.data(), index.size()) != h.index_hash) return false;
     std::vector<FileNode> table(h.nodes);
@@ -297,12 +285,13 @@ bool World::read_index(const std::string& path) {
     for (const auto& c : map_chunks) maps_total += c.stored & ~kStoredRaw;
     if (maps_total != h.maps_bytes) return false;
     auto maps = std::make_shared<TerrainMaps>();
-    if (std::vector<std::byte> raw(kMapsRaw); file_.read_now(h.index_offset - h.maps_bytes, stored_maps) && decompress(map_chunks, stored_maps.data(), raw)) {
+    const std::byte* packed_maps = stored_maps.data();
+    if (std::vector<std::byte> raw(kMapsRaw); file_.read_now(h.index_offset - h.maps_bytes, stored_maps) && decompress(map_chunks, packed_maps, raw)) {
         const std::byte* p = raw.data();
         const auto take = [&](auto& v) { v.resize(kMapCells); std::memcpy(v.data(), p, kMapCells * sizeof(v[0])); p += kMapCells * sizeof(v[0]); };
         take(maps->height_delta); take(maps->flow); take(maps->soil); take(maps->curvature);
-        generator_ = Generator{h.seed, std::move(maps)};
-    } else generator_ = make_generator(h.seed, jobs_); // damaged like a node can be, and rebuilt like one
+        generator_ = Generator{h.seed, std::move(maps), biomes};
+    } else generator_ = make_generator(h.seed, jobs_, biomes); // damaged like a node can be, and rebuilt like one
     std::uint64_t payload = 0, chunk_total = 0;
     for (std::uint32_t i = 0; i < h.nodes; ++i) {
         const auto& f = table[i];
@@ -335,7 +324,7 @@ bool World::read_index(const std::string& path) {
     // Every payload byte and chunk belongs to exactly one node, so a small file cannot claim
     // unbounded memory. The nodes form a strict tree: each child names its parent, sits one
     // level below it and is listed once, which bounds every walk by the level count.
-    if (payload != h.index_offset - sizeof(FileHeader) - h.maps_bytes || chunk_total + kMapsChunks != h.chunks) return false;
+    if (payload != h.index_offset - sizeof(FileHeader) - h.maps_bytes - h.biomes_bytes || chunk_total + kMapsChunks != h.chunks) return false;
     std::uint32_t listed = 0;
     for (std::uint32_t i = 0; i < h.nodes; ++i) for (std::uint32_t c = 0; c < nodes_[i].child_count; ++c) {
         const auto& child = nodes_[nodes_[i].first_child + c];
@@ -369,15 +358,24 @@ bool World::decode(Load& load) const {
     const auto& r = records_[load.node];
     if (load.generate) {
         load.data = std::make_unique<NodeData>(generator_.cook(nodes_[load.node], *load.overrides));
+        load.data->stage(load.arena);
     } else {
-        std::vector<std::byte> raw(r.raw);
-        if (!decompress(std::span<const Chunk>{chunks_.data() + r.first_chunk, r.chunks}, load.stored.get(), raw)) return false;
+        // Pages come first and are a chunk each, so they land where the GPU copy reads them.
+        static_assert(kChunkBytes == render::kClusterPageBytes);
         auto data = std::make_unique<NodeData>();
+        data->staged = StagedPages{load.arena, r.pages};
+        const std::size_t page_words = std::size_t{r.pages} * render::kClusterPageWords;
+        if (!data->staged) data->pages.resize(page_words);
+        std::uint32_t* const words = data->staged ? data->staged.words() : data->pages.data();
+        const std::span<const Chunk> chunks{chunks_.data() + r.first_chunk, r.chunks};
+        const std::byte* stored = load.stored.get();
+        if (!decompress(chunks.first(r.pages), stored, std::as_writable_bytes(std::span{words, page_words}))) return false;
+        std::vector<std::byte> raw(r.raw - page_words * 4u);
+        if (!decompress(chunks.subspan(r.pages), stored, raw)) return false;
         data->origin = nodes_[load.node].origin;
         data->triangles = r.triangles;
         const std::byte* p = raw.data();
         auto take = [&](auto& v, std::size_t count) { v.resize(count); if (count) std::memcpy(v.data(), p, count * sizeof(v[0])); p += count * sizeof(v[0]); };
-        take(data->pages, std::size_t{r.pages} * render::kClusterPageWords);
         take(data->clusters, r.clusters); take(data->props, r.props); take(data->foliage, r.foliage); take(data->heights, r.heights);
         for (const auto& c : data->clusters) {
             const std::uint32_t verts = c.counts_and_lod & 255u, tris = (c.counts_and_lod >> 8) & 255u;
@@ -385,7 +383,7 @@ bool World::decode(Load& load) const {
                 c.tri_word_off > render::kClusterPageWords || tris > render::kClusterPageWords - c.tri_word_off) return false;
             // A node streams as a whole, so clusters never name children the GPU would have to look up.
             if (tris > render::kMeshletMaxTris || c.child_page_count != 0 || !all_finite({c.center[0], c.center[1], c.center[2], c.radius})) return false;
-            const std::uint32_t* page = data->pages.data() + std::size_t{c.page_id} * render::kClusterPageWords;
+            const std::uint32_t* page = words + std::size_t{c.page_id} * render::kClusterPageWords;
             for (std::uint32_t t = 0; t < tris; ++t) {
                 const std::uint32_t w = page[c.tri_word_off + t];
                 if ((w & 255u) >= verts || ((w >> 8) & 255u) >= verts || ((w >> 16) & 255u) >= verts) return false;
@@ -408,7 +406,7 @@ bool World::decode(Load& load) const {
         else {
             std::vector<math::Vec3> soup;
             for (const auto& c : d.clusters) {
-                const std::uint32_t* page = d.pages.data() + std::size_t{c.page_id} * render::kClusterPageWords;
+                const std::uint32_t* page = d.page_words() + std::size_t{c.page_id} * render::kClusterPageWords;
                 for (std::uint32_t t = 0; t < ((c.counts_and_lod >> 8) & 255u); ++t) for (int k = 0; k < 3; ++k) {
                     math::Vec3 v;
                     const std::uint32_t at = c.vertex_word_off + ((page[c.tri_word_off + t] >> (8 * k)) & 255u) * 8u;
@@ -424,7 +422,7 @@ bool World::decode(Load& load) const {
 }
 void World::run_load(std::unique_ptr<Load> load) noexcept {
     load->ok = decode(*load);
-    load->stored = {};
+    load->stored = {}; load->arena = {};
     const std::lock_guard lock{done_mutex_};
     done_.push_back(std::move(load));
 }
@@ -454,12 +452,12 @@ void World::want(std::uint32_t node, WorldPos focus, WorldPos velocity, std::uin
 }
 void World::draw(std::uint32_t node, WorldPos camera, std::uint64_t& hash) {
     auto& s = state_[node];
-    if (s.phase != Phase::Resident) return;
+    if (s.phase != Phase::Resident || (sink_ && !s.on_gpu)) return;
     const auto& n = nodes_[node];
     bool refine = false;
     if (n.bounds.distance(camera) < refine_distance(n)) {
         refine = true;
-        for (std::uint32_t c = 0; c < n.child_count; ++c) refine = refine && state_[n.first_child + c].phase == Phase::Resident;
+        for (std::uint32_t c = 0; c < n.child_count; ++c) { const auto& k = state_[n.first_child + c]; refine = refine && k.phase == Phase::Resident && (!sink_ || k.on_gpu); }
         if (!refine) drew_fallback_ = true;
     }
     s.drawn = true;
@@ -478,6 +476,7 @@ void World::request(std::uint32_t node) {
     // A node whose stored bytes keep failing is rebuilt from the generator that cooked it.
     load->generate = !local->empty() || s.failures >= 3u;
     load->overrides = std::move(local);
+    load->arena = arena_;
     load->wants_collider = physics_ && nodes_[node].key.level == 0;
     if (s.phase == Phase::Unloaded) s.phase = Phase::Loading;
     s.stale = false;
@@ -524,14 +523,23 @@ bool World::commit(Load& load) {
         retire(std::move(load.data));
         return true;
     }
-    const std::uint32_t old_pages = s.data ? s.data->page_count() : 0u, pages = load.data->page_count();
+    const std::uint32_t old_pages = s.phase == Phase::Resident ? s.pages : 0u, pages = load.data->page_count();
     if (pages_ - old_pages + pages > settings_.vram_page_budget) { ++stalls_; stalled_ = true; return false; }
     if (s.phase == Phase::Resident) { evict(load.node); s.phase = Phase::Loading; }
+    const bool staged = static_cast<bool>(load.data->staged);
     if (sink_ && !sink_->commit_node(load.node, *load.data)) { ++stalls_; refused_ = stalled_ = true; return false; }
+    s.on_gpu = sink_ != nullptr;
+    if (sink_) (staged ? pages_direct_ : pages_copied_) += pages;
+    if (load.data->page_count()) { // nobody took them, and nothing on the CPU reads them again
+        auto husk = std::make_unique<NodeData>();
+        husk->pages.swap(load.data->pages); husk->staged = std::move(load.data->staged);
+        retire(std::move(husk));
+    }
     if (load.shape && physics_) { s.collider = physics_->add(load.shape, nodes_[load.node].origin); if (s.collider) ++colliders_; }
     if (load.prop_shape && physics_) { s.prop_collider = physics_->add(load.prop_shape, nodes_[load.node].origin); if (s.prop_collider) ++colliders_; }
     s.failures = 0;
     s.data = std::move(load.data);
+    s.pages = pages;
     s.phase = Phase::Resident;
     s.overridden = load.generate;
     pages_ += pages; peak_pages_ = std::max(peak_pages_, pages_);
@@ -558,11 +566,12 @@ void World::retire(std::unique_ptr<NodeData> data) {
 void World::evict(std::uint32_t node) {
     auto& s = state_[node];
     if (s.phase != Phase::Resident) return;
-    if (sink_) sink_->release_node(node);
+    if (sink_ && s.on_gpu) sink_->release_node(node);
+    s.on_gpu = false;
     if (s.collider && physics_) { physics_->remove(s.collider); --colliders_; }
     if (s.prop_collider && physics_) { physics_->remove(s.prop_collider); --colliders_; }
     s.collider = s.prop_collider = 0;
-    pages_ -= s.data->page_count();
+    pages_ -= s.pages;
     prop_count_ -= static_cast<std::uint32_t>(s.data->props.size()); foliage_count_ -= static_cast<std::uint32_t>(s.data->foliage.size());
     retire(std::move(s.data));
     s.phase = Phase::Unloaded;
@@ -573,11 +582,14 @@ void World::evict(std::uint32_t node) {
 
 void World::set_sink(NodeSink* sink) {
     if (sink == sink_) return;
-    sink_ = nullptr; // the old owner is already gone or going; it frees its own memory
-    if (sink)
-        for (std::uint32_t i = 0; i < state_.size(); ++i)
-            if (state_[i].phase == Phase::Resident && !sink->commit_node(i, *state_[i].data)) { ++stalls_; evict(i); }
-    sink_ = sink;
+    sink_ = sink; // the old owner is already gone or going; it frees its own memory
+    if (arena_) { // finished loads keep their pages, but not in memory that is about to go
+        while (jobs_in_flight_.load(std::memory_order_acquire) != 0) std::this_thread::yield();
+        { const std::lock_guard lock{done_mutex_}; for (auto& l : done_) if (l->data) l->data->unstage(); }
+        for (auto& l : ready_) if (l->data) l->data->unstage();
+    }
+    arena_ = sink ? sink->arena() : nullptr;
+    for (auto& s : state_) { s.on_gpu = false; if (sink && s.phase == Phase::Resident) { s.stale = true; s.retry_frame = 0; } }
     for (auto& t : surface_want_) t.x = t.z = INT32_MIN; // tiles were delivered to the old owner
     { const std::lock_guard lock{done_mutex_}; surface_done_.clear(); }
     ++draw_revision_;
@@ -699,12 +711,14 @@ void World::update(WorldPos camera, float dt) {
 }
 
 // ---- Surface clipmap -------------------------------------------------------------
+static std::int32_t surface_middle(double at, double tile) noexcept { return static_cast<std::int32_t>(std::floor(at / tile + 0.5)); }
 void World::update_surface(WorldPos camera) {
     if (!sink_) return; // only a renderer consumes tiles; set_sink() restarts the clipmap
+    surface_centre_ = camera;
     std::uint32_t issued = 0;
     for (std::uint32_t level = 0; level < kSurfaceLevels && issued < 4u; ++level) {
         const double tile = kSurfaceTexel[level] * kSurfaceTileTexels;
-        const auto cx = static_cast<std::int32_t>(std::floor(camera.x / tile + 0.5)), cz = static_cast<std::int32_t>(std::floor(camera.z / tile + 0.5));
+        const auto cx = surface_middle(camera.x, tile), cz = surface_middle(camera.z, tile);
         constexpr std::int32_t half = kSurfaceTiles / 2;
         for (std::int32_t dz = -half; dz < half && issued < 4u; ++dz) for (std::int32_t dx = -half; dx < half && issued < 4u; ++dx) {
             const std::int32_t x = cx + dx, z = cz + dz;
@@ -729,9 +743,14 @@ void World::update_surface(WorldPos camera) {
                 std::unique_ptr<SurfaceJob> j{static_cast<SurfaceJob*>(user)};
                 const double texel = kSurfaceTexel[j->tile.level];
                 j->tile.texels.resize(kSurfaceTileTexels * kSurfaceTileTexels);
-                for (std::uint32_t b = 0; b < kSurfaceTileTexels; ++b) for (std::uint32_t a = 0; a < kSurfaceTileTexels; ++a) {
-                    const auto p = j->world->generator_.sample((j->tile.x * 64.0 + a) * texel, (j->tile.z * 64.0 + b) * texel, *j->overrides);
-                    j->tile.texels[b * kSurfaceTileTexels + a] = {static_cast<float>(p.height), {pack4(p.splat, 0), pack4(p.splat, 4), pack4(p.splat, 8)}};
+                std::array<double, kSurfaceTileTexels> xs, zs;
+                std::array<SurfacePoint, kSurfaceTileTexels> row;
+                for (std::uint32_t a = 0; a < kSurfaceTileTexels; ++a) xs[a] = (j->tile.x * 64.0 + a) * texel;
+                for (std::uint32_t b = 0; b < kSurfaceTileTexels; ++b) {
+                    zs.fill((j->tile.z * 64.0 + b) * texel);
+                    j->world->generator_.sample_batch(xs, zs, *j->overrides, row);
+                    for (std::uint32_t a = 0; a < kSurfaceTileTexels; ++a)
+                        j->tile.texels[b * kSurfaceTileTexels + a] = {static_cast<float>(row[a].height), {pack4(row[a].splat, 0), pack4(row[a].splat, 4), pack4(row[a].splat, 8)}};
                 }
                 World* w = j->world;
                 {
@@ -761,7 +780,11 @@ std::vector<SurfaceTile> World::take_surface_tiles(std::uint32_t max) {
         auto& t = surface_done_[read];
         // The camera may have moved on (teleport) while this tile was being sampled.
         const auto& want = surface_want_[t.level * kSurfaceTiles * kSurfaceTiles + static_cast<std::uint32_t>(t.z & 7) * kSurfaceTiles + static_cast<std::uint32_t>(t.x & 7)];
-        if (want.serial == t.serial) out.push_back(std::move(t));
+        if (want.serial != t.serial) continue;
+        // Or its place is not even asked for anew yet, because the workers are busy.
+        const double tile = kSurfaceTexel[t.level] * kSurfaceTileTexels;
+        const auto inside = [](std::int32_t at, std::int32_t middle) { return at >= middle - static_cast<std::int32_t>(kSurfaceTiles / 2) && at < middle + static_cast<std::int32_t>(kSurfaceTiles / 2); };
+        if (inside(t.x, surface_middle(surface_centre_.x, tile)) && inside(t.z, surface_middle(surface_centre_.z, tile))) out.push_back(std::move(t));
     }
     surface_done_.erase(surface_done_.begin(), surface_done_.begin() + static_cast<std::ptrdiff_t>(read));
     surface_uploaded_ += static_cast<std::uint32_t>(out.size());
@@ -846,6 +869,40 @@ Sage2WorldSurfaceSample World::sample_surface(WorldPos p) const {
     out.road_distance_m = s.road_distance;
     return out;
 }
+void World::set_grade(std::uint32_t biome, const render::ColorLut* cube) {
+    grades_[biome] = cube ? std::make_unique<const render::ColorLut>(*cube) : nullptr;
+    ++grade_revision_;
+}
+std::vector<std::uint64_t> World::grade_texels() const {
+    std::vector<std::uint64_t> out;
+    out.reserve(std::size_t{kBiomes} * render::ColorLut::kSize * render::ColorLut::kSize * render::ColorLut::kSize);
+    for (std::uint32_t b = 0; b < kBiomes; ++b) if (grades_[b]) render::append_lut(out, *grades_[b]); else append_grade(out, generator_.biomes(), b);
+    return out;
+}
+bool World::raycast_ground(WorldPos from, math::Vec3 direction, float max_distance, GroundHit& out) const {
+    const WorldPos d{double{direction.x}, double{direction.y}, double{direction.z}};
+    const auto clearance = [&](double t) { const auto p = from + d * t; return p.y - generator_.height(p.x, p.z, *overrides_); };
+    // Steps follow the clearance below the ray, so a ridge thinner than a step can only be
+    // missed where the ray passes well above the ground around it.
+    double near = 0.0, far = 0.0;
+    for (int i = 0; i < 512; ++i) {
+        const double c = clearance(far);
+        if (c <= 0.0) {
+            if (far == 0.0) return false; // starts below ground
+            for (int k = 0; k < 24; ++k) { const double mid = (near + far) * 0.5; (clearance(mid) > 0.0 ? near : far) = mid; }
+            const auto p = from + d * far;
+            const auto h = [&](double x, double z) { return generator_.height(x, z, *overrides_); };
+            out.position = {p.x, h(p.x, p.z), p.z};
+            out.normal = math::normalize({static_cast<float>(h(p.x - 0.5, p.z) - h(p.x + 0.5, p.z)), 1.0f, static_cast<float>(h(p.x, p.z - 0.5) - h(p.x, p.z + 0.5))});
+            out.distance = static_cast<float>(far);
+            return true;
+        }
+        if (far >= double{max_distance}) return false;
+        near = far;
+        far = std::min(far + std::max(0.25 + far * 0.002, c * 0.5), double{max_distance});
+    }
+    return false;
+}
 Sage2WorldStats World::stats() const {
     Sage2WorldStats o{};
     const auto io = file_.stats();
@@ -864,6 +921,8 @@ Sage2WorldStats World::stats() const {
         const auto at = [&](double q) { return v[std::min(v.size() - 1, static_cast<std::size_t>(q * static_cast<double>(v.size())))]; };
         o.main_ms_p50 = at(0.50); o.main_ms_p95 = at(0.95); o.main_ms_p99 = at(0.99);
     }
+    o.pages_decoded_in_place = pages_direct_; o.pages_copied = pages_copied_;
+    o.ground_pages_composed = ground_composed_; o.ground_pages_resident = ground_resident_; o.ground_pages_waiting = ground_waiting_;
     o.main_ms_last = main_last_; o.main_ms_max = main_max_;
     o.io_p50_ms = io.p50_ms; o.io_p95_ms = io.p95_ms; o.io_max_ms = io.max_ms;
     return o;

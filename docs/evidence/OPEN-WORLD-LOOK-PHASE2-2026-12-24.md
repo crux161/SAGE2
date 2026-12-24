@@ -11,7 +11,7 @@
 | Four strata are visible in the forest | [Pictures](open-world-look/phase2/forest). In a sample of the forest: 131,989 canopy trees, 131,192 maples, 237,274 shrubs, 418,712 ferns and grass tufts |
 | Placement follows the flow and soil maps | Mean moisture 0.61 under cedars, 0.20 under pines. Mean soil 2.22 m under trees, 1.07 m everywhere |
 | Streaming at or below 1 ms p99 on the main thread | 0.602 ms in the 10.6 km flight, 1.229 ms at most, no hitches |
-| All suites | 103/103 Debug, @ASAN@ ASan/UBSan, @TSAN@ TSan |
+| All suites | 103/103 Debug, 24/24 ASan/UBSan, 24/24 TSan |
 
 ## What changed
 

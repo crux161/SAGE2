@@ -21,6 +21,11 @@ constexpr std::uint32_t kSurfaceSlots = world::kSurfaceLevels * world::kSurfaceT
 constexpr VkDeviceSize kSurfaceTileBytes = sizeof(world::SurfaceTexel) * world::kSurfaceTileTexels * world::kSurfaceTileTexels;
 constexpr float kSplits[4] = {0.1f, 20.0f, 84.0f, 330.0f};
 constexpr std::uint32_t kStaticNode = UINT32_MAX;
+constexpr VkFormat kGroundColorFormat = VK_FORMAT_R8G8B8A8_UNORM, kGroundTiltFormat = VK_FORMAT_R16G16_SFLOAT;
+constexpr std::array<VkDescriptorType, 12> kLightTypes{ // set 1 in world_common.slangh
+    VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, VK_DESCRIPTOR_TYPE_SAMPLER,
+    VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+    VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, VK_DESCRIPTOR_TYPE_SAMPLER};
 static_assert(kTile * kTile + 64 * 64 + 32 * 32 + 16 * 16 + 8 * 8 + 4 * 4 == kViewTexels);
 
 struct WorldPass { // set 0 binding 1 of world_geometry.slang
@@ -32,7 +37,10 @@ struct WorldUniforms { // world_common.slangh
     float delta_aerial[4], sea[4], sun_color[4], bvh_offset[4];
     std::int32_t surface[3][4];
     float csm[4], card_extent[world::kFoliageSpeciesCount][4], biome[4], fog[4];
+    std::int32_t ground[GroundPages::kLevels][4];
+    float ground_info[4];
 };
+struct GroundWork { float corner[2], texel; std::uint32_t place, first, pad[3]; }; // ground_page.slang
 struct WorldBatch { float origin[3]; std::uint32_t first, count, kind, pad0, pad1; };
 struct WorldChunk { std::uint32_t batch, offset; };
 static_assert(sizeof(WorldBatch) == 32 && sizeof(WorldChunk) == 8);
@@ -84,13 +92,16 @@ WorldLook world_look(const world::World& world, const Sage2AtmosphereSettings& u
     a.sun_disc_radius_deg = 0.0f; // the disc is drawn analytically; a LUT texel is far too coarse
     a.camera_altitude_km = static_cast<float>(std::clamp(camera.y * 0.001, 0.002, 20.0));
     if (!world.settings().biome_atmosphere) return out;
-    const auto look = world::blend_look(world.camera_biome());
+    const auto look = world::blend_look(world.camera_biome(), world.generator().biomes());
     a.sun_elevation_deg = look.sun_elevation; a.sun_azimuth_deg = look.sun_azimuth; a.sun_intensity = look.sun_intensity;
     a.rayleigh_scale = look.rayleigh; a.mie_scale = look.mie; a.aerial_strength = user.aerial_strength * look.aerial;
     out.exposure_ev = look.exposure_ev;
     out.grade = true;
     for (int i = 0; i < 3; ++i) { out.gain_sat[i] = look.gain[i]; out.lift_con[i] = look.lift[i]; }
     out.gain_sat[3] = look.saturation; out.lift_con[3] = look.contrast;
+    float total = 1e-6f;
+    for (const float w : world.camera_biome()) total += w;
+    for (std::size_t b = 0; b < world.camera_biome().size(); ++b) out.cubes[b] = world.camera_biome()[b] / total;
     out.fog = {look.fog_density * user.aerial_strength, look.fog_base, look.fog_falloff};
     return out;
 }
@@ -134,6 +145,53 @@ bool WorldRenderer::make_buffer(Buf& b, VkDeviceSize bytes, VkBufferUsageFlags u
     b.mapped = info.pMappedData; b.size = ci.size;
     return memory == Memory::Gpu || b.mapped;
 }
+// Host-cached because workers read back what they decode: checksums, validation, colliders.
+class WorldRenderer::StagingPages final : public world::PageArena {
+public:
+    static constexpr std::uint32_t kPages = 512; // 32 MiB; a full pool falls back to the heap and a copy
+    [[nodiscard]] bool create(VmaAllocator allocator) {
+        VkBufferCreateInfo ci{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+        ci.size = VkDeviceSize{kPages} * kClusterPageBytes; ci.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
+        VmaAllocationCreateInfo ai{};
+        ai.usage = VMA_MEMORY_USAGE_AUTO_PREFER_HOST; ai.flags = VMA_ALLOCATION_CREATE_MAPPED_BIT | VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT;
+        VmaAllocationInfo info{};
+        if (vmaCreateBuffer(allocator, &ci, &ai, &buffer_, &alloc_, &info) != VK_SUCCESS) return false;
+        allocator_ = allocator; base_ = static_cast<std::uint32_t*>(info.pMappedData);
+        free_.reset(kPages);
+        return base_ != nullptr;
+    }
+    // The world has let go of every block by now: World::set_sink() waits for its workers.
+    void destroy() noexcept {
+        const std::lock_guard lock{mutex_};
+        if (buffer_) vmaDestroyBuffer(allocator_, buffer_, alloc_);
+        buffer_ = {}; base_ = nullptr;
+    }
+    std::uint32_t* acquire(std::uint32_t pages) noexcept override {
+        const std::lock_guard lock{mutex_};
+        if (!base_) return nullptr;
+        const auto first = free_.allocate(pages);
+        return first == UINT32_MAX ? nullptr : base_ + std::size_t{first} * kClusterPageWords;
+    }
+    void release(std::uint32_t* words, std::uint32_t pages) noexcept override {
+        const std::lock_guard lock{mutex_};
+        if (base_) free_.release(static_cast<std::uint32_t>((words - base_) / kClusterPageWords), pages);
+    }
+    // Makes one decoded page visible to the device and says where it is.
+    [[nodiscard]] Copy source(const std::uint32_t* words, VkDeviceSize to) const {
+        const auto at = static_cast<VkDeviceSize>(words - base_) * 4u;
+        (void)vmaFlushAllocation(allocator_, alloc_, at, kClusterPageBytes);
+        return {buffer_, at, to, kClusterPageBytes};
+    }
+private:
+    std::mutex mutex_;
+    Ranges free_;
+    VmaAllocator allocator_{};
+    VkBuffer buffer_{};
+    VmaAllocation alloc_{};
+    std::uint32_t* base_{};
+};
+std::shared_ptr<world::PageArena> WorldRenderer::arena() { return staging_pages_; }
+
 void WorldRenderer::free_buffer(Buf& b) noexcept {
     if (b.buffer) vmaDestroyBuffer(allocator_, b.buffer, b.alloc);
     b = {};
@@ -160,6 +218,79 @@ bool WorldRenderer::make_shadow_map() {
     return d_->vkCreateSampler(device_, &si, nullptr, &csm_sampler_) == VK_SUCCESS;
 }
 
+bool WorldRenderer::make_ground(std::span<const std::uint32_t> spv) {
+    for (auto [image, format] : {std::pair{&ground_color_, kGroundColorFormat}, std::pair{&ground_tilt_, kGroundTiltFormat}}) {
+        VkImageCreateInfo ci{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+        ci.imageType = VK_IMAGE_TYPE_2D; ci.format = format; ci.extent = {GroundPages::kAtlasTexels, GroundPages::kAtlasTexels, 1};
+        ci.mipLevels = ci.arrayLayers = 1; ci.samples = VK_SAMPLE_COUNT_1_BIT; ci.tiling = VK_IMAGE_TILING_OPTIMAL;
+        ci.usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+        VmaAllocationCreateInfo ai{}; ai.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
+        if (vmaCreateImage(allocator_, &ci, &ai, &image->image, &image->alloc, nullptr) != VK_SUCCESS) return false;
+        VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+        vi.image = image->image; vi.format = format; vi.viewType = VK_IMAGE_VIEW_TYPE_2D; vi.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+        if (d_->vkCreateImageView(device_, &vi, nullptr, &image->view) != VK_SUCCESS) return false;
+    }
+    VkSamplerCreateInfo si{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
+    si.magFilter = si.minFilter = VK_FILTER_LINEAR;
+    si.addressModeU = si.addressModeV = si.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+    if (d_->vkCreateSampler(device_, &si, nullptr, &ground_sampler_) != VK_SUCCESS) return false;
+    const VkDescriptorSetLayoutBinding b[3] = {{0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr},
+                                               {1, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr},
+                                               {2, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr}};
+    VkDescriptorSetLayoutCreateInfo dl{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
+    dl.bindingCount = 3; dl.pBindings = b;
+    if (d_->vkCreateDescriptorSetLayout(device_, &dl, nullptr, &ground_layout_) != VK_SUCCESS) return false;
+    VkDescriptorSetAllocateInfo da{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+    da.descriptorPool = pool_desc_; da.descriptorSetCount = 1; da.pSetLayouts = &ground_layout_;
+    if (d_->vkAllocateDescriptorSets(device_, &da, &ground_set_) != VK_SUCCESS) return false;
+    const VkDescriptorSetLayout layouts[2] = {ground_layout_, light_layout_};
+    VkPipelineLayoutCreateInfo pl{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+    pl.setLayoutCount = 2; pl.pSetLayouts = layouts;
+    if (d_->vkCreatePipelineLayout(device_, &pl, nullptr, &ground_pl_) != VK_SUCCESS) return false;
+    VkShaderModuleCreateInfo mi{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
+    mi.codeSize = spv.size_bytes(); mi.pCode = spv.data();
+    VkShaderModule m{};
+    if (spv.empty() || d_->vkCreateShaderModule(device_, &mi, nullptr, &m) != VK_SUCCESS) return false;
+    VkComputePipelineCreateInfo ci{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
+    ci.stage = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_COMPUTE_BIT, m, "ground_page_main", nullptr};
+    ci.layout = ground_pl_;
+    const VkResult r = d_->vkCreateComputePipelines(device_, cache_, 1, &ci, nullptr, &ground_pipe_);
+    d_->vkDestroyShaderModule(device_, m, nullptr);
+    return r == VK_SUCCESS;
+}
+
+// Decides which pages of the ground the GPU composites this frame.
+void WorldRenderer::plan_ground(WorldPos eye, WorldPos origin) {
+    ground_.move(eye.x, eye.z);
+    const auto* keys = static_cast<const std::int32_t*>(surface_keys_.mapped);
+    const auto resident = [&](std::uint32_t level, double x, double z) {
+        const double size = world::kSurfaceTexel[level] * world::kSurfaceTileTexels;
+        const auto tx = static_cast<std::int32_t>(std::floor(x / size)), tz = static_cast<std::int32_t>(std::floor(z / size));
+        const auto* key = keys + std::size_t{level * 64 + static_cast<std::uint32_t>(tz & 7) * 8 + static_cast<std::uint32_t>(tx & 7)} * 2;
+        return key[0] == tx && key[1] == tz;
+    };
+    const auto work = ground_.plan([&](const GroundPages::Page& p) {
+        const double size = GroundPages::page_size(p.level), x = p.x * size, z = p.z * size;
+        for (std::uint32_t l = GroundPages::surface_level(p.level); l < world::kSurfaceLevels; ++l) {
+            const double pad = 2.0 * world::kSurfaceTexel[l] + GroundPages::kBorder * GroundPages::texel_size(p.level);
+            if (resident(l, x - pad, z - pad) && resident(l, x + size + pad, z - pad) && resident(l, x - pad, z + size + pad) && resident(l, x + size + pad, z + size + pad)) return l;
+        }
+        return GroundPages::kNoSource;
+    });
+    auto* out = static_cast<GroundWork*>(ground_work_.mapped);
+    constexpr std::uint32_t pitch = GroundPages::kTexels + 2 * GroundPages::kBorder;
+    for (std::size_t i = 0; i < work.size(); ++i) {
+        const auto& [slot, p] = work[i];
+        const double size = GroundPages::page_size(p.level), texel = GroundPages::texel_size(p.level);
+        out[i] = {{static_cast<float>(p.x * size - origin.x - GroundPages::kBorder * texel), static_cast<float>(p.z * size - origin.z - GroundPages::kBorder * texel)}, static_cast<float>(texel),
+                  slot % GroundPages::kAtlasPages * pitch | (slot / GroundPages::kAtlasPages * pitch) << 16, GroundPages::surface_level(p.level), {}};
+    }
+    ground_count_ = static_cast<std::uint32_t>(work.size());
+    (void)vmaFlushAllocation(allocator_, ground_work_.alloc, 0, VK_WHOLE_SIZE);
+    std::memcpy(ground_table_.mapped, ground_.table().data(), ground_.table().size_bytes());
+    (void)vmaFlushAllocation(allocator_, ground_table_.alloc, 0, VK_WHOLE_SIZE);
+}
+
 bool WorldRenderer::make_pipelines(const WorldShadersSpv& spv) {
     const VkShaderStageFlags all = VK_SHADER_STAGE_COMPUTE_BIT | VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
     std::array<VkDescriptorSetLayoutBinding, 16> b{};
@@ -167,15 +298,13 @@ bool WorldRenderer::make_pipelines(const WorldShadersSpv& spv) {
     VkDescriptorSetLayoutCreateInfo dl{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
     dl.bindingCount = static_cast<std::uint32_t>(b.size()); dl.pBindings = b.data();
     if (d_->vkCreateDescriptorSetLayout(device_, &dl, nullptr, &set_layout_) != VK_SUCCESS) return false;
-    const VkDescriptorType lt[7] = {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,
-                                    VK_DESCRIPTOR_TYPE_SAMPLER, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER};
-    for (std::uint32_t i = 0; i < 7; ++i) b[i] = {i, lt[i], 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
-    dl.bindingCount = 7;
+    for (std::uint32_t i = 0; i < kLightTypes.size(); ++i) b[i] = {i, kLightTypes[i], 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
+    dl.bindingCount = static_cast<std::uint32_t>(kLightTypes.size());
     if (d_->vkCreateDescriptorSetLayout(device_, &dl, nullptr, &light_layout_) != VK_SUCCESS) return false;
 
-    const VkDescriptorPoolSize sizes[4] = {{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 4}, {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 24}, {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 2}, {VK_DESCRIPTOR_TYPE_SAMPLER, 2}};
+    const VkDescriptorPoolSize sizes[5] = {{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 4}, {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 24}, {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 4}, {VK_DESCRIPTOR_TYPE_SAMPLER, 2}, {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 2}};
     VkDescriptorPoolCreateInfo pc{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
-    pc.maxSets = 2; pc.poolSizeCount = 4; pc.pPoolSizes = sizes;
+    pc.maxSets = 3; pc.poolSizeCount = 5; pc.pPoolSizes = sizes;
     if (d_->vkCreateDescriptorPool(device_, &pc, nullptr, &pool_desc_) != VK_SUCCESS) return false;
     const VkDescriptorSetLayout layouts[2] = {set_layout_, light_layout_};
     VkDescriptorSet sets[2]{};
@@ -246,18 +375,24 @@ void WorldRenderer::write_sets() {
         {props_.buffer, 0, VK_WHOLE_SIZE}, {foliage_.buffer, 0, VK_WHOLE_SIZE}, {meshes_.buffer, 0, VK_WHOLE_SIZE}, {instances_.buffer, 0, VK_WHOLE_SIZE},
         {args_.buffer, 0, VK_WHOLE_SIZE}, {cards_.buffer, 0, VK_WHOLE_SIZE}, {shadow_cards_.buffer, 0, VK_WHOLE_SIZE}, {clusters_.buffer, 0, VK_WHOLE_SIZE},
         {page_table_.buffer, 0, VK_WHOLE_SIZE}, {pool_.buffer, 0, VK_WHOLE_SIZE}, {shadow_visible_.buffer, 0, VK_WHOLE_SIZE}, {atlas_.buffer, 0, VK_WHOLE_SIZE}};
-    std::array<VkWriteDescriptorSet, 23> w{};
+    std::array<VkWriteDescriptorSet, 16 + kLightTypes.size() + 3> w{};
     for (std::uint32_t i = 0; i < 16; ++i)
         w[i] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, set_, i, 0, 1, i < 2 ? VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER : VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, nullptr, &info[i], nullptr};
-    const VkDescriptorBufferInfo light[7] = {{uniforms_.buffer, 0, VK_WHOLE_SIZE}, {surface_.buffer, 0, VK_WHOLE_SIZE}, {surface_keys_.buffer, 0, VK_WHOLE_SIZE}, {}, {},
-                                            {atlas_.buffer, 0, VK_WHOLE_SIZE}, {cards_.buffer, 0, VK_WHOLE_SIZE}};
-    const VkDescriptorImageInfo map{VK_NULL_HANDLE, csm_view_, VK_IMAGE_LAYOUT_DEPTH_READ_ONLY_OPTIMAL}, sampler{csm_sampler_, VK_NULL_HANDLE, VK_IMAGE_LAYOUT_UNDEFINED};
-    for (std::uint32_t i = 0; i < 7; ++i) {
-        const bool image = i == 3 || i == 4;
-        w[16 + i] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, light_set_, i, 0, 1,
-                     i == 0 ? VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER : i == 3 ? VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE : i == 4 ? VK_DESCRIPTOR_TYPE_SAMPLER : VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
-                     i == 3 ? &map : i == 4 ? &sampler : nullptr, image ? nullptr : &light[i], nullptr};
+    const VkDescriptorBufferInfo light[kLightTypes.size()] = {{uniforms_.buffer, 0, VK_WHOLE_SIZE}, {surface_.buffer, 0, VK_WHOLE_SIZE}, {surface_keys_.buffer, 0, VK_WHOLE_SIZE}, {}, {},
+                                            {atlas_.buffer, 0, VK_WHOLE_SIZE}, {cards_.buffer, 0, VK_WHOLE_SIZE}, {ground_table_.buffer, 0, VK_WHOLE_SIZE}, {ground_marks_.buffer, 0, VK_WHOLE_SIZE}, {}, {}, {}};
+    VkDescriptorImageInfo pictures[kLightTypes.size()]{};
+    pictures[3] = {VK_NULL_HANDLE, csm_view_, VK_IMAGE_LAYOUT_DEPTH_READ_ONLY_OPTIMAL}; pictures[4] = {csm_sampler_, VK_NULL_HANDLE, VK_IMAGE_LAYOUT_UNDEFINED};
+    pictures[9] = {VK_NULL_HANDLE, ground_color_.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}; pictures[10] = {VK_NULL_HANDLE, ground_tilt_.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+    pictures[11] = {ground_sampler_, VK_NULL_HANDLE, VK_IMAGE_LAYOUT_UNDEFINED};
+    for (std::uint32_t i = 0; i < kLightTypes.size(); ++i) {
+        const bool image = kLightTypes[i] == VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE || kLightTypes[i] == VK_DESCRIPTOR_TYPE_SAMPLER;
+        w[16 + i] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, light_set_, i, 0, 1, kLightTypes[i], image ? &pictures[i] : nullptr, image ? nullptr : &light[i], nullptr};
     }
+    const VkDescriptorBufferInfo work{ground_work_.buffer, 0, VK_WHOLE_SIZE};
+    const VkDescriptorImageInfo out[2] = {{VK_NULL_HANDLE, ground_color_.view, VK_IMAGE_LAYOUT_GENERAL}, {VK_NULL_HANDLE, ground_tilt_.view, VK_IMAGE_LAYOUT_GENERAL}};
+    auto* g = &w[16 + kLightTypes.size()];
+    g[0] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, ground_set_, 0, 0, 1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, nullptr, &work, nullptr};
+    for (std::uint32_t i = 0; i < 2; ++i) g[1 + i] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, ground_set_, 1 + i, 0, 1, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, &out[i], nullptr, nullptr};
     d_->vkUpdateDescriptorSets(device_, static_cast<std::uint32_t>(w.size()), w.data(), 0, nullptr);
 }
 
@@ -289,14 +424,20 @@ bool WorldRenderer::initialize(VkDevice device, const VolkDeviceTable* d, VmaAll
         make_buffer(atlas_, VkDeviceSize{world::kFoliageSpeciesCount} * kRows * kAzimuths * kViewTexels * 4, ssbo, Memory::Upload) &&
         make_buffer(surface_, kSurfaceSlots * kSurfaceTileBytes, ssbo, Memory::Upload) &&
         make_buffer(surface_keys_, kSurfaceSlots * 8, ssbo, Memory::Upload) &&
-        make_shadow_map() && make_pipelines(spv);
+        make_buffer(ground_table_, VkDeviceSize{GroundPages::kEntries} * 4, ssbo, Memory::Upload) &&
+        make_buffer(ground_marks_, VkDeviceSize{GroundPages::kEntries} * 4, ssbo, Memory::Readback) &&
+        make_buffer(ground_work_, VkDeviceSize{GroundPages::kBudget} * sizeof(GroundWork), ssbo, Memory::Upload) &&
+        make_shadow_map() && make_pipelines(spv) && make_ground(spv.ground_page_cs);
     if (!ok) { destroy(); return false; }
 
     std::memset(args_.mapped, 0, kArgBytes);
+    std::memset(ground_marks_.mapped, 0, ground_marks_.size);
+    (void)vmaFlushAllocation(allocator_, ground_marks_.alloc, 0, VK_WHOLE_SIZE);
     std::fill_n(static_cast<std::int32_t*>(surface_keys_.mapped), kSurfaceSlots * 2, INT32_MIN);
     auto* table = static_cast<std::uint32_t*>(page_table_.mapped);
     for (std::uint32_t i = 0; i < pool_slots_; ++i) table[i] = i; // pages upload before the first draw that uses them
     cluster_ranges_.reset(cluster_capacity); static_ranges_.reset(kStaticPages); prop_ranges_.reset(kPropCapacity); foliage_ranges_.reset(kFoliageCapacity);
+    if (auto pages = std::make_shared<StagingPages>(); pages->create(allocator)) staging_pages_ = std::move(pages); // else pages are copied
     free_slots_.clear();
     for (std::uint32_t i = page_budget; i-- > 0;) free_slots_.push_back(kStaticPages + i);
 
@@ -328,8 +469,18 @@ void WorldRenderer::destroy() noexcept {
     lighting_.destroy_gpu();
     visbuf_.destroy_gpu();
     for (Buf* b : {&ubo_, &uniforms_, &pool_, &clusters_, &page_table_, &meshes_, &props_, &foliage_, &batches_, &chunks_, &cpu_instances_, &instances_,
-                   &args_, &cards_, &shadow_cards_, &shadow_visible_, &atlas_, &surface_, &surface_keys_, &burst_}) free_buffer(*b);
-    for (VkPipeline* p : {&reset_, &expand_, &args_pipe_, &shadow_cull_, &shadow_, &card_, &card_shadow_}) { if (*p) d_->vkDestroyPipeline(device_, *p, nullptr); *p = {}; }
+                   &args_, &cards_, &shadow_cards_, &shadow_visible_, &atlas_, &surface_, &surface_keys_, &burst_, &ground_table_, &ground_marks_, &ground_work_}) free_buffer(*b);
+    for (Image* i : {&ground_color_, &ground_tilt_}) {
+        if (i->view) d_->vkDestroyImageView(device_, i->view, nullptr);
+        if (i->image) vmaDestroyImage(allocator_, i->image, i->alloc);
+        *i = {};
+    }
+    if (ground_pl_) d_->vkDestroyPipelineLayout(device_, ground_pl_, nullptr);
+    if (ground_layout_) d_->vkDestroyDescriptorSetLayout(device_, ground_layout_, nullptr);
+    if (ground_sampler_) d_->vkDestroySampler(device_, ground_sampler_, nullptr);
+    ground_pl_ = {}; ground_layout_ = {}; ground_sampler_ = {}; ground_set_ = {};
+    ground_.reset(); ground_ready_ = ground_was_ready_ = false; ground_count_ = 0;
+    for (VkPipeline* p : {&reset_, &expand_, &args_pipe_, &shadow_cull_, &shadow_, &card_, &card_shadow_, &ground_pipe_}) { if (*p) d_->vkDestroyPipeline(device_, *p, nullptr); *p = {}; }
     if (layout_) d_->vkDestroyPipelineLayout(device_, layout_, nullptr);
     if (pool_desc_) d_->vkDestroyDescriptorPool(device_, pool_desc_, nullptr);
     if (set_layout_) d_->vkDestroyDescriptorSetLayout(device_, set_layout_, nullptr);
@@ -339,6 +490,8 @@ void WorldRenderer::destroy() noexcept {
     for (auto& v : csm_layer_) { if (v) d_->vkDestroyImageView(device_, v, nullptr); v = {}; }
     if (csm_) vmaDestroyImage(allocator_, csm_, csm_alloc_);
     layout_ = {}; pool_desc_ = {}; set_layout_ = light_layout_ = {}; csm_sampler_ = {}; csm_view_ = {}; csm_ = {}; csm_alloc_ = {};
+    held_.clear(); recorded_held_.clear();
+    if (staging_pages_) { staging_pages_->destroy(); staging_pages_.reset(); }
     nodes_.clear(); uploads_.clear(); recorded_.clear(); mesh_pages_.clear(); scene_meshes_.clear(); free_slots_.clear(); lamps_.clear();
     csm_ready_ = has_previous_ = has_proxy_ = false;
     proxy_revision_ = light_revision_ = 0;
@@ -382,6 +535,7 @@ bool WorldRenderer::cook_meshes() {
     parallel(jobs_, count, [&](std::uint32_t i) {
         ClusterCookOptions o{};
         if (i < world::kPropMeshCount) {
+            o.keep_uv = true;
             const auto full = world::make_prop_mesh(static_cast<world::PropMesh>(i));
             cooked[i] = cook_cluster_dag(full, o);
             const auto& b = cooked[i];
@@ -509,13 +663,19 @@ void WorldRenderer::trim_scene_meshes() {
 // The submission serial only advances when a frame reaches the queue. If the frame that
 // carried the last page copies never did, those pages are still missing on the GPU.
 void WorldRenderer::requeue_unsubmitted(std::uint64_t serial) {
-    if (!recorded_.empty() && serial == recorded_serial_) uploads_.insert(uploads_.begin(), recorded_.begin(), recorded_.end());
+    if (serial == recorded_serial_) {
+        uploads_.insert(uploads_.begin(), recorded_.begin(), recorded_.end());
+        std::move(recorded_held_.begin(), recorded_held_.end(), std::back_inserter(held_));
+        ground_.cancel();
+        ground_ready_ = ground_was_ready_;
+    }
     recorded_.clear();
+    recorded_held_.clear(); // that frame's fence has signalled, so workers may write there again
 }
 float WorldRenderer::usage() const { return std::max({cluster_ranges_.usage(), prop_ranges_.usage(), foliage_ranges_.usage()}); }
 
 // ---- Node residency ------------------------------------------------------------
-bool WorldRenderer::commit_node(std::uint32_t node, const world::NodeData& data) {
+bool WorldRenderer::commit_node(std::uint32_t node, world::NodeData& data) {
     if (!device_) return false;
     if (nodes_.size() <= node) nodes_.resize(std::size_t{node} + 1);
     if (nodes_[node].live) release_node(node);
@@ -537,7 +697,7 @@ bool WorldRenderer::commit_node(std::uint32_t node, const world::NodeData& data)
     for (std::uint32_t i = 0; i < pages; ++i) {
         n.slots.push_back(free_slots_.back());
         free_slots_.pop_back();
-        uploads_.push_back({node, n.slots.back(), data.pages.data() + std::size_t{i} * kClusterPageWords});
+        uploads_.push_back({node, n.slots.back(), data.page_words() + std::size_t{i} * kClusterPageWords, static_cast<bool>(data.staged)});
     }
     if (n.cluster_count) {
         auto* out = static_cast<GpuClusterDesc*>(clusters_.mapped) + n.clusters;
@@ -552,6 +712,8 @@ bool WorldRenderer::commit_node(std::uint32_t node, const world::NodeData& data)
         std::memcpy(static_cast<world::FoliagePoint*>(foliage_.mapped) + n.foliage, data.foliage.data(), data.foliage.size() * sizeof(world::FoliagePoint));
         (void)vmaFlushAllocation(allocator_, foliage_.alloc, VkDeviceSize{n.foliage} * sizeof(world::FoliagePoint), data.foliage.size() * sizeof(world::FoliagePoint));
     }
+    if (pages) held_.push_back({node, std::move(data.pages), std::move(data.staged)});
+    data.pages.clear();
     n.live = true;
     nodes_[node] = std::move(n);
     return true;
@@ -561,6 +723,8 @@ void WorldRenderer::release_node(std::uint32_t node) {
     auto& n = nodes_[node];
     std::erase_if(uploads_, [&](const Upload& u) { return u.node == node; });
     std::erase_if(recorded_, [&](const Upload& u) { return u.node == node; });
+    std::erase_if(held_, [&](const Held& h) { return h.node == node; });
+    std::erase_if(recorded_held_, [&](const Held& h) { return h.node == node; });
     free_slots_.insert(free_slots_.end(), n.slots.begin(), n.slots.end());
     cluster_ranges_.release(n.clusters, n.cluster_count);
     prop_ranges_.release(n.props, n.prop_count);
@@ -573,6 +737,9 @@ void WorldRenderer::readback(world::World& world, std::uint64_t completed_frame)
     (void)vmaInvalidateAllocation(allocator_, args_.alloc, 0, VK_WHOLE_SIZE);
     const auto* a = static_cast<const std::uint32_t*>(args_.mapped);
     world.set_draw_counters(a[24], a[5], a[25]);
+    (void)vmaInvalidateAllocation(allocator_, ground_marks_.alloc, 0, VK_WHOLE_SIZE);
+    ground_.read({static_cast<std::uint32_t*>(ground_marks_.mapped), GroundPages::kEntries});
+    (void)vmaFlushAllocation(allocator_, ground_marks_.alloc, 0, VK_WHOLE_SIZE);
     visbuf_.process_gpu_readback(completed_frame);
 }
 
@@ -630,7 +797,7 @@ void WorldRenderer::gather_lights_and_proxies(world::World& world, WorldPos came
     camera = proxy_center_;
     std::uint32_t& boxes = build->boxes;
     const std::uint64_t begin = now_ns();
-    static constexpr math::Vec3 palette[6] = {{0.075f, 0.105f, 0.125f}, {0.36f, 0.075f, 0.045f}, {0.36f, 0.345f, 0.32f}, {0.125f, 0.080f, 0.052f}, {0.42f, 0.31f, 0.15f}, {0.30f, 0.285f, 0.265f}};
+    static constexpr math::Vec3 palette[8] = {{0.075f, 0.105f, 0.125f}, {0.36f, 0.075f, 0.045f}, {0.36f, 0.345f, 0.32f}, {0.125f, 0.080f, 0.052f}, {0.42f, 0.31f, 0.15f}, {0.30f, 0.285f, 0.265f}, {0.115f, 0.112f, 0.115f}, {0.36f, 0.325f, 0.27f}};
     while (build->next < build->pending.size()) {
         const std::uint32_t node = build->pending[build->next];
         const auto* data = world.resident(node); // may have been evicted or rebuilt since the last slice
@@ -653,7 +820,7 @@ void WorldRenderer::gather_lights_and_proxies(world::World& world, WorldPos came
             if (lamp && d2 < 110.0f * 110.0f && build->lamps.size() < 200)
                 build->lamps.push_back({{data->origin.x + p.px, data->origin.y + p.py + 1.48 * p.sy, data->origin.z + p.pz}, static_cast<float>(p.seed % 97u)});
             // One solid box would wall up a gate's opening, shade a shrine or lamp from inside and square off a mound.
-            if (lamp || p.mesh == world::kPropGate || p.mesh == world::kPropShrine || p.mesh == world::kPropSekisho || p.mesh == world::kPropIchirizuka) continue;
+            if (lamp || p.mesh == world::kPropGate || p.mesh == world::kPropShrine || p.mesh == world::kPropSekisho || p.mesh == world::kPropIchirizuka || p.mesh == world::kPropCityGate || p.mesh == world::kPropGrandStair) continue;
             if (boxes > 6000 || reach < 0.35f || reach < std::sqrt(d2) * 0.006f) continue;
             const float cy = std::cos(p.yaw), sy = std::sin(p.yaw);
             const math::Vec3 mid{(hi.x + lo.x) * 0.5f * p.sx, (hi.y + lo.y) * 0.5f * p.sy, (hi.z + lo.z) * 0.5f * p.sz};
@@ -667,7 +834,7 @@ void WorldRenderer::gather_lights_and_proxies(world::World& world, WorldPos came
                 const float hx = long_x ? ex.x / static_cast<float>(parts) : ex.x, hz = long_x ? ex.z : ex.z / static_cast<float>(parts);
                 const math::Vec3 c{shift.x + p.px + cy * lx + sy * lz, shift.y + p.py + mid.y, shift.z + p.pz - sy * lx + cy * lz};
                 const math::Vec3 h{std::abs(cy) * hx + std::abs(sy) * hz, ex.y + std::abs(std::sin(p.pitch)) * hx, std::abs(sy) * hx + std::abs(cy) * hz};
-                build->bvh.add_box(c - h, c + h, palette[std::min(p.palette, 5u)], 0.7f, 0.0f, static_cast<float>(p.style));
+                build->bvh.add_box(c - h, c + h, palette[std::min(p.palette, 7u)], 0.7f, 0.0f, static_cast<float>(p.style));
                 ++boxes;
             }
         }
@@ -775,30 +942,42 @@ Sage2Result WorldRenderer::record(RenderGraph& rg, const Frame& frame) {
         auto* key = static_cast<std::int32_t*>(surface_keys_.mapped) + std::size_t{slot} * 2;
         key[0] = tile.x; key[1] = tile.z;
         (void)vmaFlushAllocation(allocator_, surface_keys_.alloc, slot * 8, 8);
+        const double size = world::kSurfaceTexel[tile.level] * world::kSurfaceTileTexels;
+        ground_.surface_changed(tile.level, tile.x * size, tile.z * size, size);
     }
+    if (settings.terrain_direct) ground_count_ = 0;
+    else plan_ground(eye, origin);
+    world.set_ground_counters(ground_.composed(), ground_.resident(), ground_.waiting());
     const std::uint32_t instances = build_instances(world, frame);
     gather_lights_and_proxies(world, eye);
 
-    // Every committed page is recorded this frame: staging ring first, a one-frame
-    // buffer for the backlog after attaching to an already streamed world.
+    // Every committed page is recorded this frame. Streamed ones already lie in staging memory;
+    // the rest goes through the ring, or a one-frame buffer when there is more than the ring holds.
     copies_.clear();
-    std::size_t next = 0;
-    for (; next < uploads_.size(); ++next) {
-        const auto slice = frame.staging->allocate(kClusterPageBytes, 256, frame.serial);
-        if (!slice || !slice->mapped) break;
-        std::memcpy(slice->mapped, uploads_[next].words, kClusterPageBytes);
+    std::vector<const Upload*> spill;
+    for (const auto& u : uploads_) {
+        const VkDeviceSize to = VkDeviceSize{u.slot} * kClusterPageBytes;
+        if (u.staged) { copies_.push_back(staging_pages_->source(u.words, to)); continue; }
+        Result<StagingSlice> slice = std::unexpected(SAGE2_ERROR_CAPACITY);
+        if (spill.empty()) slice = frame.staging->allocate(kClusterPageBytes, 256, frame.serial);
+        if (!slice || !slice->mapped) { spill.push_back(&u); continue; }
+        std::memcpy(slice->mapped, u.words, kClusterPageBytes);
         (void)frame.staging->flush(*slice);
-        copies_.push_back({slice->buffer, slice->offset, VkDeviceSize{uploads_[next].slot} * kClusterPageBytes, kClusterPageBytes});
+        copies_.push_back({slice->buffer, slice->offset, to, kClusterPageBytes});
     }
-    if (next < uploads_.size()) {
-        if (!make_buffer(burst_, (uploads_.size() - next) * kClusterPageBytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, Memory::Upload)) return SAGE2_ERROR_CAPACITY;
-        for (VkDeviceSize at = 0; next < uploads_.size(); ++next, at += kClusterPageBytes) {
-            std::memcpy(static_cast<std::byte*>(burst_.mapped) + at, uploads_[next].words, kClusterPageBytes);
-            copies_.push_back({burst_.buffer, at, VkDeviceSize{uploads_[next].slot} * kClusterPageBytes, kClusterPageBytes});
+    if (!spill.empty()) {
+        if (!make_buffer(burst_, spill.size() * kClusterPageBytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, Memory::Upload)) return SAGE2_ERROR_CAPACITY;
+        VkDeviceSize at = 0;
+        for (const auto* u : spill) {
+            std::memcpy(static_cast<std::byte*>(burst_.mapped) + at, u->words, kClusterPageBytes);
+            copies_.push_back({burst_.buffer, at, VkDeviceSize{u->slot} * kClusterPageBytes, kClusterPageBytes});
+            at += kClusterPageBytes;
         }
         (void)vmaFlushAllocation(allocator_, burst_.alloc, 0, VK_WHOLE_SIZE);
     }
     recorded_ = std::move(uploads_);
+    recorded_held_ = std::move(held_);
+    held_.clear();
     recorded_serial_ = frame.serial;
     uploads_.clear();
     instance_bytes_ = VkDeviceSize{instances} * sizeof(GpuVisInstance);
@@ -840,6 +1019,12 @@ Sage2Result WorldRenderer::record(RenderGraph& rg, const Frame& frame) {
     const auto& fog = frame.look->fog;
     u.fog[0] = fog.density; u.fog[1] = 1.0f / std::max(fog.falloff, 1.0f); u.fog[2] = static_cast<float>(fog.base - origin.y);
     std::memcpy(u.card_extent, card_extent_, sizeof card_extent_);
+    for (std::uint32_t l = 0; l < GroundPages::kLevels; ++l) {
+        const auto centre = ground_.centre(l);
+        const std::int32_t at[2] = {static_cast<std::int32_t>(std::floor(origin.x / GroundPages::page_size(l))), static_cast<std::int32_t>(std::floor(origin.z / GroundPages::page_size(l)))};
+        for (std::size_t i = 0; i < 2; ++i) { u.ground[l][i] = at[i] & 31; u.ground[l][2 + i] = centre[i] - at[i]; }
+    }
+    u.ground_info[0] = ground_.bias(); u.ground_info[1] = static_cast<float>(frame_ & 63u); u.ground_info[2] = settings.terrain_direct ? 0.0f : 1.0f;
     std::memcpy(uniforms_.mapped, &u, sizeof u);
     (void)vmaFlushAllocation(allocator_, uniforms_.alloc, 0, VK_WHOLE_SIZE);
 
@@ -966,6 +1151,34 @@ Sage2Result WorldRenderer::record(RenderGraph& rg, const Frame& frame) {
     (void)rg.use(shadow, rg_pool_, GraphAccess::BufferStorageRead);
     (void)rg.use(shadow, rg_csm, GraphAccess::DepthAttachmentWrite);
 
+    // Pages of the ground. The atlas keeps its contents from frame to frame.
+    const auto atlas = [&](const char* name, const Image& image, VkFormat format) {
+        GraphImageDesc gd{};
+        gd.width = gd.height = GroundPages::kAtlasTexels; gd.vk_format = format; gd.vk_usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+        return rg.import_image(name, gd, reinterpret_cast<std::uint64_t>(image.image), reinterpret_cast<std::uint64_t>(image.view),
+                               ground_ready_ ? GraphAccess::ComputeSampledRead : GraphAccess::Undefined, ground_ready_);
+    };
+    const auto rg_ground_color = atlas("world_ground_color", ground_color_, kGroundColorFormat), rg_ground_tilt = atlas("world_ground_tilt", ground_tilt_, kGroundTiltFormat);
+    const auto rg_ground_marks = import("world_ground_marks", ground_marks_, GraphAccess::BufferHostWrite, true);
+    if (ground_count_ || !ground_ready_) {
+        const auto pages = rg.add_pass("WorldGroundPages", GraphPassKind::Compute, GraphQueueKind::Graphics, [](const GraphPassExecContext& ctx, void* user) noexcept -> Sage2Result {
+            auto& s = *static_cast<WorldRenderer*>(user);
+            if (!s.ground_count_) return SAGE2_OK;
+            const VkDescriptorSet sets[2] = {s.ground_set_, s.light_set_};
+            ctx.d->vkCmdBindPipeline(ctx.cmd, VK_PIPELINE_BIND_POINT_COMPUTE, s.ground_pipe_);
+            ctx.d->vkCmdBindDescriptorSets(ctx.cmd, VK_PIPELINE_BIND_POINT_COMPUTE, s.ground_pl_, 0, 2, sets, 0, nullptr);
+            constexpr std::uint32_t groups = (GroundPages::kTexels + 2 * GroundPages::kBorder) / 12;
+            static_assert(groups * 12 == GroundPages::kTexels + 2 * GroundPages::kBorder);
+            ctx.d->vkCmdDispatch(ctx.cmd, groups, groups, s.ground_count_);
+            return SAGE2_OK;
+        }, this);
+        (void)rg.use(pages, rg_ground_color, GraphAccess::ComputeStorageWrite);
+        (void)rg.use(pages, rg_ground_tilt, GraphAccess::ComputeStorageWrite);
+    }
+    light_inputs_.rg_ground_color = rg_ground_color; light_inputs_.rg_ground_tilt = rg_ground_tilt; light_inputs_.rg_ground_marks = rg_ground_marks;
+    ground_was_ready_ = ground_ready_;
+    ground_ready_ = true;
+
     geometry_.rg_pool = rg_pool_; geometry_.rg_instances = rg_instances_; geometry_.rg_args = rg_args_; geometry_.rg_cards = rg_cards_;
     const auto jitter = light.enable_taa ? halton_jitter_23(lighting_.temporal_frame()) : std::array<float, 2>{};
     geometry_.jitter_px[0] = jitter[0]; geometry_.jitter_px[1] = jitter[1];
@@ -974,6 +1187,9 @@ Sage2Result WorldRenderer::record(RenderGraph& rg, const Frame& frame) {
     const Sage2Result r = visbuf_.record_frame(rg, *frame.staging, frame.serial, frame.width, frame.height, cam, atmo, frame.post, frame.sky, frame.aerial,
                                                frame.post_view, frame.sky_view, frame.aerial_view, frame.sampler, draws, &lighting_, frame.exposure_ev);
     (void)rg.export_resource(rg_csm, GraphAccess::DepthSampledComputeRead);
+    (void)rg.export_resource(rg_ground_color, GraphAccess::ComputeSampledRead);
+    (void)rg.export_resource(rg_ground_tilt, GraphAccess::ComputeSampledRead);
+    (void)rg.export_resource(rg_ground_marks, GraphAccess::BufferHostRead);
     csm_ready_ = true;
     return r;
 }

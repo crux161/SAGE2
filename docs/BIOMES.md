@@ -80,10 +80,15 @@ by name.
 | Graph | Also reads | Sets |
 | --- | --- | --- |
 | `land` | | `height`, the blended ground |
+| `city` (reads `x` and `z` only) | | `level`: how many 17 m terraces up the city hill |
 | `weathering` | | `erosion` and `fertility`, 0..1 |
 | `surface` | `flow` (log2 of the cells that drain here), `soil` (m), `curvature` (1/m), `road` (distance, m), `bridge`, `river` (m), `eroded` | `sand grass litter rock snow paved dirt wet needles moss mud scree`, `moisture`, `cover`, 0..1 |
 | `growth` | the surface, `soil`, `road`, `river` | `wind`, and the affinity of `pine broadleaf cedar maple shrub`, 0..1 |
 | `scatter` | the same, `slope` and `light` (tussocks and dryness only) | the chance of `boulders logs stones tussocks`, and `dryness` of the grass |
+
+The city is planned from `level`: retaining walls stand where it is a whole number, houses between them, the
+city wall at 6.45 and the palace at the top. The city's `landform` has to rise in the same places. If it does
+not, whatever the ground cannot carry is left out.
 
 Results are limited to their range, and a result that is not a number counts as 0, so no file can break
 a world. A file has at most 256 KiB.

@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Bake the sculpted world props into assets/world/props.s2p.
 
-Sources are assets/world/*.sculta and the pieces of the Kaidō and Mori kits listed in
-KIT. Alpha-masked parts of a kit piece are left out: the world has no alpha test.
+Sources are assets/world/*.sculta and the pieces of the Kaidō, Mori, Machi and Citadel kits
+listed in KIT. Alpha-masked parts of a kit piece are left out: the world has no alpha test.
+Machi and Citadel paint from trim sheets; the band a face samples decides its material here.
 
 Regenerate after editing a source (needs the `sculta` CLI, tested with v0.4.7):
 
@@ -40,10 +41,24 @@ VERSION = 1
 # Order is the material id read by sculpted_material() in shaders/lighting_gbuffer.slang.
 MATERIALS = ('paint', 'stone', 'timber', 'bronze', 'paper', 'plaster', 'tile', 'lacquer', 'rock', 'turf', 'hearting',
              'fieldstone_grey', 'fieldstone_warm', 'fieldstone_green', 'fieldstone_dark',
-             'cedar_bark', 'heartwood', 'polypore', 'moss', 'mossy_stone')
+             'cedar_bark', 'heartwood', 'polypore', 'moss', 'mossy_stone',
+             'masonry', 'whitewash', 'boards_dark', 'boards_pale', 'kawara', 'lattice', 'iron', 'crimson', 'gold', 'glow', 'windows', 'ashlar')
 # Used as they are, at the detail the running world can afford.
 KIT = {'dohyo': 'kaido/source/dohyo.sculta', 'ishigaki': 'kaido/ishigaki_a_lod1.gltf', 'ishigaki_corner': 'kaido/ishigaki_corner_lod1.gltf',
        **{name: f'mori/{name}_lod1.gltf' for name in ('nurse_log', 'split_log', 'snag', 'erratic', 'shelf', 'scree')}}
+# Buildings stand on the middle of their footprint: width and depth in metres. The front looks along +Z.
+BUILDINGS = {
+    'keep': ('machi/civic_archive_keep', 12, 12), 'water_tower': ('machi/water_tower_cistern', 8, 8), 'market': ('machi/covered_market_hall', 12, 8),
+    'hoist_depot': ('machi/cliffside_hoist_depot', 10, 8), 'shopfront': ('machi/machiya_shopfront', 4, 8), 'granary': ('machi/warehouse_granary', 8, 6),
+    'row_house': ('machi/narrow_row_house', 4, 6), 'tenement': ('machi/dense_tenement_block', 8, 6), 'courtyard': ('machi/courtyard_house', 10, 10),
+    'slope_house': ('machi/vertical_slope_house', 6, 6), 'duplex': ('machi/stepped_duplex', 8, 8), 'stilt_house': ('machi/cliff_stilt_house', 6, 6),
+    'curtain': ('citadel/citadel_curtain_wall', 32, 12), 'bastion': ('citadel/citadel_corner_bastion', 24, 24), 'spire_tower': ('citadel/citadel_twin_spire_tower', 16, 16),
+    'palace': ('citadel/citadel_crown_palace', 32, 32), 'grand_stair': ('citadel/citadel_grand_stair', 16, 40), 'city_gate': ('citadel/citadel_harbor_gate', 32, 18)}
+KIT |= {name: path + '_lod1.gltf' for name, (path, _, _) in BUILDINGS.items()}
+# Bottom edge of each band of the two trim sheets in glTF v, from their source/kit.py.
+TRIMS = {'machi': ((0.750, 'masonry'), (0.5625, 'plaster'), (0.375, 'boards'), (0.1875, 'kawara'), (0.125, 'timber'), (0.0625, 'lattice'), (0.0, 'iron')),
+         'citadel': ((0.750, 'ashlar'), (0.500, 'whitewash'), (0.3125, 'windows'), (0.1875, 'crimson'), (0.0625, 'kawara'), (0.0, 'timber'))}
+ACCENTS = {'accent_gold': 'gold', 'accent_bronze': 'bronze', 'accent_lantern': 'glow', 'lantern_jade': 'glow', 'lantern_tallow': 'glow', 'lantern_sodium': 'glow'}
 # A kit's own material names, where they differ from or clash with ours.
 RENAMED = {'mori': {'sugi': 'cedar_bark', 'stone': 'mossy_stone'}}
 COMPONENTS = {5121: ('B', 1), 5123: ('H', 2), 5125: ('I', 4), 5126: ('f', 4)}
@@ -59,7 +74,7 @@ def unit(a):
 
 
 def read_glb(path):
-    """Yield (material name, positions, normals, triangles, colours or None) per primitive, node transform applied."""
+    """Yield (material name, positions, normals, triangles, colours, texture coordinates) per primitive, node transform applied."""
     data = path.read_bytes()
     if path.suffix == '.gltf':
         doc = json.loads(data)
@@ -120,7 +135,8 @@ def read_glb(path):
             if mirrored:
                 tris = [(a, c, b) for a, b, c in tris]
             colour = accessor(prim['attributes']['COLOR_0']) if 'COLOR_0' in prim['attributes'] else None
-            yield material['name'], pos, nrm, tris, colour
+            uv = accessor(prim['attributes']['TEXCOORD_0']) if 'TEXCOORD_0' in prim['attributes'] else None
+            yield material['name'], pos, nrm, tris, colour, uv
 
 
 def solids(pos, tris):
@@ -171,6 +187,35 @@ def stone_shades(colour, of):
     return ['fieldstone_' + shade[i] for i in of]
 
 
+def trim_material(kit, sheet, v):
+    """World material of a face that samples height v of a trim sheet."""
+    if sheet in ACCENTS:
+        return ACCENTS[sheet]
+    if sheet == 'citadel_cliff':
+        return 'ashlar'
+    band = next(name for bottom, name in TRIMS[kit] if v >= bottom)
+    if band == 'boards':
+        return 'boards_dark' if sheet == 'trim_charred' else 'boards_pale'
+    return 'crimson' if sheet == 'citadel_crimson' and band == 'whitewash' else band
+
+
+def standing(name, parts):
+    """A kit building moved onto the middle of its footprint. The gate leaves its quay behind and gets deeper footings: it stands on a causeway."""
+    _, width, depth = BUILDINGS[name]
+    for material, pos, nrm, tris, colour, uv in parts:
+        if name == 'city_gate':
+            of, front = solids(pos, tris), {}
+            for p, i in zip(pos, of):
+                box = front.setdefault(i, [p[2], p[2]])
+                box[0], box[1] = min(box[0], p[2]), max(box[1], p[2])
+            tris = [t for t in tris if sum(front[of[t[0]]]) < 0.6]
+            pos = [(p[0], -16.0 if p[1] < -5.9 else p[1], p[2]) for p in pos]
+        used = {i: k for k, i in enumerate(sorted({i for t in tris for i in t}))}
+        if used:
+            pick = lambda values: values and [values[i] for i in used]
+            yield (material, [(p[0] - width / 2, p[1], p[2] + depth / 2) for p in pick(pos)], pick(nrm), [tuple(used[i] for i in t) for t in tris], pick(colour), pick(uv))
+
+
 def octahedral(n):
     s = abs(n[0]) + abs(n[1]) + abs(n[2])
     x, y = n[0] / s, n[1] / s
@@ -180,18 +225,19 @@ def octahedral(n):
 
 
 def bake_mesh(name, path):
-    parts = list(read_glb(path))
+    parts = list(standing(name, read_glb(path)) if name in BUILDINGS else read_glb(path))
     f32 = lambda v: struct.unpack('<f', struct.pack('<f', v))[0]
     lo = [f32(min(p[k] for part in parts for p in part[1])) for k in range(3)]
     hi = [f32(max(p[k] for part in parts for p in part[1])) for k in range(3)]
     step = [(hi[k] - lo[k]) / 65535 for k in range(3)]
     vertices, table, indices, dropped = [], {}, [], 0
     renamed = RENAMED.get(path.parent.name, {})
-    for material, pos, nrm, tris, colour in parts:
+    for material, pos, nrm, tris, colour, uv in parts:
         material = renamed.get(material, material)
         of = solids(pos, tris)
         axes = grain_axes(pos, of)
-        names = stone_shades(colour, of) if material == 'fieldstone' else [material] * len(pos)
+        names = (stone_shades(colour, of) if material == 'fieldstone' else
+                 [trim_material(path.parent.name, material, v) for _, v in uv or [(0.0, 0.0)] * len(pos)] if name in BUILDINGS else [material] * len(pos))
         for unknown in set(names) - set(MATERIALS):
             raise SystemExit(f'{name}: unknown material "{unknown}"')
         mats = [MATERIALS.index(m) for m in names]
@@ -204,6 +250,9 @@ def bake_mesh(name, path):
             if longest == 0 or math.sqrt(dot(face, face)) < 1e-3 * longest and math.sqrt(dot(face, face)) < 1e-6:
                 dropped += 1
                 continue
+            # A few faces of the kits are wound against their own normals.
+            if name in BUILDINGS and dot(face, tuple(sum(nrm[i][k] for i in t) for k in range(3))) < 0:
+                t, face = (t[0], t[2], t[1]), tuple(-v for v in face)
             for i in t:
                 n = unit(nrm[i]) or unit(face)
                 key = (*q[i], *octahedral(n), mats[i], axes[i])

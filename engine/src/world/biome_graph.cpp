@@ -93,7 +93,7 @@ public:
         g->text = std::string{text_};
         next();
         std::array<bool, SAGE2_BIOME_COUNT> seen{};
-        std::array<bool, 5> graphs{};
+        std::array<bool, 6> graphs{};
         while (!failed() && token_ != End) {
             if (accept("const")) { constant(); continue; }
             if (accept("fn")) { function(); continue; }
@@ -113,7 +113,7 @@ public:
                 static constexpr const char* kPlace[] = {"x", "z", "height", "coast", "forest", "mountain", "city", "islands", "sand", "grass", "litter", "rock", "snow", "paved", "dirt", "wet",
                                                          "needles", "moss", "mud", "scree", "soil", "moisture", "cover", "road", "river", "slope", "light"};
                 static_assert(std::size(kLand) == BiomeGraph::kLandIn && std::size(kSurface) == BiomeGraph::kSurfaceIn && std::size(kPlace) == BiomeGraph::kPlaceIn);
-                const std::array<const char*, 5> names{"land", "weathering", "surface", "growth", "scatter"};
+                const std::array<const char*, 6> names{"land", "weathering", "surface", "growth", "scatter", "city"};
                 std::size_t k = 0;
                 while (k < names.size() && name != names[k]) ++k;
                 if (k == names.size() || graphs[k]) { fail(k == names.size() ? "there is no graph '" + name + "'" : "graph '" + name + "' is described twice"); break; }
@@ -122,6 +122,7 @@ public:
                 else if (k == 1) program(&g->weathering, kLand, {"erosion", "fertility"});
                 else if (k == 2) program(&g->surface, kSurface, {"sand", "grass", "litter", "rock", "snow", "paved", "dirt", "wet", "needles", "moss", "mud", "scree", "moisture", "cover"});
                 else if (k == 3) program(&g->growth, kPlace, {"wind", "pine", "broadleaf", "cedar", "maple", "shrub"});
+                else if (k == 5) { static constexpr const char* kIn[] = {"x", "z"}; program(&g->city, kIn, {"level"}); }
                 else program(g->scatter.data(), kPlace, {"boulders", "logs", "stones", "tussocks", "dryness"}, true);
                 continue;
             }
@@ -137,7 +138,7 @@ public:
         }
         if (!failed()) {
             for (std::size_t b = 0; b < seen.size(); ++b) if (!seen[b]) { fail(std::string{"biome '"} + kBiomeNames[b] + "' is missing"); break; }
-            if (!has_along_ || !std::all_of(graphs.begin(), graphs.end(), [](bool v) { return v; })) fail("a graph is missing: border, land, weathering, surface, growth and scatter are all needed");
+            if (!has_along_ || !std::all_of(graphs.begin(), graphs.end(), [](bool v) { return v; })) fail("a graph is missing: border, land, city, weathering, surface, growth and scatter are all needed");
             for (std::size_t b = 0; b + 1 < g->border.size(); ++b) if (!(g->border[b] < g->border[b + 1])) fail("borders must run from west to east");
         }
         error = error_;

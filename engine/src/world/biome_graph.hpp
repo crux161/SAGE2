@@ -65,6 +65,7 @@ struct BiomeGraph {
     std::array<BiomeProgram, SAGE2_BIOME_COUNT> grade;         // colours after tone mapping, where graded
     std::array<bool, SAGE2_BIOME_COUNT> graded{};
     BiomeProgram land;                                         // the blended landform's last word
+    BiomeProgram city;                                         // from x and z: how many terraces up the city hill
     BiomeProgram weathering;                                   // erosion strength and fertility
     BiomeProgram surface, growth;
     std::array<BiomeProgram, kScatterOut> scatter;             // one for each output: nobody asks for two at the same place

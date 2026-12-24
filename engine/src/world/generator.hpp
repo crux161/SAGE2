@@ -7,6 +7,7 @@
 #include "world_types.hpp"
 #include "erosion.hpp"
 #include "growth.hpp"
+#include "city.hpp"
 #include "../geom/spline.hpp"
 #include "../render/cluster_dag.hpp"
 #include <sage2/sage2_world_abi.h>
@@ -17,7 +18,7 @@
 
 namespace sage2::world {
 
-inline constexpr std::uint32_t kGeneratorVersion = 9;
+inline constexpr std::uint32_t kGeneratorVersion = 10;
 inline constexpr std::uint32_t kBiomes = SAGE2_BIOME_COUNT;
 inline constexpr double kWorldMinX = -2048.0, kWorldMaxX = 12288.0, kWorldMinZ = -4096.0, kWorldMaxZ = 4096.0;
 inline constexpr double kSeaLevel = 0.0;
@@ -46,7 +47,10 @@ enum PropMesh : std::uint32_t {
     kPropRockA, kPropRockB, kPropRockC, kPropPlatform, kPropFacade,
     kPropParapet, kPropGate, kPropShrine, kPropFinial,
     kPropSekisho, kPropIchirizuka, kPropDohyo, kPropJoyato, kPropIshigaki, kPropIshigakiCorner,
-    kPropNurseLog, kPropSplitLog, kPropSnag, kPropErratic, kPropShelf, kPropScree, kPropMeshCount // count is also in shaders/world_geometry.slang
+    kPropNurseLog, kPropSplitLog, kPropSnag, kPropErratic, kPropShelf, kPropScree,
+    kPropKeep, kPropWaterTower, kPropMarket, kPropHoistDepot, kPropShopfront, kPropGranary, kPropRowHouse, kPropTenement, kPropCourtyard,
+    kPropSlopeHouse, kPropDuplex, kPropStiltHouse, kPropCurtain, kPropBastion, kPropSpireTower, kPropPalace, kPropGrandStair, kPropCityGate, kPropTerraceWall,
+    kPropMeshCount // count is also in shaders/world_geometry.slang
 };
 // 48 bytes, position relative to the owning node's origin.
 struct PropInstance {
@@ -162,6 +166,12 @@ public:
     [[nodiscard]] NodeData cook(const NodeDesc& node, const OverrideSet& overrides) const;
     [[nodiscard]] const geom::BakedSpline& route() const noexcept { return route_; }
     [[nodiscard]] std::span<const RoadFeature> road_features() const noexcept { return features_; }
+    [[nodiscard]] const CityPlan& city() const noexcept { return *city_; } // empty without maps
+    [[nodiscard]] std::uint32_t noise_seed() const noexcept { return s_; }
+    [[nodiscard]] double road_distance(double x, double z) const noexcept { return road(x, z).distance; }
+    [[nodiscard]] bool on_bridge(std::size_t point) const noexcept { return route_bridge_[point] > 0.02f; }
+    [[nodiscard]] WorldPos beside(std::size_t point, double offset) const noexcept; // metres to the right of a point of route(), at the road's height
+    [[nodiscard]] bool kept_clear(double x, double z) const noexcept; // for something at the roadside
     // Point on the traversal route at world x (y = road surface).
     [[nodiscard]] WorldPos route_point(double x) const noexcept;
 
@@ -190,8 +200,7 @@ private:
     std::vector<Island> islands_;
     std::vector<RoadFeature> features_; // sorted by x
     void place_road_features();
-    [[nodiscard]] WorldPos beside(std::size_t point, double offset) const noexcept;
-    [[nodiscard]] bool kept_clear(double x, double z) const noexcept;
+    std::shared_ptr<const CityPlan> city_;
 };
 
 // The finished world of a seed: erodes its landform, which takes seconds without workers.

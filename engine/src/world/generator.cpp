@@ -12,9 +12,9 @@ constexpr double kPiD = 3.14159265358979323846;
 
 using namespace noise;
 constexpr double kTowerReach = 24.0; // from the middle of a tower to the corner of its lowest visible stones
-bool near_city(const NodeDesc& node) noexcept {
+bool near_city(const NodeDesc& node, double reach = CityPlan::kReach) noexcept {
     const double size = level_size(node.key.level);
-    return std::hypot(std::clamp(kCityX, node.origin.x, node.origin.x + size) - kCityX, std::clamp(kCityZ, node.origin.z, node.origin.z + size) - kCityZ) < 700.0;
+    return std::hypot(std::clamp(kCityX, node.origin.x, node.origin.x + size) - kCityX, std::clamp(kCityZ, node.origin.z, node.origin.z + size) - kCityZ) < reach;
 }
 constexpr double kHeightLimit = 4000.0; // of a landform, either way
 double share(double v) noexcept { return v > 0.0 ? std::min(v, 1.0) : 0.0; } // 0..1, and 0 for whatever is not a number
@@ -63,6 +63,7 @@ Generator::Generator(std::uint64_t seed, std::shared_ptr<const TerrainMaps> maps
         add(x, z, y, r, r * 1.15, 0);
     }
     place_road_features();
+    city_ = maps_ ? std::make_shared<const CityPlan>(*this) : std::make_shared<const CityPlan>();
 }
 
 // Offset from the route in the ground plane: the baked frame's normal points right, its binormal up.
@@ -555,16 +556,17 @@ NodeData Generator::cook(const NodeDesc& node, const OverrideSet& overrides) con
 }
 
 void Generator::cook_terrain(const NodeDesc& node, const OverrideSet& overrides, NodeData& out) const {
-    constexpr std::uint32_t side = kTerrainQuads + 1u, pad = side + 2u;
-    const double size = level_size(node.key.level), step = size / kTerrainQuads;
-    std::vector<double> h(pad * pad);
-    std::array<double, pad> xs, zs;
+    // Terraces keep their edges from afar: a quad of the coarse levels is as large there as one of level 1.
+    const std::uint32_t patches = 9u * (node.key.level >= 2 && node.key.level <= 3 && near_city(node, CityPlan::kTerraces) ? 1u << (node.key.level - 1u) : 1u);
+    const std::uint32_t quads = patches * 7u, side = quads + 1u, pad = side + 2u;
+    const double size = level_size(node.key.level), step = size / quads;
+    std::vector<double> h(std::size_t{pad} * pad), xs(pad), zs(pad);
     for (std::uint32_t i = 0; i < pad; ++i) xs[i] = node.origin.x + (static_cast<double>(i) - 1.0) * step;
     for (std::uint32_t j = 0; j < pad; ++j) {
-        zs.fill(node.origin.z + (static_cast<double>(j) - 1.0) * step);
+        std::fill(zs.begin(), zs.end(), node.origin.z + (static_cast<double>(j) - 1.0) * step);
         height_batch(xs, zs, overrides, std::span{h}.subspan(j * pad, pad));
     }
-    std::vector<render::ClusterVertex> grid(side * side);
+    std::vector<render::ClusterVertex> grid(std::size_t{side} * side);
     for (std::uint32_t j = 0; j < side; ++j) for (std::uint32_t i = 0; i < side; ++i) {
         const auto at = [&](std::uint32_t a, std::uint32_t b) { return h[b * pad + a]; };
         const Vec3 n = math::normalize({static_cast<float>(at(i, j + 1) - at(i + 2, j + 1)), static_cast<float>(2.0 * step), static_cast<float>(at(i + 1, j) - at(i + 1, j + 2))});
@@ -572,7 +574,7 @@ void Generator::cook_terrain(const NodeDesc& node, const OverrideSet& overrides,
         v.px = static_cast<float>(i * step); v.pz = static_cast<float>(j * step);
         v.py = quantize(at(i + 1, j + 1), 256.0);
         v.nx = quantize(n.x, 1024.0); v.ny = quantize(n.y, 1024.0); v.nz = quantize(n.z, 1024.0);
-        v.u = quantize(i / 63.0, 4096.0); v.v = quantize(j / 63.0, 4096.0);
+        v.u = quantize(static_cast<double>(i) / quads, 4096.0); v.v = quantize(static_cast<double>(j) / quads, 4096.0);
     }
     if (node.key.level == 0) { out.heights.reserve(side * side); for (const auto& v : grid) out.heights.push_back(v.py); }
 
@@ -605,7 +607,7 @@ void Generator::cook_terrain(const NodeDesc& node, const OverrideSet& overrides,
     const auto tri = [](std::uint32_t a, std::uint32_t b, std::uint32_t c) { return a | (b << 8) | (c << 16); };
     std::vector<render::ClusterVertex> verts;
     std::vector<std::uint32_t> tris;
-    for (std::uint32_t mj = 0; mj < 9; ++mj) for (std::uint32_t mi = 0; mi < 9; ++mi) {
+    for (std::uint32_t mj = 0; mj < patches; ++mj) for (std::uint32_t mi = 0; mi < patches; ++mi) {
         verts.clear(); tris.clear();
         for (std::uint32_t j = 0; j < 8; ++j) for (std::uint32_t i = 0; i < 8; ++i) verts.push_back(grid[(mj * 7 + j) * side + mi * 7 + i]);
         for (std::uint32_t j = 0; j < 7; ++j) for (std::uint32_t i = 0; i < 7; ++i) {
@@ -615,8 +617,8 @@ void Generator::cook_terrain(const NodeDesc& node, const OverrideSet& overrides,
         push(verts, tris);
     }
     // Skirts hide T-junctions against neighbours that are one or more levels coarser.
-    const auto drop = static_cast<float>(3.0 + step * 8.0);
-    for (int edge = 0; edge < 4; ++edge) for (std::uint32_t part = 0; part < 3; ++part) {
+    const auto drop = static_cast<float>(3.0 + size / kTerrainQuads * 8.0);
+    for (int edge = 0; edge < 4; ++edge) for (std::uint32_t part = 0; part < quads / 21u; ++part) {
         verts.clear(); tris.clear();
         for (std::uint32_t k = 0; k <= 21; ++k) {
             const std::uint32_t t = part * 21 + k;
@@ -715,10 +717,10 @@ void Generator::scatter(const NodeDesc& node, const OverrideSet& overrides, Node
     // side, so the one below is 2.8 m wider and meets its toe.
     const auto podium_side = [](double width) { return std::max(width * 0.72 + 0.5, 8.6); };
     // Tiers needed until the toe is in the ground all the way round; 0 where the slope outruns the batter.
-    const auto podium_tiers = [&](WorldPos p, double width, double yaw, auto&& ground_at) {
+    const auto podium_tiers = [&](WorldPos p, double top_side, double yaw, auto&& ground_at) {
         const double c = std::cos(yaw), k = std::sin(yaw);
         for (int tier = 0; tier < 6; ++tier) {
-            const double half = 0.5 * podium_side(width) + 1.4 * (tier + 1), toe = p.y + 0.1 - 4.0 * (tier + 1);
+            const double half = 0.5 * top_side + 1.4 * (tier + 1), toe = p.y + 0.1 - 4.0 * (tier + 1);
             bool buried = true;
             for (int e = 0; e < 16 && buried; ++e) {
                 const double along = half * (0.5 * (e % 4) - 1.0), sign = e & 4 ? -1.0 : 1.0; // round the square, corner first
@@ -791,7 +793,7 @@ void Generator::scatter(const NodeDesc& node, const OverrideSet& overrides, Node
         const double y = top_at(is.center.x, is.center.z);
         const WorldPos summit{is.center.x, y - 0.3, is.center.z};
         const double keep = 9.0 + is.radius * 0.07, turn = unit(is.seed) * kPiD;
-        if (y > -1e8) if (const int tiers = podium_tiers(summit, keep, turn, top_at)) tower(summit, 3 + static_cast<int>(is.seed % 4u), keep, turn, is.seed % 2u ? 1u : 3u, tiers, top_at);
+        if (y > -1e8) if (const int tiers = podium_tiers(summit, podium_side(keep), turn, top_at)) tower(summit, 3 + static_cast<int>(is.seed % 4u), keep, turn, is.seed % 2u ? 1u : 3u, tiers, top_at);
         const auto reach = static_cast<std::int32_t>(is.radius / 5.0);
         for (std::int32_t j = -reach; j <= reach; ++j) for (std::int32_t i = -reach; i <= reach; ++i) {
             const std::uint32_t h = hash_cell(is.seed, i, 7, j);
@@ -835,53 +837,64 @@ void Generator::scatter(const NodeDesc& node, const OverrideSet& overrides, Node
         return density;
     };
 
-    // A plot of the city is a pure function of its cell, so a bridge or a tree can look up the tower beside it
-    // without asking another node.
-    struct Plot { WorldPos p; double width{}, yaw{}, centre{}; int tiers{}; std::uint32_t h{}; int podium{}; };
-    constexpr double pitch_m = 54.0;
     const auto ground = [&](double x, double z) { return height(x, z, overrides); };
-    const auto plot = [&](std::int32_t i, std::int32_t j) {
-        const std::uint32_t h = hash_cell(s_ + 501u, i, 0, j);
-        const double x = (i + 0.95 * unit(mix(h + 11u))) * pitch_m, z = (j + 0.95 * unit(mix(h + 12u))) * pitch_m; // as in lattice()
-        const double r = std::hypot(x - kCityX, (z - kCityZ) * 1.15);
-        if (r > 640.0) return Plot{};
-        const auto s = sample(x, z, overrides);
-        if (s.biome[SAGE2_BIOME_CITY] < 0.7f || s.road_distance < 24.0f || unit(mix(h + 5u)) > 0.90) return Plot{};
-        const double centre = smooth(620.0, 40.0, r);
-        Plot t{{x, s.height + 0.3, z}, 11.0 + 9.0 * unit(mix(h + 6u)) + 12.0 * centre * unit(mix(h + 7u)), std::floor(unit(mix(h + 9u)) * 4.0) * kPiD * 0.5 + 0.12,
-                    centre, 2 + static_cast<int>(3.0 * unit(mix(h + 8u)) + 5.0 * centre), h};
-        t.podium = podium_tiers(t.p, t.width, t.yaw, ground);
-        return t.podium ? t : Plot{};
+    // A piece of the city where this ground puts it. Buildings that an edit has left hanging get a podium;
+    // where even that does not reach the ground, nothing is built.
+    struct Standing { CitySite site; int podium{}; double side{}; };
+    const auto settle = [&](const CityPiece& p) {
+        Standing out{CityPlan::settle(p, *this, overrides), 0, 0.0};
+        const bool tower = p.footing == CityPiece::Tower;
+        if (!tower && (out.site.built || p.footing != CityPiece::Floor)) return out;
+        out.side = tower ? podium_side(p.sx) : 2.0 * std::max(p.hx, p.hz) + 0.6;
+        out.podium = podium_tiers(out.site.p, out.side, p.yaw, ground);
+        out.site.built = out.podium > 0;
+        return out;
     };
     if (level == 3) {
-        // City: towers on a rotated plot grid, taller near the summit, with sky bridges between neighbours.
+        // The city: what stands on this node, and the bridges between its pairs of pagodas.
         // Doorway of the storey nearest to a height, on the wall facing `toward`.
-        const auto doorway = [&](const Plot& t, double level_y, WorldPos toward) {
-            double y = t.p.y + 0.4, w = t.width;
-            for (int k = 0; k + 1 < t.tiers; ++k) {
+        const auto doorway = [&](const CityPiece& t, WorldPos at, double level_y, WorldPos toward) {
+            double y = at.y + 0.4, w = t.sx;
+            for (std::uint32_t k = 0; k + 1 < t.storeys; ++k) {
                 const double next = y + tier_rise(w);
                 if (k > 0 && std::abs(next - level_y) > std::abs(y - level_y)) break;
                 y = next; w *= 0.90;
             }
-            const double dx = toward.x - t.p.x, dz = toward.z - t.p.z, d = std::max(std::hypot(dx, dz), 1e-6);
+            const double dx = toward.x - at.x, dz = toward.z - at.z, d = std::max(std::hypot(dx, dz), 1e-6);
             const double c = std::cos(t.yaw), k = std::sin(t.yaw), lx = std::abs(dx * c - dz * k) / d, lz = std::abs(dx * k + dz * c) / d;
             const double reach = 0.31 * w / std::max(lx, lz) - 0.4;
-            return WorldPos{t.p.x + dx / d * reach, y + 0.1, t.p.z + dz / d * reach};
+            return WorldPos{at.x + dx / d * reach, y + 0.1, at.z + dz / d * reach};
         };
-        lattice(pitch_m, 501u, [&](double x, double z, std::uint32_t) {
-            const auto i = static_cast<std::int32_t>(std::floor(x / pitch_m)), j = static_cast<std::int32_t>(std::floor(z / pitch_m));
-            const Plot t = plot(i, j);
-            if (!t.tiers) return;
-            tower(t.p, t.tiers, t.width, t.yaw, t.h % 3u == 0 ? 3u : 1u, t.podium, ground);
-            if (t.centre < 0.25 || t.h % 3u == 1u) return;
-            const Plot other = t.h & 8u ? plot(i + 1, j) : plot(i, j + 1);
-            if (!other.tiers) return;
-            const double level_y = std::max(t.p.y, other.p.y) + 14.0;
-            const WorldPos a = doorway(t, level_y, other.p), b = doorway(other, level_y, t.p), d = b - a;
-            const double len = length(d), rise = std::abs(d.y) / std::max(len, 1e-6);
-            if (len < 14.0 || len > 64.0 || rise > 0.17) return;
-            prop(kPropBridge, (a + b) * 0.5, std::atan2(-d.z, d.x), {static_cast<float>(len / 11.0), 1.4f, 1.3f}, 1, 10, std::asin(d.y / len));
-        });
+        for (const auto& c : city_->between(node.origin.x, node.origin.x + size)) {
+            if (c.z < node.origin.z || c.z >= node.origin.z + size) continue;
+            const auto [at, tiers, side] = settle(c);
+            if (!at.built) continue;
+            const Vec3 scale{static_cast<float>(c.sx), static_cast<float>(at.sy), static_cast<float>(c.sz)};
+            switch (c.footing) {
+            case CityPiece::Tree: // its share after clearing, like every other plant
+                if (unit(mix(c.seed + 83u)) < mask(c.x, c.z, 1.0)) plant(static_cast<FoliageSpecies>(c.mesh), {c.x, at.p.y - 0.12, c.z}, mix(c.seed + 84u), c.height, {0.6f, 0.15f, 0.0f, 0.0f});
+                break;
+            case CityPiece::Lamp:
+                prop(static_cast<PropMesh>(c.mesh), {c.x, at.p.y - 0.10, c.z}, c.yaw, scale, c.palette, 10);
+                break;
+            case CityPiece::Tower:
+                tower(at.p, static_cast<int>(c.storeys), c.sx, c.yaw, c.palette, tiers, ground);
+                for (const auto& o : city_->between(c.x, c.x + 40.0)) { // its twin to the east, or due south
+                    if (o.footing != CityPiece::Tower || (o.x == c.x && o.z <= c.z) || std::hypot(o.x - c.x, o.z - c.z) > 40.0) continue;
+                    const auto twin = settle(o);
+                    if (!twin.site.built) continue;
+                    const double level_y = std::max(at.p.y, twin.site.p.y) + 14.0;
+                    const WorldPos a = doorway(c, at.p, level_y, twin.site.p), b = doorway(o, twin.site.p, level_y, at.p), d = b - a;
+                    const double len = length(d);
+                    if (len < 8.0 || std::abs(d.y) > 0.17 * len) continue;
+                    prop(kPropBridge, (a + b) * 0.5, std::atan2(-d.z, d.x), {static_cast<float>(len / 11.0), 1.4f, 1.3f}, 1, 10, std::asin(d.y / len));
+                }
+                break;
+            default:
+                if (tiers) podium({at.p.x, at.p.y, at.p.z}, side, c.yaw, tiers, ground);
+                prop(static_cast<PropMesh>(c.mesh), at.p, c.yaw, scale, c.palette, 10, at.pitch);
+            }
+        }
         // Spline-driven masonry. Wall segments span between shared offset points, so
         // neighbours meet exactly on bends and grades.
         const auto segment = [&](PropMesh mesh, float native, WorldPos p, WorldPos q, float sy, float sz) {
@@ -911,12 +924,12 @@ void Generator::scatter(const NodeDesc& node, const OverrideSet& overrides, Node
                 continue;
             }
             if (city) for (double s : {-1.0, 1.0}) {
-                if (k % 12 != 7) { // side streets
-                    WorldPos p = beside(i, 9.0 * s), q = beside(i + 2, 9.0 * s);
+                WorldPos p = beside(i, 9.0 * s), q = beside(i + 2, 9.0 * s);
+                if (k % 12 != 7 && !city_->covers(0.5 * (p.x + q.x), 0.5 * (p.z + q.z), 1.2)) { // side streets; shops and gates close the gap themselves
                     p.y = height(p.x, p.z, overrides) - 0.4; q.y = height(q.x, q.z, overrides) - 0.4;
                     segment(kPropWall, 7.95f, p, q, 0.75f, 1.0f);
                 }
-                if (k % 3 == 0) { const auto p = beside(i, 7.2 * s); prop(kPropLantern, {p.x, height(p.x, p.z, overrides) - 0.12, p.z}, yaw, {1.5f, 1.5f, 1.5f}, 2, 10); }
+                if (const auto p = beside(i, 7.2 * s); k % 3 == 0 && !city_->covers(p.x, p.z, 1.0)) prop(kPropLantern, {p.x, height(p.x, p.z, overrides) - 0.12, p.z}, yaw, {1.5f, 1.5f, 1.5f}, 2, 10);
             }
         }
         for (const auto& f : features_) {
@@ -958,18 +971,23 @@ void Generator::scatter(const NodeDesc& node, const OverrideSet& overrides, Node
         }
     }
     if (level > 2) return;
-    std::vector<Plot> towers; // that may reach into this node
-    if (near_city(node)) {
-        const auto cell = [](double v) { return static_cast<std::int32_t>(std::floor(v / pitch_m)); };
-        for (std::int32_t j = cell(node.origin.z - kTowerReach); j <= cell(node.origin.z + size + kTowerReach); ++j)
-            for (std::int32_t i = cell(node.origin.x - kTowerReach); i <= cell(node.origin.x + size + kTowerReach); ++i)
-                if (const Plot t = plot(i, j); t.tiers) towers.push_back(t);
-    }
-    const auto built_on = [&](double x, double y, double z) { // inside a tower or behind the stones of its podium
-        for (const auto& t : towers) {
-            const double c = std::cos(t.yaw), k = std::sin(t.yaw), dx = x - t.p.x, dz = z - t.p.z;
-            const double out_by = std::max(std::abs(c * dx - k * dz), std::abs(k * dx + c * dz)) - 0.5 * podium_side(t.width) - 0.5;
-            for (int tier = 0; tier <= t.podium; ++tier) if (out_by < 1.4 * tier && y < t.p.y + 4.5 - 4.0 * tier) return true;
+    std::vector<std::pair<const CityPiece*, Standing>> built; // that may reach into this node
+    if (near_city(node))
+        for (const auto& c : city_->between(node.origin.x - kTowerReach, node.origin.x + size + kTowerReach)) {
+            if (c.z < node.origin.z - kTowerReach || c.z > node.origin.z + size + kTowerReach) continue;
+            // Only a podium needs the ground, and without edits only a pagoda has one.
+            Standing s;
+            if (c.footing == CityPiece::Tower || (c.footing == CityPiece::Floor && !overrides.empty())) s = settle(c); else s.site.built = true;
+            if (s.site.built) built.emplace_back(&c, s);
+        }
+    const auto built_on = [&](double x, double y, double z) { // inside something, or behind the stones of its podium
+        for (const auto& [c, at] : built) {
+            if (std::abs(x - c->x) > kTowerReach || std::abs(z - c->z) > kTowerReach) continue;
+            if (CityPlan::covers(*c, x, z, 0.5)) return true;
+            if (!at.podium) continue;
+            const double cy = std::cos(c->yaw), sy = std::sin(c->yaw), dx = x - c->x, dz = z - c->z;
+            const double out_by = std::max(std::abs(cy * dx - sy * dz), std::abs(sy * dx + cy * dz)) - 0.5 * at.side - 0.5;
+            for (int tier = 0; tier <= at.podium; ++tier) if (out_by < 1.4 * tier && y < at.site.p.y + 4.5 - 4.0 * tier) return true;
         }
         return false;
     };
@@ -1097,7 +1115,9 @@ std::vector<render::GpuTriangle> make_prop_mesh(PropMesh mesh) {
     static constexpr const char* kSculpted[kPropMeshCount] = {
         nullptr, "pillar", "wall", "bridge", "lantern", "pier", "rock_strata", "rock_boulder", "rock_shard", nullptr, "facade",
         "parapet", "gate", "shrine", "finial", "sekisho", "ichirizuka", "dohyo", "joyato", "ishigaki", "ishigaki_corner",
-        "nurse_log", "split_log", "snag", "erratic", "shelf", "scree"};
+        "nurse_log", "split_log", "snag", "erratic", "shelf", "scree",
+        "keep", "water_tower", "market", "hoist_depot", "shopfront", "granary", "row_house", "tenement", "courtyard", "slope_house", "duplex", "stilt_house",
+        "curtain", "bastion", "spire_tower", "palace", "grand_stair", "city_gate", "terrace_wall"};
     if (mesh < kPropMeshCount && kSculpted[mesh]) return decode_prop(embedded_props(), kSculpted[mesh]).value_or(std::vector<GpuTriangle>{});
     std::vector<GpuTriangle> tris;
     auto quad = [&](Vec3 a, Vec3 b, Vec3 c, Vec3 d) {

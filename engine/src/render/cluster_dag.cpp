@@ -39,7 +39,7 @@ struct IndexedMesh {
 };
 
 struct WeldKey {
-    std::int32_t x, y, z, nx, ny, nz;
+    std::int32_t x, y, z, nx, ny, nz, u, v;
     bool operator==(const WeldKey&) const noexcept = default;
 };
 
@@ -47,11 +47,13 @@ struct WeldKeyHash {
     std::size_t operator()(const WeldKey& k) const noexcept {
         std::uint64_t h = 14695981039346656037ULL;
         const std::int32_t arr[6] = {k.x, k.y, k.z, k.nx, k.ny, k.nz};
-        return static_cast<std::size_t>(fnv1a_64(h, arr, sizeof(arr)));
+        const std::uint64_t base = fnv1a_64(h, arr, sizeof(arr));
+        const std::int32_t uv[2] = {k.u, k.v};
+        return static_cast<std::size_t>(fnv1a_64(base, uv, sizeof(uv)));
     }
 };
 
-IndexedMesh weld_triangles(std::span<const GpuTriangle> tris, float eps) {
+IndexedMesh weld_triangles(std::span<const GpuTriangle> tris, float eps, bool keep_uv) {
     IndexedMesh out;
     if (tris.empty()) return out;
     const float inv = (eps > 1e-8f) ? (1.0f / eps) : 1e5f;
@@ -68,6 +70,7 @@ IndexedMesh weld_triangles(std::span<const GpuTriangle> tris, float eps) {
             static_cast<std::int32_t>(std::llround(n[0] * 32.0f)),
             static_cast<std::int32_t>(std::llround(n[1] * 32.0f)),
             static_cast<std::int32_t>(std::llround(n[2] * 32.0f)),
+            keep_uv ? static_cast<std::int32_t>(std::llround(p[3] * 32.0f)) : 0, keep_uv ? static_cast<std::int32_t>(std::llround(n[3] * 32.0f)) : 0,
         };
         auto [it, inserted] = map.emplace(key, static_cast<std::uint32_t>(out.vertices.size()));
         if (inserted) {
@@ -546,7 +549,7 @@ CookedClusterMesh cook_cluster_dag(std::span<const GpuTriangle> triangles, const
     result.bounds_max = bmax;
     const float mesh_diag = std::max(math::length(bmax - bmin), 1e-3f);
 
-    IndexedMesh cur = weld_triangles(triangles, opts.weld_epsilon);
+    IndexedMesh cur = weld_triangles(triangles, opts.weld_epsilon, opts.keep_uv);
     if (cur.indices.empty()) return result;
 
     const std::uint32_t max_lods = std::clamp(opts.max_lod_levels, 1u, 6u);

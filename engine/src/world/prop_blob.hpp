@@ -20,5 +20,5 @@ enum class PropBlobError : std::uint8_t { Header, Checksum, Record, NotFound, Ve
 [[nodiscard]] std::uint64_t prop_blob_hash(std::span<const std::byte> body) noexcept; // of everything after the header
 
 inline constexpr std::size_t kPropBlobHeaderBytes = 32, kPropBlobRecordBytes = 64, kPropBlobHashOffset = 16;
-inline constexpr std::uint32_t kPropMaterials = 20; // MATERIALS in tools/bake_world_props.py, sculpted_material() in lighting_gbuffer.slang
+inline constexpr std::uint32_t kPropMaterials = 32; // MATERIALS in tools/bake_world_props.py, sculpted_material() in lighting_gbuffer.slang
 } // namespace sage2::world

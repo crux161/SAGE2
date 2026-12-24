@@ -456,19 +456,64 @@ Surface facade_material(GpuVisInstance inst, float3 lp, float3 n, float3 ln) {
     }
     return s;
 }
+// Buildings of the city. Their kits paint courses, boards and window rows from a trim sheet; here the same is
+// drawn from the place on the wall, in metres. Detail that would shimmer fades to its mean.
+void building_material(uint id, float3 op, float3 ln, float broad, float fine, float view_z, inout Surface s) {
+    float3 a = abs(ln);
+    float2 q = a.y > max(a.x, a.z) ? op.xz : float2(a.x > a.z ? op.z : op.x, op.y); // along the wall, up it
+    if (id == 20u || id == 31u) { // coursed stone: smaller blocks in retaining walls and footings than in the citadel
+        float2 block = id == 20u ? float2(0.92, 0.46) : float2(1.60, 0.80);
+        float row = floor(q.y / block.y), shift = frac(row * 0.37) + 0.12 * row;
+        float2 g = float2(q.x / block.x + shift, q.y / block.y), c = frac(g), edge = min(c, 1.0 - c) * block;
+        float keep = detail_fade(view_z, block.y * 0.5);
+        float tint = frac(sin(dot(floor(g), float2(12.9898, 78.233))) * 43758.5453);
+        s.albedo *= lerp(1.0, lerp(0.70, 1.28, tint) * lerp(0.42, 1.0, smoothstep(0.0, 0.035, min(edge.x, edge.y))), keep) * lerp(0.72, 1.18, broad) * lerp(0.80, 1.18, fine);
+        float moss = smoothstep(0.52, 0.74, broad) * smoothstep(6.0, -4.0, op.y);
+        s.albedo = lerp(s.albedo, float3(0.060, 0.078, 0.028), moss * 0.35);
+    } else if (id == 21u) { // limewash, streaked below the eaves
+        float streak = smoothstep(0.50, 0.80, fbm2(float2(q.x * 2.2, q.y * 0.12)));
+        s.albedo *= lerp(0.86, 1.06, broad) * lerp(1.0, 0.80, streak);
+    } else if (id == 22u || id == 23u) { // lapped boards
+        float lap = frac(q.y / 0.21), keep = detail_fade(view_z, 0.12);
+        s.albedo *= lerp(0.80, 0.50 + 0.75 * smoothstep(0.0, 0.30, lap), keep) * lerp(0.62, 1.40, fine) * lerp(0.80, 1.20, broad);
+    } else if (id == 24u) { // rows of rounded tiles running down the slope
+        float2 t = a.x > a.z ? op.zx : op.xz;
+        float keep = detail_fade(view_z, 0.15), wave = 0.5 + 0.5 * cos(t.x * 20.944);
+        s.albedo *= lerp(0.85, 0.45 + 0.80 * wave, keep) * lerp(0.78, 1.22, broad);
+        s.rough = saturate(s.rough + (broad - 0.5) * 0.25);
+    } else if (id == 25u) { // bars before a dark room
+        float keep = detail_fade(view_z, 0.06);
+        s.albedo *= lerp(0.62, lerp(0.25, 1.25, smoothstep(0.30, 0.44, abs(frac(q.x / 0.12) - 0.5))), keep) * lerp(0.80, 1.20, fine);
+    } else if (id == 30u) { // tall windows in a whitewashed wall
+        float2 c = float2(frac(q.x / 1.0), frac(q.y / 3.4));
+        float2 soft = max(view_z * 0.0012 / float2(1.0, 3.4), 0.01); // about a pixel
+        float hole = smoothstep(0.22, 0.22 - soft.x, abs(c.x - 0.5)) * smoothstep(0.31, 0.31 - soft.y, abs(c.y - 0.5));
+        float keep = detail_fade(view_z, 0.5);
+        float dark = lerp(0.44 * 0.62, hole, keep);
+        s.albedo = lerp(s.albedo * lerp(0.86, 1.06, broad), float3(0.030, 0.028, 0.030), dark);
+        s.rough = lerp(s.rough, 0.45, dark);
+    } else if (id == 28u) { s.metal = 0.85; s.albedo *= lerp(0.80, 1.12, broad); s.rough = saturate(s.rough + (broad - 0.5) * 0.25); }
+    else { // iron, crimson, lit paper
+        s.albedo *= lerp(0.76, 1.16, broad) * lerp(0.90, 1.10, fine);
+        if (id == 26u) s.metal = 0.4;
+    }
+}
 // Sculpted props: uv = (material, grain axis), constant over each solid part.
 // The ids are MATERIALS in tools/bake_world_props.py.
 Surface sculpted_material(GpuVisInstance inst, float3 op, float3 n, float3 ln, float2 uv, float view_z) {
-    static const float4 kMaterial[20] = { // linear albedo, roughness; id 0 takes the instance palette
+    static const float4 kMaterial[32] = { // linear albedo, roughness; id 0 takes the instance palette
         float4(0.0, 0.0, 0.0, 0.42), float4(0.330, 0.318, 0.298, 0.86), float4(0.130, 0.083, 0.052, 0.66),
         float4(0.360, 0.255, 0.120, 0.40), float4(0.780, 0.620, 0.380, 0.70), float4(0.560, 0.520, 0.440, 0.90),
         float4(0.066, 0.082, 0.098, 0.46), float4(0.028, 0.025, 0.027, 0.30), float4(0.300, 0.285, 0.265, 0.88),
         float4(0.092, 0.120, 0.036, 0.94), float4(0.070, 0.058, 0.045, 0.95), // turf, hearting
         float4(0.150, 0.146, 0.138, 0.88), float4(0.158, 0.136, 0.108, 0.88), float4(0.116, 0.126, 0.098, 0.90), float4(0.098, 0.101, 0.104, 0.86), // fieldstone
         float4(0.092, 0.056, 0.038, 0.92), float4(0.170, 0.102, 0.056, 0.84), float4(0.200, 0.142, 0.086, 0.74), float4(0.050, 0.078, 0.034, 0.96), // bark, heartwood, polypore, moss
-        float4(0.120, 0.120, 0.108, 0.90) }; // mossy stone
+        float4(0.120, 0.120, 0.108, 0.90), // mossy stone
+        float4(0.185, 0.176, 0.160, 0.90), float4(0.560, 0.535, 0.480, 0.88), float4(0.060, 0.050, 0.044, 0.78), float4(0.200, 0.165, 0.125, 0.82), // masonry, whitewash, charred and weathered boards
+        float4(0.074, 0.084, 0.094, 0.52), float4(0.105, 0.072, 0.050, 0.70), float4(0.080, 0.058, 0.046, 0.55), float4(0.330, 0.060, 0.040, 0.62), // roof tile, lattice, iron, crimson
+        float4(0.780, 0.540, 0.190, 0.36), float4(0.900, 0.640, 0.330, 0.60), float4(0.500, 0.478, 0.430, 0.86), float4(0.150, 0.146, 0.142, 0.90) }; // gold, lit paper, rows of windows, ashlar
     Surface s; s.metal = 0.0; s.puddle = 0.0; s.n = n;
-    uint id = min(uint(uv.x + 0.5), 19u), axis = min(uint(uv.y + 0.5), 2u);
+    uint id = min(uint(uv.x + 0.5), 31u), axis = min(uint(uv.y + 0.5), 2u);
     float4 m = kMaterial[id];
     if (id == 0u) m = inst.base_color;
     float3 w = pow(abs(ln), 4.0); w /= max(w.x + w.y + w.z, 1e-4);
@@ -478,6 +523,7 @@ Surface sculpted_material(GpuVisInstance inst, float3 op, float3 n, float3 ln, f
     if (axis == 0u) g.x *= 0.06; else if (axis == 1u) g.y *= 0.06; else g.z *= 0.06;
     float fine = lerp(0.5, w.x * fbm2(g.zy) + w.y * fbm2(g.xz) + w.z * fbm2(g.xy), near);
     s.albedo = m.rgb; s.rough = m.w;
+    if (id >= 20u) { building_material(id, op, ln, broad, fine, view_z, s); return s; }
     if (id >= 15u && id != 19u) { // dead wood and what grows on it
         s.albedo *= lerp(0.72, 1.24, broad) * lerp(id == 18u ? 0.70 : 0.50, id == 18u ? 1.30 : 1.50, fine);
         if (id < 17u) s.albedo = lerp(s.albedo, kMossColor, smoothstep(0.25, 0.80, n.y) * smoothstep(0.38, 0.62, broad) * 0.8);

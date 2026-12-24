@@ -64,7 +64,7 @@ float3 transform_point(GpuVisInstance inst, float3 p) {
 [[vk::binding(12, 0)]] StructuredBuffer<uint> page_table;
 [[vk::binding(14, 0)]] RWStructuredBuffer<GpuVisibleCluster> shadow_visible;
 
-static const uint kMeshTree = 27u, kMeshCount = 35u; // meshes[lod * kMeshCount + mesh]; props carry two coarse proxies
+static const uint kMeshTree = 46u, kMeshCount = 54u; // meshes[lod * kMeshCount + mesh]; props carry two coarse proxies
 static const uint kMeshRubble = 19u; // kPropIshigaki and the corner after it: podium stones
 
 uint hash1(uint v) { v = (v ^ (v >> 16)) * 0x45d9f3bu; v = (v ^ (v >> 16)) * 0x45d9f3bu; return v ^ (v >> 16); }

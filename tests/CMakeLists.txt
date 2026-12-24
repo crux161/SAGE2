@@ -363,7 +363,7 @@ endif()
 
 # M8 large world: codec, deadline I/O, generation, partition, overrides, precision
 add_executable(world_test world_test.cpp
-    "${PROJECT_SOURCE_DIR}/engine/src/world/world.cpp" "${PROJECT_SOURCE_DIR}/engine/src/world/generator.cpp" "${PROJECT_SOURCE_DIR}/engine/src/world/biome_graph.cpp" "${PROJECT_SOURCE_DIR}/engine/src/world/river.cpp" "${PROJECT_SOURCE_DIR}/engine/src/render/color_lut.cpp"
+    "${PROJECT_SOURCE_DIR}/engine/src/world/world.cpp" "${PROJECT_SOURCE_DIR}/engine/src/world/generator.cpp" "${PROJECT_SOURCE_DIR}/engine/src/world/biome_graph.cpp" "${PROJECT_SOURCE_DIR}/engine/src/world/river.cpp" "${PROJECT_SOURCE_DIR}/engine/src/world/city.cpp" "${PROJECT_SOURCE_DIR}/engine/src/render/color_lut.cpp"
     "${PROJECT_SOURCE_DIR}/engine/src/world/terrain_maps.cpp" "${PROJECT_SOURCE_DIR}/engine/src/world/erosion.cpp" "${PROJECT_SOURCE_DIR}/engine/src/world/growth.cpp" "${PROJECT_SOURCE_DIR}/engine/src/world/flora.cpp"
     "${PROJECT_SOURCE_DIR}/engine/src/world/async_io.cpp" "${PROJECT_SOURCE_DIR}/engine/src/world/lz4_block.cpp" "${PROJECT_SOURCE_DIR}/engine/src/world/prop_blob.cpp"
     "${PROJECT_SOURCE_DIR}/engine/src/render/cluster_dag.cpp" "${PROJECT_SOURCE_DIR}/engine/src/core/jobs.cpp")
@@ -383,7 +383,7 @@ add_test(NAME m8.world-streaming COMMAND world_test streaming)
 add_test(NAME m8.world-corruption COMMAND world_test corruption)
 add_test(NAME m8.world-robust COMMAND world_test robust)
 add_executable(biome_graph_test biome_graph_test.cpp
-    "${PROJECT_SOURCE_DIR}/engine/src/world/generator.cpp" "${PROJECT_SOURCE_DIR}/engine/src/world/biome_graph.cpp" "${PROJECT_SOURCE_DIR}/engine/src/world/river.cpp" "${PROJECT_SOURCE_DIR}/engine/src/render/color_lut.cpp" "${PROJECT_SOURCE_DIR}/engine/src/world/terrain_maps.cpp"
+    "${PROJECT_SOURCE_DIR}/engine/src/world/generator.cpp" "${PROJECT_SOURCE_DIR}/engine/src/world/biome_graph.cpp" "${PROJECT_SOURCE_DIR}/engine/src/world/river.cpp" "${PROJECT_SOURCE_DIR}/engine/src/world/city.cpp" "${PROJECT_SOURCE_DIR}/engine/src/render/color_lut.cpp" "${PROJECT_SOURCE_DIR}/engine/src/world/terrain_maps.cpp"
     "${PROJECT_SOURCE_DIR}/engine/src/world/erosion.cpp" "${PROJECT_SOURCE_DIR}/engine/src/world/growth.cpp" "${PROJECT_SOURCE_DIR}/engine/src/world/flora.cpp"
     "${PROJECT_SOURCE_DIR}/engine/src/world/prop_blob.cpp" "${PROJECT_SOURCE_DIR}/engine/src/render/cluster_dag.cpp" "${PROJECT_SOURCE_DIR}/engine/src/core/jobs.cpp")
 target_include_directories(biome_graph_test PRIVATE "${PROJECT_SOURCE_DIR}/engine/src" "${PROJECT_SOURCE_DIR}/include")

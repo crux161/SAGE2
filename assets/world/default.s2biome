@@ -6,6 +6,9 @@ fn verge(paved) = smooth(0.62, 0.15, paved);   # plants beside paving: none betw
 fn city_reach(x, z) = hypot(x - city_x, (z - city_z) * 1.25);
 # How many terraces the city hill has risen by here. The whole part is the tier.
 fn city_level(x, z) = 205 * smooth(860, 60, city_reach(x, z) + 60 * noise(x / 190, z / 190, 51)) / 17;
+# Metres from here up to the edge of the next terrace.
+fn city_edge(x, z) = (floor(city_level(x, z)) + 1 - city_level(x, z))
+    / max(hypot(city_level(x + 3, z) - city_level(x - 3, z), city_level(x, z + 3) - city_level(x, z - 3)) / 6, 0.002);
 fn plant_climate(coast, forest, mountain, city, islands, height) =
     (0.35 * coast + 1.0 * forest + 0.60 * mountain * smooth(470, 290, height) + 0.30 * city + 0.45 * islands) * smooth(1.5, 4.0, height);
 # Share of conifers in a stand: cedar in wet ground, pine where it is dry or high, mixed in patches.
@@ -101,8 +104,8 @@ biome city {       # warm late afternoon in street haze
     until = 8800; blend = 240;
     landform {
         r = city_reach(x, z);
-        tier = floor(city_level(x, z));
-        terraced = 17 * (tier + smooth(0.80, 1.0, city_level(x, z) - tier));   # retaining walls between flat tiers
+        # Flat tiers with a steep step between them, which the retaining walls stand in front of.
+        terraced = 17 * (floor(city_level(x, z)) + smooth(4.0, 0.5, city_edge(x, z)));
         height = 118 + terraced
                + (64 * fbm(x / 700, z / 700, 5, 52) + 90 * max(0, ridged(x / 900, z / 900, 5, 53) - 0.42)) * smooth(500, 1300, r);
     }
@@ -136,6 +139,12 @@ graph land {
     out = smooth(0, 260, z - shore) * (1 - coast);
     bay = mix(height, min(height, -30), out);
     height = select(x > 900, select(x < 4200, bay, height), height);
+}
+
+# How the city hill rises. Walls hold its terraces at the whole numbers and houses stand in rows between them:
+# keep this in step with the landform of the city.
+graph city {
+    level = city_level(x, z);
 }
 
 # erosion: 0 keeps the height exactly, 1 erodes and deposits freely. The city's terraces are built, not weathered.
@@ -173,8 +182,7 @@ graph surface {
     # An even ramp from the centre line outwards: the shader places slabs, gravel and wheel wear on it.
     ramp = max(1 - road / 9.6, 0) * (1 - bridge);
     # Retaining walls between the terraces are masonry even where the ground around them is not paved.
-    step = city_level(x, z) - floor(city_level(x, z));
-    riser = select(city > 0.5, smooth(0.70, 0.78, step) * smooth(0.5, 0.8, city) * smooth(24, 52, river), 0);
+    riser = select(city > 0.5, smooth(7, 5, city_edge(x, z)) * smooth(0.5, 0.8, city) * smooth(24, 52, river), 0);
     paved = max(core * 0.72, riser * 0.72, ramp);
 
     open = smooth(8, 14, road) * (1 - core) * (1 - snow) * (1 - sand) * smooth(0.5, 3.0, height);

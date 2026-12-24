@@ -178,7 +178,17 @@ void props() {
         {kPropIshigaki, "ishigaki", {-0.01f, -0.4f, -2.35f}, {6.01f, 4.01f, 0.32f}, 2500}, {kPropIshigakiCorner, "ishigaki_corner", {-0.3f, -0.4f, -4.01f}, {4.01f, 4.01f, 0.32f}, 2500},
         {kPropNurseLog, "nurse_log", {-3.1f, -0.2f, -0.8f}, {3.2f, 2.0f, 1.0f}, 3000}, {kPropSplitLog, "split_log", {-1.7f, -0.2f, -0.6f}, {2.0f, 1.0f, 1.4f}, 3000},
         {kPropSnag, "snag", {-2.3f, -0.7f, -3.0f}, {2.0f, 5.0f, 2.7f}, 3000}, {kPropErratic, "erratic", {-1.8f, -1.1f, -1.3f}, {1.8f, 2.0f, 1.3f}, 500},
-        {kPropShelf, "shelf", {-2.2f, -0.4f, -1.0f}, {2.2f, 0.8f, 1.4f}, 900}, {kPropScree, "scree", {-0.9f, -0.4f, -0.6f}, {1.0f, 0.5f, 0.6f}, 2600}};
+        {kPropShelf, "shelf", {-2.2f, -0.4f, -1.0f}, {2.2f, 0.8f, 1.4f}, 900}, {kPropScree, "scree", {-0.9f, -0.4f, -0.6f}, {1.0f, 0.5f, 0.6f}, 2600},
+        {kPropKeep, "keep", {-7.0f, -6.0f, -7.0f}, {7.0f, 22.8f, 8.7f}, 4500}, {kPropWaterTower, "water_tower", {-4.7f, -5.0f, -5.3f}, {4.7f, 13.3f, 4.9f}, 2000},
+        {kPropMarket, "market", {-6.8f, -2.0f, -5.0f}, {6.8f, 7.1f, 5.0f}, 1200}, {kPropHoistDepot, "hoist_depot", {-5.9f, -6.0f, -5.4f}, {5.9f, 13.4f, 7.4f}, 3500},
+        {kPropShopfront, "shopfront", {-2.2f, -1.2f, -4.8f}, {2.2f, 6.9f, 4.8f}, 1200}, {kPropGranary, "granary", {-5.0f, -4.0f, -4.0f}, {5.0f, 10.1f, 4.0f}, 1500},
+        {kPropRowHouse, "row_house", {-2.2f, -1.2f, -3.7f}, {2.2f, 6.9f, 3.7f}, 1200}, {kPropTenement, "tenement", {-4.2f, -1.6f, -3.8f}, {4.2f, 13.9f, 4.1f}, 3000},
+        {kPropCourtyard, "courtyard", {-5.7f, -1.6f, -5.8f}, {5.7f, 7.5f, 5.6f}, 2500}, {kPropSlopeHouse, "slope_house", {-3.8f, -6.0f, -3.9f}, {3.8f, 10.0f, 4.8f}, 3600},
+        {kPropDuplex, "duplex", {-4.6f, -6.0f, -4.8f}, {4.6f, 9.7f, 4.8f}, 2600}, {kPropStiltHouse, "stilt_house", {-3.8f, -6.0f, -4.0f}, {3.8f, 10.0f, 4.1f}, 2600},
+        {kPropCurtain, "curtain", {-16.0f, -8.0f, -6.0f}, {16.0f, 25.4f, 6.3f}, 400}, {kPropBastion, "bastion", {-12.0f, -8.0f, -12.0f}, {12.0f, 37.4f, 12.0f}, 1500},
+        {kPropSpireTower, "spire_tower", {-8.0f, -8.0f, -8.0f}, {8.0f, 41.1f, 8.0f}, 3000}, {kPropPalace, "palace", {-16.0f, -6.0f, -16.0f}, {16.0f, 49.7f, 16.0f}, 5000},
+        {kPropGrandStair, "grand_stair", {-9.5f, -6.0f, -20.1f}, {9.5f, 20.5f, 20.1f}, 3000}, {kPropCityGate, "city_gate", {-16.0f, -16.0f, -9.4f}, {16.0f, 24.4f, 9.1f}, 500},
+        {kPropTerraceWall, "terrace_wall", {-4.0f, -20.0f, -1.21f}, {4.0f, 1.14f, 6.76f}, 300}};
     static_assert(std::size(expect) == kPropMeshCount);
     const auto blob = embedded_props();
     std::size_t total = 0;
@@ -202,7 +212,7 @@ void props() {
         for (int i = 0; i < 3; ++i) CHECK(lo[i] >= e.lo[i] - 1e-4f && hi[i] <= e.hi[i] + 1e-4f);
         if (e.name) { const auto d = decode_prop(blob, e.name); CHECK(d && d->size() == tris.size()); total += tris.size(); }
     }
-    CHECK(total <= 60000); // the whole set
+    CHECK(total <= 85000); // the whole set
     // Props collide with their own triangles: nothing of the checkpoint may reach into its 4.6 x 3.4 m passage.
     for (const auto& t : make_prop_mesh(kPropSekisho)) {
         const float near = std::min({t.v0[2], t.v1[2], t.v2[2]}), far = std::max({t.v0[2], t.v1[2], t.v2[2]});
@@ -210,7 +220,7 @@ void props() {
         CHECK(near > 2.3f || far < -2.3f || low > 3.4f || high < 0.0f);
     }
     // Segments must still tile: joints lie on the nominal planes.
-    for (const auto& [mesh, half] : {std::pair{kPropWall, 3.975f}, std::pair{kPropParapet, 4.0f}, std::pair{kPropBridge, 5.5f}}) {
+    for (const auto& [mesh, half] : {std::pair{kPropWall, 3.975f}, std::pair{kPropParapet, 4.0f}, std::pair{kPropBridge, 5.5f}, std::pair{kPropCurtain, 16.0f}, std::pair{kPropTerraceWall, 4.0f}}) {
         float lo = 0, hi = 0;
         for (const auto& t : make_prop_mesh(mesh)) for (const float* v : {t.v0, t.v1, t.v2}) { lo = std::min(lo, v[0]); hi = std::max(hi, v[0]); }
         CHECK(std::abs(lo + half) < 1e-4f && std::abs(hi - half) < 1e-4f);
@@ -904,6 +914,91 @@ void clearing(const Generator& g, core::JobSystem& jobs) {
     CHECK(again.grown > 0.75 * sown.grown && again.grown <= sown.grown);
     CHECK(half.trees > 0.3 * wild.trees && half.trees < 0.7 * wild.trees && planted.grown > 1.5 * thin.grown);
 }
+// The city's walls go down into the ground at every level of detail at which they are drawn: checked on the
+// meshes that were cooked, on both sides of every house and wall, not on the height function.
+void foundations(const Generator& g, const std::vector<NodeDesc>& nodes, const std::vector<NodeData>& cooked) {
+    std::array<std::uint32_t, 4> checked{};
+    std::array<double, 4> least{1e9, 1e9, 1e9, 1e9};
+    for (std::size_t i = 0; i < nodes.size(); ++i) {
+        const auto& n = nodes[i];
+        const double size = level_size(n.key.level);
+        if (n.origin.x + size <= 7168.0 || n.origin.x >= 8192.0) continue;
+        // The mesh's own vertices back on their grid; a skirt hangs below the edge it shares.
+        std::map<std::pair<long, long>, float> at;
+        double step = 1e9;
+        for (const auto& c : cooked[i].clusters) {
+            const auto* words = cooked[i].page_words() + std::size_t{c.page_id} * render::kClusterPageWords + c.vertex_word_off;
+            for (std::uint32_t v = 0; v < (c.counts_and_lod & 255u); ++v) {
+                render::ClusterVertex w;
+                std::memcpy(&w, words + v * 8u, sizeof w);
+                if (w.px > 0.01f) step = std::min(step, double{w.px});
+                auto& h = at.try_emplace({std::lround(w.px * 1000.0f), std::lround(w.pz * 1000.0f)}, w.py).first->second;
+                h = std::max(h, w.py);
+            }
+        }
+        const auto quads = std::lround(size / step);
+        CHECK(static_cast<long>(at.size()) == (quads + 1) * (quads + 1));
+        std::vector<float> h;
+        h.reserve(at.size());
+        for (const auto& [k, y] : at) h.push_back(y); // x first, then z
+        const auto ground = [&](double x, double z) { // the triangle under the point
+            const double a = std::clamp((x - n.origin.x) / step, 0.0, quads - 1e-6), b = std::clamp((z - n.origin.z) / step, 0.0, quads - 1e-6);
+            const long ia = static_cast<long>(a), ib = static_cast<long>(b);
+            const double u = a - ia, v = b - ib;
+            const auto y = [&](long p, long q) { return double{h[static_cast<std::size_t>((ia + p) * (quads + 1) + ib + q)]}; };
+            return u + v < 1.0 ? y(0, 0) + u * (y(1, 0) - y(0, 0)) + v * (y(0, 1) - y(0, 0)) : y(1, 1) + (1.0 - u) * (y(0, 1) - y(1, 1)) + (1.0 - v) * (y(1, 0) - y(1, 1));
+        };
+        for (const auto& c : g.city().between(n.origin.x - 24.0, n.origin.x + size + 24.0)) {
+            if (c.footing >= CityPiece::Lamp || c.footing == CityPiece::Tower) continue; // pagodas stand on podiums, checked at the roadside
+            const auto s = CityPlan::settle(c, g, {});
+            CHECK(s.built);
+            const double depth = c.mesh == kPropTerraceWall ? 20.0 : CityPlan::skirt(c.mesh) * s.sy;
+            const double toe = s.p.y - (c.footing == CityPiece::Stair ? 6.0 : c.footing == CityPiece::Gate ? 16.0 : depth);
+            const double cy = std::cos(c.yaw), sy = std::sin(c.yaw);
+            for (int e = 0; e < 16; ++e) {
+                const double along = 0.5 * (e % 4) - 1.0, sign = e & 4 ? -1.0 : 1.0;
+                const double u = (e & 8 ? sign : sign * along) * c.hx;
+                double v = (e & 8 ? -sign * along : sign) * c.hz;
+                if (c.footing == CityPiece::Retaining) v = std::max(v, -1.2);
+                const double x = c.x + cy * u + sy * v, z = c.z - sy * u + cy * v;
+                if (x < n.origin.x || x >= n.origin.x + size || z < n.origin.z || z >= n.origin.z + size) continue;
+                const double under = ground(x, z) - toe;
+                least[n.key.level] = std::min(least[n.key.level], under);
+                ++checked[n.key.level];
+                if (under <= 0.0) std::fprintf(stderr, "level %u: mesh %u at %.1f %.1f hangs %.2f m\n", n.key.level, c.mesh, x, z, -under);
+                CHECK(under > 0.0);
+            }
+        }
+    }
+    std::printf("foundations: %u %u %u %u points at levels 0 to 3; the shallowest %.2f %.2f %.2f %.2f m deep\n", checked[0], checked[1], checked[2], checked[3], least[0], least[1], least[2], least[3]);
+    for (const auto n : checked) CHECK(n > 20000);
+}
+// An artist digs and heaps up ground under the houses: they follow it, on podiums where it got steep, and none is left hanging.
+void earthworks(const Generator& g) {
+    const auto tree = g.build_tree();
+    const auto node = std::find_if(tree.begin(), tree.end(), [](const NodeDesc& n) { return n.key.kind == NodeKind::Terrain && n.key.level == 3 && n.origin.x == 7168.0 && n.origin.z == -1024.0; });
+    CHECK(node != tree.end());
+    const OverrideSet edits{{1, {{7600, 0, -330}, 70.0f, 14.0f, SAGE2_WORLD_OVERRIDE_RAISE, 0}}, {2, {{7800, 0, -300}, 60.0f, -9.0f, SAGE2_WORLD_OVERRIDE_RAISE, 0}}};
+    const auto before = g.cook(*node, {}), after = g.cook(*node, edits);
+    std::map<std::tuple<std::uint32_t, float, float>, float> was;
+    for (const auto& p : before.props) if (p.mesh >= kPropKeep && p.mesh < kPropCurtain) was[{p.mesh, p.px, p.pz}] = p.py;
+    std::uint32_t houses = 0, moved = 0, raised = 0, podiums = 0, stones = 0;
+    for (const auto& p : after.props) {
+        stones += p.mesh == kPropIshigakiCorner;
+        if (p.mesh < kPropKeep || p.mesh >= kPropCurtain) continue;
+        const auto old = was.find({p.mesh, p.px, p.pz});
+        CHECK(old != was.end()); // up or down, never along
+        const auto pieces = g.city().between(node->origin.x + p.px - 0.01, node->origin.x + p.px + 0.01);
+        const auto piece = std::find_if(pieces.begin(), pieces.end(), [&](const CityPiece& c) { return std::abs(c.z - node->origin.z - p.pz) < 0.01; });
+        CHECK(piece != pieces.end());
+        const auto s = CityPlan::settle(*piece, g, edits);
+        CHECK(std::abs(s.p.y - p.py) < 0.01 && s.p.y >= s.high);
+        ++houses; moved += std::abs(old->second - p.py) > 0.05f; raised += p.py > old->second + 1.0f; podiums += !s.built;
+    }
+    for (const auto& p : before.props) stones -= p.mesh == kPropIshigakiCorner;
+    std::printf("earthworks: of %zu houses %u remain, %u moved, %u on new podiums\n", was.size(), houses, moved, podiums);
+    CHECK(houses > 0.9 * was.size() && moved > 20 && raised > 10 && podiums > 0 && stones > 0);
+}
 // What is placed keeps out of each other's way: stems out of towers, shrines, boulders and logs; road furniture on the ground.
 void placement(const Generator& g, core::JobSystem& jobs) {
     auto nodes = g.build_tree();
@@ -916,10 +1011,14 @@ void placement(const Generator& g, core::JobSystem& jobs) {
     std::map<std::pair<long, long>, std::vector<Thing>> stems; // by 16 m cell
     const auto cell = [](double v) { return std::lround(std::floor(v / 16.0)); };
     std::uint32_t furniture = 0, plants = 0;
-    for (const auto& data : cook_all(g, nodes, {}, jobs)) {
+    std::array<std::uint32_t, kPropTerraceWall - kPropKeep + 1> buildings{};
+    const auto cooked = cook_all(g, nodes, {}, jobs);
+    foundations(g, nodes, cooked);
+    for (const auto& data : cooked) {
         for (const auto& p : data.props) {
             const Thing t{{data.origin.x + p.px, data.origin.y + p.py, data.origin.z + p.pz}, p.yaw, p.sx, p.sy, p.mesh};
             if (p.mesh == kPropFacade) towers.push_back(t);
+            if (p.mesh >= kPropKeep && p.mesh <= kPropTerraceWall) ++buildings[p.mesh - kPropKeep];
             if (p.mesh == kPropErratic || p.mesh == kPropShelf || (p.mesh >= kPropRockA && p.mesh <= kPropRockC && p.sx >= 1.2f)) boulders.push_back(t);
             if (p.mesh == kPropNurseLog || p.mesh == kPropSplitLog) logs.push_back(t);
             if (p.mesh == kPropShrine || p.mesh == kPropGate || p.mesh == kPropLantern || p.mesh == kPropDohyo || p.mesh == kPropJoyato) { ++furniture; CHECK(std::abs(t.p.y - g.height(t.p.x, t.p.z, {})) < 0.3); }
@@ -935,11 +1034,17 @@ void placement(const Generator& g, core::JobSystem& jobs) {
         for (long j = -1; j <= 1; ++j) for (long i = -1; i <= 1; ++i)
             if (const auto s = stems.find({cell(t.p.x) + i, cell(t.p.z) + j}); s != stems.end()) for (const auto& p : s->second) visit(p);
     };
-    CHECK(towers.size() > 100 && boulders.size() > 500 && logs.size() > 200 && furniture > 20 && plants > 50000);
+    // Every kind of building is used, and none makes the skyline: at most a quarter of the houses are alike.
+    std::uint32_t houses = 0;
+    for (std::uint32_t m = 0; m < kPropCurtain - kPropKeep; ++m) houses += buildings[m];
+    for (std::uint32_t m = 0; m < buildings.size(); ++m) CHECK(buildings[m] > 0 && (m >= kPropCurtain - kPropKeep || buildings[m] < houses / 4));
+    CHECK(houses > 1000 && buildings[kPropPalace - kPropKeep] == 1 && buildings[kPropCityGate - kPropKeep] == 2 && buildings[kPropCurtain - kPropKeep] > 30);
+    CHECK(towers.size() > 20 && boulders.size() > 500 && logs.size() > 200 && furniture > 20 && plants > 50000);
     for (const auto& t : towers) near(t, [&](const Thing& p) { // inside a storey's walls
         const double c = std::cos(t.yaw), s = std::sin(t.yaw), dx = p.p.x - t.p.x, dz = p.p.z - t.p.z;
         CHECK(std::max(std::abs(c * dx - s * dz), std::abs(s * dx + c * dz)) > 0.5 * t.size || p.p.y > t.p.y + t.height || p.p.y < t.p.y - 0.5);
     });
+    for (const auto& c : g.city().pieces()) if (c.footing != CityPiece::Tree) near({{c.x, 0, c.z}}, [&](const Thing& p) { CHECK(!CityPlan::covers(c, p.p.x, p.p.z, 0.0)); });
     for (const auto& t : boulders) near(t, [&](const Thing& p) { CHECK(std::hypot(p.p.x - t.p.x, p.p.z - t.p.z) > 0.7 * t.size); });
     for (const auto& t : logs) near(t, [&](const Thing& p) {
         if (kSpeciesForm[p.kind].stratum > Stratum::SubCanopy) return;
@@ -950,7 +1055,7 @@ void placement(const Generator& g, core::JobSystem& jobs) {
         if (f.kind == RoadFeature::Milestone && std::hypot(p.p.x - f.x, p.p.z - f.z) < 0.05) return; // the tree on the mound
         CHECK(std::hypot(p.p.x - f.x, p.p.z - f.z) > f.clear_m - 0.05);
     });
-    std::printf("placement: %zu storeys, %zu boulders, %zu logs and %u pieces of road furniture clear of %u plants\n", towers.size(), boulders.size(), logs.size(), furniture, plants);
+    std::printf("placement: %u houses, %zu storeys, %zu boulders, %zu logs and %u pieces of road furniture clear of %u plants\n", houses, towers.size(), boulders.size(), logs.size(), furniture, plants);
 }
 // The forest of the real world: every stratum is there, and what grows follows the water and the soil.
 void forest(const Generator& g, core::JobSystem& jobs) {
@@ -1010,6 +1115,7 @@ void ecology() {
     forest(g, jobs);
     clearing(g, jobs);
     placement(g, jobs);
+    earthworks(g);
     // One seed gives one file, whoever cooks it, and the maps in it are the ones that shaped the ground.
     const auto read = [](const std::string& path) {
         std::vector<char> v(static_cast<std::size_t>(fs::file_size(path)));

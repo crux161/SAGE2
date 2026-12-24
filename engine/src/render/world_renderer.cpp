@@ -435,6 +435,7 @@ bool WorldRenderer::cook_meshes() {
     parallel(jobs_, count, [&](std::uint32_t i) {
         ClusterCookOptions o{};
         if (i < world::kPropMeshCount) {
+            o.keep_uv = true;
             const auto full = world::make_prop_mesh(static_cast<world::PropMesh>(i));
             cooked[i] = cook_cluster_dag(full, o);
             const auto& b = cooked[i];
@@ -714,7 +715,7 @@ void WorldRenderer::gather_lights_and_proxies(world::World& world, WorldPos came
             if (lamp && d2 < 110.0f * 110.0f && build->lamps.size() < 200)
                 build->lamps.push_back({{data->origin.x + p.px, data->origin.y + p.py + 1.48 * p.sy, data->origin.z + p.pz}, static_cast<float>(p.seed % 97u)});
             // One solid box would wall up a gate's opening, shade a shrine or lamp from inside and square off a mound.
-            if (lamp || p.mesh == world::kPropGate || p.mesh == world::kPropShrine || p.mesh == world::kPropSekisho || p.mesh == world::kPropIchirizuka) continue;
+            if (lamp || p.mesh == world::kPropGate || p.mesh == world::kPropShrine || p.mesh == world::kPropSekisho || p.mesh == world::kPropIchirizuka || p.mesh == world::kPropCityGate || p.mesh == world::kPropGrandStair) continue;
             if (boxes > 6000 || reach < 0.35f || reach < std::sqrt(d2) * 0.006f) continue;
             const float cy = std::cos(p.yaw), sy = std::sin(p.yaw);
             const math::Vec3 mid{(hi.x + lo.x) * 0.5f * p.sx, (hi.y + lo.y) * 0.5f * p.sy, (hi.z + lo.z) * 0.5f * p.sz};

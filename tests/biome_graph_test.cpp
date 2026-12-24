@@ -58,6 +58,7 @@ void mistakes() {
     refused(replaced(s, "shrub = (1 - 0.85 * snow)", "bush = (1 - 0.85 * snow)"), "has to set 'shrub'", 0);
     refused(replaced(s, "until = 4200;", "until = 1200;"), "west to east", 0);
     refused(s.substr(0, s.find("graph scatter")), "a graph is missing", 0);
+    refused(replaced(s, "level = city_level(x, z);", "level = city_level(x, height);"), "unknown name 'height'", 0);
     refused("", "biome 'coast' is missing", 1);
     refused(std::string(kBiomeTextMax + 1, ' '), "larger than 256 KiB", 0);
     std::string deep = "const a = ";

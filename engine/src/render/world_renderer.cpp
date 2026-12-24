@@ -12,9 +12,9 @@ namespace sage2::render {
 namespace {
 using world::WorldPos;
 constexpr std::uint32_t kStaticPages = 768, kClustersPerPage = 40;
-constexpr std::uint32_t kPropCapacity = 1u << 17, kFoliageCapacity = 1u << 21;
+constexpr std::uint32_t kPropCapacity = 1u << 17, kFoliageCapacity = 3u << 20;
 constexpr std::uint32_t kMaxInstances = 49152, kMaxCpuInstances = 4096, kMaxCards = 1u << 17, kMaxShadowClusters = 98304;
-constexpr std::uint32_t kMaxBatches = 8192, kMaxChunks = 32768;
+constexpr std::uint32_t kMaxBatches = 8192, kMaxChunks = 49152;
 constexpr std::uint32_t kCsmSize = 1536, kArgBytes = 128;
 constexpr std::uint32_t kTile = 128, kMips = 6, kViewTexels = 21840, kAzimuths = 8, kRows = 2;
 constexpr std::uint32_t kSurfaceSlots = world::kSurfaceLevels * world::kSurfaceTiles * world::kSurfaceTiles;
@@ -24,14 +24,14 @@ constexpr std::uint32_t kStaticNode = UINT32_MAX;
 static_assert(kTile * kTile + 64 * 64 + 32 * 32 + 16 * 16 + 8 * 8 + 4 * 4 == kViewTexels);
 
 struct WorldPass { // set 0 binding 1 of world_geometry.slang
-    float csm_vp_r[3][4][4], sun_dir[4], foliage[4], card_extent[4][4];
+    float csm_vp_r[3][4][4], sun_dir[4], foliage[4], card_extent[world::kFoliageSpeciesCount][4];
     std::uint32_t limits[4];
     float shadow[4];
 };
 struct WorldUniforms { // world_common.slangh
     float delta_aerial[4], sea[4], sun_color[4], bvh_offset[4];
     std::int32_t surface[3][4];
-    float csm[4], card_extent[4][4], biome[4], fog[4];
+    float csm[4], card_extent[world::kFoliageSpeciesCount][4], biome[4], fog[4];
 };
 struct WorldBatch { float origin[3]; std::uint32_t first, count, kind, pad0, pad1; };
 struct WorldChunk { std::uint32_t batch, offset; };
@@ -644,7 +644,8 @@ void WorldRenderer::gather_lights_and_proxies(world::World& world, WorldPos came
         const math::Vec3 shift{static_cast<float>(base.x), static_cast<float>(base.y), static_cast<float>(base.z)};
         for (std::size_t i = first; i < std::min(last, data->props.size()); ++i) {
             const auto& p = data->props[i];
-            const auto lo = mesh_min_[p.mesh], hi = mesh_max_[p.mesh];
+            auto lo = mesh_min_[p.mesh], hi = mesh_max_[p.mesh];
+            if (p.mesh == world::kPropSnag) lo.x = lo.z = -0.55f, hi.x = hi.z = 0.55f; // the trunk without its spreading roots
             const math::Vec3 ex{(hi.x - lo.x) * 0.5f * p.sx, (hi.y - lo.y) * 0.5f * p.sy, (hi.z - lo.z) * 0.5f * p.sz};
             const float dx = p.px - eye.x, dy = p.py - eye.y, dz = p.pz - eye.z, reach = math::length(ex), d2 = dx * dx + dy * dy + dz * dz;
             if (d2 > (160.0f + reach) * (160.0f + reach)) continue;
@@ -673,13 +674,13 @@ void WorldRenderer::gather_lights_and_proxies(world::World& world, WorldPos came
         if (away > 60.0) continue;
         for (std::size_t i = std::max(first, data->props.size()); i < last; ++i) {
             const auto& f = data->foliage[i - data->props.size()];
-            const std::uint32_t species = f.packed & 15u;
-            const float dx = f.x - eye.x, dz = f.z - eye.z;
-            if (species == world::kFoliageGrass || dx * dx + dz * dz > 60.0f * 60.0f || boxes > 7500) continue;
-            const float s = static_cast<float>(f.packed >> 22) * (4.0f / 1023.0f);
+            const std::uint32_t species = world::foliage_species(f);
+            const float dx = world::foliage_x(f) - eye.x, dz = world::foliage_z(f) - eye.z;
+            if (world::kSpeciesForm[species].stratum >= world::Stratum::Shrub || dx * dx + dz * dz > 60.0f * 60.0f || boxes > 7500) continue;
+            const float s = world::foliage_scale(f);
             const auto lo = mesh_min_[world::kPropMeshCount + species], hi = mesh_max_[world::kPropMeshCount + species];
             const float half = 0.5f * std::min(hi.x - lo.x, hi.z - lo.z) * s * 0.62f;
-            const math::Vec3 c{shift.x + f.x, shift.y + f.y, shift.z + f.z};
+            const math::Vec3 c{shift.x + world::foliage_x(f), shift.y + f.y, shift.z + world::foliage_z(f)};
             build->bvh.add_box({c.x - half, c.y + hi.y * s * 0.32f, c.z - half}, {c.x + half, c.y + hi.y * s * 0.92f, c.z + half}, {0.05f, 0.085f, 0.03f}, 0.9f, 0.0f, 16.0f);
             ++boxes;
         }

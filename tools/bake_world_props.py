@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Bake the sculpted world props into assets/world/props.s2p.
 
-Sources are assets/world/*.sculta and the pieces of the Kaidō kit listed in KIT.
+Sources are assets/world/*.sculta and the pieces of the Kaidō and Mori kits listed in
+KIT. Alpha-masked parts of a kit piece are left out: the world has no alpha test.
 
 Regenerate after editing a source (needs the `sculta` CLI, tested with v0.4.7):
 
@@ -38,9 +39,13 @@ SOURCES = ROOT / 'assets' / 'world'
 VERSION = 1
 # Order is the material id read by sculpted_material() in shaders/lighting_gbuffer.slang.
 MATERIALS = ('paint', 'stone', 'timber', 'bronze', 'paper', 'plaster', 'tile', 'lacquer', 'rock', 'turf', 'hearting',
-             'fieldstone_grey', 'fieldstone_warm', 'fieldstone_green', 'fieldstone_dark')
+             'fieldstone_grey', 'fieldstone_warm', 'fieldstone_green', 'fieldstone_dark',
+             'cedar_bark', 'heartwood', 'polypore', 'moss', 'mossy_stone')
 # Used as they are, at the detail the running world can afford.
-KIT = {'dohyo': 'kaido/source/dohyo.sculta', 'ishigaki': 'kaido/ishigaki_a_lod1.gltf', 'ishigaki_corner': 'kaido/ishigaki_corner_lod1.gltf'}
+KIT = {'dohyo': 'kaido/source/dohyo.sculta', 'ishigaki': 'kaido/ishigaki_a_lod1.gltf', 'ishigaki_corner': 'kaido/ishigaki_corner_lod1.gltf',
+       **{name: f'mori/{name}_lod1.gltf' for name in ('nurse_log', 'split_log', 'snag', 'erratic', 'shelf', 'scree')}}
+# A kit's own material names, where they differ from or clash with ours.
+RENAMED = {'mori': {'sugi': 'cedar_bark', 'stone': 'mossy_stone'}}
 COMPONENTS = {5121: ('B', 1), 5123: ('H', 2), 5125: ('I', 4), 5126: ('f', 4)}
 WIDTH = {'SCALAR': 1, 'VEC2': 2, 'VEC3': 3, 'VEC4': 4}
 
@@ -104,6 +109,9 @@ def read_glb(path):
         for prim in doc['meshes'][node['mesh']]['primitives']:
             if prim.get('mode', 4) != 4:
                 raise SystemExit(f'{path}: only triangle lists are supported')
+            material = doc['materials'][prim['material']]
+            if material.get('alphaMode') == 'MASK':
+                continue
             pos = [tuple(dot(r[:3], p) + r[3] for r in m) for p in accessor(prim['attributes']['POSITION'])]
             sign = -1 if mirrored else 1
             nrm = [tuple(sign * dot(c, n) for c in cof) for n in accessor(prim['attributes']['NORMAL'])]
@@ -112,7 +120,7 @@ def read_glb(path):
             if mirrored:
                 tris = [(a, c, b) for a, b, c in tris]
             colour = accessor(prim['attributes']['COLOR_0']) if 'COLOR_0' in prim['attributes'] else None
-            yield doc['materials'][prim['material']]['name'], pos, nrm, tris, colour
+            yield material['name'], pos, nrm, tris, colour
 
 
 def solids(pos, tris):
@@ -178,7 +186,9 @@ def bake_mesh(name, path):
     hi = [f32(max(p[k] for part in parts for p in part[1])) for k in range(3)]
     step = [(hi[k] - lo[k]) / 65535 for k in range(3)]
     vertices, table, indices, dropped = [], {}, [], 0
+    renamed = RENAMED.get(path.parent.name, {})
     for material, pos, nrm, tris, colour in parts:
+        material = renamed.get(material, material)
         of = solids(pos, tris)
         axes = grain_axes(pos, of)
         names = stone_shades(colour, of) if material == 'fieldstone' else [material] * len(pos)

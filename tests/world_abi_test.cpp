@@ -164,7 +164,10 @@ int main(int argc, char** argv) {
         for (double dx : {-3.0, -1.0, 0.0, 1.0, 3.0}) { Sage2WorldRay r{{deck.x + dx, deck.y + 5.0, deck.z}, {0, -1, 0}, 50.0f}; ok(world.raycast(engine, &r, &hit), "deck ray"); Sage2WorldPosition q{}; ok(world.route_point(engine, deck.x + dx, &q), "route"); std::printf("deck ray %+.0f: %.3f road %.3f n %.2f\n", dx, hit.position.y, q.y, static_cast<double>(hit.normal.y)); }
         std::printf("ball at %.2f %.2f\n", back.position.x - deck.x, back.position.z - deck.z);
         std::printf("deck %.3f, ground %.1f m below, ball %.3f\n", deck.y, best, back.position.y);
-        check(back.position.y > deck.y - 0.6 && back.position.y < deck.y + 1.2, "ball rests on the bridge deck");
+        // Decks can slope, so the ball may roll: what counts is that it touches the deck wherever it is now.
+        Sage2WorldPosition below{};
+        ok(world.route_point(engine, back.position.x, &below), "deck under the ball");
+        check(std::abs(back.position.y - 0.25 - below.y) < 0.15 && std::abs(back.position.z - below.z) < 4.8, "ball stays on the bridge deck");
         ok(world.camera_set(engine, &eye, &lens), "back to the start");
         settle();
     }

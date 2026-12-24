@@ -1,6 +1,7 @@
 # Open-world look plan
 
-Status: Phase 1 done, 2026-12-23 ([report](evidence/OPEN-WORLD-LOOK-2026-12-23.md)). Phase 2 is next.
+Status: Phase 1 done, 2026-12-23 ([report](evidence/OPEN-WORLD-LOOK-2026-12-23.md)).
+Phase 2 done, 2026-12-24 ([report](evidence/OPEN-WORLD-LOOK-PHASE2-2026-12-24.md)). Phase 3 is next.
 
 This plan adapts the proposal "Meiro Open-World Visual, Ecological &
 Architectural Considerations" to the engine as it exists. The proposal was
@@ -18,7 +19,7 @@ each part. [ROADMAP.md](ROADMAP.md) stays the canonical status page.
 | GPU-driven visibility, LOD and culling | Present since M6 and M8 | No new work; measure only |
 | Global illumination with a ray-tracing switch | Present since M7 | Validate per biome; interiors and alleys come with the city rebuild |
 | Export to "SAGEPAK2" | Does not exist yet; [DCC_IMPORT.md](DCC_IMPORT.md) only names it as a future cooker. The world file is `.sage2world` | Extend `.sage2world` with a version bump |
-| Splat and tessellation masks | Splat weights exist: eight channels in a three-level surface cache | Extend the splat; no tessellation mask |
+| Splat and tessellation masks | Splat weights exist (eight channels before Phase 2, now twelve) in a three-level surface cache | Extend the splat; no tessellation mask |
 | "Vibrant" fog | A separate project that plays back recorded volumes; M20 of the old roadmap | Candidate for authored volumes in M9, not for ambient haze |
 | Reactive water, fog and cloth | Planned as M9 | Stays in M9 |
 | Torii used as road markers | True: the generator puts one across the road at intervals | Remove; torii only in front of shrines |
@@ -52,7 +53,7 @@ the points above; no torii stands without a shrine; streaming stays at or below
 4. **Output.** Instances gain age, lean and stress; the splat gains needles, moss,
    mud and scree.
 
-**Exit:** the full world still cooks in under 30 s (15.5 s today; the proposal
+**Exit** (passed, 2026-12-24): the full world still cooks in under 30 s (the proposal
 asked this only of a test sector), the same seed gives the same file, four
 strata are visible in the forest, and placement follows the flow and soil maps.
 
@@ -74,18 +75,22 @@ plus a stable 60 fps on the M4 Pro at 1280×720 with ray tracing off and on.
 
 ## Terrain map interface (Phase 2 specification)
 
-The generator is a pure function today: any point can be sampled without
+Before Phase 2 the generator was a pure function: any point could be sampled without
 stored data, and the editor re-cooks single nodes from it after an edit.
 Erosion is not local, so its result has to be stored and shipped.
 
 - One grid over the whole world (14,336 × 8,192 m) at 8 m: 1,792 × 1,024 cells.
-- It is held in memory by the generator and stored compressed in `.sage2world`.
-- `Generator::sample` adds the bilinear height change to the natural height, before
-  roads and user overrides. Roads and edits therefore keep their exact shape.
+- It is held in memory by the generator and stored compressed in `.sage2world`,
+  between the nodes and the index. Damaged maps are rebuilt from the seed on opening.
+- `Generator::sample` adds the height change to the natural height, before roads and
+  user overrides. Roads and edits therefore keep their exact shape. The height change
+  is read with a quadratic B-spline, not bilinearly as first planned: low sun would
+  show the creases of an 8 m bilinear grid. The other maps are bilinear.
+- The road's profile follows the eroded ground.
 
 | Map | Encoding | Meaning | Used by |
 | --- | --- | --- | --- |
-| `height_delta` | i16, 1/64 m (±512 m) | erosion minus deposition | terrain height |
+| `height_delta` | i16, 1/64 m (±512 m) | deposition minus erosion: negative where ground was removed | terrain height |
 | `flow_accumulation` | u8, log2 of upstream area | where water collects | moisture, wet and mud splat, stream beds |
 | `soil_depth` | u8, 1/32 m (0–8 m) | loose material over rock | tree size and density, rock splat |
 | `curvature` | i8, scaled Laplacian | ridge or hollow | moss, snow, shrub layer |
@@ -93,8 +98,17 @@ Erosion is not local, so its result has to be stored and shipped.
 These take 5 bytes per cell, 8.8 MiB in memory. `slope` is derived from the final
 height at the point of use: a stored copy would go stale after an edit.
 
-Known limit: an edit in the editor changes height, not flow. Water will not
-reroute until the next full cook.
+Known limits:
+
+- An edit in the editor changes height, not flow. Water does not reroute, and a new
+  cook does not change that: erosion works on the landform of the seed, not on edits.
+- The map rebuilt for a damaged file matches the cooked one on the same kind of
+  processor. Elsewhere the mathematics library may round differently.
+- Deep hollows without an outlet (more than 5 m) hold no lake. Their water seeps away
+  at the lowest point; streams used to run on over the rim.
+- The feedback pass of the erosion uses an estimate of the plant cover per 8 m cell
+  (`stand_cover`), from fertility, soil and moisture. Single plants are grown later,
+  tile by tile, from the finished maps.
 
 ## Road furniture
 
@@ -122,4 +136,5 @@ Named places set direction only; no assets or photographs are copied.
 | Battlefields and roads | Sekigahara, Scottish Highlands | Framed sightlines, earthworks, muddy ruts, overcast light. Not a biome yet |
 
 Colour stays within the range that the M7 material validator accepts: linear
-albedo 0.025–0.85 for non-metals and roughness 0.04–0.99.
+albedo 0.025–0.85 for non-metals and roughness 0.04–0.99. Leaves may go below that,
+because their colour includes the shade inside the crown.

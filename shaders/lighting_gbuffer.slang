@@ -294,7 +294,7 @@ float3 rock_color(float3 wp, float3 n, float view_z, float3 base, out float heig
     height = bed * 0.6 + grain * 0.4;
     float3 c = base * lerp(0.62, 1.34, bed) * lerp(1.0, lerp(0.75, 1.22, grain), f);
     c = lerp(c, c * float3(1.10, 0.98, 0.84), smoothstep(0.42, 0.72, broad));
-    return c * lerp(0.70, 1.0, joint);
+    return c * lerp(1.0, lerp(0.70, 1.0, joint), smoothstep(0.50, 0.25, n.y)); // joints are upright: on slopes they would draw rings
 }
 // Coursed paving, 0.5 x 1 m slabs. 512 columns and 256 rows make up one 256 m lattice cell.
 float slab_hash(float2 q, int salt) { return wfrac_hash(int2(int(floor(q.x)) & 511, (int(floor(q.y)) & 255) + salt * 256), 1024); } // salt 0 to 3
@@ -352,12 +352,13 @@ float3 wall_color(float3 wp, inout float3 n, float view_z, float damp) {
 }
 
 Surface terrain_material(float3 wp, float3 n, float view_z, bool island) {
-    float4 a, b;
+    Splat splat;
     uint first = view_z > 700.0 ? 2u : view_z > 170.0 ? 1u : 0u;
-    if (island || !surf_splat(wp.xz, first, a, b)) {
+    if (island || !surf_splat(wp.xz, first, splat)) {
         float top = smoothstep(0.60, 0.80, n.y);
-        a = float4(0.0, top, 0.0, 1.0 - top); b = float4(0.0, 0.0, 0.0, 0.0);
+        splat = splat_of(float4(0.0, top, 0.0, 1.0 - top), 0.0);
     }
+    float4 a = splat.a, b = splat.b, over = splat.c;
     // The paved channel falls evenly from 1 on the road's centre line to 0 at 9.6 m; a town square is 0.72.
     float edge = b.y + (wfbm(wp.xz, 220) - 0.5) * 0.20;
     float2 slab_q = slab_cell(wp.xz);
@@ -374,7 +375,11 @@ Surface terrain_material(float3 wp, float3 n, float view_z, bool island) {
     // Slope overrides the blurred splat so cliffs stay rock right up to the edge.
     float steep = smoothstep(0.80, 0.62, n.y) * (1.0 - smoothstep(0.42, 0.62, paved));
     b.y *= 1.0 - steep; gravel *= 1.0 - steep;
-    a.xyz *= 1.0 - steep; b.xz *= 1.0 - steep; a.w = max(a.w, steep);
+    // Where the ground beside is deep soil, a bank up to about 50 degrees is a cut through that soil, not a cliff.
+    float earth = steep * smoothstep(0.52, 0.66, n.y) * saturate(1.0 - a.w * 1.5) * (1.0 - b.x) * smoothstep(0.35, 0.75, a.y + a.z);
+    a.xyz *= 1.0 - steep; b.xz *= 1.0 - steep; a.w = max(a.w, steep - earth);
+    b.z = max(b.z, earth * 0.75); a.y = max(a.y, earth * lerp(0.25, 0.95, wfbm(wp.xz, 90)));
+    over *= float4(1.0 - steep, 1.0 - steep * 0.6, 1.0 - steep, 1.0 - steep) * (1.0 - shoulder);
 
     float macro = wfbm(wp.xz, 12), meso = wfbm(wp.xz, 160), fine = wfbm(wp.xz, 1536);
     float f1 = detail_fade(view_z, 0.8), f2 = detail_fade(view_z, 0.10);
@@ -390,7 +395,7 @@ Surface terrain_material(float3 wp, float3 n, float view_z, bool island) {
     float3 c[7];
     c[0] = kSplatColor[0] * lerp(0.80, 1.15, meso) * lerp(0.86, 1.12, fine);
     c[1] = lerp(kSplatColor[1] * float3(0.72, 0.86, 0.80), float3(0.175, 0.160, 0.058), smoothstep(0.38, 0.72, macro * 0.6 + meso * 0.4)) * lerp(0.62, 1.30, fine);
-    c[2] = lerp(kSplatColor[2], float3(0.045, 0.072, 0.024), smoothstep(0.50, 0.66, meso)) * lerp(0.55, 1.45, fine);
+    c[2] = lerp(kSplatColor[2], kNeedleColor, saturate(over.x * 1.2 - 0.1)) * lerp(0.80, 1.12, meso) * lerp(0.50, 1.45, fine); // broad litter or needles
     c[3] = w[3] > 0.0 ? rock_color(wp, n, view_z, kSplatColor[3] * lerp(0.80, 1.18, macro), rock_h) : kSplatColor[3];
     c[4] = kSplatColor[4] * lerp(0.93, 1.03, meso);
     c[6] = kSplatColor[6] * lerp(0.72, 1.20, meso) * lerp(0.72, 1.25, fine);
@@ -404,7 +409,21 @@ Surface terrain_material(float3 wp, float3 n, float view_z, bool island) {
     // Crushed stone between the slabs and the verge.
     float3 pebble = lerp(kSplatColor[6], kSplatColor[5], 0.45 + 0.4 * lerp(0.5, wnoise(wp.xz, 2900), f2)) * lerp(0.70, 1.10, meso);
     s.albedo = lerp(s.albedo, pebble, gravel * 0.85) * lerp(1.0, 0.88, wear * (1.0 - kept));
+    // Scree: angular stones of a hand to a head in size, small soil between them.
+    float stones = 0.0;
+    if (over.w > 0.01) {
+        stones = smoothstep(0.30, 0.62, over.w + (meso - 0.5) * 0.8);
+        float block = lerp(0.5, wnoise(wp.xz + 17.0, 900), detail_fade(view_z, 0.3)), chip = lerp(0.5, wnoise(wp.xz + 5.0, 2600), f2);
+        float3 rubble = kSplatColor[3] * lerp(0.62, 1.22, block) * lerp(0.72, 1.20, chip) * lerp(0.86, 1.10, macro);
+        s.albedo = lerp(s.albedo, rubble, stones * 0.92); s.rough = lerp(s.rough, 0.90, stones); soft *= 1.0 - stones;
+    }
+    // Moss swells over damp ground in cushions; mud lies in the lowest places.
+    float moss = smoothstep(0.40, 0.66, over.y + (meso - 0.5) * 0.9 + (macro - 0.5) * 0.5) * (1.0 - b.x);
+    s.albedo = lerp(s.albedo, kMossColor * lerp(0.62, 1.30, fine) * lerp(0.80, 1.20, meso), moss * 0.88); s.rough = lerp(s.rough, 0.95, moss);
+    float mud = smoothstep(0.28, 0.55, over.z + (0.5 - meso) * 0.7);
+    s.albedo = lerp(s.albedo, kMudColor * lerp(0.80, 1.15, meso), mud * 0.9); s.rough = lerp(s.rough, 0.72, mud); soft = max(soft, mud * 0.5);
     s.n = n;
+    if (stones > 0.0) s.n = bump_normal(s.n, wp.xz, 1100, 0.9 * stones * detail_fade(view_z, 0.3));
     if (f1 > 0.0) s.n = bump_normal(s.n, wp.xz, 512, lerp(0.75, 0.22, soft) * f1);
     if (f2 > 0.0) s.n = bump_normal(s.n, wp.xz, 4096, lerp(0.42, 0.12, soft) * f2);
     s.albedo *= 1.0 - 0.45 * b.w; s.rough = lerp(s.rough, 0.30, b.w * 0.8);
@@ -440,14 +459,16 @@ Surface facade_material(GpuVisInstance inst, float3 lp, float3 n, float3 ln) {
 // Sculpted props: uv = (material, grain axis), constant over each solid part.
 // The ids are MATERIALS in tools/bake_world_props.py.
 Surface sculpted_material(GpuVisInstance inst, float3 op, float3 n, float3 ln, float2 uv, float view_z) {
-    static const float4 kMaterial[15] = { // linear albedo, roughness; id 0 takes the instance palette
+    static const float4 kMaterial[20] = { // linear albedo, roughness; id 0 takes the instance palette
         float4(0.0, 0.0, 0.0, 0.42), float4(0.330, 0.318, 0.298, 0.86), float4(0.130, 0.083, 0.052, 0.66),
         float4(0.360, 0.255, 0.120, 0.40), float4(0.780, 0.620, 0.380, 0.70), float4(0.560, 0.520, 0.440, 0.90),
         float4(0.066, 0.082, 0.098, 0.46), float4(0.028, 0.025, 0.027, 0.30), float4(0.300, 0.285, 0.265, 0.88),
         float4(0.092, 0.120, 0.036, 0.94), float4(0.070, 0.058, 0.045, 0.95), // turf, hearting
-        float4(0.150, 0.146, 0.138, 0.88), float4(0.158, 0.136, 0.108, 0.88), float4(0.116, 0.126, 0.098, 0.90), float4(0.098, 0.101, 0.104, 0.86) }; // fieldstone
+        float4(0.150, 0.146, 0.138, 0.88), float4(0.158, 0.136, 0.108, 0.88), float4(0.116, 0.126, 0.098, 0.90), float4(0.098, 0.101, 0.104, 0.86), // fieldstone
+        float4(0.092, 0.056, 0.038, 0.92), float4(0.170, 0.102, 0.056, 0.84), float4(0.200, 0.142, 0.086, 0.74), float4(0.050, 0.078, 0.034, 0.96), // bark, heartwood, polypore, moss
+        float4(0.120, 0.120, 0.108, 0.90) }; // mossy stone
     Surface s; s.metal = 0.0; s.puddle = 0.0; s.n = n;
-    uint id = min(uint(uv.x + 0.5), 14u), axis = min(uint(uv.y + 0.5), 2u);
+    uint id = min(uint(uv.x + 0.5), 19u), axis = min(uint(uv.y + 0.5), 2u);
     float4 m = kMaterial[id];
     if (id == 0u) m = inst.base_color;
     float3 w = pow(abs(ln), 4.0); w /= max(w.x + w.y + w.z, 1e-4);
@@ -457,7 +478,10 @@ Surface sculpted_material(GpuVisInstance inst, float3 op, float3 n, float3 ln, f
     if (axis == 0u) g.x *= 0.06; else if (axis == 1u) g.y *= 0.06; else g.z *= 0.06;
     float fine = lerp(0.5, w.x * fbm2(g.zy) + w.y * fbm2(g.xz) + w.z * fbm2(g.xy), near);
     s.albedo = m.rgb; s.rough = m.w;
-    if (id >= 9u) { // turf and rubble: broad weathering, grain up close, moss on the ledges
+    if (id >= 15u && id != 19u) { // dead wood and what grows on it
+        s.albedo *= lerp(0.72, 1.24, broad) * lerp(id == 18u ? 0.70 : 0.50, id == 18u ? 1.30 : 1.50, fine);
+        if (id < 17u) s.albedo = lerp(s.albedo, kMossColor, smoothstep(0.25, 0.80, n.y) * smoothstep(0.38, 0.62, broad) * 0.8);
+    } else if (id >= 9u) { // turf and rubble: broad weathering, grain up close, moss on the ledges
         s.albedo *= lerp(0.70, 1.28, broad) * lerp(0.78, 1.20, fine);
         if (id == 9u) s.albedo = lerp(s.albedo, float3(0.150, 0.140, 0.052), smoothstep(0.45, 0.70, broad) * 0.7);
         else s.albedo = lerp(s.albedo, float3(0.062, 0.080, 0.030), smoothstep(0.30, 0.85, n.y) * smoothstep(0.40, 0.62, broad) * 0.6);
@@ -479,27 +503,49 @@ Surface sculpted_material(GpuVisInstance inst, float3 op, float3 n, float3 ln, f
 }
 // Soil, moss and litter climb the lowest 20 to 50 cm of anything that stands on the ground. Bridges and
 // floating islands are far above the height map, so they keep their own colour.
-void ground_contact(float3 wp, float view_z, float tallest, float4 a, float4 b, inout Surface s) {
+void ground_contact(float3 wp, float view_z, float tallest, Splat splat, inout Surface s) {
     float ground;
     if (!surf_height(wp.xz, view_z > 170.0 ? 1u : 0u, ground)) return;
     float reach = min(lerp(0.20, 0.50, wfbm(wp.xz + wp.y * 0.7, 300)), tallest), up = wp.y - ground;
     float t = saturate(1.0 - up / max(reach, 0.02));
     if (t <= 0.0 || up < -3.0) return;
     t = saturate(t * 1.5) * saturate(0.35 + 1.3 * wfbm(wp.xz + wp.y * 1.3, 900)) * detail_fade(view_z, 0.25);
-    float3 soil = splat_mean(a, b) * lerp(0.55, 0.95, wnoise(wp.xz + wp.y, 1400));
+    float3 soil = splat_mean(splat) * lerp(0.55, 0.95, wnoise(wp.xz + wp.y, 1400));
     s.albedo = lerp(s.albedo, soil, t * 0.85) * lerp(1.0, 0.80, t);
     s.rough = lerp(s.rough, 0.92, t); s.metal *= 1.0 - t;
     s.n = normalize(lerp(s.n, float3(0.0, 1.0, 0.0), t * 0.35));
 }
-Surface prop_material(GpuVisInstance inst, float3 wp, float3 wn, float3 lp, float3 ln, float2 uv, float view_z, float4 a, float4 b) {
+// Living bark: furrows that run up the stem, wide and stringy on conifers, shallow on broadleaved trees, moss at a damp foot.
+float bark_relief(float2 q, bool conifer) {
+    float broad = fbm2(q * (conifer ? float2(15.0, 0.9) : float2(7.0, 3.2)));
+    return smoothstep(0.28, 0.66, broad) * 0.7 + fbm2(q * float2(46.0, conifer ? 4.0 : 15.0)) * 0.3;
+}
+void bark_material(uint species, float3 p, float3 wn, float3 ln, float view_z, float damp, inout Surface s) {
+    float near = detail_fade(view_z, 0.02);
+    bool conifer = species == 0u || species == 2u || species == 4u;
+    if (near > 0.0) {
+        bool side = abs(ln.x) > abs(ln.z);
+        float2 q = float2(side ? p.z : p.x, p.y);
+        float h = bark_relief(q, conifer), e = 0.012;
+        float slope = (bark_relief(q + float2(e, 0.0), conifer) - h) * (side ? -sign(ln.x) : sign(ln.z));
+        float depth = conifer ? 1.0 : 0.45;
+        s.albedo *= lerp(1.0, lerp(1.0 - 0.62 * depth, 1.0 + 0.45 * depth, h), near);
+        float3 across = cross(float3(0.0, 1.0, 0.0), wn);
+        s.n = normalize(wn - across * slope * 1.6 * depth * near);
+    }
+    float moss = smoothstep(0.25, 0.70, damp) * smoothstep(3.2, 0.2, p.y + 2.5 * lerp(0.5, fbm2(float2(p.x + p.z, p.y) * 1.7), near));
+    s.albedo = lerp(s.albedo, kMossColor, moss * 0.8);
+}
+Surface prop_material(GpuVisInstance inst, float3 wp, float3 wn, float3 lp, float3 ln, float2 uv, float view_z, Splat splat) {
     uint style = uint(inst.mat_extra.z);
     Surface s; s.metal = 0.0; s.puddle = 0.0; s.n = wn;
     if (style >= 16u) {
         uint species = style - 16u;
         bool bark = uv.y < 0.0;
-        s.albedo = foliage_albedo(species, inst.base_color.r, uv.x, saturate(uv.y), bark, wn.y);
+        s.albedo = foliage_albedo(species, inst.base_color.r, uv.x, saturate(uv.y), bark, wn.y, inst.base_color.g);
         s.rough = bark ? 0.90 : inst.base_color.w;
         s.metal = bark ? 0.0 : -1.0; // thin-leaf transmission marker
+        if (bark) bark_material(species, lp * inst.base_color.b, wn, ln, view_z, splat.c.y, s);
         return s;
     }
     if (style == 12u) return facade_material(inst, lp, wn, ln);
@@ -507,8 +553,9 @@ Surface prop_material(GpuVisInstance inst, float3 wp, float3 wn, float3 lp, floa
         float h;
         s.albedo = rock_color(wp, wn, view_z, inst.base_color.rgb * 0.92, h);
         // Moss where things grow, more of it on wet ground; snow settles on what faces the sky.
-        float patch = wfbm(wp.xz, 200), damp = saturate(a.y + a.z + b.w) * (1.0 - b.x);
-        float moss = smoothstep(0.55, 0.85, wn.y) * smoothstep(0.46 - 0.10 * b.w, 0.64, patch) * damp;
+        float4 a = splat.a, b = splat.b;
+        float patch = wfbm(wp.xz, 200), damp = saturate(0.6 * (a.y + a.z) + b.w + splat.c.y) * (1.0 - b.x);
+        float moss = smoothstep(0.55, 0.85, wn.y) * smoothstep(0.46 - 0.10 * saturate(b.w + splat.c.y), 0.64, patch) * damp;
         s.albedo = lerp(s.albedo, float3(0.070, 0.095, 0.030), moss * 0.7);
         s.rough = 0.90;
         float snow = smoothstep(0.55, 0.80, wn.y + (patch - 0.5) * 0.5) * smoothstep(0.25, 0.60, b.x);
@@ -533,11 +580,11 @@ Surface world_material(GpuVisInstance inst, float3 wp, float3 wn, float3 lp, flo
     uint style = uint(inst.mat_extra.z);
     if (style == 8u) return terrain_material(wp, wn, view_z, inst.mat_extra.w > 0.5);
     bool grounded = view_z < 260.0 && (style == 0u || style == 5u || style == 9u || style == 10u || style == 12u);
-    float4 a = float4(0.0, 0.0, 0.0, 1.0), b = 0.0;
-    if (grounded || style == 9u) (void)surf_splat(wp.xz, view_z > 170.0 ? 1u : 0u, a, b);
-    Surface s = prop_material(inst, wp, wn, lp, ln, uv, view_z, a, b);
+    Splat splat = splat_of(float4(0.0, 0.0, 0.0, 1.0), 0.0);
+    if (grounded || style == 9u || (style >= 16u && uv.y < 0.0)) (void)surf_splat(wp.xz, view_z > 170.0 ? 1u : 0u, splat);
+    Surface s = prop_material(inst, wp, wn, lp, ln, uv, view_z, splat);
     // Rocks are unit-sized meshes, so their scale is their size; other props are at least a metre tall.
-    if (grounded) ground_contact(wp, view_z, style == 9u ? 0.45 * length(float3(inst.model_r0.y, inst.model_r1.y, inst.model_r2.y)) : 0.5, a, b, s);
+    if (grounded) ground_contact(wp, view_z, style == 9u ? 0.45 * length(float3(inst.model_r0.y, inst.model_r1.y, inst.model_r2.y)) : 0.5, splat, s);
     return s;
 }
 void world_rain(float3 wp, float rain, float time, inout Surface s) {
@@ -603,10 +650,12 @@ void gbuffer_main(uint3 tid : SV_DispatchThreadID) {
         float3 centre = card.pos_scale.xyz + float3(0.0, ws.card_extent[species].y * card.pos_scale.w, 0.0);
         float3 right, up, facing; uint row;
         card_basis(ray_o - centre, right, up, facing, row);
-        float t = dot(centre - ray_o, facing) / min(dot(ray_d, facing), -1e-3);
+        // The card is sheared by the tree's lean. Undo that on the ray, then meet the upright card.
+        float3 shear = float3(card.lean_x, 0.0, card.lean_z);
+        float3 upright_o = ray_o - shear * (ray_o.y - card.pos_scale.y), upright_d = ray_d - shear * ray_d.y;
+        float t = dot(centre - upright_o, facing) / min(dot(upright_d, facing), -1e-3);
         wp = ray_o + ray_d * t;
-        float3 d = wp - centre;
-        d.xz -= float2(card.lean_x, card.lean_z) * max(wp.y - card.pos_scale.y, 0.0);
+        float3 d = upright_o + upright_d * t - centre;
         float2 cuv = float2(dot(d, right), -dot(d, up)) / half_size * 0.5 + 0.5;
         float px = half_size * vubo.cam_pos_fov.w * vubo.screen_params.y / max(length(ray_o - centre), 1.0);
         uint t8 = card_atlas[card_texel_index(card_view_base(species, card.yaw, facing, row), cuv, px)];
@@ -614,7 +663,7 @@ void gbuffer_main(uint3 tid : SV_DispatchThreadID) {
         float cy = cos(card.yaw), sy = sin(card.yaw);
         s.n = normalize(float3(cy * on.x + sy * on.z, on.y, -sy * on.x + cy * on.z));
         bool bark = (t8 & 0x800000u) != 0u;
-        s.albedo = foliage_albedo(species, float((card.species_tint >> 8) & 255u) * (1.0 / 255.0), float((t8 >> 16) & 127u) * (1.0 / 127.0), 0.7, bark, s.n.y);
+        s.albedo = foliage_albedo(species, float((card.species_tint >> 8) & 255u) * (1.0 / 255.0), float((t8 >> 16) & 127u) * (1.0 / 127.0), 0.7, bark, s.n.y, float(card.species_tint >> 24) * (1.0 / 255.0));
         s.rough = 0.80; s.metal = bark ? 0.0 : -1.0;
         // Depth inside the crown, so neighbouring cards do not read as flat panels.
         wp += facing * half_size * 0.35 * saturate(1.0 - dot(cuv - 0.5, cuv - 0.5) * 4.0);
@@ -653,6 +702,9 @@ void gbuffer_main(uint3 tid : SV_DispatchThreadID) {
         float vz = max(-mul_rows(lubo.view_r, float4(wp, 1.0)).z, 0.05);
         s = world_material(inst, wp, wn, lp, ln, uv0 * b0 + uv1 * b1 + uv2 * b2, vz);
     }
+    // What real surfaces reflect, a little inside the limits so that half floats cannot round out of them.
+    // Leaves (-1) are left alone: their colour includes the shade of the crown.
+    if (hit && s.metal <= 0.0 && s.metal > -0.5) s.albedo = clamp(s.albedo, 0.0252, 0.8490);
     float t_sea = ray_d.y < -1e-5 ? (ws.sea.x - ray_o.y) / ray_d.y : -1.0;
     if (t_sea > 0.0 && (!hit || t_sea < dot(wp - ray_o, ray_d))) {
         float3 sp = ray_o + ray_d * t_sea;

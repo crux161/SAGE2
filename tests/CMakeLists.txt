@@ -364,6 +364,7 @@ endif()
 # M8 large world: codec, deadline I/O, generation, partition, overrides, precision
 add_executable(world_test world_test.cpp
     "${PROJECT_SOURCE_DIR}/engine/src/world/world.cpp" "${PROJECT_SOURCE_DIR}/engine/src/world/generator.cpp"
+    "${PROJECT_SOURCE_DIR}/engine/src/world/terrain_maps.cpp" "${PROJECT_SOURCE_DIR}/engine/src/world/erosion.cpp" "${PROJECT_SOURCE_DIR}/engine/src/world/growth.cpp" "${PROJECT_SOURCE_DIR}/engine/src/world/flora.cpp"
     "${PROJECT_SOURCE_DIR}/engine/src/world/async_io.cpp" "${PROJECT_SOURCE_DIR}/engine/src/world/lz4_block.cpp" "${PROJECT_SOURCE_DIR}/engine/src/world/prop_blob.cpp"
     "${PROJECT_SOURCE_DIR}/engine/src/render/cluster_dag.cpp" "${PROJECT_SOURCE_DIR}/engine/src/core/jobs.cpp")
 target_include_directories(world_test PRIVATE "${PROJECT_SOURCE_DIR}/engine/src" "${PROJECT_SOURCE_DIR}/include")
@@ -372,11 +373,12 @@ sage2_use_world_assets(world_test)
 if(MSVC)
     target_compile_options(world_test PRIVATE /W4 /WX)
 else()
-    target_compile_options(world_test PRIVATE -Wall -Wextra -Wpedantic -Werror -O2) # cooks a whole world
+    target_compile_options(world_test PRIVATE -Wall -Wextra -Wpedantic -Werror -O2 -ffp-contract=off) # cooks a whole world, exactly as the engine does
 endif()
 sage2_sanitize(world_test)
 add_test(NAME m8.world-core COMMAND world_test core)
 add_test(NAME m8.world-roadside COMMAND world_test roadside)
+add_test(NAME m8.world-ecology COMMAND world_test ecology)
 add_test(NAME m8.world-streaming COMMAND world_test streaming)
 add_test(NAME m8.world-corruption COMMAND world_test corruption)
 add_test(NAME m8.world-robust COMMAND world_test robust)
@@ -389,7 +391,7 @@ else()
 endif()
 sage2_sanitize(world_abi_test)
 add_test(NAME m8.world-abi COMMAND world_abi_test "${CMAKE_CURRENT_BINARY_DIR}/world_abi_test.sageworld")
-set_tests_properties(m8.world-core m8.world-roadside m8.world-streaming m8.world-corruption m8.world-robust m8.world-abi PROPERTIES LABELS m8 TIMEOUT 600)
+set_tests_properties(m8.world-core m8.world-roadside m8.world-ecology m8.world-streaming m8.world-corruption m8.world-robust m8.world-abi PROPERTIES LABELS m8 TIMEOUT 1800) # ten times slower under the thread sanitizer
 
 # M7 Toggleable Hybrid Lighting, Shadows, Temporal Pipeline (SVGF + TAA/TAAU) & RT GI tests
 add_executable(hybrid_lighting_test hybrid_lighting_test.cpp "${PROJECT_SOURCE_DIR}/engine/src/render/hybrid_lighting.cpp")

@@ -1,0 +1,9 @@
+# name  x  height(+ = metres above ground)  z  yaw  pitch
+nurse2 2687.5 +2.4 -39 180 -14
+snag 2664.7 +2 -32 180 8
+needles 2392 +1.8 42 90 -14
+moss 2932 +1.8 -238 90 -14
+mud 3882 +3 90 45 -16
+scree2 5580 +14 -40 135 -20
+crest 2100 +25 -400 60 -12
+maple 2392 +1.8 30 0 5

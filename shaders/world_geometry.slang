@@ -23,13 +23,13 @@ struct GpuVisibleCluster { uint instance_id, cluster_id, physical_slot, flags; }
 struct WorldBatch { float3 origin; uint first; uint count; uint kind; uint pad0; uint pad1; }; // kind 0 props, 1 foliage
 struct WorldChunk { uint batch; uint offset; };
 struct PropInstance { float px, py, pz, yaw, sx, sy, sz, pitch; uint mesh, palette, style, seed; };
-struct FoliagePoint { float x, y, z; uint packed; };
+struct FoliagePoint { uint xz; float y; uint packed; uint traits; }; // engine/src/world/flora.hpp
 struct WorldMesh { uint cluster_first, cluster_count; float radius; uint pad; };
 struct WorldPass {
     float4 csm_vp_r[3][4];
     float4 sun_dir;            // w = time
     float4 foliage;            // x mesh distance, y far distance, z grass distance, w density
-    float4 card_extent[4];
+    float4 card_extent[8];
     uint4 limits;              // x = CPU instances, y = max instances, z = max cards, w = max shadow clusters per cascade
     float4 shadow;             // x = shadow distance, y = LOD threshold (px)
 };
@@ -64,8 +64,8 @@ float3 transform_point(GpuVisInstance inst, float3 p) {
 [[vk::binding(12, 0)]] StructuredBuffer<uint> page_table;
 [[vk::binding(14, 0)]] RWStructuredBuffer<GpuVisibleCluster> shadow_visible;
 
-static const uint kMeshTree = 21u, kMeshCount = 25u; // meshes[lod * kMeshCount + mesh]; props carry two coarse proxies
-static const uint kMeshRubble = 19u; // kPropIshigaki: the podium stones are the last two props
+static const uint kMeshTree = 27u, kMeshCount = 35u; // meshes[lod * kMeshCount + mesh]; props carry two coarse proxies
+static const uint kMeshRubble = 19u; // kPropIshigaki and the corner after it: podium stones
 
 uint hash1(uint v) { v = (v ^ (v >> 16)) * 0x45d9f3bu; v = (v ^ (v >> 16)) * 0x45d9f3bu; return v ^ (v >> 16); }
 float unit(uint h) { return float(h & 0xFFFFFFu) * (1.0 / 16777216.0); }
@@ -130,14 +130,19 @@ void expand_prop(WorldBatch b, uint i) {
     InterlockedAdd(args[26], 1u);
 }
 
+// How far each species is drawn as geometry and as a card, as shares of the user's two distances. Undergrowth
+// is hidden by the canopy long before the canopy itself fades; a cedar is twice as tall as the others and its card coarser; ground cover has its own distance and no cards.
+static const float2 kReach[kSpecies] = { float2(1.0, 1.0), float2(1.0, 1.0), float2(1.0, 1.0), float2(0.0, 0.0), float2(1.6, 1.0), float2(0.85, 0.45), float2(0.60, 0.18), float2(0.0, 0.0) };
+
 void expand_foliage(WorldBatch b, uint i) {
     FoliagePoint f = foliage[b.first + i];
     uint species = f.packed & 15u;
     float yaw = float((f.packed >> 4) & 1023u) * (6.28318530718 / 1024.0);
     float tint = float((f.packed >> 14) & 255u) * (1.0 / 255.0);
     float scale = float(f.packed >> 22) * (4.0 / 1023.0);
-    float3 pos = b.origin + float3(f.x, f.y, f.z);
-    uint h = hash1(f.packed ^ (asuint(f.x) * 3u) ^ (asuint(f.z) * 5u));
+    float stress = float((f.traits >> 8) & 255u) * (1.0 / 255.0);
+    float3 pos = b.origin + float3(float(f.xz & 0xFFFFu) * (1.0 / 64.0), f.y, float(f.xz >> 16) * (1.0 / 64.0));
+    uint h = hash1(f.packed ^ (f.xz * 3u));
     if (unit(h) >= wp.foliage.w) return;
     float dist = length(pos - ubo.cam_pos_fov.xyz);
     float jitter = unit(hash1(h + 1u));
@@ -146,28 +151,29 @@ void expand_foliage(WorldBatch b, uint i) {
     // Gusts travel across the canopy; shear keeps every later stage consistent.
     float gust = 0.55 + 0.45 * sin(wp.sun_dir.w * 0.55 + pos.x * 0.0245437 + pos.z * 0.0490874);
     float sway = sin(wp.sun_dir.w * (1.3 + 0.7 * jitter) + jitter * 40.0) * gust;
-    bool grass = species == 3u;
-    float2 lean = float2(sway, sway * 0.6) * (grass ? 0.16 : 0.010);
+    bool ground = species == 3u || species == 7u;
+    // A tree keeps the lean it grew with; packed over +-kMaxLean.
+    float2 lean = float2(sway, sway * 0.6) * (species == 3u ? 0.16 : species == 7u ? 0.06 : 0.010)
+                + (float2(float((f.traits >> 16) & 255u), float(f.traits >> 24)) * (2.0 / 255.0) - 1.0) * 0.35;
     bool visible = in_frustum(centre, half_size * 1.45);
-    if (grass) {
-        float reach = wp.foliage.z;
-        if (dist > reach * (0.55 + 0.45 * jitter) || !visible) return;
-        scale *= 1.0 - smoothstep(0.82, 1.0, dist / max(reach * (0.55 + 0.45 * jitter), 1.0));
+    if (ground) {
+        float reach = wp.foliage.z * (0.55 + 0.45 * jitter);
+        if (dist > reach || !visible) return;
+        scale *= 1.0 - smoothstep(0.82, 1.0, dist / max(reach, 1.0));
     } else {
-        float far_d = wp.foliage.y;
-        if (dist > far_d * (0.68 + 0.32 * jitter)) return;
-        bool caster = dist < wp.shadow.x && casts_into_view(centre, half_size);
-        bool near_mesh = dist < wp.foliage.x + jitter * 6.0 - 3.0;
+        if (dist > wp.foliage.y * kReach[species].y * (0.68 + 0.32 * jitter)) return;
+        bool caster = dist < wp.shadow.x && casts_into_view(centre, half_size * 1.45) && (species != 6u || dist < 60.0);
+        bool near_mesh = dist < wp.foliage.x * kReach[species].x + jitter * 6.0 - 3.0;
         WorldCard card;
         card.pos_scale = float4(pos, scale);
-        card.species_tint = species | (uint(tint * 255.0) << 8);
+        card.species_tint = species | (uint(tint * 255.0) << 8) | (uint(stress * 255.0) << 24);
         card.yaw = yaw; card.lean_x = lean.x; card.lean_z = lean.y;
         if (caster) { // near trees cast from geometry in the first cascade and from this card beyond it
             uint slot; InterlockedAdd(args[9], 1u, slot);
             card.species_tint |= near_mesh ? 0x10000u : 0u;
             if (slot < wp.limits.z) shadow_cards[slot] = card;
         }
-        card.species_tint &= 0xFFFFu;
+        card.species_tint &= 0xFF00FFFFu;
         if (!near_mesh) {
             if (!visible) return;
             uint slot; InterlockedAdd(args[5], 1u, slot);
@@ -182,12 +188,13 @@ void expand_foliage(WorldBatch b, uint i) {
     o.model_r0 = float4(cy, lean.x * scale, sy, pos.x);
     o.model_r1 = float4(0.0, scale, 0.0, pos.y);
     o.model_r2 = float4(-sy, lean.y * scale, cy, pos.z);
-    o.base_color = float4(tint, 0.0, 0.0, grass ? 0.72 : 0.78);
-    o.mat_extra = float4(0.0, grass ? 0.0 : 1.0, 16.0 + float(species), 0.0);
+    o.base_color = float4(tint, stress, scale, ground ? 0.72 : 0.78);
+    o.mat_extra = float4(0.0, ground ? 0.0 : 1.0, 16.0 + float(species), 0.0);
     o.cluster_first = m.cluster_first; o.cluster_count = m.cluster_count;
-    o.radius_bits = asuint(m.radius * scale); o.max_scale = scale;
+    float l = length(lean), stretch = scale * 0.5 * (l + sqrt(l * l + 4.0)); // the most that this shear lengthens anything
+    o.radius_bits = asuint(m.radius * stretch); o.max_scale = stretch;
     emit(o);
-    InterlockedAdd(args[grass ? 25 : 24], 1u);
+    InterlockedAdd(args[ground ? 25 : 24], 1u);
 }
 
 [shader("compute")]
@@ -231,7 +238,7 @@ void world_shadow_cull_main(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadI
         if (px < 1.5) return;
         float fine = cas == 0u ? 26.0 : 120.0; // far cascades are only seen from 20 m and beyond
         uint mesh = inst.mat_extra.y > 1.5 ? uint(inst.mat_extra.y - 1.5) : kMeshCount;
-        bool rubble = mesh >= kMeshRubble && mesh < kMeshTree; // rough blocks: the joints between them cast nothing worth drawing
+        bool rubble = mesh >= kMeshRubble && mesh < kMeshRubble + 2u; // rough blocks: the joints between them cast nothing worth drawing
         if (mesh < kMeshCount && (px < fine || rubble)) {
             WorldMesh m = meshes[(px < fine * (cas == 2u ? 0.75 : 0.34) || (rubble && cas > 0u) ? 2u : 1u) * kMeshCount + mesh];
             inst.cluster_first = m.cluster_first; inst.cluster_count = m.cluster_count;
@@ -303,7 +310,7 @@ CardOut card_vertex(WorldCard c, uint vid, uint id, float3 to_eye, out float3 wo
     float2 k = kCorner[vid];
     float h = wp.card_extent[species].x * c.pos_scale.w;
     world = c.pos_scale.xyz + float3(0.0, wp.card_extent[species].y * c.pos_scale.w, 0.0) + (right * k.x + up * k.y) * h;
-    float rise = max(world.y - c.pos_scale.y, 0.0);
+    float rise = world.y - c.pos_scale.y; // below the foot too, as the mesh and the G-buffer do
     world.xz += float2(c.lean_x, c.lean_z) * rise;
     CardOut o;
     o.uv = float2(k.x * 0.5 + 0.5, 0.5 - k.y * 0.5);
@@ -333,6 +340,10 @@ float4 world_card_fragment(CardOut i) : SV_Target0 {
 ShadowCardOut world_card_shadow_vertex(uint vid : SV_VertexID, uint iid : SV_VulkanInstanceID) {
     float3 world;
     CardOut c = card_vertex(shadow_cards[iid], vid, 0u, wp.sun_dir.xyz, world);
+    // The card runs through the middle of the crown. Tilt it away from the sun, or it would shade the far half of its
+    // own tree along a straight line. The foot stays where it is, so trunks and their shadows still meet.
+    WorldCard tree = shadow_cards[iid];
+    world -= wp.sun_dir.xyz * min(max(world.y - tree.pos_scale.y, 0.0), wp.card_extent[tree.species_tint & 255u].x * tree.pos_scale.w) * 0.6;
     ShadowCardOut o; o.uv = c.uv; o.view_base = c.view_base;
     o.pos = mul_cascade(push.cascade, float4(world, 1.0));
     if (push.cascade == 0u && (shadow_cards[iid].species_tint & 0x10000u) != 0u) o.pos = float4(2.0, 2.0, 0.0, 1.0);

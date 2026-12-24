@@ -43,6 +43,7 @@ public struct Sage2WorldCookDesc
     public ulong seed;
     public uint flags;
     public uint reserved;
+    public Sage2StringView utf8_biomes;
 }
 
 [StructLayout(LayoutKind.Sequential)]
@@ -110,6 +111,7 @@ public struct Sage2WorldStats
     public float io_p50_ms;
     public float io_p95_ms;
     public float io_max_ms;
+    public ulong pages_decoded_in_place, pages_copied;
 }
 
 [StructLayout(LayoutKind.Sequential)]
@@ -191,4 +193,7 @@ public unsafe struct Sage2WorldApi
     public delegate* unmanaged[Cdecl]<ulong, Sage2WorldNodeInfo*, uint, uint*, int> nodes_snapshot;
     public delegate* unmanaged[Cdecl]<ulong, Sage2WorldOverride*, ulong*, uint, uint*, int> overrides_snapshot;
     public delegate* unmanaged[Cdecl]<ulong, Sage2WorldRay*, Sage2WorldRayHit*, int> raycast;
+    public delegate* unmanaged[Cdecl]<Sage2StringView, byte*, uint, int> biomes_check;
+    public delegate* unmanaged[Cdecl]<ulong, byte*, uint, uint*, int> biomes_text;
+    public delegate* unmanaged[Cdecl]<ulong, uint, Sage2StringView, byte*, uint, int> grade_cube_set;
 }

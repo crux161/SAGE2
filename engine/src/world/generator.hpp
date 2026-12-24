@@ -3,6 +3,7 @@
 // biomes, terrain-conforming splines, seeded PCG scatter and non-destructive
 // artist overrides. Every result is a pure function of (seed, overrides, position).
 #pragma once
+#include "biome_graph.hpp"
 #include "world_types.hpp"
 #include "erosion.hpp"
 #include "growth.hpp"
@@ -58,15 +59,54 @@ struct PropInstance {
 static_assert(sizeof(PropInstance) == 48);
 
 // Everything one streamed node owns once resident.
+// Memory the renderer can copy from directly, lent to workers so pages are decoded in place.
+// Both calls are thread-safe and never block on the GPU.
+class PageArena {
+public:
+    [[nodiscard]] virtual std::uint32_t* acquire(std::uint32_t pages) noexcept = 0; // contiguous; null when full
+    virtual void release(std::uint32_t* words, std::uint32_t pages) noexcept = 0;
+protected:
+    ~PageArena() = default;
+};
+class StagedPages {
+public:
+    StagedPages() = default;
+    StagedPages(const std::shared_ptr<PageArena>& arena, std::uint32_t pages) {
+        if (arena && pages) words_ = arena->acquire(pages);
+        if (words_) { arena_ = arena; pages_ = pages; }
+    }
+    StagedPages(StagedPages&& o) noexcept { swap(o); }
+    StagedPages& operator=(StagedPages&& o) noexcept { StagedPages old{std::move(*this)}; swap(o); return *this; }
+    ~StagedPages() { if (words_) arena_->release(words_, pages_); }
+    [[nodiscard]] explicit operator bool() const noexcept { return words_ != nullptr; }
+    [[nodiscard]] std::uint32_t* words() const noexcept { return words_; }
+    [[nodiscard]] std::uint32_t pages() const noexcept { return pages_; }
+private:
+    void swap(StagedPages& o) noexcept { std::swap(arena_, o.arena_); std::swap(words_, o.words_); std::swap(pages_, o.pages_); }
+    std::shared_ptr<PageArena> arena_;
+    std::uint32_t* words_{};
+    std::uint32_t pages_{};
+};
+
 struct NodeData {
     WorldPos origin{};
     std::vector<render::GpuClusterDesc> clusters; // page_id = local page index
-    std::vector<std::uint32_t> pages;             // N * 16384 words
+    std::vector<std::uint32_t> pages;             // N * 16384 words, unless they are staged
+    StagedPages staged;                           // the same words in the renderer's staging memory
     std::vector<PropInstance> props;
     std::vector<FoliagePoint> foliage;
     std::vector<float> heights;                   // 64x64, level-0 terrain only
     std::uint32_t triangles{};
-    [[nodiscard]] std::uint32_t page_count() const noexcept { return static_cast<std::uint32_t>(pages.size() / render::kClusterPageWords); }
+    [[nodiscard]] std::uint32_t page_count() const noexcept { return staged ? staged.pages() : static_cast<std::uint32_t>(pages.size() / render::kClusterPageWords); }
+    [[nodiscard]] const std::uint32_t* page_words() const noexcept { return staged ? staged.words() : pages.data(); }
+    // Moves heap pages into the arena, or staged ones back to the heap.
+    void stage(const std::shared_ptr<PageArena>& arena) {
+        StagedPages to{arena, page_count()};
+        if (!to || staged) return;
+        std::copy(pages.begin(), pages.end(), to.words());
+        staged = std::move(to); pages = {};
+    }
+    void unstage() { if (staged) { pages.assign(staged.words(), staged.words() + std::size_t{staged.pages()} * render::kClusterPageWords); staged = {}; } }
 };
 
 struct NodeDesc {
@@ -96,7 +136,8 @@ struct Island {
 class Generator {
 public:
     // Without maps this is the bare landform that erosion starts from; the world is Generator{seed, maps}.
-    explicit Generator(std::uint64_t seed, std::shared_ptr<const TerrainMaps> maps = {});
+    explicit Generator(std::uint64_t seed, std::shared_ptr<const TerrainMaps> maps = {}, std::shared_ptr<const BiomeGraph> biomes = {}); // no biomes: the standard ones
+    [[nodiscard]] const BiomeGraph& biomes() const noexcept { return *biomes_; }
     [[nodiscard]] ErosionInput erosion_input(core::JobSystem* jobs) const;
     [[nodiscard]] const std::shared_ptr<const TerrainMaps>& maps() const noexcept { return maps_; }
     // How far beyond its edge a node looks at the ground: an edit within this distance can change it.
@@ -106,6 +147,9 @@ public:
     [[nodiscard]] std::uint64_t seed() const noexcept { return seed_; }
     [[nodiscard]] SurfacePoint sample(double x, double z, const OverrideSet& overrides) const;
     [[nodiscard]] double height(double x, double z, const OverrideSet& overrides) const;
+    // The same for many points, several times faster: out[i] belongs to (x[i], z[i]).
+    void sample_batch(std::span<const double> x, std::span<const double> z, const OverrideSet& overrides, std::span<SurfacePoint> out) const;
+    void height_batch(std::span<const double> x, std::span<const double> z, const OverrideSet& overrides, std::span<double> out) const;
     [[nodiscard]] std::array<float, kBiomes> biome_weights(double x, double z) const noexcept;
     [[nodiscard]] double volume_sdf(const Island& island, WorldPos p) const noexcept;
     // Standing height including floating-island tops; `below` limits the search ceiling.
@@ -120,20 +164,24 @@ public:
     [[nodiscard]] WorldPos route_point(double x) const noexcept;
 
 private:
-    [[nodiscard]] double natural_height(double x, double z, const std::array<float, kBiomes>& w) const noexcept;
+    static constexpr std::size_t kLanes = BiomeProgram::kLanes;
+    using Lane = BiomeProgram::Lane;
+    using Weights = std::array<Lane, kBiomes>; // rounded to float
+    [[nodiscard]] Weights weights(const Lane& x, const Lane& z, std::size_t n) const noexcept;
+    [[nodiscard]] Lane natural_heights(const Lane& x, const Lane& z, const Weights& w, std::size_t n) const noexcept;
     [[nodiscard]] double ground(double x, double z) const noexcept; // landform and erosion
-    [[nodiscard]] double fertility(const std::array<float, kBiomes>& w, double height) const noexcept;
-    struct Terrace { double base{}, step{}; };
-    [[nodiscard]] Terrace terrace(double x, double z) const noexcept;
     struct RoadHit { double distance{1e9}, height{}, bridge{}; };
     [[nodiscard]] RoadHit road(double x, double z) const noexcept;
-    [[nodiscard]] double needle_stand(double x, double z, double moisture, double height) const noexcept;
+    [[nodiscard]] Lane finished_heights(const Lane& x, const Lane& z, const Weights& w, const OverrideSet& overrides, std::size_t n, Lane* roads) const noexcept;
+    static void place(Lane* in, std::size_t i, double x, double z, const SurfacePoint& p, double slope, double light) noexcept;
+    [[nodiscard]] double chance(BiomeGraph::ScatterOut what, double x, double z, const SurfacePoint& p) const noexcept;
     void cook_terrain(const NodeDesc&, const OverrideSet&, NodeData&) const;
     void cook_volume(const NodeDesc&, NodeData&) const;
     void scatter(const NodeDesc&, const OverrideSet&, NodeData&) const;
     std::uint64_t seed_{};
     std::uint32_t s_{};
     std::shared_ptr<const TerrainMaps> maps_;
+    std::shared_ptr<const BiomeGraph> biomes_;
     geom::BakedSpline route_;
     std::vector<float> route_bridge_; // per baked point: 1 where the deck leaves the ground
     std::vector<Island> islands_;
@@ -144,6 +192,6 @@ private:
 };
 
 // The finished world of a seed: erodes its landform, which takes seconds without workers.
-[[nodiscard]] Generator make_generator(std::uint64_t seed, core::JobSystem* jobs);
+[[nodiscard]] Generator make_generator(std::uint64_t seed, core::JobSystem* jobs, std::shared_ptr<const BiomeGraph> biomes = {});
 [[nodiscard]] std::vector<render::GpuTriangle> make_prop_mesh(PropMesh mesh);
 } // namespace sage2::world

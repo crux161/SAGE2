@@ -1,10 +1,10 @@
 add_library(sage2_engine SHARED src/engine.cpp src/physics.cpp src/core/jobs.cpp src/render/render_graph.cpp src/render/cluster_dag.cpp src/render/visbuf_pipeline.cpp src/render/hybrid_lighting.cpp src/render/world_renderer.cpp
-    src/world/lz4_block.cpp src/world/async_io.cpp src/world/terrain_maps.cpp src/world/erosion.cpp src/world/growth.cpp src/world/flora.cpp src/world/generator.cpp src/world/prop_blob.cpp src/world/world.cpp)
+    src/world/lz4_block.cpp src/world/async_io.cpp src/world/terrain_maps.cpp src/world/erosion.cpp src/world/growth.cpp src/world/flora.cpp src/world/biome_graph.cpp src/render/color_lut.cpp src/world/generator.cpp src/world/prop_blob.cpp src/world/world.cpp)
 include("${PROJECT_SOURCE_DIR}/cmake/Sage2WorldAssets.cmake")
 sage2_use_world_assets(sage2_engine)
 if(NOT MSVC) # cooking a world is numeric work that a debug build would stretch from seconds to a minute;
     # without fused operations, so that processors with and without them grow the same world
-    set_source_files_properties(src/world/erosion.cpp src/world/terrain_maps.cpp src/world/growth.cpp src/world/flora.cpp src/world/generator.cpp src/world/world.cpp
+    set_source_files_properties(src/world/erosion.cpp src/world/terrain_maps.cpp src/world/growth.cpp src/world/flora.cpp src/world/biome_graph.cpp src/world/generator.cpp src/world/world.cpp
         src/world/lz4_block.cpp src/render/cluster_dag.cpp PROPERTIES COMPILE_OPTIONS "-O2;-ffp-contract=off" SKIP_PRECOMPILE_HEADERS ON)
 endif()
 add_library(SAGE2::Engine ALIAS sage2_engine)
@@ -28,7 +28,7 @@ set_source_files_properties(${SAGE2_JOLT_SOURCES} src/physics.cpp PROPERTIES SKI
 if(MSVC)
     set_source_files_properties(${SAGE2_JOLT_SOURCES} PROPERTIES COMPILE_OPTIONS "/w")
 else()
-    set_source_files_properties(${SAGE2_JOLT_SOURCES} PROPERTIES COMPILE_OPTIONS "-w")
+    set_source_files_properties(${SAGE2_JOLT_SOURCES} PROPERTIES COMPILE_OPTIONS "-w;-ffp-contract=on") # Jolt shares no code with the cook
 endif()
 target_link_libraries(sage2_engine PRIVATE EnTT::EnTT unordered_dense::unordered_dense Threads::Threads)
 target_compile_definitions(sage2_engine PRIVATE SAGE2_ENGINE_BUILD ENTT_USE_ATOMIC JPH_DOUBLE_PRECISION)
@@ -39,7 +39,8 @@ set_target_properties(sage2_engine PROPERTIES
 if(MSVC)
     target_compile_options(sage2_engine PRIVATE /EHs-c- /D_HAS_EXCEPTIONS=0 /GR- /W4)
 else()
-    target_compile_options(sage2_engine PRIVATE -fno-exceptions -fno-rtti -Wall -Wextra -Wpedantic)
+    # No fused operations anywhere: the linker may take an inline function that the world cook uses from any file.
+    target_compile_options(sage2_engine PRIVATE -fno-exceptions -fno-rtti -Wall -Wextra -Wpedantic -ffp-contract=off)
 endif()
 target_precompile_headers(sage2_engine PRIVATE <cstdint> <expected> <span> <vector>)
 sage2_sanitize(sage2_engine)

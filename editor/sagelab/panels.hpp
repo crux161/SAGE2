@@ -54,18 +54,18 @@ public:
     explicit Inspector(QWidget* parent = nullptr);
     void showEntity(const EntityView& entity, const std::vector<AssetView>& assets,
                     const Sage2MaterialParams* material = nullptr);
-    void updateTransform(const Sage2Transform& transform); // external change (undo, nudge)
+    void updateTransform(const Pose& transform); // external change (undo, nudge)
     void showAsset(const AssetView& asset, const QStringList& users);
     void clear();
     QDoubleSpinBox* positionField(int axis) const;
-    std::function<void(Sage2Entity, Sage2Transform)> transformEdited; // live, while editing
+    std::function<void(Sage2Entity, Pose)> transformEdited; // live, while editing
     std::function<void()> transformCommitted;                          // gesture finished
-    std::function<void(Sage2Entity, Sage2Transform)> transformReset;
+    std::function<void(Sage2Entity, Pose)> transformReset;
     std::function<void(Sage2Entity, QString)> renamed;
     std::function<void(Sage2Entity, Sage2Renderable)> renderableChanged;
     std::function<void(Sage2AssetHandle, Sage2MaterialParams)> materialEdited;
 private:
-    Sage2Transform current() const;
+    Pose current() const;
     Sage2MaterialParams currentMaterial() const;
     QStackedWidget* pages_{};
     // Entity page

@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 #ifndef SAGE2_VIEWPORT_ABI_H
 #define SAGE2_VIEWPORT_ABI_H
-#include "sage2_abi.h"
+#include "sage2_world_abi.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -42,6 +42,21 @@ typedef struct Sage2PickResult {
     uint32_t gizmo_axis;         /* Non-zero if ray hit an active 3D gizmo handle */
 } Sage2PickResult;
 
+/* The same pick with nothing narrowed to float. Positions are 64-bit world metres. */
+#define SAGE2_PICK_NOTHING UINT32_C(0)
+#define SAGE2_PICK_ENTITY  UINT32_C(1)
+#define SAGE2_PICK_GIZMO   UINT32_C(2)
+#define SAGE2_PICK_WORLD   UINT32_C(3) /* streamed ground or prop; entity is invalid */
+
+typedef struct Sage2WorldPickResult {
+    Sage2Entity entity;          /* SAGE2_INVALID_ENTITY unless an entity or its gizmo was hit */
+    Sage2WorldPosition position;
+    Sage2Vec3 normal;
+    float distance;
+    uint32_t gizmo_axis;         /* SAGE2_GIZMO_AXIS_* */
+    uint32_t hit;                /* SAGE2_PICK_* */
+} Sage2WorldPickResult;
+
 typedef struct Sage2ViewportApi {
     uint32_t abi_version;
     uint32_t struct_size;
@@ -56,6 +71,16 @@ typedef struct Sage2ViewportApi {
                                           float prev_nx, float prev_ny,
                                           float cur_nx, float cur_ny, float aspect,
                                           Sage2Transform* out_transform);
+    /* 64-bit versions. Rays are traced relative to the camera, so accuracy does not depend on
+     * the distance from the world origin. With a world open, streamed ground and solid props
+     * hide the entities behind them and are reported as SAGE2_PICK_WORLD. */
+    Sage2Result (SAGE2_CDECL *pick_ray_world)(Sage2Engine, float norm_x, float norm_y, float aspect,
+                                              Sage2WorldPickResult* out_result);
+    Sage2Result (SAGE2_CDECL *gizmo_drag_world)(Sage2Engine, Sage2Entity entity,
+                                                uint32_t gizmo_mode, uint32_t gizmo_axis,
+                                                float prev_nx, float prev_ny,
+                                                float cur_nx, float cur_ny, float aspect,
+                                                Sage2WorldTransform* out_transform);
 } Sage2ViewportApi;
 
 SAGE2_EXPORT Sage2Result SAGE2_CDECL sage2_get_viewport_api(
@@ -63,7 +88,8 @@ SAGE2_EXPORT Sage2Result SAGE2_CDECL sage2_get_viewport_api(
 
 SAGE2_VP_STATIC_ASSERT(sizeof(Sage2ViewportOverlay) == 32, "Sage2ViewportOverlay size");
 SAGE2_VP_STATIC_ASSERT(sizeof(Sage2PickResult) == 40, "Sage2PickResult size");
-SAGE2_VP_STATIC_ASSERT(sizeof(Sage2ViewportApi) == 40, "Sage2ViewportApi size");
+SAGE2_VP_STATIC_ASSERT(sizeof(Sage2WorldPickResult) == 56, "Sage2WorldPickResult size");
+SAGE2_VP_STATIC_ASSERT(sizeof(Sage2ViewportApi) == 56, "Sage2ViewportApi size");
 
 #undef SAGE2_VP_STATIC_ASSERT
 #undef SAGE2_VP_NOEXCEPT

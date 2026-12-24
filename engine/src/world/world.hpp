@@ -2,6 +2,7 @@
 // M8 streamed world: chunk file, multi-focus 3D partition, bounded residency,
 // budgeted main-thread commits and the surface clipmap (runtime virtual texture).
 #pragma once
+#include "../render/color_lut.hpp"
 #include "async_io.hpp"
 #include "generator.hpp"
 #include "../core/jobs.hpp"
@@ -21,8 +22,11 @@ namespace sage2::world {
 // GPU-side owner of node geometry. Called on the engine thread only.
 class NodeSink {
 public:
-    virtual bool commit_node(std::uint32_t node, const NodeData& data) = 0;
+    // On success the sink has taken the pages out of `data`; on failure it has touched nothing.
+    virtual bool commit_node(std::uint32_t node, NodeData& data) = 0;
     virtual void release_node(std::uint32_t node) = 0;
+    // Where workers should decode pages for this sink, if anywhere in particular.
+    [[nodiscard]] virtual std::shared_ptr<PageArena> arena() { return nullptr; }
     // Fill level 0..1 of the scarcest pool besides pages, so detail is not raised into a refusal.
     [[nodiscard]] virtual float usage() const { return 0.0f; }
 protected:
@@ -57,13 +61,7 @@ struct SurfaceTile {
 
 struct DrawItem { std::uint32_t node{}; bool mesh{}; };
 
-// Per-biome sky and grade, blended by the camera's smoothed biome weights.
-struct BiomeLook {
-    float sun_elevation, sun_azimuth, sun_intensity, rayleigh, mie, aerial, exposure_ev;
-    float gain[3], lift[3], saturation, contrast;
-    float fog_density, fog_base, fog_falloff; // extinction per metre at and below fog_base (absolute y, m), 1/e height above it (m)
-};
-[[nodiscard]] BiomeLook blend_look(const std::array<float, kBiomes>& weights) noexcept;
+struct GroundHit { WorldPos position; math::Vec3 normal{}; float distance{}; };
 
 class World {
 public:
@@ -74,8 +72,9 @@ public:
 
     void update(WorldPos camera, float dt);
     void set_foci(std::span<const Sage2WorldPosition> foci);
-    // Swaps the GPU owner (graphics created or destroyed while a world is open);
-    // everything resident is handed to the new sink.
+    // Swaps the GPU owner (graphics created or destroyed while a world is open). Page data is
+    // not kept once it is on the GPU, so resident nodes stream again for a new sink; their
+    // colliders stay meanwhile. Waits for decodes that still write to the old owner's memory.
     void set_sink(NodeSink* sink);
     void set_settings(const Sage2WorldSettings& s) noexcept { settings_ = s; fit_ceiling_ = 1.0; ++draw_revision_; }
     [[nodiscard]] const Sage2WorldSettings& settings() const noexcept { return settings_; }
@@ -88,6 +87,8 @@ public:
     [[nodiscard]] Sage2WorldStats stats() const;
     void nodes_snapshot(std::vector<Sage2WorldNodeInfo>& out) const;
     [[nodiscard]] Sage2WorldSurfaceSample sample_surface(WorldPos p) const;
+    // First crossing of the generated ground and its edits, resident or not. Direction must be unit length.
+    [[nodiscard]] bool raycast_ground(WorldPos from, math::Vec3 direction, float max_distance, GroundHit& out) const;
 
     [[nodiscard]] const Generator& generator() const noexcept { return generator_; }
     [[nodiscard]] WorldPos render_origin() const noexcept { return origin_; }
@@ -98,6 +99,10 @@ public:
     [[nodiscard]] std::uint32_t node_count() const noexcept { return static_cast<std::uint32_t>(nodes_.size()); }
     [[nodiscard]] std::vector<SurfaceTile> take_surface_tiles(std::uint32_t max);
     [[nodiscard]] const std::array<float, kBiomes>& camera_biome() const noexcept { return camera_biome_; }
+    // Grades of all biomes, one cube after another. A cube set here replaces the biome file's own; null brings that back.
+    void set_grade(std::uint32_t biome, const render::ColorLut* cube);
+    [[nodiscard]] std::vector<std::uint64_t> grade_texels() const;
+    [[nodiscard]] std::uint32_t grade_revision() const noexcept { return grade_revision_; }
     // Extra main-thread streaming work done by the renderer on this frame's behalf.
     void account_main_ns(std::uint64_t ns) noexcept { frame_ns_ += ns; }
     void set_draw_counters(std::uint32_t meshes, std::uint32_t impostors, std::uint32_t grass) noexcept { meshes_drawn_ = meshes; impostors_drawn_ = impostors; grass_drawn_ = grass; }
@@ -106,8 +111,8 @@ private:
     enum class Phase : std::uint8_t { Unloaded, Loading, Resident };
     struct NodeState {
         Phase phase{Phase::Unloaded};
-        bool drawn{}, stale{}, overridden{};
-        std::uint32_t foci{}, ticket{};
+        bool drawn{}, stale{}, overridden{}, on_gpu{};
+        std::uint32_t foci{}, ticket{}, pages{};
         std::uint8_t failures{};
         std::uint64_t last_wanted{}, deadline_ns{}, retry_frame{};
         std::unique_ptr<NodeData> data;
@@ -120,13 +125,14 @@ private:
         std::uint32_t node{}, ticket{};
         bool generate{}, wants_collider{}, ok{};
         std::shared_ptr<const OverrideSet> overrides;
+        std::shared_ptr<PageArena> arena;
         std::unique_ptr<std::byte[]> stored; // not zeroed: the I/O thread takes the page faults
         std::unique_ptr<NodeData> data;
         ColliderSink::Shape shape, prop_shape;
     };
     struct SurfaceJob { World* world{}; SurfaceTile tile; std::uint32_t revision{}; std::shared_ptr<const OverrideSet> overrides; };
 
-    World(const Generator& g, core::JobSystem* jobs, ColliderSink* physics, NodeSink* sink) : generator_{g}, jobs_{jobs}, physics_{physics}, sink_{sink} {}
+    World(const Generator& g, core::JobSystem* jobs, ColliderSink* physics, NodeSink* sink) : generator_{g}, jobs_{jobs}, physics_{physics}, sink_{sink} { if (sink) arena_ = sink->arena(); }
     [[nodiscard]] bool read_index(const std::string& path);
     [[nodiscard]] bool decode(Load& load) const;
     void run_load(std::unique_ptr<Load> load) noexcept;
@@ -145,6 +151,7 @@ private:
     core::JobSystem* jobs_{};
     ColliderSink* physics_{};
     NodeSink* sink_{};
+    std::shared_ptr<PageArena> arena_;
     Sage2WorldSettings settings_{default_world_settings()};
     std::vector<NodeDesc> nodes_;
     std::vector<Record> records_;
@@ -172,6 +179,8 @@ private:
     WorldPos origin_{}, camera_{}, camera_velocity_{};
     bool has_camera_{};
     std::array<float, kBiomes> camera_biome_{1, 0, 0, 0, 0};
+    std::array<std::unique_ptr<const render::ColorLut>, kBiomes> grades_;
+    std::uint32_t grade_revision_{1};
     std::vector<DrawItem> draw_;
     std::uint64_t draw_hash_{}, draw_revision_{1}, frame_{};
     bool drew_fallback_{}, stalled_{}, refused_{};
@@ -181,7 +190,7 @@ private:
 
     std::uint32_t resident_{}, pages_{}, peak_pages_{}, colliders_{}, rebases_{}, surface_uploaded_{};
     std::uint32_t meshes_drawn_{}, impostors_drawn_{}, grass_drawn_{}, prop_count_{}, foliage_count_{};
-    std::uint64_t streamed_{}, evicted_{}, generated_{}, stalls_{}, failures_{}, fallback_frames_{};
+    std::uint64_t streamed_{}, evicted_{}, generated_{}, stalls_{}, failures_{}, fallback_frames_{}, pages_direct_{}, pages_copied_{};
     std::uint64_t frame_ns_{};
     std::vector<float> main_ms_;
     std::size_t main_head_{};

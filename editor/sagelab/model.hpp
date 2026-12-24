@@ -6,15 +6,19 @@
 #include "theme.hpp"
 #include <sage2/sage2_graphics_abi.h>
 #include <sage2/sage2_lookdev_abi.h>
+#include <sage2/sage2_world_abi.h>
 #include <QString>
 #include <QJsonObject>
 #include <array>
 
 namespace lab {
+// Positions stay 64-bit from the engine to the undo stack and back.
+using Pose = Sage2WorldTransform;
+
 struct EntityView {
     Sage2Entity id{};
     QString name;
-    Sage2Transform transform{};
+    Pose transform{};
     bool hasRenderable{};
     Sage2Renderable renderable{};
     Sage2Entity parent{SAGE2_INVALID_ENTITY};

@@ -84,13 +84,16 @@ WorldLook world_look(const world::World& world, const Sage2AtmosphereSettings& u
     a.sun_disc_radius_deg = 0.0f; // the disc is drawn analytically; a LUT texel is far too coarse
     a.camera_altitude_km = static_cast<float>(std::clamp(camera.y * 0.001, 0.002, 20.0));
     if (!world.settings().biome_atmosphere) return out;
-    const auto look = world::blend_look(world.camera_biome());
+    const auto look = world::blend_look(world.camera_biome(), world.generator().biomes());
     a.sun_elevation_deg = look.sun_elevation; a.sun_azimuth_deg = look.sun_azimuth; a.sun_intensity = look.sun_intensity;
     a.rayleigh_scale = look.rayleigh; a.mie_scale = look.mie; a.aerial_strength = user.aerial_strength * look.aerial;
     out.exposure_ev = look.exposure_ev;
     out.grade = true;
     for (int i = 0; i < 3; ++i) { out.gain_sat[i] = look.gain[i]; out.lift_con[i] = look.lift[i]; }
     out.gain_sat[3] = look.saturation; out.lift_con[3] = look.contrast;
+    float total = 1e-6f;
+    for (const float w : world.camera_biome()) total += w;
+    for (std::size_t b = 0; b < world.camera_biome().size(); ++b) out.cubes[b] = world.camera_biome()[b] / total;
     out.fog = {look.fog_density * user.aerial_strength, look.fog_base, look.fog_falloff};
     return out;
 }
@@ -134,6 +137,53 @@ bool WorldRenderer::make_buffer(Buf& b, VkDeviceSize bytes, VkBufferUsageFlags u
     b.mapped = info.pMappedData; b.size = ci.size;
     return memory == Memory::Gpu || b.mapped;
 }
+// Host-cached because workers read back what they decode: checksums, validation, colliders.
+class WorldRenderer::StagingPages final : public world::PageArena {
+public:
+    static constexpr std::uint32_t kPages = 512; // 32 MiB; a full pool falls back to the heap and a copy
+    [[nodiscard]] bool create(VmaAllocator allocator) {
+        VkBufferCreateInfo ci{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+        ci.size = VkDeviceSize{kPages} * kClusterPageBytes; ci.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
+        VmaAllocationCreateInfo ai{};
+        ai.usage = VMA_MEMORY_USAGE_AUTO_PREFER_HOST; ai.flags = VMA_ALLOCATION_CREATE_MAPPED_BIT | VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT;
+        VmaAllocationInfo info{};
+        if (vmaCreateBuffer(allocator, &ci, &ai, &buffer_, &alloc_, &info) != VK_SUCCESS) return false;
+        allocator_ = allocator; base_ = static_cast<std::uint32_t*>(info.pMappedData);
+        free_.reset(kPages);
+        return base_ != nullptr;
+    }
+    // The world has let go of every block by now: World::set_sink() waits for its workers.
+    void destroy() noexcept {
+        const std::lock_guard lock{mutex_};
+        if (buffer_) vmaDestroyBuffer(allocator_, buffer_, alloc_);
+        buffer_ = {}; base_ = nullptr;
+    }
+    std::uint32_t* acquire(std::uint32_t pages) noexcept override {
+        const std::lock_guard lock{mutex_};
+        if (!base_) return nullptr;
+        const auto first = free_.allocate(pages);
+        return first == UINT32_MAX ? nullptr : base_ + std::size_t{first} * kClusterPageWords;
+    }
+    void release(std::uint32_t* words, std::uint32_t pages) noexcept override {
+        const std::lock_guard lock{mutex_};
+        if (base_) free_.release(static_cast<std::uint32_t>((words - base_) / kClusterPageWords), pages);
+    }
+    // Makes one decoded page visible to the device and says where it is.
+    [[nodiscard]] Copy source(const std::uint32_t* words, VkDeviceSize to) const {
+        const auto at = static_cast<VkDeviceSize>(words - base_) * 4u;
+        (void)vmaFlushAllocation(allocator_, alloc_, at, kClusterPageBytes);
+        return {buffer_, at, to, kClusterPageBytes};
+    }
+private:
+    std::mutex mutex_;
+    Ranges free_;
+    VmaAllocator allocator_{};
+    VkBuffer buffer_{};
+    VmaAllocation alloc_{};
+    std::uint32_t* base_{};
+};
+std::shared_ptr<world::PageArena> WorldRenderer::arena() { return staging_pages_; }
+
 void WorldRenderer::free_buffer(Buf& b) noexcept {
     if (b.buffer) vmaDestroyBuffer(allocator_, b.buffer, b.alloc);
     b = {};
@@ -297,6 +347,7 @@ bool WorldRenderer::initialize(VkDevice device, const VolkDeviceTable* d, VmaAll
     auto* table = static_cast<std::uint32_t*>(page_table_.mapped);
     for (std::uint32_t i = 0; i < pool_slots_; ++i) table[i] = i; // pages upload before the first draw that uses them
     cluster_ranges_.reset(cluster_capacity); static_ranges_.reset(kStaticPages); prop_ranges_.reset(kPropCapacity); foliage_ranges_.reset(kFoliageCapacity);
+    if (auto pages = std::make_shared<StagingPages>(); pages->create(allocator)) staging_pages_ = std::move(pages); // else pages are copied
     free_slots_.clear();
     for (std::uint32_t i = page_budget; i-- > 0;) free_slots_.push_back(kStaticPages + i);
 
@@ -339,6 +390,8 @@ void WorldRenderer::destroy() noexcept {
     for (auto& v : csm_layer_) { if (v) d_->vkDestroyImageView(device_, v, nullptr); v = {}; }
     if (csm_) vmaDestroyImage(allocator_, csm_, csm_alloc_);
     layout_ = {}; pool_desc_ = {}; set_layout_ = light_layout_ = {}; csm_sampler_ = {}; csm_view_ = {}; csm_ = {}; csm_alloc_ = {};
+    held_.clear(); recorded_held_.clear();
+    if (staging_pages_) { staging_pages_->destroy(); staging_pages_.reset(); }
     nodes_.clear(); uploads_.clear(); recorded_.clear(); mesh_pages_.clear(); scene_meshes_.clear(); free_slots_.clear(); lamps_.clear();
     csm_ready_ = has_previous_ = has_proxy_ = false;
     proxy_revision_ = light_revision_ = 0;
@@ -509,13 +562,17 @@ void WorldRenderer::trim_scene_meshes() {
 // The submission serial only advances when a frame reaches the queue. If the frame that
 // carried the last page copies never did, those pages are still missing on the GPU.
 void WorldRenderer::requeue_unsubmitted(std::uint64_t serial) {
-    if (!recorded_.empty() && serial == recorded_serial_) uploads_.insert(uploads_.begin(), recorded_.begin(), recorded_.end());
+    if (serial == recorded_serial_) {
+        uploads_.insert(uploads_.begin(), recorded_.begin(), recorded_.end());
+        std::move(recorded_held_.begin(), recorded_held_.end(), std::back_inserter(held_));
+    }
     recorded_.clear();
+    recorded_held_.clear(); // that frame's fence has signalled, so workers may write there again
 }
 float WorldRenderer::usage() const { return std::max({cluster_ranges_.usage(), prop_ranges_.usage(), foliage_ranges_.usage()}); }
 
 // ---- Node residency ------------------------------------------------------------
-bool WorldRenderer::commit_node(std::uint32_t node, const world::NodeData& data) {
+bool WorldRenderer::commit_node(std::uint32_t node, world::NodeData& data) {
     if (!device_) return false;
     if (nodes_.size() <= node) nodes_.resize(std::size_t{node} + 1);
     if (nodes_[node].live) release_node(node);
@@ -537,7 +594,7 @@ bool WorldRenderer::commit_node(std::uint32_t node, const world::NodeData& data)
     for (std::uint32_t i = 0; i < pages; ++i) {
         n.slots.push_back(free_slots_.back());
         free_slots_.pop_back();
-        uploads_.push_back({node, n.slots.back(), data.pages.data() + std::size_t{i} * kClusterPageWords});
+        uploads_.push_back({node, n.slots.back(), data.page_words() + std::size_t{i} * kClusterPageWords, static_cast<bool>(data.staged)});
     }
     if (n.cluster_count) {
         auto* out = static_cast<GpuClusterDesc*>(clusters_.mapped) + n.clusters;
@@ -552,6 +609,8 @@ bool WorldRenderer::commit_node(std::uint32_t node, const world::NodeData& data)
         std::memcpy(static_cast<world::FoliagePoint*>(foliage_.mapped) + n.foliage, data.foliage.data(), data.foliage.size() * sizeof(world::FoliagePoint));
         (void)vmaFlushAllocation(allocator_, foliage_.alloc, VkDeviceSize{n.foliage} * sizeof(world::FoliagePoint), data.foliage.size() * sizeof(world::FoliagePoint));
     }
+    if (pages) held_.push_back({node, std::move(data.pages), std::move(data.staged)});
+    data.pages.clear();
     n.live = true;
     nodes_[node] = std::move(n);
     return true;
@@ -561,6 +620,8 @@ void WorldRenderer::release_node(std::uint32_t node) {
     auto& n = nodes_[node];
     std::erase_if(uploads_, [&](const Upload& u) { return u.node == node; });
     std::erase_if(recorded_, [&](const Upload& u) { return u.node == node; });
+    std::erase_if(held_, [&](const Held& h) { return h.node == node; });
+    std::erase_if(recorded_held_, [&](const Held& h) { return h.node == node; });
     free_slots_.insert(free_slots_.end(), n.slots.begin(), n.slots.end());
     cluster_ranges_.release(n.clusters, n.cluster_count);
     prop_ranges_.release(n.props, n.prop_count);
@@ -779,26 +840,33 @@ Sage2Result WorldRenderer::record(RenderGraph& rg, const Frame& frame) {
     const std::uint32_t instances = build_instances(world, frame);
     gather_lights_and_proxies(world, eye);
 
-    // Every committed page is recorded this frame: staging ring first, a one-frame
-    // buffer for the backlog after attaching to an already streamed world.
+    // Every committed page is recorded this frame. Streamed ones already lie in staging memory;
+    // the rest goes through the ring, or a one-frame buffer when there is more than the ring holds.
     copies_.clear();
-    std::size_t next = 0;
-    for (; next < uploads_.size(); ++next) {
-        const auto slice = frame.staging->allocate(kClusterPageBytes, 256, frame.serial);
-        if (!slice || !slice->mapped) break;
-        std::memcpy(slice->mapped, uploads_[next].words, kClusterPageBytes);
+    std::vector<const Upload*> spill;
+    for (const auto& u : uploads_) {
+        const VkDeviceSize to = VkDeviceSize{u.slot} * kClusterPageBytes;
+        if (u.staged) { copies_.push_back(staging_pages_->source(u.words, to)); continue; }
+        Result<StagingSlice> slice = std::unexpected(SAGE2_ERROR_CAPACITY);
+        if (spill.empty()) slice = frame.staging->allocate(kClusterPageBytes, 256, frame.serial);
+        if (!slice || !slice->mapped) { spill.push_back(&u); continue; }
+        std::memcpy(slice->mapped, u.words, kClusterPageBytes);
         (void)frame.staging->flush(*slice);
-        copies_.push_back({slice->buffer, slice->offset, VkDeviceSize{uploads_[next].slot} * kClusterPageBytes, kClusterPageBytes});
+        copies_.push_back({slice->buffer, slice->offset, to, kClusterPageBytes});
     }
-    if (next < uploads_.size()) {
-        if (!make_buffer(burst_, (uploads_.size() - next) * kClusterPageBytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, Memory::Upload)) return SAGE2_ERROR_CAPACITY;
-        for (VkDeviceSize at = 0; next < uploads_.size(); ++next, at += kClusterPageBytes) {
-            std::memcpy(static_cast<std::byte*>(burst_.mapped) + at, uploads_[next].words, kClusterPageBytes);
-            copies_.push_back({burst_.buffer, at, VkDeviceSize{uploads_[next].slot} * kClusterPageBytes, kClusterPageBytes});
+    if (!spill.empty()) {
+        if (!make_buffer(burst_, spill.size() * kClusterPageBytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, Memory::Upload)) return SAGE2_ERROR_CAPACITY;
+        VkDeviceSize at = 0;
+        for (const auto* u : spill) {
+            std::memcpy(static_cast<std::byte*>(burst_.mapped) + at, u->words, kClusterPageBytes);
+            copies_.push_back({burst_.buffer, at, VkDeviceSize{u->slot} * kClusterPageBytes, kClusterPageBytes});
+            at += kClusterPageBytes;
         }
         (void)vmaFlushAllocation(allocator_, burst_.alloc, 0, VK_WHOLE_SIZE);
     }
     recorded_ = std::move(uploads_);
+    recorded_held_ = std::move(held_);
+    held_.clear();
     recorded_serial_ = frame.serial;
     uploads_.clear();
     instance_bytes_ = VkDeviceSize{instances} * sizeof(GpuVisInstance);

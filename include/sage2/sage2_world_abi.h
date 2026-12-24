@@ -37,6 +37,7 @@ typedef struct Sage2WorldCookDesc {
     uint64_t seed;
     uint32_t flags;      /* must be 0 */
     uint32_t reserved;
+    Sage2StringView utf8_biomes; /* text of a biome file (docs/BIOMES.md); all zero: the built-in biomes */
 } Sage2WorldCookDesc;
 
 typedef struct Sage2WorldCookResult {
@@ -98,6 +99,8 @@ typedef struct Sage2WorldStats {
     float io_p50_ms;
     float io_p95_ms;
     float io_max_ms;
+    uint64_t pages_decoded_in_place; /* 64 KiB pages workers wrote straight into GPU staging memory */
+    uint64_t pages_copied;           /* pages that needed a main-thread copy instead */
 } Sage2WorldStats;
 
 typedef struct Sage2WorldSurfaceSample {
@@ -178,6 +181,15 @@ typedef struct Sage2WorldApi {
     Sage2Result (SAGE2_CDECL *overrides_snapshot)(Sage2Engine, Sage2WorldOverride*, uint64_t* ids, uint32_t capacity, uint32_t* count);
     /* 64-bit ray against physics bodies and every streamed collider (level-0 ground, solid props). */
     Sage2Result (SAGE2_CDECL *raycast)(Sage2Engine, const Sage2WorldRay*, Sage2WorldRayHit*);
+    /* SAGE2_ERROR_ARGUMENT if the text is not a usable biome file. `message` then says why, with the
+     * line, cut to capacity - 1 bytes and terminated; it is empty otherwise and may be null. */
+    Sage2Result (SAGE2_CDECL *biomes_check)(Sage2StringView utf8_biomes, char* message, uint32_t capacity);
+    /* The open world's biome file, or the built-in one if no world is open. Two-call pattern; no terminator. */
+    Sage2Result (SAGE2_CDECL *biomes_text)(Sage2Engine, char* utf8, uint32_t capacity, uint32_t* length);
+    /* Grades one biome of the open world with an Adobe .cube text (3D, 2 to 64 a side, display-encoded
+     * sRGB) instead of the biome file's own grade; an empty view brings that back. Kept until the world
+     * closes. A text that is not a cube gives SAGE2_ERROR_ARGUMENT and a message as in biomes_check. */
+    Sage2Result (SAGE2_CDECL *grade_cube_set)(Sage2Engine, uint32_t biome, Sage2StringView utf8_cube, char* message, uint32_t capacity);
 } Sage2WorldApi;
 
 #ifdef __cplusplus
@@ -187,12 +199,12 @@ SAGE2_EXPORT Sage2Result SAGE2_CDECL sage2_get_world_api(uint32_t abi_version, u
 }
 static_assert(sizeof(Sage2WorldTransform) == 56, "Sage2WorldTransform layout");
 static_assert(sizeof(Sage2WorldSettings) == 48, "Sage2WorldSettings layout");
-static_assert(sizeof(Sage2WorldApi) == 160, "Sage2WorldApi layout");
+static_assert(sizeof(Sage2WorldApi) == 184, "Sage2WorldApi layout");
 #else
 SAGE2_EXPORT Sage2Result SAGE2_CDECL sage2_get_world_api(uint32_t abi_version, uint32_t struct_size,
                                                          Sage2WorldApi* out_api);
 _Static_assert(sizeof(Sage2WorldTransform) == 56, "Sage2WorldTransform layout");
 _Static_assert(sizeof(Sage2WorldSettings) == 48, "Sage2WorldSettings layout");
-_Static_assert(sizeof(Sage2WorldApi) == 160, "Sage2WorldApi layout");
+_Static_assert(sizeof(Sage2WorldApi) == 184, "Sage2WorldApi layout");
 #endif
 #endif

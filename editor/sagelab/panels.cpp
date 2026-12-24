@@ -308,7 +308,7 @@ Inspector::Inspector(QWidget* parent) : QWidget(parent) {
     transform->addRow("Scale", scale_);
     transform->addHeaderAction(toolButton(Glyph::Reset, "Reset transform", [this] {
         if (!transformReset || !entity_) return;
-        Sage2Transform identity{};
+        Pose identity{};
         identity.rotation.w = 1;
         identity.scale = {1, 1, 1};
         identity.position = current().position;
@@ -497,7 +497,7 @@ void Inspector::showEntity(const EntityView& e, const std::vector<AssetView>& as
     syncing_ = false;
 }
 
-void Inspector::updateTransform(const Sage2Transform& t) {
+void Inspector::updateTransform(const Pose& t) {
     const bool was = syncing_;
     syncing_ = true;
     position_->setValue({t.position.x, t.position.y, t.position.z});
@@ -512,10 +512,10 @@ void Inspector::updateTransform(const Sage2Transform& t) {
     syncing_ = was;
 }
 
-Sage2Transform Inspector::current() const {
-    Sage2Transform t{};
+Pose Inspector::current() const {
+    Pose t{};
     const auto p = position_->value(), s = scale_->value();
-    t.position = {static_cast<float>(p[0]), static_cast<float>(p[1]), static_cast<float>(p[2])};
+    t.position = {p[0], p[1], p[2]};
     t.scale = {static_cast<float>(s[0]), static_cast<float>(s[1]), static_cast<float>(s[2])};
     const auto euler = rotation_->value();
     const auto stored = toEuler(lastRotation_);

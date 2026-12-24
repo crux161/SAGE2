@@ -850,7 +850,10 @@ Sage2Result SAGE2_CDECL vp_pick_ray(Sage2Engine token, float norm_x, float norm_
     return access(token, [&](Engine& engine) -> Result<void> {
 #ifdef SAGE2_WITH_GRAPHICS
         if (!engine.renderer) return std::unexpected(SAGE2_GRAPHICS_STATE);
-        return copy_result(engine.renderer->pick_ray(engine.assets, engine.scene, norm_x, norm_y, aspect), out);
+        const auto hit = engine.renderer->pick_ray(engine.assets, engine.scene, norm_x, norm_y, aspect);
+        if (!hit) return std::unexpected(hit.error());
+        *out = {hit->entity, {static_cast<float>(hit->position.x), static_cast<float>(hit->position.y), static_cast<float>(hit->position.z)}, hit->normal, hit->distance, hit->gizmo_axis};
+        return {};
 #else
         (void)engine; (void)norm_x; (void)norm_y; (void)aspect; return std::unexpected(SAGE2_GRAPHICS_UNSUPPORTED);
 #endif
@@ -864,7 +867,56 @@ Sage2Result SAGE2_CDECL vp_gizmo_drag(Sage2Engine token, Sage2Entity entity,
     return access(token, [&](Engine& engine) -> Result<void> {
 #ifdef SAGE2_WITH_GRAPHICS
         if (!engine.renderer) return std::unexpected(SAGE2_GRAPHICS_STATE);
-        return copy_result(engine.renderer->gizmo_drag(engine.scene, entity, mode, axis,
+        const auto t = engine.renderer->gizmo_drag(engine.assets, engine.scene, entity, mode, axis, prev_nx, prev_ny, cur_nx, cur_ny, aspect);
+        if (!t) return std::unexpected(t.error());
+        *out = {{static_cast<float>(t->position.x), static_cast<float>(t->position.y), static_cast<float>(t->position.z)}, t->rotation, t->scale};
+        return {};
+#else
+        (void)engine; (void)entity; (void)mode; (void)axis; (void)prev_nx; (void)prev_ny;
+        (void)cur_nx; (void)cur_ny; (void)aspect; return std::unexpected(SAGE2_GRAPHICS_UNSUPPORTED);
+#endif
+    });
+}
+Sage2Result SAGE2_CDECL vp_pick_ray_world(Sage2Engine token, float norm_x, float norm_y, float aspect,
+                                          Sage2WorldPickResult* out) noexcept {
+    if (!out) return SAGE2_ERROR_ARGUMENT;
+    return access(token, [&](Engine& engine) -> Result<void> {
+#ifdef SAGE2_WITH_GRAPHICS
+        if (!engine.renderer) return std::unexpected(SAGE2_GRAPHICS_STATE);
+        const auto picked = engine.renderer->pick_ray(engine.assets, engine.scene, norm_x, norm_y, aspect);
+        if (!picked) return std::unexpected(picked.error());
+        *out = *picked;
+        if (!engine.world || out->hit == SAGE2_PICK_GIZMO) return {}; // handles draw over the ground
+        const auto eye = engine.renderer->eye();
+        const auto dir = engine.renderer->view_ray(norm_x, norm_y, aspect);
+        // An entity standing on the ground touches it: the ground has to be clearly in front to win.
+        const bool on_entity = out->hit == SAGE2_PICK_ENTITY;
+        const float far = std::min(engine.renderer->camera().far_plane, 20000.0f);
+        const float reach = on_entity ? std::max(out->distance - 0.05f - out->distance * 0.002f, 0.0f) : far;
+        world::GroundHit ground{};
+        bool found = engine.world->raycast_ground({eye.x, eye.y, eye.z}, dir, reach, ground);
+        PhysicsWorld::RayHit solid{};
+        if (reach > 0.0f && engine.physics.raycast(eye, dir, reach, solid) && solid.entity == SAGE2_INVALID_ENTITY && (!found || solid.distance < ground.distance)) {
+            ground = {{solid.position.x, solid.position.y, solid.position.z}, solid.normal, solid.distance};
+            found = true;
+        }
+        if (found) *out = {SAGE2_INVALID_ENTITY, {ground.position.x, ground.position.y, ground.position.z}, {ground.normal.x, ground.normal.y, ground.normal.z},
+                           ground.distance, SAGE2_GIZMO_AXIS_NONE, SAGE2_PICK_WORLD};
+        return {};
+#else
+        (void)engine; (void)norm_x; (void)norm_y; (void)aspect; return std::unexpected(SAGE2_GRAPHICS_UNSUPPORTED);
+#endif
+    });
+}
+Sage2Result SAGE2_CDECL vp_gizmo_drag_world(Sage2Engine token, Sage2Entity entity,
+                                            std::uint32_t mode, std::uint32_t axis,
+                                            float prev_nx, float prev_ny, float cur_nx, float cur_ny,
+                                            float aspect, Sage2WorldTransform* out) noexcept {
+    if (!out) return SAGE2_ERROR_ARGUMENT;
+    return access(token, [&](Engine& engine) -> Result<void> {
+#ifdef SAGE2_WITH_GRAPHICS
+        if (!engine.renderer) return std::unexpected(SAGE2_GRAPHICS_STATE);
+        return copy_result(engine.renderer->gizmo_drag(engine.assets, engine.scene, entity, mode, axis,
                                                        prev_nx, prev_ny, cur_nx, cur_ny, aspect), out);
 #else
         (void)engine; (void)entity; (void)mode; (void)axis; (void)prev_nx; (void)prev_ny;
@@ -1597,7 +1649,7 @@ template<class F> Sage2Result world_access(Sage2Engine token, F&& operation) {
     });
 }
 Sage2Result SAGE2_CDECL wd_cook(Sage2Engine token, Sage2StringView path, const Sage2WorldCookDesc* desc, Sage2WorldCookResult* out) noexcept {
-    if (!desc || !out || !text_view(path) || desc->flags) return SAGE2_ERROR_ARGUMENT;
+    if (!desc || !out || !text_view(path) || desc->flags || (desc->utf8_biomes.len && !desc->utf8_biomes.data)) return SAGE2_ERROR_ARGUMENT;
     return access(token, [&](Engine& engine) { return copy_result(world::cook_world(std::string(path.data, path.len), *desc, &engine.jobs), out); });
 }
 Sage2Result SAGE2_CDECL wd_open(Sage2Engine token, Sage2StringView path) noexcept {
@@ -1627,6 +1679,35 @@ Sage2Result SAGE2_CDECL wd_settings_set(Sage2Engine token, const Sage2WorldSetti
     if (!value || !world::valid_world_settings(*value)) return SAGE2_ERROR_ARGUMENT;
     return world_access(token, [&](Engine&, world::World& w) -> Result<void> { w.set_settings(*value); return {}; });
 }
+Sage2Result SAGE2_CDECL wd_biomes_check(Sage2StringView text, char* message, std::uint32_t capacity) noexcept {
+    if (message && capacity) message[0] = '\0';
+    if ((text.len && !text.data) || text.reserved) return SAGE2_ERROR_ARGUMENT;
+    std::string error;
+    if (world::BiomeGraph::parse({text.data, text.len}, error)) return SAGE2_OK;
+    if (message && capacity) message[error.copy(message, capacity - 1u)] = '\0';
+    return SAGE2_ERROR_ARGUMENT;
+}
+Sage2Result SAGE2_CDECL wd_biomes_text(Sage2Engine token, char* out, std::uint32_t capacity, std::uint32_t* length) noexcept {
+    if (!length || (capacity && !out)) return SAGE2_ERROR_ARGUMENT;
+    return access(token, [&](Engine& engine) -> Result<void> {
+        const auto& text = (engine.world ? engine.world->generator().biomes() : *world::BiomeGraph::standard()).text;
+        *length = static_cast<std::uint32_t>(text.size());
+        if (!capacity) return {};
+        if (capacity < text.size()) return std::unexpected(SAGE2_ERROR_CAPACITY);
+        text.copy(out, text.size());
+        return {};
+    });
+}
+Sage2Result SAGE2_CDECL wd_grade_cube(Sage2Engine token, std::uint32_t biome, Sage2StringView text, char* message, std::uint32_t capacity) noexcept {
+    if (message && capacity) message[0] = '\0';
+    if (biome >= SAGE2_BIOME_COUNT || (text.len && !text.data) || text.reserved) return SAGE2_ERROR_ARGUMENT;
+    render::ColorLut cube;
+    if (std::string error; text.len && !render::parse_cube({text.data, text.len}, cube, error)) {
+        if (message && capacity) message[error.copy(message, capacity - 1u)] = '\0';
+        return SAGE2_ERROR_ARGUMENT;
+    }
+    return world_access(token, [&](Engine&, world::World& world) -> Result<void> { world.set_grade(biome, text.len ? &cube : nullptr); return {}; });
+}
 Sage2Result SAGE2_CDECL wd_stats_get(Sage2Engine token, Sage2WorldStats* out) noexcept {
     if (!out) return SAGE2_ERROR_ARGUMENT;
     return world_access(token, [&](Engine&, world::World& w) -> Result<void> { *out = w.stats(); return {}; });
@@ -1643,7 +1724,10 @@ Sage2Result SAGE2_CDECL wd_camera_set(Sage2Engine token, const Sage2WorldPositio
         auto camera = *lens;
         camera.position = {static_cast<float>(position->x), static_cast<float>(position->y), static_cast<float>(position->z)};
 #ifdef SAGE2_WITH_GRAPHICS
-        if (engine.renderer) { if (auto r = engine.renderer->set_camera(camera); !r) return r; }
+        if (engine.renderer) {
+            if (auto r = engine.renderer->set_camera(camera); !r) return r;
+            engine.renderer->set_world_camera({position->x, position->y, position->z}); // picks between frames use it too
+        }
 #endif
         engine.world_lens = camera;
         engine.world_camera = {position->x, position->y, position->z};
@@ -1850,7 +1934,7 @@ Sage2Result SAGE2_CDECL sage2_get_world_api(uint32_t version, uint32_t size, Sag
         SAGE2_WORLD_ABI_VERSION, sizeof(Sage2WorldApi),
         sage2::wd_cook, sage2::wd_open, sage2::wd_close, sage2::wd_settings_get, sage2::wd_settings_set, sage2::wd_stats_get,
         sage2::wd_set_foci, sage2::wd_camera_set, sage2::wd_camera_get, sage2::wd_update, sage2::wd_entity_get, sage2::wd_entity_set,
-        sage2::wd_sample, sage2::wd_route, sage2::wd_override_add, sage2::wd_override_remove, sage2::wd_nodes, sage2::wd_overrides, sage2::wd_raycast,
+        sage2::wd_sample, sage2::wd_route, sage2::wd_override_add, sage2::wd_override_remove, sage2::wd_nodes, sage2::wd_overrides, sage2::wd_raycast, sage2::wd_biomes_check, sage2::wd_biomes_text, sage2::wd_grade_cube,
     };
     return SAGE2_OK;
 }
@@ -1941,6 +2025,7 @@ Sage2Result SAGE2_CDECL sage2_get_viewport_api(uint32_t version, uint32_t size, 
     *output = Sage2ViewportApi{
         SAGE2_VIEWPORT_ABI_VERSION, sizeof(Sage2ViewportApi),
         sage2::vp_overlay_get, sage2::vp_overlay_set, sage2::vp_pick_ray, sage2::vp_gizmo_drag,
+        sage2::vp_pick_ray_world, sage2::vp_gizmo_drag_world,
     };
     return SAGE2_OK;
 }

@@ -40,6 +40,7 @@ struct WorldLook {
     bool grade{};
     float gain_sat[4]{1, 1, 1, 1};
     float lift_con[4]{0, 0, 0, 1};
+    float cubes[8]{}; // how much of each biome's colour cube
     HeightFog fog{};
 };
 [[nodiscard]] WorldLook world_look(const world::World& world, const Sage2AtmosphereSettings& user, world::WorldPos camera) noexcept;
@@ -72,7 +73,8 @@ public:
     void destroy() noexcept;
     [[nodiscard]] std::uint32_t page_budget() const noexcept { return page_budget_; }
 
-    bool commit_node(std::uint32_t node, const world::NodeData& data) override;
+    bool commit_node(std::uint32_t node, world::NodeData& data) override;
+    std::shared_ptr<world::PageArena> arena() override;
     void release_node(std::uint32_t node) override;
     [[nodiscard]] float usage() const override;
 
@@ -108,7 +110,9 @@ private:
         SceneProxyBvh bvh; world::WorldPos origin{}; std::atomic<bool> done{false};
         std::vector<std::uint32_t> pending; std::size_t next{}, item{}; std::uint32_t boxes{}; std::vector<Lamp> lamps; bool submitted{};
     };
-    struct Upload { std::uint32_t node{}, slot{}; const std::uint32_t* words{}; };
+    struct Upload { std::uint32_t node{}, slot{}; const std::uint32_t* words{}; bool staged{}; };
+    struct Held { std::uint32_t node{}; std::vector<std::uint32_t> heap; world::StagedPages staged; }; // page words until the GPU has them
+    class StagingPages;
     struct Copy { VkBuffer src{}; VkDeviceSize src_offset{}, dst_offset{}, bytes{}; };
 
     [[nodiscard]] bool make_buffer(Buf& b, VkDeviceSize bytes, VkBufferUsageFlags usage, Memory memory);
@@ -150,6 +154,8 @@ private:
     Ranges cluster_ranges_, prop_ranges_, foliage_ranges_, static_ranges_;
     std::vector<NodeGpu> nodes_;
     std::vector<Upload> uploads_, recorded_; // recorded_ waits for proof that its frame was submitted
+    std::vector<Held> held_, recorded_held_;
+    std::shared_ptr<StagingPages> staging_pages_;
     std::uint64_t recorded_serial_{}, frame_{};
     std::vector<MeshPages> mesh_pages_; // source words, kept so an unsubmitted upload can be repeated
     std::map<Sage2AssetHandle, SceneMesh> scene_meshes_;

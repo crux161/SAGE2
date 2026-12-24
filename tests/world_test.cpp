@@ -325,10 +325,52 @@ void roadside() {
     }
 }
 
+// Staging memory as a renderer lends it: a small pool, poisoned whenever a block changes hands.
+struct TestArena final : PageArena {
+    static constexpr std::uint32_t kPages = 48, kPoison = 0xdeadbeefu;
+    std::mutex mutex;
+    std::vector<std::uint32_t> words = std::vector<std::uint32_t>(std::size_t{kPages} * render::kClusterPageWords, kPoison);
+    std::vector<std::uint8_t> used = std::vector<std::uint8_t>(kPages);
+    std::uint32_t handed_out{}, refused{}, held{};
+    std::uint32_t* acquire(std::uint32_t pages) noexcept override {
+        const std::lock_guard lock{mutex};
+        std::uint32_t run = 0;
+        for (std::uint32_t i = 0; i < kPages; ++i) {
+            run = used[i] ? 0u : run + 1u;
+            if (run < pages) continue;
+            const std::uint32_t first = i + 1u - pages;
+            std::fill_n(used.begin() + first, pages, std::uint8_t{1});
+            for (std::uint32_t w = 0; w < pages * render::kClusterPageWords; w += 97) CHECK(words[std::size_t{first} * render::kClusterPageWords + w] == kPoison); // nobody wrote after letting go
+            ++handed_out; held += pages;
+            return words.data() + std::size_t{first} * render::kClusterPageWords;
+        }
+        ++refused;
+        return nullptr;
+    }
+    void release(std::uint32_t* at, std::uint32_t pages) noexcept override {
+        const std::lock_guard lock{mutex};
+        const auto first = static_cast<std::size_t>(at - words.data()) / render::kClusterPageWords;
+        for (std::uint32_t i = 0; i < pages; ++i) { CHECK(used[first + i]); used[first + i] = 0; }
+        std::fill_n(at, std::size_t{pages} * render::kClusterPageWords, kPoison);
+        held -= pages;
+    }
+};
 struct Sink final : NodeSink {
-    std::vector<std::uint8_t> live; std::uint32_t commits{}, releases{};
-    bool commit_node(std::uint32_t n, const NodeData&) override { if (live.size() <= n) live.resize(n + 1); CHECK(!live[n]); live[n] = 1; ++commits; return true; }
-    void release_node(std::uint32_t n) override { CHECK(live[n]); live[n] = 0; ++releases; }
+    std::vector<std::uint8_t> live; std::uint32_t commits{}, releases{}, staged{};
+    std::vector<std::vector<std::uint32_t>> pages; // as the GPU would hold them after its copy
+    std::shared_ptr<TestArena> memory = std::make_shared<TestArena>();
+    std::shared_ptr<PageArena> arena() override { return memory; }
+    bool commit_node(std::uint32_t n, NodeData& d) override {
+        if (live.size() <= n) { live.resize(n + 1); pages.resize(n + 1); }
+        CHECK(!live[n]); live[n] = 1; ++commits;
+        staged += static_cast<bool>(d.staged);
+        pages[n].assign(d.page_words(), d.page_words() + std::size_t{d.page_count()} * render::kClusterPageWords);
+        d.staged = {}; d.pages = {};
+        return true;
+    }
+    void release_node(std::uint32_t n) override { CHECK(live[n]); live[n] = 0; pages[n] = {}; ++releases; }
+    // The node as the generator makes it, put together from what the CPU and the GPU each keep.
+    bool holds(World& w, std::uint32_t n, const NodeData& want) const { NodeData cpu; cpu.clusters = w.resident(n)->clusters; cpu.props = w.resident(n)->props; cpu.foliage = w.resident(n)->foliage; cpu.heights = w.resident(n)->heights; cpu.pages = pages[n]; return w.resident(n)->page_count() == 0 && same(cpu, want); }
     std::uint32_t count() const { std::uint32_t c = 0; for (auto v : live) c += v; return c; }
 };
 void settle(World& w, WorldPos p, int frames = 4000) {
@@ -352,7 +394,7 @@ void streaming() {
     core::JobSystem jobs{{4, 2048, 8192, 1}};
     const auto path = (root / "world.s2w").string();
     CHECK(!World::open(path, &jobs, nullptr, nullptr));
-    const auto cooked = cook(path, {1, 0, 0}, &jobs);
+    const auto cooked = cook(path, {1, 0, 0, {}}, &jobs);
     CHECK(cooked);
     std::printf("cook: %u nodes, %u chunks, %.1f -> %.1f MiB, %llu tris, %.2f s\n", cooked->nodes, cooked->chunks, static_cast<double>(cooked->raw_bytes) / 1048576.0,
                 static_cast<double>(cooked->file_bytes) / 1048576.0, static_cast<unsigned long long>(cooked->triangles), cooked->seconds);
@@ -367,7 +409,7 @@ void streaming() {
         CHECK(s.decode_failures == 0 && s.nodes_generated == 0 && s.bytes_read > 0 && s.resident_nodes == sink.count());
         CHECK(s.resident_pages <= s.page_budget);
         // Streamed bytes reproduce the generator exactly.
-        for (const auto& d : w.draw_list()) CHECK(same(*w.resident(d.node), w.generator().cook(w.desc(d.node), {})));
+        for (const auto& d : w.draw_list()) CHECK(sink.holds(w, d.node, w.generator().cook(w.desc(d.node), {})));
         // Second focus 8.5 km away keeps fine cells there while the camera stays put.
         auto fine_near = [&](WorldPos p) {
             std::uint32_t n = 0;
@@ -395,12 +437,12 @@ void streaming() {
         settle(w, a);
         CHECK(w.stats().nodes_generated > 0);
         bool changed = false;
-        for (const auto& d : w.draw_list()) changed = changed || !same(*w.resident(d.node), w.generator().cook(w.desc(d.node), {}));
+        for (const auto& d : w.draw_list()) changed = changed || !sink.holds(w, d.node, w.generator().cook(w.desc(d.node), {}));
         CHECK(changed);
         CHECK(w.remove_override(id) && !w.remove_override(id));
         CHECK(w.sample_surface(a).height == before);
         settle(w, a);
-        for (const auto& d : w.draw_list()) CHECK(same(*w.resident(d.node), w.generator().cook(w.desc(d.node), {})));
+        for (const auto& d : w.draw_list()) CHECK(sink.holds(w, d.node, w.generator().cook(w.desc(d.node), {})));
         // Far too small a budget degrades detail but still settles with full cover.
         auto tight = w.settings();
         tight.vram_page_budget = 600;
@@ -424,6 +466,34 @@ void streaming() {
                     static_cast<unsigned long long>(s.coarse_fallback_frames), static_cast<unsigned long long>(s.budget_stalls));
     }
     CHECK(sink.count() == 0 && sink.commits == sink.releases);
+    std::printf("staging: %u of %u nodes decoded in place, %u times the pool was full\n", sink.staged, sink.commits, sink.memory->refused);
+    CHECK(sink.staged > sink.commits / 4 && sink.memory->refused > 0 && sink.memory->held == 0); // both ways in are used
+    // The graphics side goes away and comes back while nodes are streaming: nothing may touch the
+    // old memory afterwards, colliders and queries stay, and the new owner gets every node again.
+    {
+        auto first = std::make_unique<Sink>();
+        auto opened = World::open(path, &jobs, nullptr, first.get());
+        CHECK(opened);
+        auto& w = **opened;
+        const auto a = w.generator().route_point(500), b = w.generator().route_point(3000);
+        for (int round = 0; round < 6; ++round) {
+            for (int i = 0; i < 6 + round * 3; ++i) { w.update(round % 2 ? a : b, 1.0f / 60.0f); std::this_thread::sleep_for(std::chrono::milliseconds{1}); }
+            const std::weak_ptr<TestArena> old = first->memory;
+            w.set_sink(nullptr);
+            CHECK(first->memory->held == 0);
+            first = std::make_unique<Sink>();
+            CHECK(old.expired()); // not even a finished load points at it
+            for (int i = 0; i < round; ++i) w.update(a, 1.0f / 60.0f); // some frames without any owner
+            w.set_sink(first.get());
+        }
+        const auto resident = w.stats().resident_nodes;
+        settle(w, a);
+        CHECK(resident > 0 && first->count() == w.stats().resident_nodes && !w.draw_list().empty());
+        for (const auto& d : w.draw_list()) CHECK(first->holds(w, d.node, w.generator().cook(w.desc(d.node), {})));
+        CHECK(w.stats().pages_decoded_in_place > 0);
+        opened->reset();
+        CHECK(first->count() == 0 && first->memory->held == 0);
+    }
     // Destruction with reads and decodes in flight must be clean.
     { auto w = World::open(path, &jobs, nullptr, nullptr); CHECK(w); for (int i = 0; i < 3; ++i) (*w)->update({4000, 100, 0}, 0.016f); }
 
@@ -433,7 +503,7 @@ void streaming() {
 void corruption() {
     core::JobSystem jobs{{4, 2048, 8192, 1}};
     const auto path = (root / "world.s2w").string();
-    CHECK(cook(path, {1, 0, 0}, &jobs));
+    CHECK(cook(path, {1, 0, 0, {}}, &jobs));
     // Corruption: damaged index is refused; damaged payload is counted, never committed.
     std::vector<char> bytes(static_cast<std::size_t>(fs::file_size(path)));
     std::FILE* f = std::fopen(path.c_str(), "rb"); CHECK(f && std::fread(bytes.data(), 1, bytes.size(), f) == bytes.size()); std::fclose(f);
@@ -442,6 +512,11 @@ void corruption() {
     CHECK(!World::open(write(bytes, 40), &jobs, nullptr, nullptr));
     auto index_bad = bytes; index_bad[bytes.size() - 9] ^= 1;
     CHECK(!World::open(write(index_bad, bytes.size()), &jobs, nullptr, nullptr));
+    // Nothing can be rebuilt without the biomes, so damage to their text is refused too.
+    const std::string_view all{bytes.data(), bytes.size()}, biomes{BiomeGraph::standard()->text};
+    const auto text = all.find(biomes);
+    CHECK(text != std::string_view::npos);
+    for (std::size_t i : {std::size_t{0}, biomes.size() / 2, biomes.size() - 1}) { auto bad = bytes; bad[text + i] ^= 4; CHECK(!World::open(write(bad, bytes.size()), &jobs, nullptr, nullptr)); }
     auto payload_bad = bytes; for (std::size_t i = 64 + 20; i < bytes.size() / 2; i += 4096) payload_bad[i] ^= 0x55;
     auto damaged = World::open(write(payload_bad, bytes.size()), &jobs, nullptr, nullptr);
     CHECK(damaged);
@@ -471,7 +546,7 @@ struct WorldFile { // edits the index of a cooked file and re-signs it, as an at
 };
 struct SmallSink final : NodeSink { // a GPU whose foliage pool is far too small
     std::vector<std::uint32_t> held; std::uint32_t used{}, capacity{}; std::uint64_t refused{};
-    bool commit_node(std::uint32_t n, const NodeData& d) override {
+    bool commit_node(std::uint32_t n, NodeData& d) override {
         if (held.size() <= n) held.resize(n + 1);
         const auto need = static_cast<std::uint32_t>(d.foliage.size());
         if (used + need > capacity) { ++refused; return false; }
@@ -483,7 +558,7 @@ struct SmallSink final : NodeSink { // a GPU whose foliage pool is far too small
 void robust() {
     core::JobSystem jobs{{4, 2048, 8192, 1}};
     const auto path = (root / "world.s2w").string();
-    CHECK(cook(path, {1, 0, 0}, &jobs));
+    CHECK(cook(path, {1, 0, 0, {}}, &jobs));
     { WorldFile f{path}; CHECK(World::open(f.save("same.s2w"), &jobs, nullptr, nullptr)); }
     const auto refused = [&](const char* what, auto&& edit) { WorldFile f{path}; edit(f); if (World::open(f.save("bad.s2w"), &jobs, nullptr, nullptr)) { std::fprintf(stderr, "accepted: %s\n", what); CHECK(false); } };
     std::uint32_t inner = 0;
@@ -497,6 +572,7 @@ void robust() {
     refused("no payload", [&](WorldFile& f) { f.node(inner).rest[0] = 0; });
     refused("huge raw size", [&](WorldFile& f) { f.node(inner).rest[4] = 65000; f.node(inner).rest[1] += 65000u * 65536u; });
 
+    Sink whole; // outlives the world below
     std::unique_ptr<World> opened;
     const auto open = [&](const std::string& p, NodeSink* sink) -> World& { auto w = World::open(p, &jobs, nullptr, sink); CHECK(w); opened = std::move(*w); return *opened; };
     // Damaged payload near the camera: healthy nodes still load, the damaged ones come back from the generator.
@@ -512,11 +588,11 @@ void robust() {
             CHECK(at >= 64 && at < f.index());
             for (int b = 0; b < 40; ++b) f.bytes[at + 100 + static_cast<std::size_t>(b)] ^= std::byte{0x5a};
         }
-        auto& d = open(f.save("damaged.s2w"), nullptr);
+        auto& d = open(f.save("damaged.s2w"), &whole);
         settle(d, a);
         const auto s = d.stats();
         CHECK(s.decode_failures >= 12 && s.decode_failures <= 60 && s.nodes_generated >= 12 && s.bytes_read < 120u << 20);
-        for (const auto& n : d.draw_list()) CHECK(same(*d.resident(n.node), d.generator().cook(d.desc(n.node), {})));
+        for (const auto& n : d.draw_list()) CHECK(whole.holds(d, n.node, d.generator().cook(d.desc(n.node), {})));
     }
     // A full GPU pool costs detail, never progress, and detail does not bounce.
     {
@@ -907,7 +983,7 @@ void ecology() {
     };
     const auto one = (root / "one.s2w").string(), two = (root / "two.s2w").string();
     core::JobSystem more{{7, 2048, 8192, 1}};
-    CHECK(cook(one, {1, 0, 0}, &jobs) && cook(two, {1, 0, 0}, &more));
+    CHECK(cook(one, {1, 0, 0, {}}, &jobs) && cook(two, {1, 0, 0, {}}, &more));
     auto bytes = read(one);
     CHECK(bytes == read(two));
     const auto same_maps = [&](const char* path) {

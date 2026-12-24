@@ -328,6 +328,14 @@ internal static unsafe class Program {
         Emit("offset.Sage2ViewportApi.overlay_get", (ulong)((byte*)&vVA.overlay_get - (byte*)&vVA));
         Emit("offset.Sage2ViewportApi.pick_ray", (ulong)((byte*)&vVA.pick_ray - (byte*)&vVA));
         Emit("offset.Sage2ViewportApi.gizmo_drag", (ulong)((byte*)&vVA.gizmo_drag - (byte*)&vVA));
+        Emit("offset.Sage2ViewportApi.pick_ray_world", (ulong)((byte*)&vVA.pick_ray_world - (byte*)&vVA));
+        Emit("offset.Sage2ViewportApi.gizmo_drag_world", (ulong)((byte*)&vVA.gizmo_drag_world - (byte*)&vVA));
+        Emit("size.Sage2WorldPickResult", (ulong)sizeof(Sage2WorldPickResult)); Emit("align.Sage2WorldPickResult", Align<Sage2WorldPickResult>());
+        Sage2WorldPickResult vWK = default;
+        Emit("offset.Sage2WorldPickResult.position", (ulong)((byte*)&vWK.position - (byte*)&vWK));
+        Emit("offset.Sage2WorldPickResult.distance", (ulong)((byte*)&vWK.distance - (byte*)&vWK));
+        Emit("offset.Sage2WorldPickResult.gizmo_axis", (ulong)((byte*)&vWK.gizmo_axis - (byte*)&vWK));
+        Emit("offset.Sage2WorldPickResult.hit", (ulong)((byte*)&vWK.hit - (byte*)&vWK));
         Emit("constant.viewport_version", ViewportAbi.Version);
         Emit("size.Sage2AtmosphereSettings", (ulong)sizeof(Sage2AtmosphereSettings)); Emit("align.Sage2AtmosphereSettings", Align<Sage2AtmosphereSettings>());
         Sage2AtmosphereSettings vAS = default;
@@ -479,6 +487,7 @@ internal static unsafe class Program {
         Emit("offset.Sage2WorldCookDesc.seed", (ulong)((byte*)&vWorldCookDesc.seed - (byte*)&vWorldCookDesc));
         Emit("offset.Sage2WorldCookDesc.flags", (ulong)((byte*)&vWorldCookDesc.flags - (byte*)&vWorldCookDesc));
         Emit("offset.Sage2WorldCookDesc.reserved", (ulong)((byte*)&vWorldCookDesc.reserved - (byte*)&vWorldCookDesc));
+        Emit("offset.Sage2WorldCookDesc.utf8_biomes", (ulong)((byte*)&vWorldCookDesc.utf8_biomes - (byte*)&vWorldCookDesc));
         Emit("size.Sage2WorldCookResult", (ulong)sizeof(Sage2WorldCookResult)); Emit("align.Sage2WorldCookResult", Align<Sage2WorldCookResult>());
         Sage2WorldCookResult vWorldCookResult = default;
         Emit("offset.Sage2WorldCookResult.raw_bytes", (ulong)((byte*)&vWorldCookResult.raw_bytes - (byte*)&vWorldCookResult));
@@ -537,6 +546,8 @@ internal static unsafe class Program {
         Emit("offset.Sage2WorldStats.io_p50_ms", (ulong)((byte*)&vWorldStats.io_p50_ms - (byte*)&vWorldStats));
         Emit("offset.Sage2WorldStats.io_p95_ms", (ulong)((byte*)&vWorldStats.io_p95_ms - (byte*)&vWorldStats));
         Emit("offset.Sage2WorldStats.io_max_ms", (ulong)((byte*)&vWorldStats.io_max_ms - (byte*)&vWorldStats));
+        Emit("offset.Sage2WorldStats.pages_decoded_in_place", (ulong)((byte*)&vWorldStats.pages_decoded_in_place - (byte*)&vWorldStats));
+        Emit("offset.Sage2WorldStats.pages_copied", (ulong)((byte*)&vWorldStats.pages_copied - (byte*)&vWorldStats));
         Emit("size.Sage2WorldSurfaceSample", (ulong)sizeof(Sage2WorldSurfaceSample)); Emit("align.Sage2WorldSurfaceSample", Align<Sage2WorldSurfaceSample>());
         Sage2WorldSurfaceSample vWorldSurfaceSample = default;
         Emit("offset.Sage2WorldSurfaceSample.height", (ulong)((byte*)&vWorldSurfaceSample.height - (byte*)&vWorldSurfaceSample));
@@ -600,6 +611,9 @@ internal static unsafe class Program {
         Emit("offset.Sage2WorldRayHit.reserved", (ulong)((byte*)&vWorldRayHit.reserved - (byte*)&vWorldRayHit));
         Emit("offset.Sage2WorldApi.overrides_snapshot", (ulong)((byte*)&vWorldApi.overrides_snapshot - (byte*)&vWorldApi));
         Emit("offset.Sage2WorldApi.raycast", (ulong)((byte*)&vWorldApi.raycast - (byte*)&vWorldApi));
+        Emit("offset.Sage2WorldApi.biomes_check", (ulong)((byte*)&vWorldApi.biomes_check - (byte*)&vWorldApi));
+        Emit("offset.Sage2WorldApi.biomes_text", (ulong)((byte*)&vWorldApi.biomes_text - (byte*)&vWorldApi));
+        Emit("offset.Sage2WorldApi.grade_cube_set", (ulong)((byte*)&vWorldApi.grade_cube_set - (byte*)&vWorldApi));
         Emit("constant.world_version", WorldAbiConstants.AbiVersion);
         Emit("size.Sage2SceneNode",(ulong)sizeof(Sage2SceneNode)); Emit("align.Sage2SceneNode",Align<Sage2SceneNode>());
         Sage2SceneNode vSage2SceneNode=default;

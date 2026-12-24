@@ -171,13 +171,21 @@ const Station kStations[] = {
     {"islands", 9080.0, 470.0, -130.0, 92.0f, 3.0f, false},
 };
 
-void open_world(Tour& tour, const std::filesystem::path& file, bool force, Sage2WorldCookResult& cook) {
+void open_world(Tour& tour, const std::filesystem::path& file, bool force, const std::filesystem::path& biomes, Sage2WorldCookResult& cook) {
     auto& s = tour.session;
     const std::string path = file.string();
     const Sage2StringView view{path.data(), static_cast<std::uint32_t>(path.size()), 0};
     if (force || s.world.open(s.engine, view) != SAGE2_OK) { // missing, damaged or from another generator version
         if (file.has_parent_path()) std::filesystem::create_directories(file.parent_path());
-        const Sage2WorldCookDesc desc{UINT64_C(0x5A6E2), 0, 0};
+        std::string text;
+        if (!biomes.empty()) {
+            std::ifstream in(biomes, std::ios::binary);
+            text.assign(std::istreambuf_iterator<char>(in), {});
+            std::array<char, 512> why{};
+            if (!in) throw std::runtime_error("cannot read " + biomes.string());
+            if (s.world.biomes_check({text.data(), static_cast<std::uint32_t>(text.size()), 0}, why.data(), static_cast<std::uint32_t>(why.size())) != SAGE2_OK) throw std::runtime_error(biomes.string() + ": " + why.data());
+        }
+        const Sage2WorldCookDesc desc{UINT64_C(0x5A6E2), 0, 0, {text.data(), static_cast<std::uint32_t>(text.size()), 0}};
         s.check(s.world.cook(s.engine, view, &desc, &cook), "world cook");
         std::printf("COOK nodes=%u chunks=%u tris=%llu raw=%.1fMiB file=%.1fMiB %.2fs\n", cook.nodes, cook.chunks, static_cast<unsigned long long>(cook.triangles),
                     static_cast<double>(cook.raw_bytes) / 1048576.0, static_cast<double>(cook.file_bytes) / 1048576.0, cook.seconds);
@@ -556,7 +564,7 @@ void self_test(Tour& tour, const std::filesystem::path& captures, const Sage2Wor
       t.count("peak_pages", flight.peak_pages); t.count("peak_inflight", flight.peak_inflight); t.count("coarse_fallback_frames", flight.fallback_frames);
       t.raw("gpu_passes", pass_json(flight_passes)); j.raw("traversal", t.done()); }
     { Json w; w.count("total_nodes", world.total_nodes); w.count("nodes_streamed_in", world.nodes_streamed_in); w.count("nodes_evicted", world.nodes_evicted);
-      w.count("bytes_read", world.bytes_read); w.num("io_p50_ms", world.io_p50_ms); w.num("io_p95_ms", world.io_p95_ms); w.num("io_max_ms", world.io_max_ms);
+      w.count("bytes_read", world.bytes_read); w.count("pages_decoded_in_place", world.pages_decoded_in_place); w.count("pages_copied", world.pages_copied); w.num("io_p50_ms", world.io_p50_ms); w.num("io_p95_ms", world.io_p95_ms); w.num("io_max_ms", world.io_max_ms);
       w.count("io_deadline_missed", world.io_deadline_missed); w.count("budget_stalls", world.budget_stalls); w.count("decode_failures", world.decode_failures);
       w.count("peak_resident_pages", world.peak_resident_pages); w.count("page_budget", world.page_budget); w.count("origin_rebases", world.origin_rebases);
       w.count("surface_tiles_uploaded", world.surface_tiles_uploaded); w.num("main_ms_p99_run", world.main_ms_p99); w.num("main_ms_max_run", world.main_ms_max); j.raw("world", w.done()); }
@@ -593,12 +601,13 @@ int run_world_tour(int argc, char** argv) {
     int width = 1280, height = 720;
     double speed = 120.0;
     std::string shots, fx;
-    std::filesystem::path captures = "captures/m8", file;
+    std::filesystem::path captures = "captures/m8", file, biomes;
     for (int i = 1; i < argc; ++i) {
         const std::string arg{argv[i]};
         const bool more = i + 1 < argc;
         if (arg == "--m8-self-test") test = validation = true;
         else if (arg == "--cook") cook = true;
+        else if (arg == "--biomes" && more) { biomes = argv[++i]; cook = true; }
         else if (arg == "--validation") validation = true;
         else if (arg == "--no-validation") validation = false;
         else if (arg == "--world-shots" && more) shots = argv[++i];
@@ -626,7 +635,7 @@ int run_world_tour(int argc, char** argv) {
     try {
         Tour tour{window, validation};
         Sage2WorldCookResult cooked{};
-        open_world(tour, file, cook || test, cooked);
+        open_world(tour, file, cook || test, biomes, cooked);
         if (!fx.empty()) sage2::window::enable_fx(tour.session, fx);
         if (test) self_test(tour, captures, cooked, speed);
         else if (!shots.empty()) run_shots(tour, shots, captures);

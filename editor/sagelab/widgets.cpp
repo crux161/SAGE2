@@ -236,7 +236,7 @@ AxisField::AxisField(const QString& axis, const QColor& color, QWidget* parent) 
     spin_ = new QDoubleSpinBox;
     spin_->setButtonSymbols(QAbstractSpinBox::NoButtons);
     spin_->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
-    spin_->setRange(-100000, 100000);
+    spin_->setRange(-999999999, 999999999);
     spin_->setStyleSheet("QDoubleSpinBox { border-top-left-radius:0; border-bottom-left-radius:0; border-left:0; }");
     spin_->setMinimumWidth(48);
     row->addWidget(tab_);
@@ -299,13 +299,19 @@ Vec3Editor::Vec3Editor(double step, int decimals, QWidget* parent) : QWidget(par
 }
 
 std::array<double, 3> Vec3Editor::value() const {
-    return {fields_[0]->spin()->value(), fields_[1]->spin()->value(), fields_[2]->spin()->value()};
+    // A field shows a few decimals; an axis nobody touched keeps every digit it was given.
+    std::array<double, 3> v{};
+    for (std::size_t i = 0; i < 3; ++i) { const double seen = fields_[i]->spin()->value(); v[i] = seen == shown_[i] ? exact_[i] : seen; }
+    return v;
 }
 
 void Vec3Editor::setValue(const std::array<double, 3>& v) {
     syncing_ = true;
-    for (std::size_t i = 0; i < 3; ++i)
-        if (!fields_[i]->spin()->hasFocus() || fields_[i]->spin()->value() != v[i]) fields_[i]->spin()->setValue(v[i]);
+    for (std::size_t i = 0; i < 3; ++i) {
+        if (!fields_[i]->spin()->hasFocus() || value()[i] != v[i]) fields_[i]->spin()->setValue(v[i]);
+        exact_[i] = v[i];
+        shown_[i] = fields_[i]->spin()->value();
+    }
     syncing_ = false;
 }
 

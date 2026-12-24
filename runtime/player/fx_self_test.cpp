@@ -519,7 +519,7 @@ struct Test {
         const auto engine = ses.engine;
         const auto name = world_file.string();
         if (ses.world.open(engine, fx_view(name)) != SAGE2_OK) {
-            const Sage2WorldCookDesc desc{UINT64_C(0x5A6E2), 0, 0};
+            const Sage2WorldCookDesc desc{UINT64_C(0x5A6E2), 0, 0, {}};
             Sage2WorldCookResult cook{};
             ses.check(ses.world.cook(engine, fx_view(name), &desc, &cook), "world cook");
             ses.check(ses.world.open(engine, fx_view(name)), "world open");

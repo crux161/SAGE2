@@ -51,6 +51,11 @@ All 8 player-scale modules snap to the `2.0 m` metric grid with deep cliff skirt
 
 Verified strict-manifold (`WT=ok NM=0 B=0`) with `sculta 0.4.7`: [guardian_sentinel](guardian_sentinel.gltf) (642 tris), [twin_spire_crown](twin_spire_crown.gltf) (2,376 tris), [citadel_finial](citadel_finial.gltf) (872 tris), [sea_cavern_arch](sea_cavern_arch.gltf) (668 tris), [prayer_banner_mast](prayer_banner_mast.gltf) (268 tris), and [breach_rubble_core](breach_rubble_core.gltf) (556 tris).
 
+## Cinematic scene
+
+[`source/cinema/`](source/cinema/README.md) builds a separate film-scale version of the island, at true scale, for a shot
+that circles it. It does not change or replace the game-ready pieces above.
+
 ## Verification & rebuild
 
 - **Live `SAGE·Lab` Vulkan 1.3 Validation (Apple M4 Pro, MoltenVK 1.3.357):** `check_import_bundles.py` passed (`41` nodes, `29` meshes, `11` materials, `12` 2K textures, **0 validation errors, 0 validation warnings**, `6.57 s`).

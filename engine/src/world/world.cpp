@@ -111,14 +111,16 @@ bool valid_override(const Sage2WorldOverride& o) noexcept {
 }
 
 BiomeLook blend_look(const std::array<float, kBiomes>& w) noexcept {
+    // The sun stands 15 to 25 degrees up, over the sea side of the route, so that a traveller sees
+    // side light in every biome. Neighbours differ by at most 6 degrees of height and 10 of azimuth.
     static constexpr BiomeLook looks[kBiomes] = {
-        // coast: bright, hazy, slightly cool; forest: humid green light; mountain: crisp and blue;
-        // city: warm late afternoon; islands: clear golden height.
-        {38, 58, 19, 1.00f, 1.6f, 1.00f, 0.00f, {1.00f, 1.01f, 1.03f}, {0.000f, 0.002f, 0.005f}, 1.03f, 1.02f},
-        {33, 62, 19, 1.00f, 3.2f, 1.25f, 0.18f, {0.99f, 1.03f, 0.96f}, {0.002f, 0.004f, 0.001f}, 1.06f, 1.03f},
-        {29, 68, 21, 1.15f, 0.7f, 0.85f, -0.22f, {0.97f, 1.00f, 1.05f}, {0.000f, 0.001f, 0.005f}, 0.94f, 1.07f},
-        {21, 74, 20, 1.00f, 2.2f, 1.05f, 0.12f, {1.05f, 1.00f, 0.94f}, {0.004f, 0.002f, 0.001f}, 1.03f, 1.04f},
-        {25, 66, 20, 1.05f, 1.2f, 0.90f, 0.05f, {1.03f, 1.00f, 0.99f}, {0.001f, 0.001f, 0.003f}, 1.08f, 1.03f}};
+        // coast: bright sea haze; forest: humid light over valley mist; mountain: crisp, thin air;
+        // city: warm late afternoon in street haze; islands: clear height above a layer of mist.
+        {24, 12, 21, 1.00f, 1.5f, 1.00f, 0.10f, {1.04f, 1.00f, 0.96f}, {0.001f, 0.002f, 0.003f}, 0.99f, 1.03f, 1.0f / 5200, 6, 45},
+        {22, 18, 21, 1.00f, 2.4f, 1.10f, 0.38f, {1.04f, 1.01f, 0.90f}, {0.003f, 0.004f, 0.001f}, 1.02f, 1.03f, 1.0f / 1500, 22, 16},
+        {18, 26, 23, 1.12f, 0.7f, 0.85f, 0.05f, {1.02f, 1.00f, 0.97f}, {0.001f, 0.001f, 0.003f}, 0.90f, 1.06f, 1.0f / 11000, 60, 160},
+        {16, 18, 23, 1.00f, 1.8f, 1.00f, 0.42f, {1.07f, 1.00f, 0.89f}, {0.004f, 0.002f, 0.001f}, 1.00f, 1.04f, 1.0f / 2600, 118, 38},
+        {20, 12, 22, 1.05f, 1.1f, 0.90f, 0.22f, {1.05f, 1.00f, 0.93f}, {0.002f, 0.001f, 0.002f}, 1.02f, 1.03f, 1.0f / 1400, 90, 40}};
     BiomeLook out{};
     constexpr std::size_t n = sizeof(BiomeLook) / sizeof(float);
     float sum[n]{}, total = 1e-6f;

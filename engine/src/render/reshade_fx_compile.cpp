@@ -153,6 +153,18 @@ bool can_discard(const std::vector<std::uint32_t>& spirv) noexcept {
     return false;
 }
 
+bool wants_srgb_back_buffer(const reshadefx::effect::effect_module& m) noexcept {
+    const auto is_back_buffer = [&](const std::string& unique_name) {
+        return std::any_of(m.textures.begin(), m.textures.end(), [&](const auto& t) { return t.unique_name == unique_name && t.semantic == "COLOR"; });
+    };
+    for (const auto& technique : m.techniques)
+        for (const auto& p : technique.passes) {
+            if (p.srgb_write_enable && p.cs_entry_point.empty() && p.render_target_names[0].empty()) return true;
+            for (const auto& b : p.texture_bindings) if (b.srgb && is_back_buffer(m.samplers[b.index].texture_name)) return true;
+        }
+    return false;
+}
+
 CompiledEffect compile_effect(const CompileRequest& request) {
     const auto start = std::chrono::steady_clock::now();
     CompiledEffect out;
@@ -191,8 +203,8 @@ CompiledEffect compile_effect(const CompileRequest& request) {
         define("BUFFER_RCP_WIDTH", "(1.0 / BUFFER_WIDTH)");
         define("BUFFER_RCP_HEIGHT", "(1.0 / BUFFER_HEIGHT)");
         define("BUFFER_COLOR_SPACE", "1");  // sRGB, non-linear
-        define("BUFFER_COLOR_FORMAT", "28"); // RGBA8
-        define("BUFFER_COLOR_BIT_DEPTH", "8");
+        define("BUFFER_COLOR_FORMAT", request.deep_color ? "24" : "28"); // RGB10A2, RGBA8
+        define("BUFFER_COLOR_BIT_DEPTH", request.deep_color ? "10" : "8");
         // The engine writes DEPTH so that the stock linearisation yields view distance / far plane.
         const auto user = [&](std::string_view name) {
             return std::any_of(request.definitions.begin(), request.definitions.end(), [&](const auto& d) { return d.first == name; });

@@ -1,6 +1,6 @@
 # Open-world look plan
 
-Status: Phase 1 in progress, 2026-12-23.
+Status: Phase 1 done, 2026-12-23 ([report](evidence/OPEN-WORLD-LOOK-2026-12-23.md)). Phase 2 is next.
 
 This plan adapts the proposal "Meiro Open-World Visual, Ecological &
 Architectural Considerations" to the engine as it exists. The proposal was
@@ -100,9 +100,9 @@ reroute until the next full cook.
 
 | Name | What it is | Where |
 | --- | --- | --- |
-| Ichirizuka (一里塚) | Earthen distance mound with one marker tree, in facing pairs | At regular distances along the open road. The historical spacing, one ri (about 3.9 km), is shortened to suit a 10 km route |
+| Ichirizuka (一里塚) | Earthen distance mound with one marker tree, in facing pairs | At regular distances along the open road. The historical spacing, one ri (about 3.9 km), is shortened to about 1.2 km to suit a 10 km route |
 | Dōhyō (道標) | Carved stone milepost on a stacked base | Junctions and intermediate distances |
-| Jōyatō (常夜灯) | Stone lantern that is a real light | Bridgeheads, coastal approaches, junctions |
+| Jōyatō (常夜灯) | Stone lantern that is a real light | Bridgeheads and checkpoints; junctions once the road has any |
 | Sekisho (関所) | Timber checkpoint gate | City entrances, a major bridgehead, the mountain checkpoint |
 | Torii (鳥居) | Entrance to a shrine | Only on the approach to a shrine, facing it |
 

@@ -296,6 +296,61 @@ float3 rock_color(float3 wp, float3 n, float view_z, float3 base, out float heig
     c = lerp(c, c * float3(1.10, 0.98, 0.84), smoothstep(0.42, 0.72, broad));
     return c * lerp(0.70, 1.0, joint);
 }
+// Coursed paving, 0.5 x 1 m slabs. 512 columns and 256 rows make up one 256 m lattice cell.
+float slab_hash(float2 q, int salt) { return wfrac_hash(int2(int(floor(q.x)) & 511, (int(floor(q.y)) & 255) + salt * 256), 1024); } // salt 0 to 3
+float2 slab_cell(float2 p) {
+    float2 q = p * float2(2.0, 1.0);
+    q.x += (int(floor(q.y)) & 1) != 0 ? 0.5 : 0.0;
+    return q;
+}
+float3 paving_color(float2 p, float view_z, float fine) {
+    float2 q = slab_cell(p);
+    // Joints are 2 cm on every side of a slab, whichever way it runs.
+    float2 g = abs(frac(q) - 0.5);
+    float joint = lerp(1.0, smoothstep(0.5, 0.455, max(g.x, 0.5 - (0.5 - g.y) * 2.0)), detail_fade(view_z, 0.05));
+    float slab = lerp(0.5, slab_hash(q, 0), detail_fade(view_z, 0.8));
+    float3 c = kSplatColor[5] * lerp(0.74, 1.14, slab) * lerp(float3(1.04, 1.0, 0.94), float3(0.95, 1.0, 1.05), slab_hash(q, 1));
+    return c * lerp(0.42, 1.0, joint) * lerp(0.85, 1.12, fine);
+}
+// Retaining walls: battered courses of roughly 1.1 x 0.75 m blocks, projected along the face.
+// Returns the bulge of a block (0 in the joint, 1 on its face); tint and slope come along.
+float wall_block(float2 p, float view_z, out float tint, out float2 slope) {
+    p += (float2(wnoise(p, 200), wnoise(p.yx + 71.0, 200)) - 0.5) * float2(0.25, 0.34); // hand-laid: courses rise and sag
+    float2 q = p * float2(240.0 / 256.0, 340.0 / 256.0);
+    int row = ((int(floor(q.y)) % 340) + 340) % 340;
+    q.x += wfrac_hash(int2(row, 17), 340);
+    float i = floor(q.x), f = q.x - i;
+    int col = ((int(i) % 240) + 240) % 240;
+    float a = 0.66 * (wfrac_hash(int2(col, row + 400), 4096) - 0.5), b = 1.0 + 0.66 * (wfrac_hash(int2((col + 1) % 240, row + 400), 4096) - 0.5);
+    if (f < a) { b = a; a = -1.0 + 0.66 * (wfrac_hash(int2((col + 239) % 240, row + 400), 4096) - 0.5); col = (col + 239) % 240; }
+    else if (f > b) { a = b; b = 2.0 + 0.66 * (wfrac_hash(int2((col + 2) % 240, row + 400), 4096) - 0.5); col = (col + 1) % 240; }
+    float2 d = float2(min(f - a, b - f) * 1.07, min(frac(q.y), 1.0 - frac(q.y)) * 0.75); // metres to the nearest joint
+    float near = detail_fade(view_z, 0.12);
+    tint = lerp(0.5, wfrac_hash(int2(col, row + 900), 4096), detail_fade(view_z, 1.2));
+    float2 face = smoothstep(0.015, 0.11, d);
+    slope = float2(f - a < b - f ? -1.0 : 1.0, frac(q.y) < 0.5 ? -1.0 : 1.0) * (1.0 - face) * near;
+    return lerp(0.86, face.x * face.y, near);
+}
+float3 wall_color(float3 wp, inout float3 n, float view_z, float damp) {
+    float2 side = pow(abs(n.xz), 8.0); side /= max(side.x + side.y, 1e-6);
+    float3 c = 0.0, bend = 0.0;
+    float broad = wfbm(wp.xz + wp.y, 40), fine = wfbm(float2(wp.x + wp.z, wp.y), 900);
+    [unroll] for (int k = 0; k < 2; ++k) {
+        float weight = k == 0 ? side.x : side.y;
+        if (weight < 0.02) continue;
+        float tint; float2 slope;
+        float bulge = wall_block(float2(k == 0 ? wp.z : wp.x, wp.y), view_z, tint, slope);
+        float3 stone = lerp(float3(0.112, 0.106, 0.098), float3(0.215, 0.200, 0.176), tint) * lerp(0.72, 1.20, broad) * lerp(0.74, 1.20, fine);
+        c += stone * lerp(0.26, 1.0, bulge) * weight;
+        bend += float3(k == 0 ? 0.0 : slope.x, slope.y, k == 0 ? slope.x : 0.0) * weight;
+    }
+    n = normalize(n + bend * 0.55);
+    // Rain carries soil down the face; moss takes the damp courses and joints.
+    float streak = smoothstep(0.45, 0.75, wnoise(float2(wp.x + wp.z, wp.y * 0.12), 420));
+    c *= lerp(1.0, 0.72, streak);
+    return lerp(c, float3(0.060, 0.078, 0.028), smoothstep(0.52, 0.74, broad) * 0.55 * damp);
+}
+
 Surface terrain_material(float3 wp, float3 n, float view_z, bool island) {
     float4 a, b;
     uint first = view_z > 700.0 ? 2u : view_z > 170.0 ? 1u : 0u;
@@ -303,8 +358,22 @@ Surface terrain_material(float3 wp, float3 n, float view_z, bool island) {
         float top = smoothstep(0.60, 0.80, n.y);
         a = float4(0.0, top, 0.0, 1.0 - top); b = float4(0.0, 0.0, 0.0, 0.0);
     }
+    // The paved channel falls evenly from 1 on the road's centre line to 0 at 9.6 m; a town square is 0.72.
+    float edge = b.y + (wfbm(wp.xz, 220) - 0.5) * 0.20;
+    float2 slab_q = slab_cell(wp.xz);
+    float kept = smoothstep(0.50, 0.53, b.y + (slab_hash(slab_q, 2) - 0.62) * 0.16 + (wnoise(wp.xz, 96) - 0.5) * 0.07); // whole slabs are missing at the rim
+    float shoulder = smoothstep(0.10, 0.34, edge);
+    float masonry = smoothstep(0.90, 0.78, n.y) * smoothstep(0.42, 0.62, b.y);
+    a *= 1.0 - shoulder * 0.94; b.x *= 1.0 - shoulder * 0.75;
+    float gravel = (1.0 - kept) * smoothstep(0.22, 0.46, edge);
+    b.z = max(b.z * (1.0 - shoulder), shoulder * (1.0 - kept) * (1.0 - gravel * 0.75));
+    float centre_m = (1.0 - b.y) * 9.6; // metres from the centre line
+    float wear = (exp(-pow((centre_m - 1.7) / 0.42, 2.0)) + exp(-pow((centre_m - 3.2) / 0.42, 2.0))) * saturate(b.y * 4.0) * lerp(0.4, 1.0, wfbm(wp.xz, 60));
+    float paved = b.y;
+    b.y = kept;
     // Slope overrides the blurred splat so cliffs stay rock right up to the edge.
-    float steep = smoothstep(0.80, 0.62, n.y) * (1.0 - b.y);
+    float steep = smoothstep(0.80, 0.62, n.y) * (1.0 - smoothstep(0.42, 0.62, paved));
+    b.y *= 1.0 - steep; gravel *= 1.0 - steep;
     a.xyz *= 1.0 - steep; b.xz *= 1.0 - steep; a.w = max(a.w, steep);
 
     float macro = wfbm(wp.xz, 12), meso = wfbm(wp.xz, 160), fine = wfbm(wp.xz, 1536);
@@ -325,23 +394,25 @@ Surface terrain_material(float3 wp, float3 n, float view_z, bool island) {
     c[3] = w[3] > 0.0 ? rock_color(wp, n, view_z, kSplatColor[3] * lerp(0.80, 1.18, macro), rock_h) : kSplatColor[3];
     c[4] = kSplatColor[4] * lerp(0.93, 1.03, meso);
     c[6] = kSplatColor[6] * lerp(0.72, 1.20, meso) * lerp(0.72, 1.25, fine);
-    // Coursed paving with worn joints.
-    float2 q = wp.xz * float2(1.0, 0.5) * 2.0;
-    q.x += (int(floor(q.y)) & 1) != 0 ? 0.5 : 0.0;
-    float2 g = abs(frac(q) - 0.5);
-    float joint = lerp(1.0, smoothstep(0.5, 0.455, max(g.x, g.y)), detail_fade(view_z, 0.05));
-    float slab = wfrac_hash(int2(floor(q)), 512);
-    c[5] = kSplatColor[5] * lerp(0.78, 1.16, lerp(0.5, slab, f1)) * lerp(0.45, 1.0, joint) * lerp(0.85, 1.12, fine);
+    c[5] = paving_color(wp.xz, view_z, fine) * lerp(1.0, 0.76, wear);
 
     float rough_k[7] = { 0.88, 0.92, 0.94, 0.86, 0.62, 0.78, 0.95 };
     Surface s; s.albedo = 0.0; s.rough = 0.0; s.metal = 0.0; s.puddle = 0.0;
     for (uint k = 0u; k < 7u; ++k) { s.albedo += c[k] * w[k]; s.rough += rough_k[k] * w[k]; }
     s.albedo /= max(sum, 1e-4); s.rough /= max(sum, 1e-4);
-    float soft = (w[4] + w[0]) / max(sum, 1e-4);
+    float soft = (w[4] + w[0] + w[5] * 1.25) / max(sum, 1e-4); // sand, snow and dressed slabs
+    // Crushed stone between the slabs and the verge.
+    float3 pebble = lerp(kSplatColor[6], kSplatColor[5], 0.45 + 0.4 * lerp(0.5, wnoise(wp.xz, 2900), f2)) * lerp(0.70, 1.10, meso);
+    s.albedo = lerp(s.albedo, pebble, gravel * 0.85) * lerp(1.0, 0.88, wear * (1.0 - kept));
     s.n = n;
     if (f1 > 0.0) s.n = bump_normal(s.n, wp.xz, 512, lerp(0.75, 0.22, soft) * f1);
     if (f2 > 0.0) s.n = bump_normal(s.n, wp.xz, 4096, lerp(0.42, 0.12, soft) * f2);
     s.albedo *= 1.0 - 0.45 * b.w; s.rough = lerp(s.rough, 0.30, b.w * 0.8);
+    if (masonry > 0.01) {
+        float3 wall_n = n;
+        float3 wall = wall_color(wp, wall_n, view_z, 0.55 + 0.45 * b.w);
+        s.albedo = lerp(s.albedo, wall, masonry); s.n = normalize(lerp(s.n, wall_n, masonry)); s.rough = lerp(s.rough, 0.88, masonry);
+    }
     return s;
 }
 
@@ -369,12 +440,14 @@ Surface facade_material(GpuVisInstance inst, float3 lp, float3 n, float3 ln) {
 // Sculpted props: uv = (material, grain axis), constant over each solid part.
 // The ids are MATERIALS in tools/bake_world_props.py.
 Surface sculpted_material(GpuVisInstance inst, float3 op, float3 n, float3 ln, float2 uv, float view_z) {
-    static const float4 kMaterial[9] = { // linear albedo, roughness; id 0 takes the instance palette
+    static const float4 kMaterial[15] = { // linear albedo, roughness; id 0 takes the instance palette
         float4(0.0, 0.0, 0.0, 0.42), float4(0.330, 0.318, 0.298, 0.86), float4(0.130, 0.083, 0.052, 0.66),
         float4(0.360, 0.255, 0.120, 0.40), float4(0.780, 0.620, 0.380, 0.70), float4(0.560, 0.520, 0.440, 0.90),
-        float4(0.066, 0.082, 0.098, 0.46), float4(0.028, 0.025, 0.027, 0.30), float4(0.300, 0.285, 0.265, 0.88) };
+        float4(0.066, 0.082, 0.098, 0.46), float4(0.028, 0.025, 0.027, 0.30), float4(0.300, 0.285, 0.265, 0.88),
+        float4(0.092, 0.120, 0.036, 0.94), float4(0.070, 0.058, 0.045, 0.95), // turf, hearting
+        float4(0.150, 0.146, 0.138, 0.88), float4(0.158, 0.136, 0.108, 0.88), float4(0.116, 0.126, 0.098, 0.90), float4(0.098, 0.101, 0.104, 0.86) }; // fieldstone
     Surface s; s.metal = 0.0; s.puddle = 0.0; s.n = n;
-    uint id = min(uint(uv.x + 0.5), 8u), axis = min(uint(uv.y + 0.5), 2u);
+    uint id = min(uint(uv.x + 0.5), 14u), axis = min(uint(uv.y + 0.5), 2u);
     float4 m = kMaterial[id];
     if (id == 0u) m = inst.base_color;
     float3 w = pow(abs(ln), 4.0); w /= max(w.x + w.y + w.z, 1e-4);
@@ -384,7 +457,11 @@ Surface sculpted_material(GpuVisInstance inst, float3 op, float3 n, float3 ln, f
     if (axis == 0u) g.x *= 0.06; else if (axis == 1u) g.y *= 0.06; else g.z *= 0.06;
     float fine = lerp(0.5, w.x * fbm2(g.zy) + w.y * fbm2(g.xz) + w.z * fbm2(g.xy), near);
     s.albedo = m.rgb; s.rough = m.w;
-    if (id == 1u || id == 8u) { // dressed stone, lichen where rain settles
+    if (id >= 9u) { // turf and rubble: broad weathering, grain up close, moss on the ledges
+        s.albedo *= lerp(0.70, 1.28, broad) * lerp(0.78, 1.20, fine);
+        if (id == 9u) s.albedo = lerp(s.albedo, float3(0.150, 0.140, 0.052), smoothstep(0.45, 0.70, broad) * 0.7);
+        else s.albedo = lerp(s.albedo, float3(0.062, 0.080, 0.030), smoothstep(0.30, 0.85, n.y) * smoothstep(0.40, 0.62, broad) * 0.6);
+    } else if (id == 1u || id == 8u) { // dressed stone, lichen where rain settles
         s.albedo *= lerp(0.70, 1.22, broad) * lerp(0.86, 1.12, fine);
         float moss = smoothstep(0.35, 0.90, n.y) * smoothstep(0.42, 0.66, broad);
         s.albedo = lerp(s.albedo, float3(0.085, 0.100, 0.040), moss * 0.45);
@@ -400,10 +477,23 @@ Surface sculpted_material(GpuVisInstance inst, float3 op, float3 n, float3 ln, f
     }
     return s;
 }
-Surface world_material(GpuVisInstance inst, float3 wp, float3 wn, float3 lp, float3 ln, float2 uv, float view_z) {
+// Soil, moss and litter climb the lowest 20 to 50 cm of anything that stands on the ground. Bridges and
+// floating islands are far above the height map, so they keep their own colour.
+void ground_contact(float3 wp, float view_z, float tallest, float4 a, float4 b, inout Surface s) {
+    float ground;
+    if (!surf_height(wp.xz, view_z > 170.0 ? 1u : 0u, ground)) return;
+    float reach = min(lerp(0.20, 0.50, wfbm(wp.xz + wp.y * 0.7, 300)), tallest), up = wp.y - ground;
+    float t = saturate(1.0 - up / max(reach, 0.02));
+    if (t <= 0.0 || up < -3.0) return;
+    t = saturate(t * 1.5) * saturate(0.35 + 1.3 * wfbm(wp.xz + wp.y * 1.3, 900)) * detail_fade(view_z, 0.25);
+    float3 soil = splat_mean(a, b) * lerp(0.55, 0.95, wnoise(wp.xz + wp.y, 1400));
+    s.albedo = lerp(s.albedo, soil, t * 0.85) * lerp(1.0, 0.80, t);
+    s.rough = lerp(s.rough, 0.92, t); s.metal *= 1.0 - t;
+    s.n = normalize(lerp(s.n, float3(0.0, 1.0, 0.0), t * 0.35));
+}
+Surface prop_material(GpuVisInstance inst, float3 wp, float3 wn, float3 lp, float3 ln, float2 uv, float view_z, float4 a, float4 b) {
     uint style = uint(inst.mat_extra.z);
     Surface s; s.metal = 0.0; s.puddle = 0.0; s.n = wn;
-    if (style == 8u) return terrain_material(wp, wn, view_z, inst.mat_extra.w > 0.5);
     if (style >= 16u) {
         uint species = style - 16u;
         bool bark = uv.y < 0.0;
@@ -416,9 +506,13 @@ Surface world_material(GpuVisInstance inst, float3 wp, float3 wn, float3 lp, flo
     if (style == 9u) {
         float h;
         s.albedo = rock_color(wp, wn, view_z, inst.base_color.rgb * 0.92, h);
-        float moss = smoothstep(0.55, 0.85, wn.y) * smoothstep(0.42, 0.62, wfbm(wp.xz, 200)) * (1.0 - saturate(ws.biome.z * 1.2));
+        // Moss where things grow, more of it on wet ground; snow settles on what faces the sky.
+        float patch = wfbm(wp.xz, 200), damp = saturate(a.y + a.z + b.w) * (1.0 - b.x);
+        float moss = smoothstep(0.55, 0.85, wn.y) * smoothstep(0.46 - 0.10 * b.w, 0.64, patch) * damp;
         s.albedo = lerp(s.albedo, float3(0.070, 0.095, 0.030), moss * 0.7);
         s.rough = 0.90;
+        float snow = smoothstep(0.55, 0.80, wn.y + (patch - 0.5) * 0.5) * smoothstep(0.25, 0.60, b.x);
+        s.albedo = lerp(s.albedo, kSplatColor[4], snow); s.rough = lerp(s.rough, 0.62, snow);
         return s;
     }
     // Carved props use object space: the pattern belongs to the object, not to the origin.
@@ -427,7 +521,23 @@ Surface world_material(GpuVisInstance inst, float3 wp, float3 wn, float3 lp, flo
                           length(float3(inst.model_r0.z, inst.model_r1.z, inst.model_r2.z)));
     float3 op = lp * scale + float3(inst.mat_extra.w * 0.173, 0.0, inst.mat_extra.w * 0.091);
     if (style == 10u) return sculpted_material(inst, op, wn, ln, uv, view_z);
+    if (style == 5u && wn.y > 0.9) { // bridge decks carry the road's paving
+        s.albedo = paving_color(wp.xz, view_z, lerp(0.5, wfbm(wp.xz, 1536), detail_fade(view_z, 0.10)));
+        s.rough = 0.80;
+        return s;
+    }
     eval_material(inst, op, wn, uv, 0.0, 0.0, s.albedo, s.rough, s.metal, s.n, s.puddle);
+    return s;
+}
+Surface world_material(GpuVisInstance inst, float3 wp, float3 wn, float3 lp, float3 ln, float2 uv, float view_z) {
+    uint style = uint(inst.mat_extra.z);
+    if (style == 8u) return terrain_material(wp, wn, view_z, inst.mat_extra.w > 0.5);
+    bool grounded = view_z < 260.0 && (style == 0u || style == 5u || style == 9u || style == 10u || style == 12u);
+    float4 a = float4(0.0, 0.0, 0.0, 1.0), b = 0.0;
+    if (grounded || style == 9u) (void)surf_splat(wp.xz, view_z > 170.0 ? 1u : 0u, a, b);
+    Surface s = prop_material(inst, wp, wn, lp, ln, uv, view_z, a, b);
+    // Rocks are unit-sized meshes, so their scale is their size; other props are at least a metre tall.
+    if (grounded) ground_contact(wp, view_z, style == 9u ? 0.45 * length(float3(inst.model_r0.y, inst.model_r1.y, inst.model_r2.y)) : 0.5, a, b, s);
     return s;
 }
 void world_rain(float3 wp, float rain, float time, inout Surface s) {

@@ -42,6 +42,27 @@ struct Picture {
         for (std::size_t i = 0; i < rgba.size(); ++i) { const int d = std::abs(rgba[i] - o.rgba[i]); n += d != 0; worst = std::max(worst, d); }
         return n;
     }
+    // Contours in a smooth gradient: 16x16 block means (which average dither away) against the mean of
+    // their neighbours to the left and right, in display steps. Undithered steps survive the averaging.
+    [[nodiscard]] double contours() const {
+        constexpr std::uint32_t n = 16;
+        double worst = 0.0;
+        for (std::uint32_t c = 0; c < 3; ++c) {
+            double sum = 0.0;
+            std::size_t count = 0;
+            for (std::uint32_t y = 8; y + n <= height / 2; y += n) {
+                std::vector<double> row;
+                for (std::uint32_t x = 0; x + n <= width; x += n) {
+                    double mean = 0.0;
+                    for (std::uint32_t j = 0; j < n; ++j) for (std::uint32_t i = 0; i < n; ++i) mean += at(x + i, y + j)[c];
+                    row.push_back(mean / (n * n));
+                }
+                for (std::size_t i = 1; i + 1 < row.size(); ++i, ++count) sum += (row[i - 1] - 2.0 * row[i] + row[i + 1]) * (row[i - 1] - 2.0 * row[i] + row[i + 1]) / 6.0;
+            }
+            worst = std::max(worst, std::sqrt(sum / static_cast<double>(count)));
+        }
+        return worst;
+    }
     // Metres from the depth probe effect; infinite at the far plane
     [[nodiscard]] double metres(std::uint32_t x, std::uint32_t y, double far_plane = 1000.0) const {
         const auto* p = at(x, y);
@@ -357,10 +378,10 @@ struct Test {
     std::string compile;
     double picked{}, routes{};
 
-    void still_air() const { // no dither noise
+    void still_air(bool dither = false) const { // no dither noise
         Sage2AtmosphereSettings air{};
         s.session.check(s.session.atmosphere.settings_get(s.session.engine, &air), "atmosphere");
-        air.dither_enabled = 0;
+        air.dither_enabled = dither ? 1u : 0u;
         s.session.check(s.session.atmosphere.settings_set(s.session.engine, &air), "atmosphere");
     }
     void look(std::uint32_t mode, std::uint32_t debug) const {
@@ -510,9 +531,10 @@ struct Test {
         ses.check(ses.lighting.set_rt_enabled(engine, 0u), "RT off");
         struct View { const char* name; double x, above; float yaw, pitch; } view{};
         Sage2WorldPosition eye{};
+        float lens_deg = 62.0f;
         s.before_draw = [&] {
             Sage2Camera lens{};
-            lens.yaw_deg = view.yaw; lens.pitch_deg = view.pitch; lens.fov_y_deg = 62.0f; lens.near_plane = 0.1f; lens.far_plane = 14000.0f;
+            lens.yaw_deg = view.yaw; lens.pitch_deg = view.pitch; lens.fov_y_deg = lens_deg; lens.near_plane = 0.1f; lens.far_plane = 14000.0f;
             lens.aperture_fstop = 16.0f; lens.focus_distance_m = 20.0f;
             ses.check(ses.world.camera_set(engine, &eye, &lens), "world camera");
         };
@@ -545,6 +567,40 @@ struct Test {
             std::printf("DEPTH world %s: %zu samples nearer than 60 m, %zu at the far plane\n", view.name, near, far);
             require(near > 200, "the world depth has nearby ground");
         }
+        view = {"sky", 330.0, 200.0, 100.0f, 38.0f};
+        eye = {330.0, 220.0, 75.0};
+        lens_deg = 14.0f; // a slow gradient, where steps are wide enough to see
+        for (int i = 0; i < 60; ++i) (void)s.draw();
+        const double undithered = s.shoot("fx_world_sky_undithered").contours();
+        still_air(true);
+        (void)s.draw();
+        const double plain = s.shoot("fx_world_sky_off").contours();
+        const auto grade = [&](std::uint32_t on) {
+            for (const char* name : {"SAGE_Bloom", "SAGE_Grade"}) ses.check(ses.fx.technique_enable(engine, ids.at(name), fx_view(name), on), name);
+            for (int i = 0; i < 4; ++i) (void)s.draw();
+        };
+        grade(1u);
+        const auto deep = s.shoot("fx_world_sky_graded");
+        // An effect that insists on sRGB views takes the whole chain back to 8 bits; the colours must agree.
+        const auto shallow = s.load(cases / "srgb_views.fx");
+        ses.check(ses.fx.technique_enable(engine, shallow, fx_view("SrgbViews"), 1u), "sRGB views");
+        for (int i = 0; i < 4; ++i) (void)s.draw();
+        const auto fallback = s.shoot("fx_world_sky_graded_8bit");
+        require(sage2::window::fx_log(ses, shallow).empty(), "unexpected log: " + sage2::window::fx_log(ses, shallow));
+        ses.check(ses.fx.unload(engine, shallow), "unload");
+        (void)s.draw();
+        const double again = s.shoot("fx_world_sky_graded_again").contours();
+        grade(0u);
+        still_air();
+        double shift = 0.0;
+        for (std::size_t i = 0; i < deep.rgba.size(); ++i) shift += deep.rgba[i] - fallback.rgba[i];
+        shift = std::abs(shift) / static_cast<double>(deep.rgba.size());
+        std::printf("SKY contours in display steps: undithered %.3f, dithered %.3f, with effects %.3f, with an 8-bit effect %.3f; colour shift %.3f\n",
+                    undithered, plain, deep.contours(), fallback.contours(), shift);
+        require(undithered > 0.10, "the contour measurement sees undithered steps");
+        require(plain < 0.03, "the sky has no contours");
+        require(deep.contours() < 0.05 && again < 0.05, "effects leave the sky without contours");
+        require(shift < 0.25, "8-bit and 10-bit effect chains agree");
         s.before_draw = {};
         s.clean("streamed world");
     }

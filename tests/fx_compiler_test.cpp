@@ -12,10 +12,10 @@ namespace fs = std::filesystem;
 namespace {
 fs::path g_bundled, g_effects, g_output;
 
-CompiledEffect compile(const fs::path& file, std::uint32_t width = 1280, std::uint32_t height = 720) {
+CompiledEffect compile(const fs::path& file, std::uint32_t width = 1280, std::uint32_t height = 720, bool deep = false) {
     CompileRequest request;
     request.file = file; request.width = width; request.height = height;
-    request.include_paths = {g_bundled};
+    request.include_paths = {g_bundled}; request.deep_color = deep;
     return compile_effect(request);
 }
 void expect_failure(const fs::path& file, const char* fragment) {
@@ -56,6 +56,10 @@ int main(int argc, char** argv) {
         CHECK(!result.module.techniques.empty() && !result.module.uniforms.empty());
         CHECK(result.dependencies.size() >= 3); // itself and both headers
         write_spirv(entry.path().stem().string(), result);
+        // On a 10-bit back buffer bundled effects convert colours themselves, so they never force the 8-bit path.
+        const auto deep = compile(entry.path(), 1280, 720, true);
+        CHECK(deep.ok && deep.log.empty() && !wants_srgb_back_buffer(deep.module));
+        write_spirv(entry.path().stem().string() + "_deep", deep);
         ++effects;
     }
     CHECK(effects >= 6);
@@ -84,6 +88,15 @@ int main(int argc, char** argv) {
         if (entry.find("Fill") != std::string::npos) plain = can_discard(words);
     }
     CHECK(discards && !plain);
+
+    CHECK(wants_srgb_back_buffer(features.module)); // its Fill pass
+    const std::string quad = "void V(uint id : SV_VertexID, out float4 p : SV_Position) { p = float4(id == 2 ? 3 : -1, id == 1 ? 3 : -1, 0, 1); }\n"
+                             "texture T : COLOR;\n";
+    const auto reads = compile(write_temp("reads_srgb.fx", quad + "sampler S { Texture = T; SRGBTexture = true; };\nfloat4 P(float4 p : SV_Position) : SV_Target { return tex2D(S, 0.5); }\n"
+                                                                  "technique A { pass { VertexShader = V; PixelShader = P; } }\n"), 1280, 720, true);
+    const auto writes = compile(write_temp("writes_srgb.fx", quad + "float4 P(float4 p : SV_Position) : SV_Target { return 0.5; }\n"
+                                                                    "technique A { pass { VertexShader = V; PixelShader = P; SRGBWriteEnable = true; } }\n"), 1280, 720, true);
+    CHECK(reads.ok && writes.ok && wants_srgb_back_buffer(reads.module) && wants_srgb_back_buffer(writes.module));
 
     // Buffer size reaches texture dimensions.
     const auto small = compile(g_bundled / "SAGE_Bloom.fx", 640, 360);

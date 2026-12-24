@@ -271,6 +271,9 @@ struct Effect {
     bool compiled{};               // the last compile succeeded
     fx::CompiledEffect good;       // the last successful one
     std::uint32_t width{}, height{};
+    bool deep{};                   // last compiled for the deep back buffer
+    bool good_deep{};              // `good` was
+    bool needs_8bit{};             // tried there and found to rely on sRGB views
     std::vector<std::pair<fs::path, fs::file_time_type>> watched;
     std::vector<std::uint8_t> values; // uniform block contents
     std::vector<std::uint8_t> enabled; // per technique
@@ -366,6 +369,7 @@ struct ReshadeFx::State {
     VkImage stencil{}; VmaAllocation stencil_memory{}; VkImageView stencil_view{}; VkFormat stencil_format{};
     VkDescriptorSetLayout depth_set_layout{}; VkPipelineLayout depth_layout{}; VkPipeline depth_pipeline{};
     VkDescriptorPool depth_pool{}; VkDescriptorSet depth_set{};
+    bool deep{}, deep_supported{};
     std::vector<std::shared_ptr<EffectGpu>> retired; // may still be in the frame in flight; freed after the next fence
 
     std::deque<Step> steps;
@@ -403,10 +407,11 @@ struct ReshadeFx::State {
     }
 
     // Compiles for the current size. A failure keeps whatever was running.
-    bool compile(Effect& e) {
+    bool compile(Effect& e) { e.needs_8bit = false; return compile(e, deep); } // new source or definitions
+    bool compile(Effect& e, bool for_deep) {
         fx::CompileRequest request;
         request.file = e.file; request.include_paths = search; request.definitions = definitions;
-        request.width = width; request.height = height; request.depth_far = config.depth_far_plane;
+        request.width = width; request.height = height; request.depth_far = config.depth_far_plane; request.deep_color = for_deep;
         if (dev.physical) {
             VkPhysicalDeviceProperties p{};
             dev.i->vkGetPhysicalDeviceProperties(dev.physical, &p);
@@ -420,8 +425,11 @@ struct ReshadeFx::State {
         e.log = last_log = result.log;
         e.compiled = result.ok;
         if (!result.dependencies.empty()) watch(e, result.dependencies);
-        e.width = width; e.height = height;
+        e.width = width; e.height = height; e.deep = for_deep;
+        // A broken edit leaves the running version, and with it the buffer, alone.
+        if (for_deep) e.needs_8bit = result.ok ? fx::wants_srgb_back_buffer(result.module) : !e.good_deep;
         if (!result.ok) return false;
+        e.good_deep = for_deep;
 
         // Carry edited values and technique state over by name.
         const auto old_module = std::move(e.good.module);
@@ -1238,6 +1246,9 @@ bool ReshadeFx::prepare(const FxDevice& device, std::uint32_t width, std::uint32
         VkPhysicalDeviceFeatures f{};
         device.i->vkGetPhysicalDeviceProperties(device.physical, &p);
         device.i->vkGetPhysicalDeviceFeatures(device.physical, &f);
+        constexpr VkFormatFeatureFlags needed = VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT |
+                                                VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT | VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BLEND_BIT;
+        s.deep_supported = (features(device, kDeepColor) & needed) == needed;
         s.limits = p.limits; s.full_blend = f.independentBlend; s.anisotropy = f.samplerAnisotropy;
 #ifdef __APPLE__
         s.portability = true; // MoltenVK has no sampler LOD bias
@@ -1258,9 +1269,26 @@ bool ReshadeFx::prepare(const FxDevice& device, std::uint32_t width, std::uint32
             if (e && slot.technique < e->enabled.size() && e->enabled[slot.technique]) s.active.push_back(slot);
         }
     }
+    // One buffer serves the whole chain, so a single effect that needs sRGB views brings it back to 8 bits.
+    const auto compiled_for = [&](const Effect& e, bool deep) { return e.width == width && e.height == height && e.deep == deep; };
+    bool deep = s.deep_supported && !s.active.empty();
+    for (const auto& slot : s.active) deep = deep && !s.find(slot.effect)->needs_8bit;
+    if (deep) {
+        for (auto& e : s.effects) {
+            const bool wanted = std::any_of(s.active.begin(), s.active.end(), [&](const auto& slot) { return slot.effect == e->id; });
+            if (wanted && !compiled_for(*e, true)) (void)s.compile(*e, true);
+            if (wanted && e->needs_8bit) { deep = false; break; }
+        }
+        // Compiling can remove techniques; the slots left over are checked below.
+    }
+    if (!s.active.empty() && deep != s.deep) {
+        s.deep = deep;
+        s.color[0].reset(); s.color[1].reset();
+        for (auto& e : s.effects) s.retire(*e); // pipelines carry the format
+    }
     if (!s.active.empty() && !s.color[0]) {
         ImageDesc desc;
-        desc.format = swapchain_format == VK_FORMAT_R8G8B8A8_SRGB || swapchain_format == VK_FORMAT_R8G8B8A8_UNORM ? VK_FORMAT_R8G8B8A8_UNORM : VK_FORMAT_B8G8R8A8_UNORM;
+        desc.format = s.deep ? kDeepColor : swapchain_format == VK_FORMAT_R8G8B8A8_SRGB || swapchain_format == VK_FORMAT_R8G8B8A8_UNORM ? VK_FORMAT_R8G8B8A8_UNORM : VK_FORMAT_B8G8R8A8_UNORM;
         desc.extent = {width, height, 1}; desc.target = true;
         std::string error;
         s.color[0] = make_image(s.dev, desc, "FxColor0", error);
@@ -1270,12 +1298,12 @@ bool ReshadeFx::prepare(const FxDevice& device, std::uint32_t width, std::uint32
     if (!s.active.empty()) {
         for (auto& e : s.effects) {
             const bool wanted = std::any_of(s.active.begin(), s.active.end(), [&](const auto& slot) { return slot.effect == e->id; });
-            if (wanted && (e->width != width || e->height != height)) (void)s.compile(*e);
+            if (wanted && !compiled_for(*e, s.deep)) (void)s.compile(*e, s.deep);
         }
         std::erase_if(s.active, [&](const auto& slot) {
             auto* e = s.find(slot.effect);
             // Recompiling can renumber or remove techniques after an edit on disk; those start next frame.
-            return e->gpu_failed || slot.technique >= e->good.module.techniques.size() || e->width != width || e->height != height || (!e->gpu && !s.build(*e));
+            return e->gpu_failed || slot.technique >= e->good.module.techniques.size() || !compiled_for(*e, s.deep) || (!e->gpu && !s.build(*e));
         });
     }
     std::size_t passes = 2; // Depth and Initialize
@@ -1322,7 +1350,11 @@ Sage2Result ReshadeFx::record(RenderGraph& graph, const FxFrame& frame) {
     return result;
 }
 GraphResourceId ReshadeFx::output() const noexcept { return state_->color[state_->current]->rg; }
-VkImageView ReshadeFx::output_view() const noexcept { return state_->color[state_->current]->view_srgb; }
+VkImageView ReshadeFx::output_view() const noexcept {
+    const auto& image = *state_->color[state_->current];
+    return image.view_srgb ? image.view_srgb : image.view;
+}
+bool ReshadeFx::deep_color() const noexcept { return state_->deep; }
 
 void ReshadeFx::submitted() noexcept {
     auto& s = *state_;

@@ -162,6 +162,25 @@ float3 sample_sky_a(float3 dir) {
     return sky;
 }
 
+#ifdef SAGE2_WORLD
+static const float kFogReach = 20000.0; // sky rays end here; the farthest terrain is nearer
+float fog_column(float h) { return h <= 0.0 ? h : (1.0 - exp(-h * ws.fog.y)) / ws.fog.y; }
+float fog_depth(float height, float dir_y, float distance) { // height_fog_depth() in atmosphere.hpp
+    float a = height - ws.fog.z, b = a + dir_y * distance;
+    float mean = abs(b - a) * ws.fog.y > 0.05 ? (fog_column(b) - fog_column(a)) / (b - a) : exp(-max(0.5 * (a + b), 0.0) * ws.fog.y);
+    return ws.fog.x * distance * mean;
+}
+// Haze takes the colour of the sky at the horizon behind it, so distance and sky meet without a seam.
+float3 apply_height_fog(float3 color, float3 dir, float distance) {
+    if (ws.fog.x <= 0.0) return color;
+    float3 behind = sample_sky_a(normalize(float3(dir.x, max(dir.y, 0.0) + 0.03, dir.z)));
+    float toward = saturate(dot(dir, normalize(ubo.sun_dir_intensity.xyz)));
+    float3 lit = min(behind, 6.0) + ws.sun_color.rgb * 0.02 * pow(toward, 8.0);
+    float t = exp(-fog_depth(ubo.cam_pos_time.y, dir.y, distance));
+    return color * t + lit * (1.0 - t);
+}
+#endif
+
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void svgf_atrous_main(uint3 tid : SV_DispatchThreadID) {
@@ -242,6 +261,9 @@ void svgf_atrous_main(uint3 tid : SV_DispatchThreadID) {
 #else
         if (sun_cos > 0.9994) sky += float3(1.0, 0.78, 0.45) * 16.0;
 #endif
+#ifdef SAGE2_WORLD
+        sky = apply_height_fog(sky, ray_d, kFogReach);
+#endif
         if (dbg == 5u) sky = float3(0.05, 0.05, 0.08);
         a_out_lit[tid.xy] = float4(sky, 0.0);
         return;
@@ -257,6 +279,8 @@ void svgf_atrous_main(uint3 tid : SV_DispatchThreadID) {
         float4 aerial = a_atmo_aerial.SampleLevel(a_sampler, float3(uv, saturate(range_t)), 0.0);
         aerial = lerp(float4(0.0, 0.0, 0.0, 1.0), aerial, saturate(range_t * 64.0)); // froxel 0 is not zero distance
         out_col = out_col * aerial.a + aerial.rgb;
+        float3 to_surface = c_wld.xyz - ubo.cam_pos_time.xyz;
+        out_col = apply_height_fog(out_col, normalize(to_surface), length(to_surface));
 #else
         float slice_z = saturate(c_wld.w / 96.0);
         float4 aerial = a_atmo_aerial.SampleLevel(a_sampler, float3(uv, slice_z), 0.0);

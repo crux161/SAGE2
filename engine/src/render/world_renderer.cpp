@@ -31,7 +31,7 @@ struct WorldPass { // set 0 binding 1 of world_geometry.slang
 struct WorldUniforms { // world_common.slangh
     float delta_aerial[4], sea[4], sun_color[4], bvh_offset[4];
     std::int32_t surface[3][4];
-    float csm[4], card_extent[4][4], biome[4];
+    float csm[4], card_extent[4][4], biome[4], fog[4];
 };
 struct WorldBatch { float origin[3]; std::uint32_t first, count, kind, pad0, pad1; };
 struct WorldChunk { std::uint32_t batch, offset; };
@@ -91,6 +91,7 @@ WorldLook world_look(const world::World& world, const Sage2AtmosphereSettings& u
     out.grade = true;
     for (int i = 0; i < 3; ++i) { out.gain_sat[i] = look.gain[i]; out.lift_con[i] = look.lift[i]; }
     out.gain_sat[3] = look.saturation; out.lift_con[3] = look.contrast;
+    out.fog = {look.fog_density * user.aerial_strength, look.fog_base, look.fog_falloff};
     return out;
 }
 
@@ -647,10 +648,11 @@ void WorldRenderer::gather_lights_and_proxies(world::World& world, WorldPos came
             const math::Vec3 ex{(hi.x - lo.x) * 0.5f * p.sx, (hi.y - lo.y) * 0.5f * p.sy, (hi.z - lo.z) * 0.5f * p.sz};
             const float dx = p.px - eye.x, dy = p.py - eye.y, dz = p.pz - eye.z, reach = math::length(ex), d2 = dx * dx + dy * dy + dz * dz;
             if (d2 > (160.0f + reach) * (160.0f + reach)) continue;
-            if (p.mesh == world::kPropLantern && d2 < 110.0f * 110.0f && build->lamps.size() < 200)
+            const bool lamp = p.mesh == world::kPropLantern || p.mesh == world::kPropJoyato; // both burn 1.48 m up
+            if (lamp && d2 < 110.0f * 110.0f && build->lamps.size() < 200)
                 build->lamps.push_back({{data->origin.x + p.px, data->origin.y + p.py + 1.48 * p.sy, data->origin.z + p.pz}, static_cast<float>(p.seed % 97u)});
-            // One solid box would wall up a gate's opening and shade a shrine or lantern from inside.
-            if (p.mesh == world::kPropGate || p.mesh == world::kPropShrine || p.mesh == world::kPropLantern) continue;
+            // One solid box would wall up a gate's opening, shade a shrine or lamp from inside and square off a mound.
+            if (lamp || p.mesh == world::kPropGate || p.mesh == world::kPropShrine || p.mesh == world::kPropSekisho || p.mesh == world::kPropIchirizuka) continue;
             if (boxes > 6000 || reach < 0.35f || reach < std::sqrt(d2) * 0.006f) continue;
             const float cy = std::cos(p.yaw), sy = std::sin(p.yaw);
             const math::Vec3 mid{(hi.x + lo.x) * 0.5f * p.sx, (hi.y + lo.y) * 0.5f * p.sy, (hi.z + lo.z) * 0.5f * p.sz};
@@ -834,6 +836,8 @@ Sage2Result WorldRenderer::record(RenderGraph& rg, const Frame& frame) {
         u.surface[l][1] = static_cast<std::int32_t>(std::floor(origin.z / world::kSurfaceTexel[l]));
     }
     u.csm[3] = static_cast<float>(kCsmSize); u.biome[3] = biome[3];
+    const auto& fog = frame.look->fog;
+    u.fog[0] = fog.density; u.fog[1] = 1.0f / std::max(fog.falloff, 1.0f); u.fog[2] = static_cast<float>(fog.base - origin.y);
     std::memcpy(u.card_extent, card_extent_, sizeof card_extent_);
     std::memcpy(uniforms_.mapped, &u, sizeof u);
     (void)vmaFlushAllocation(allocator_, uniforms_.alloc, 0, VK_WHOLE_SIZE);

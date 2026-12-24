@@ -184,7 +184,7 @@ struct PresentPush {
     float dither_strength{1.0f};
     std::uint32_t frame_index{0};
     std::uint32_t grade{0}; // 0 = untouched output
-    std::uint32_t fx_stage{0}; // 0 = present, 1 = tonemap for the effects, 2 = composite their result
+    std::uint32_t fx_stage{0}; // 0 = present, 1 = tonemap for the effects, 2 = composite their result, 3 = the same from encoded values
     float gain_sat[4]{1, 1, 1, 1};
     float lift_con[4]{0, 0, 0, 1};
 };
@@ -374,7 +374,7 @@ struct VulkanState {
     VkDescriptorPool present_descriptor_pool{};
     VkDescriptorSet present_descriptor_set{};
     VkPipelineLayout present_pipeline_layout{};
-    VkPipeline present_pipeline{};
+    VkPipeline present_pipeline{}, present_deep_pipeline{}; // to the swapchain; to ReshadeFx::kDeepColor
     VkFormat present_pipeline_format{};
 
     // Hillaire EGSR 2020 physical atmosphere LUT compute pipelines & images
@@ -580,6 +580,7 @@ struct VulkanState {
             if (post_descriptor_pool) d.vkDestroyDescriptorPool(device, post_descriptor_pool, nullptr);
             if (post_set_layout) d.vkDestroyDescriptorSetLayout(device, post_set_layout, nullptr);
             if (present_pipeline) d.vkDestroyPipeline(device, present_pipeline, nullptr);
+            if (present_deep_pipeline) d.vkDestroyPipeline(device, present_deep_pipeline, nullptr);
             if (present_pipeline_layout) d.vkDestroyPipelineLayout(device, present_pipeline_layout, nullptr);
             if (present_descriptor_pool) d.vkDestroyDescriptorPool(device, present_descriptor_pool, nullptr);
             if (present_set_layout) d.vkDestroyDescriptorSetLayout(device, present_set_layout, nullptr);
@@ -1448,9 +1449,10 @@ Result<void> Renderer::build_lookdev_pipelines(std::span<const std::uint32_t> pt
         destroy_new_compute(); destroy_mods(); return s.fail("atmosphere aerial pipeline", r);
     }
 
-    VkPipeline new_present{}, new_ov_sdf{}, new_ov_text{};
+    VkPipeline new_present{}, new_deep{}, new_ov_sdf{}, new_ov_text{};
     auto destroy_new_gfx = [&]() {
         if (new_present) s.d.vkDestroyPipeline(s.device, new_present, nullptr);
+        if (new_deep) s.d.vkDestroyPipeline(s.device, new_deep, nullptr);
         if (new_ov_sdf) s.d.vkDestroyPipeline(s.device, new_ov_sdf, nullptr);
         if (new_ov_text) s.d.vkDestroyPipeline(s.device, new_ov_text, nullptr);
     };
@@ -1489,6 +1491,18 @@ Result<void> Renderer::build_lookdev_pipelines(std::span<const std::uint32_t> pt
         if (auto r = s.d.vkCreateGraphicsPipelines(s.device, s.pipeline_cache, 1, &gpci, nullptr, &new_present); r != VK_SUCCESS) {
             destroy_new_compute(); destroy_mods();
             return s.fail("present graphics pipeline", r);
+        }
+        // Optional: without it, or without ReShade FX, effects use the swapchain's format.
+        const VkFormat deep = render::ReshadeFx::kDeepColor;
+        VkFormatProperties deep_properties{};
+        s.i.vkGetPhysicalDeviceFormatProperties(s.physical, deep, &deep_properties);
+        if (deep_properties.optimalTilingFeatures & VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT) {
+            rend.pColorAttachmentFormats = &deep;
+            if (auto r = s.d.vkCreateGraphicsPipelines(s.device, s.pipeline_cache, 1, &gpci, nullptr, &new_deep); r != VK_SUCCESS) {
+                destroy_new_gfx(); destroy_new_compute(); destroy_mods();
+                return s.fail("effects tonemap pipeline", r);
+            }
+            rend.pColorAttachmentFormats = &s.format;
         }
 
         // Alpha-blended 2D SDF overlay & GPU Vector Text pipelines sharing the same swapchain format
@@ -1535,6 +1549,8 @@ Result<void> Renderer::build_lookdev_pipelines(std::span<const std::uint32_t> pt
     if (new_present) {
         if (s.present_pipeline) s.d.vkDestroyPipeline(s.device, s.present_pipeline, nullptr);
         s.present_pipeline = new_present;
+        if (s.present_deep_pipeline) s.d.vkDestroyPipeline(s.device, s.present_deep_pipeline, nullptr);
+        s.present_deep_pipeline = new_deep;
         if (s.overlay_sdf_pipeline) s.d.vkDestroyPipeline(s.device, s.overlay_sdf_pipeline, nullptr);
         s.overlay_sdf_pipeline = new_ov_sdf;
         if (s.overlay_text_pipeline) s.d.vkDestroyPipeline(s.device, s.overlay_text_pipeline, nullptr);
@@ -2578,9 +2594,11 @@ Result<void> Renderer::draw_pathtrace(Assets& assets, Scene& scene, std::uint32_
             pp.apply_srgb = (st.format == VK_FORMAT_B8G8R8A8_SRGB || st.format == VK_FORMAT_R8G8B8A8_SRGB) ? 0u : 1u;
             pp.dither_strength = st.atmosphere_settings.dither_enabled ? st.atmosphere_settings.dither_strength : 0.0f;
             pp.frame_index = static_cast<std::uint32_t>(st.stats.frames);
-            pp.fx_stage = f->fx_stage;
+            const bool deep = f->fx_stage != 0u && st.fx.deep_color();
+            pp.fx_stage = deep && f->fx_stage == 2u ? 3u : f->fx_stage;
+            if (deep && f->fx_stage == 1u) { pp.apply_srgb = 1u; pp.dither_strength = 0.0f; } // dithered once, after the effects
 
-            ctx.d->vkCmdBindPipeline(ctx.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, st.present_pipeline);
+            ctx.d->vkCmdBindPipeline(ctx.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, deep && f->fx_stage == 1u ? st.present_deep_pipeline : st.present_pipeline);
             ctx.d->vkCmdBindDescriptorSets(ctx.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, st.present_pipeline_layout, 0, 1, f->fx_stage == 2u ? &st.present_fx_set : &st.present_descriptor_set, 0, nullptr);
             ctx.d->vkCmdPushConstants(ctx.cmd, st.present_pipeline_layout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(pp), &pp);
             ctx.d->vkCmdDraw(ctx.cmd, 3, 1, 0, 0);
@@ -2957,9 +2975,11 @@ Result<void> Renderer::draw_visbuf(Assets& assets, Scene& scene, std::uint32_t i
             pp.apply_srgb = (st.format == VK_FORMAT_B8G8R8A8_SRGB || st.format == VK_FORMAT_R8G8B8A8_SRGB) ? 0u : 1u;
             pp.dither_strength = st.atmosphere_settings.dither_enabled ? st.atmosphere_settings.dither_strength : 0.0f;
             pp.frame_index = static_cast<std::uint32_t>(st.stats.frames);
-            pp.fx_stage = f->fx_stage;
+            const bool deep = f->fx_stage != 0u && st.fx.deep_color();
+            pp.fx_stage = deep && f->fx_stage == 2u ? 3u : f->fx_stage;
+            if (deep && f->fx_stage == 1u) { pp.apply_srgb = 1u; pp.dither_strength = 0.0f; } // dithered once, after the effects
 
-            ctx.d->vkCmdBindPipeline(ctx.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, st.present_pipeline);
+            ctx.d->vkCmdBindPipeline(ctx.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, deep && f->fx_stage == 1u ? st.present_deep_pipeline : st.present_pipeline);
             ctx.d->vkCmdBindDescriptorSets(ctx.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, st.present_pipeline_layout, 0, 1, f->fx_stage == 2u ? &st.present_fx_set : &st.present_descriptor_set, 0, nullptr);
             ctx.d->vkCmdPushConstants(ctx.cmd, st.present_pipeline_layout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(pp), &pp);
             ctx.d->vkCmdDraw(ctx.cmd, 3, 1, 0, 0);

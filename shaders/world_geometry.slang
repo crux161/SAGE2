@@ -64,7 +64,8 @@ float3 transform_point(GpuVisInstance inst, float3 p) {
 [[vk::binding(12, 0)]] StructuredBuffer<uint> page_table;
 [[vk::binding(14, 0)]] RWStructuredBuffer<GpuVisibleCluster> shadow_visible;
 
-static const uint kMeshTree = 15u, kMeshCount = 19u; // meshes[lod * kMeshCount + mesh]; props carry two coarse proxies
+static const uint kMeshTree = 21u, kMeshCount = 25u; // meshes[lod * kMeshCount + mesh]; props carry two coarse proxies
+static const uint kMeshRubble = 19u; // kPropIshigaki: the podium stones are the last two props
 
 uint hash1(uint v) { v = (v ^ (v >> 16)) * 0x45d9f3bu; v = (v ^ (v >> 16)) * 0x45d9f3bu; return v ^ (v >> 16); }
 float unit(uint h) { return float(h & 0xFFFFFFu) * (1.0 / 16777216.0); }
@@ -229,8 +230,10 @@ void world_shadow_cull_main(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadI
         float px = bound * inv_r * 1536.0;
         if (px < 1.5) return;
         float fine = cas == 0u ? 26.0 : 120.0; // far cascades are only seen from 20 m and beyond
-        if (inst.mat_extra.y > 1.5 && px < fine) {
-            WorldMesh m = meshes[(px < fine * 0.34 ? 2u : 1u) * kMeshCount + uint(inst.mat_extra.y - 1.5)];
+        uint mesh = inst.mat_extra.y > 1.5 ? uint(inst.mat_extra.y - 1.5) : kMeshCount;
+        bool rubble = mesh >= kMeshRubble && mesh < kMeshTree; // rough blocks: the joints between them cast nothing worth drawing
+        if (mesh < kMeshCount && (px < fine || rubble)) {
+            WorldMesh m = meshes[(px < fine * (cas == 2u ? 0.75 : 0.34) || (rubble && cas > 0u) ? 2u : 1u) * kMeshCount + mesh];
             inst.cluster_first = m.cluster_first; inst.cluster_count = m.cluster_count;
         }
     }

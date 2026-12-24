@@ -14,7 +14,7 @@
 
 namespace sage2::world {
 
-inline constexpr std::uint32_t kGeneratorVersion = 6;
+inline constexpr std::uint32_t kGeneratorVersion = 7;
 inline constexpr std::uint32_t kBiomes = SAGE2_BIOME_COUNT;
 inline constexpr double kWorldMinX = -2048.0, kWorldMaxX = 12288.0, kWorldMinZ = -4096.0, kWorldMaxZ = 4096.0;
 inline constexpr double kSeaLevel = 0.0;
@@ -39,7 +39,8 @@ using OverrideSet = std::vector<Override>;
 enum PropMesh : std::uint32_t {
     kPropRoof, kPropPillar, kPropWall, kPropBridge, kPropLantern, kPropPier,
     kPropRockA, kPropRockB, kPropRockC, kPropPlatform, kPropFacade,
-    kPropParapet, kPropGate, kPropShrine, kPropFinial, kPropMeshCount // count is also in shaders/world_geometry.slang
+    kPropParapet, kPropGate, kPropShrine, kPropFinial,
+    kPropSekisho, kPropIchirizuka, kPropDohyo, kPropJoyato, kPropIshigaki, kPropIshigakiCorner, kPropMeshCount // count is also in shaders/world_geometry.slang
 };
 // 48 bytes, position relative to the owning node's origin.
 struct PropInstance {
@@ -77,6 +78,14 @@ struct NodeDesc {
     std::uint32_t island{UINT32_MAX};
 };
 
+// Something beside or across the road, placed once per world so that every node agrees on it.
+struct RoadFeature {
+    enum Kind : std::uint32_t { Milestone, Shrine, Checkpoint, Bridgehead } kind{}; // a milestone is a pair of mounds
+    std::uint32_t point{};  // index into route()
+    double side{1.0};       // shrines: +1 right of the direction of travel, -1 left
+    double x{}, z{}, clear_m{}; // no trees or boulders within clear_m of (x, z)
+};
+
 struct Island {
     WorldPos center{};
     double radius{}, thickness{};
@@ -99,11 +108,14 @@ public:
     [[nodiscard]] std::vector<NodeDesc> build_tree() const;
     [[nodiscard]] NodeData cook(const NodeDesc& node, const OverrideSet& overrides) const;
     [[nodiscard]] const geom::BakedSpline& route() const noexcept { return route_; }
+    [[nodiscard]] std::span<const RoadFeature> road_features() const noexcept { return features_; }
     // Point on the traversal route at world x (y = road surface).
     [[nodiscard]] WorldPos route_point(double x) const noexcept;
 
 private:
     [[nodiscard]] double natural_height(double x, double z, const std::array<float, kBiomes>& w) const noexcept;
+    struct Terrace { double base{}, step{}; };
+    [[nodiscard]] Terrace terrace(double x, double z) const noexcept;
     struct RoadHit { double distance{1e9}, height{}, bridge{}; };
     [[nodiscard]] RoadHit road(double x, double z) const noexcept;
     void cook_terrain(const NodeDesc&, const OverrideSet&, NodeData&) const;
@@ -114,6 +126,10 @@ private:
     geom::BakedSpline route_;
     std::vector<float> route_bridge_; // per baked point: 1 where the deck leaves the ground
     std::vector<Island> islands_;
+    std::vector<RoadFeature> features_; // sorted by x
+    void place_road_features();
+    [[nodiscard]] WorldPos beside(std::size_t point, double offset) const noexcept;
+    [[nodiscard]] bool kept_clear(double x, double z) const noexcept;
 };
 
 [[nodiscard]] std::uint32_t hash_cell(std::uint32_t seed, std::int32_t x, std::int32_t y, std::int32_t z) noexcept;

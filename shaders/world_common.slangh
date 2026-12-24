@@ -15,6 +15,7 @@ struct WorldUniforms {
     float4 csm;            // xyz = metres per texel per cascade, w = cascade resolution
     float4 card_extent[4]; // x = half size, y = centre height, per species
     float4 biome;          // coast, forest, mountain, city at the camera
+    float4 fog;            // height fog: density (1/m), 1 / falloff height, base height (y)
 };
 
 struct WorldCard {

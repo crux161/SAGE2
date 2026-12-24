@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""Bake the sculpted world props (assets/world/*.sculta) into assets/world/props.s2p.
+"""Bake the sculpted world props into assets/world/props.s2p.
+
+Sources are assets/world/*.sculta and the pieces of the Kaidō kit listed in KIT.
 
 Regenerate after editing a source (needs the `sculta` CLI, tested with v0.4.7):
 
@@ -35,7 +37,10 @@ ROOT = Path(__file__).resolve().parent.parent
 SOURCES = ROOT / 'assets' / 'world'
 VERSION = 1
 # Order is the material id read by sculpted_material() in shaders/lighting_gbuffer.slang.
-MATERIALS = ('paint', 'stone', 'timber', 'bronze', 'paper', 'plaster', 'tile', 'lacquer', 'rock')
+MATERIALS = ('paint', 'stone', 'timber', 'bronze', 'paper', 'plaster', 'tile', 'lacquer', 'rock', 'turf', 'hearting',
+             'fieldstone_grey', 'fieldstone_warm', 'fieldstone_green', 'fieldstone_dark')
+# Used as they are, at the detail the running world can afford.
+KIT = {'dohyo': 'kaido/source/dohyo.sculta', 'ishigaki': 'kaido/ishigaki_a_lod1.gltf', 'ishigaki_corner': 'kaido/ishigaki_corner_lod1.gltf'}
 COMPONENTS = {5121: ('B', 1), 5123: ('H', 2), 5125: ('I', 4), 5126: ('f', 4)}
 WIDTH = {'SCALAR': 1, 'VEC2': 2, 'VEC3': 3, 'VEC4': 4}
 
@@ -49,13 +54,17 @@ def unit(a):
 
 
 def read_glb(path):
-    """Yield (material name, positions, normals, triangles) per primitive, node transform applied."""
+    """Yield (material name, positions, normals, triangles, colours or None) per primitive, node transform applied."""
     data = path.read_bytes()
-    if data[:4] != b'glTF' or struct.unpack_from('<I', data, 4)[0] != 2:
-        raise SystemExit(f'{path}: not a glTF 2 binary')
-    size = struct.unpack_from('<I', data, 12)[0]
-    doc = json.loads(data[20:20 + size])
-    blob = data[20 + size + 8:]
+    if path.suffix == '.gltf':
+        doc = json.loads(data)
+        blob = (path.parent / doc['buffers'][0]['uri']).read_bytes()
+    else:
+        if data[:4] != b'glTF' or struct.unpack_from('<I', data, 4)[0] != 2:
+            raise SystemExit(f'{path}: not a glTF 2 binary')
+        size = struct.unpack_from('<I', data, 12)[0]
+        doc = json.loads(data[20:20 + size])
+        blob = data[20 + size + 8:]
 
     def accessor(i):
         a = doc['accessors'][i]
@@ -102,11 +111,12 @@ def read_glb(path):
             tris = [tuple(idx[k:k + 3]) for k in range(0, len(idx), 3)]
             if mirrored:
                 tris = [(a, c, b) for a, b, c in tris]
-            yield doc['materials'][prim['material']]['name'], pos, nrm, tris
+            colour = accessor(prim['attributes']['COLOR_0']) if 'COLOR_0' in prim['attributes'] else None
+            yield doc['materials'][prim['material']]['name'], pos, nrm, tris, colour
 
 
-def grain_axes(pos, tris):
-    """Longest axis of the connected solid each vertex belongs to: the way timber is sawn."""
+def solids(pos, tris):
+    """Id of the connected solid each vertex belongs to."""
     ids = {}
     of = [ids.setdefault(tuple(round(c * 1e5) for c in p), len(ids)) for p in pos]
     root = list(range(len(ids)))
@@ -120,13 +130,37 @@ def grain_axes(pos, tris):
         a = find(of[t[0]])
         root[find(of[t[1]])] = a
         root[find(of[t[2]])] = a
+    return [find(i) for i in of]
+
+
+def grain_axes(pos, of):
+    """Longest axis of each vertex's solid: the way timber is sawn."""
     box = {}
     for p, i in zip(pos, of):
-        lo, hi = box.setdefault(find(i), ([math.inf] * 3, [-math.inf] * 3))
+        lo, hi = box.setdefault(i, ([math.inf] * 3, [-math.inf] * 3))
         for k in range(3):
             lo[k], hi[k] = min(lo[k], p[k]), max(hi[k], p[k])
     axis = {r: max(range(3), key=lambda k: hi[k] - lo[k]) for r, (lo, hi) in box.items()}
-    return [axis[find(i)] for i in of]
+    return [axis[i] for i in of]
+
+
+def stone_shades(colour, of):
+    """Fieldstone keeps the tint painted on each stone, as the nearest of four materials."""
+    total = {}
+    for c, i in zip(colour, of):
+        s = total.setdefault(i, [0.0] * 4)
+        for k in range(3):
+            s[k] += c[k]
+        s[3] += 1
+    mean = {i: [s[k] / s[3] for k in range(3)] for i, s in total.items()}
+    # A quarter each: the warmest, the greenest of the rest, then dark and light.
+    left, shade, quarter = sorted(mean), {}, len(mean) // 4
+    for name, score in (('warm', lambda m: (m[0] - m[2]) / sum(m)), ('green', lambda m: (2 * m[1] - m[0] - m[2]) / sum(m)), ('dark', lambda m: -sum(m))):
+        picked = sorted(left, key=lambda i: -score(mean[i]))[:quarter]
+        shade |= {i: name for i in picked}
+        left = [i for i in left if i not in shade]
+    shade |= {i: 'grey' for i in left}
+    return ['fieldstone_' + shade[i] for i in of]
 
 
 def octahedral(n):
@@ -144,10 +178,13 @@ def bake_mesh(name, path):
     hi = [f32(max(p[k] for part in parts for p in part[1])) for k in range(3)]
     step = [(hi[k] - lo[k]) / 65535 for k in range(3)]
     vertices, table, indices, dropped = [], {}, [], 0
-    for material, pos, nrm, tris in parts:
-        if material not in MATERIALS:
-            raise SystemExit(f'{name}: unknown material "{material}"')
-        mat, axes = MATERIALS.index(material), grain_axes(pos, tris)
+    for material, pos, nrm, tris, colour in parts:
+        of = solids(pos, tris)
+        axes = grain_axes(pos, of)
+        names = stone_shades(colour, of) if material == 'fieldstone' else [material] * len(pos)
+        for unknown in set(names) - set(MATERIALS):
+            raise SystemExit(f'{name}: unknown material "{unknown}"')
+        mats = [MATERIALS.index(m) for m in names]
         q = [tuple(max(0, min(65535, round((p[k] - lo[k]) / step[k]))) for k in range(3)) for p in pos]
         for t in tris:
             p = [tuple(lo[k] + q[i][k] * step[k] for k in range(3)) for i in t]
@@ -159,7 +196,7 @@ def bake_mesh(name, path):
                 continue
             for i in t:
                 n = unit(nrm[i]) or unit(face)
-                key = (*q[i], *octahedral(n), mat, axes[i])
+                key = (*q[i], *octahedral(n), mats[i], axes[i])
                 if key not in table:
                     table[key] = len(vertices)
                     vertices.append(key)
@@ -178,8 +215,12 @@ def fnv1a64_words(data):
     return h
 
 
+def sources():
+    return {p.stem: p for p in SOURCES.glob('*.sculta')} | {name: SOURCES / path for name, path in KIT.items()}
+
+
 def bake(glb_dir):
-    meshes = [bake_mesh(p.stem, glb_dir / (p.stem + '.glb')) for p in sorted(SOURCES.glob('*.sculta'))]
+    meshes = [bake_mesh(name, path if path.suffix == '.gltf' else glb_dir / (name + '.glb')) for name, path in sorted(sources().items())]
     at = 32 + 64 * len(meshes)
     records, payload = b'', b''
     for name, lo, hi, vertices, indices in meshes:
@@ -220,8 +261,10 @@ def main():
     with tempfile.TemporaryDirectory() as temp:
         glb_dir = a.glb_dir or Path(temp)
         glb_dir.mkdir(parents=True, exist_ok=True)
-        for source in sorted(SOURCES.glob('*.sculta')):
-            run = subprocess.run([a.sculta, 'eval', '--scene', str(source), '--out', str(glb_dir / (source.stem + '.glb'))],
+        for name, source in sorted(sources().items()):
+            if source.suffix == '.gltf':
+                continue
+            run = subprocess.run([a.sculta, 'eval', '--scene', str(source), '--out', str(glb_dir / (name + '.glb'))],
                                  stdin=subprocess.DEVNULL, capture_output=True, text=True)
             if run.returncode or not run.stdout.startswith('OK'):
                 raise SystemExit(f'{source.name}: {run.stdout}{run.stderr}')

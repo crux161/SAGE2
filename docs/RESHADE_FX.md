@@ -46,11 +46,20 @@ A name that is not a file is looked up in `shaders/fx`. Programs use `Sage2FxApi
 predefined, so the usual linearisation returns view distance / 1000 m (`depth_far_plane`). It has
 the render resolution, which may differ from the back buffer.
 
+## Bit depth
+
+The back buffer has 10 bits per channel (`BUFFER_COLOR_BIT_DEPTH` 10, `BUFFER_COLOR_FORMAT` 24) when the
+GPU can blend to one, and is dithered once, after the last effect, so grading does not put contours in the
+sky. As in ReShade, `SRGBTexture` and `SRGBWriteEnable` do nothing on such a buffer. An enabled effect that
+still asks for them there, or does not compile, takes the whole chain back to an 8-bit buffer with sRGB
+views; the effects are then recompiled with `BUFFER_COLOR_BIT_DEPTH` 8. `SAGE_Linear.fxh` shows how to
+support both.
+
 ## Not supported
 
 - The M0.3 raster preview, which does not use the render graph
 - ReShade add-ons, `key` and other keyboard sources, and effects that need another game's buffers
-- HDR output: the back buffer is always 8-bit
+- HDR output: the back buffer holds display-referred sRGB values
 
 Community effects that include `ReShade.fxh` find our version of it. Effects relying on other
 shared headers need those in a search path.

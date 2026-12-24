@@ -2,6 +2,7 @@
 // Depth of field with a round aperture. Focus follows the centre of the frame through a small
 // history texture, or is set by hand in metres. Foreground blur spreads over the focused subject.
 #include "ReShade.fxh"
+#include "SAGE_Linear.fxh"
 #include "ReShadeUI.fxh"
 
 namespace SageDof
@@ -27,7 +28,7 @@ namespace SageDof
 	sampler SHalf { Texture = Half; };
 	sampler SBokeh { Texture = Bokeh; };
 	sampler SFill { Texture = Fill; };
-	sampler Linear { Texture = ReShade::BackBufferTex; SRGBTexture = true; };
+	sampler Linear { Texture = ReShade::BackBufferTex; SAGE_LINEAR_READ };
 
 	float Metres(float2 uv) { return max(ReShade::GetLinearizedDepth(uv) * RESHADE_DEPTH_LINEARIZATION_FAR_PLANE, 0.05); }
 
@@ -52,7 +53,7 @@ namespace SageDof
 	float4 Prepare(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Target
 	{
 		// Undo part of the display shoulder so bright points stay bright inside the disc.
-		float3 c = tex2Dlod(Linear, float4(uv, 0, 0)).rgb;
+		float3 c = SageLinear::Decode(tex2Dlod(Linear, float4(uv, 0, 0)).rgb);
 		c /= max(1.0 - 0.75 * max(c.r, max(c.g, c.b)), 0.25);
 		return float4(c, Coc(Metres(uv)));
 	}
@@ -80,12 +81,12 @@ namespace SageDof
 
 	float3 Combine(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Target
 	{
-		const float3 c = tex2Dlod(Linear, float4(uv, 0, 0)).rgb;
+		const float3 c = SageLinear::Decode(tex2Dlod(Linear, float4(uv, 0, 0)).rgb);
 		const float4 b = tex2Dlod(SFill, float4(uv, 0, 0));
 		const float3 blurred = b.rgb / (1.0 + 0.75 * max(b.r, max(b.g, b.b)));
 		const float own = abs(Coc(Metres(uv)));
 		const float pixels = max(own, b.a < 0.0 ? -b.a : 0.0) * MaxBlur * 0.01 * BUFFER_HEIGHT;
-		return lerp(c, blurred, smoothstep(0.6, 2.2, pixels));
+		return SageLinear::Encode(lerp(c, blurred, smoothstep(0.6, 2.2, pixels)));
 	}
 
 	technique SAGE_DepthOfField < ui_label = "SAGE Depth of Field"; ui_tooltip = "Round-aperture depth of field with autofocus."; >
@@ -95,6 +96,6 @@ namespace SageDof
 		pass Prepare { VertexShader = PostProcessVS; PixelShader = Prepare; RenderTarget = Half; }
 		pass Disc { VertexShader = PostProcessVS; PixelShader = Disc; RenderTarget = Bokeh; }
 		pass Smooth { VertexShader = PostProcessVS; PixelShader = Smooth; RenderTarget = Fill; }
-		pass Combine { VertexShader = PostProcessVS; PixelShader = Combine; SRGBWriteEnable = true; }
+		pass Combine { VertexShader = PostProcessVS; PixelShader = Combine; SAGE_LINEAR_WRITE }
 	}
 }

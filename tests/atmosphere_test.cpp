@@ -95,6 +95,18 @@ int main() {
         CHECK(min_ign < 0.05f && max_ign > 0.95f);
     }
 
+    // Ground haze: the closed form agrees with summing density along the ray, whichever way it crosses the layer.
+    for (const HeightFog f : {HeightFog{1.0f / 1500.0f, 22.0f, 16.0f}, HeightFog{1.0f / 11000.0f, 60.0f, 160.0f}})
+        for (float height : {-5.0f, 20.0f, 40.0f, 300.0f}) for (float dir : {-0.8f, -0.05f, -0.001f, 0.0f, 0.001f, 0.05f, 0.8f}) for (float distance : {10.0f, 400.0f, 5000.0f}) {
+            double sum = 0;
+            constexpr int steps = 20000;
+            for (int i = 0; i < steps; ++i) {
+                const double above = height - f.base + static_cast<double>(dir) * distance * (i + 0.5) / steps;
+                sum += std::exp(-std::max(above, 0.0) / f.falloff) * f.density * distance / steps;
+            }
+            CHECK(std::abs(height_fog_depth(f, height, dir, distance) - sum) < 0.01 * sum + 1e-5);
+        }
+
     // 5. C11 ABI table negotiation, argument validation, and CPU evaluation round-trip.
     {
         Sage2AtmosphereApi api{};

@@ -4,6 +4,7 @@
 #include "world/world.hpp"
 #include "world/lz4_block.hpp"
 #include "world/prop_blob.hpp"
+#include <cerrno>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -21,6 +22,18 @@ namespace fs = std::filesystem;
 
 namespace {
 fs::path root;
+// cook_world for tests: says why it failed, which a bare CHECK would not.
+auto cook(const std::string& path, const Sage2WorldCookDesc& desc, core::JobSystem* jobs) {
+    errno = 0;
+    auto result = cook_world(path, desc, jobs);
+    if (!result) {
+        const int code = errno;
+        std::error_code ec;
+        std::fprintf(stderr, "cook of %s failed: result %d, errno %d, folder %s, %.0f MiB free\n", path.c_str(), static_cast<int>(result.error()), code,
+                     fs::exists(root, ec) ? "present" : "missing", static_cast<double>(fs::space(root.parent_path(), ec).available) / 1048576.0);
+    }
+    return result;
+}
 
 void lz4() {
     std::mt19937 rng{7};
@@ -156,7 +169,10 @@ void props() {
         {kPropRockA, "rock_strata", {-1.2f, -0.9f, -1.2f}, {1.2f, 1.1f, 1.2f}, 1500}, {kPropRockB, "rock_boulder", {-1.2f, -0.9f, -1.2f}, {1.2f, 0.9f, 1.2f}, 1500},
         {kPropRockC, "rock_shard", {-1.2f, -0.9f, -1.2f}, {1.2f, 1.7f, 1.2f}, 1500}, {kPropFacade, "facade", {-0.526f, -0.001f, -0.526f}, {0.526f, 1.001f, 0.526f}, 3000},
         {kPropParapet, "parapet", {-4.0f, -0.26f, -0.2f}, {4.0f, 1.42f, 0.2f}, 1600}, {kPropGate, "gate", {-1.1f, -1.61f, -10.51f}, {1.1f, 12.4f, 10.51f}, 3000},
-        {kPropShrine, "shrine", {-1.0f, -0.61f, -0.9f}, {1.0f, 2.8f, 1.2f}, 3000}, {kPropFinial, "finial", {-0.6f, -0.26f, -0.6f}, {0.6f, 4.03f, 0.6f}, 3000}};
+        {kPropShrine, "shrine", {-1.0f, -0.61f, -0.9f}, {1.0f, 2.8f, 1.2f}, 3000}, {kPropFinial, "finial", {-0.6f, -0.26f, -0.6f}, {0.6f, 4.03f, 0.6f}, 3000},
+        {kPropSekisho, "sekisho", {-1.4f, -0.73f, -8.36f}, {3.3f, 6.1f, 8.36f}, 3000}, {kPropIchirizuka, "ichirizuka", {-4.9f, -0.91f, -4.9f}, {4.9f, 1.64f, 4.9f}, 3000},
+        {kPropDohyo, "dohyo", {-0.52f, -0.22f, -0.48f}, {0.52f, 1.91f, 0.48f}, 3000}, {kPropJoyato, "joyato", {-0.63f, -0.29f, -0.63f}, {0.63f, 2.47f, 0.63f}, 3000},
+        {kPropIshigaki, "ishigaki", {-0.01f, -0.4f, -2.35f}, {6.01f, 4.01f, 0.32f}, 2500}, {kPropIshigakiCorner, "ishigaki_corner", {-0.3f, -0.4f, -4.01f}, {4.01f, 4.01f, 0.32f}, 2500}};
     static_assert(std::size(expect) == kPropMeshCount);
     const auto blob = embedded_props();
     std::size_t total = 0;
@@ -179,6 +195,13 @@ void props() {
         }
         for (int i = 0; i < 3; ++i) CHECK(lo[i] >= e.lo[i] - 1e-4f && hi[i] <= e.hi[i] + 1e-4f);
         if (e.name) { const auto d = decode_prop(blob, e.name); CHECK(d && d->size() == tris.size()); total += tris.size(); }
+    }
+    CHECK(total <= 60000); // the whole set
+    // Props collide with their own triangles: nothing of the checkpoint may reach into its 4.6 x 3.4 m passage.
+    for (const auto& t : make_prop_mesh(kPropSekisho)) {
+        const float near = std::min({t.v0[2], t.v1[2], t.v2[2]}), far = std::max({t.v0[2], t.v1[2], t.v2[2]});
+        const float low = std::min({t.v0[1], t.v1[1], t.v2[1]}), high = std::max({t.v0[1], t.v1[1], t.v2[1]});
+        CHECK(near > 2.3f || far < -2.3f || low > 3.4f || high < 0.0f);
     }
     // Segments must still tile: joints lie on the nominal planes.
     for (const auto& [mesh, half] : {std::pair{kPropWall, 3.975f}, std::pair{kPropParapet, 4.0f}, std::pair{kPropBridge, 5.5f}}) {
@@ -217,6 +240,76 @@ void props() {
     std::printf("ok props: %zu sculpted triangles, %zu bytes\n", total, blob.size());
 }
 
+// Light: every blend of biomes keeps a low sun, and no short walk makes it jump.
+void look() {
+    std::mt19937 rng{5};
+    std::uniform_real_distribution<float> u;
+    for (int i = 0; i < 4000; ++i) {
+        std::array<float, kBiomes> w{};
+        float sum = 0;
+        for (auto& v : w) sum += v = i < 5 ? 0.0f : u(rng) * u(rng);
+        if (i < 5) w[static_cast<std::size_t>(i)] = sum = 1.0f;
+        for (auto& v : w) v /= sum;
+        const auto l = blend_look(w);
+        CHECK(l.sun_elevation >= 15.0f && l.sun_elevation <= 25.0f);
+        CHECK(l.fog_density > 0.0f && l.fog_density < 1.0f / 1000.0f && l.fog_falloff > 10.0f && l.sun_intensity > 0.0f);
+    }
+    const Generator g{1};
+    auto before = blend_look(g.biome_weights(0, g.route_point(0).z));
+    for (double x = 10; x <= 10000; x += 10) {
+        const auto now = blend_look(g.biome_weights(x, g.route_point(x).z));
+        CHECK(std::abs(now.sun_elevation - before.sun_elevation) < 0.5f && std::abs(now.sun_azimuth - before.sun_azimuth) < 1.0f);
+        CHECK(std::abs(now.exposure_ev - before.exposure_ev) < 0.05f);
+        before = now;
+    }
+    std::puts("ok look");
+}
+
+// What stands beside the road, for several worlds: on level ground, off the carriageway, and no torii without a shrine.
+void roadside() {
+    const OverrideSet none;
+    for (std::uint64_t seed : {1ull, 2ull, 0x5A6E2ull}) {
+        const Generator g{seed};
+        std::array<int, 4> kinds{};
+        for (const auto& f : g.road_features()) {
+            ++kinds[f.kind];
+            const auto& p = g.route().points[f.point];
+            const double off = std::hypot(f.x - p.x, f.z - p.z);
+            CHECK(f.kind == RoadFeature::Milestone || f.kind == RoadFeature::Shrine ? off > 9.0 && off < 16.0 : off < 0.01);
+            CHECK(std::abs(g.height(f.x, f.z, none) - p.y) < 2.0 || f.kind == RoadFeature::Bridgehead);
+        }
+        CHECK(kinds[RoadFeature::Milestone] % 2 == 0);
+        CHECK(kinds[RoadFeature::Milestone] >= 4 && kinds[RoadFeature::Shrine] >= 4 && kinds[RoadFeature::Checkpoint] >= 2 && kinds[RoadFeature::Bridgehead] >= 4);
+        std::array<std::vector<std::pair<WorldPos, PropInstance>>, kPropMeshCount> all;
+        for (const auto& node : g.build_tree()) {
+            if (node.key.kind != NodeKind::Terrain || node.key.level > 3) continue;
+            const auto data = g.cook(node, none);
+            for (const auto& p : data.props) all[p.mesh].push_back({{data.origin.x + p.px, data.origin.y + p.py, data.origin.z + p.pz}, p});
+        }
+        CHECK(static_cast<int>(all[kPropGate].size()) == kinds[RoadFeature::Shrine] && all[kPropGate].size() == all[kPropShrine].size());
+        CHECK(static_cast<int>(all[kPropIchirizuka].size()) == kinds[RoadFeature::Milestone] && static_cast<int>(all[kPropSekisho].size()) == kinds[RoadFeature::Checkpoint]);
+        for (const auto& [at, gate] : all[kPropGate]) {
+            const auto s = std::min_element(all[kPropShrine].begin(), all[kPropShrine].end(), [&, a = at](const auto& l, const auto& r) { return std::hypot(l.first.x - a.x, l.first.z - a.z) < std::hypot(r.first.x - a.x, r.first.z - a.z); });
+            const double dx = s->first.x - at.x, dz = s->first.z - at.z, d = std::hypot(dx, dz);
+            CHECK(d > 3.0 && d < 8.0);
+            CHECK(std::abs(std::cos(gate.yaw) * dx - std::sin(gate.yaw) * dz) > 0.98 * d); // its passage (local X) leads to the shrine
+            CHECK(std::sin(s->second.yaw) * dx + std::cos(s->second.yaw) * dz < -0.98 * d); // which looks back at it (local +Z)
+        }
+        // Podiums reach the ground: under every wall's toe there is either terrain or another tier.
+        std::map<std::pair<long, long>, std::vector<WorldPos>> stones;
+        for (const auto& [at, p] : all[kPropIshigakiCorner]) stones[{std::lround(at.x / 8.0), std::lround(at.z / 8.0)}].push_back(at);
+        for (const auto& [at, p] : all[kPropIshigakiCorner]) {
+            bool held = g.height(at.x, at.z, none) > at.y;
+            for (int i = -1; i <= 1; ++i) for (int j = -1; j <= 1; ++j)
+                if (const auto near = stones.find({std::lround(at.x / 8.0) + i, std::lround(at.z / 8.0) + j}); near != stones.end())
+                    for (const auto& b : near->second) held = held || (std::abs(b.y + 4.0 - at.y) < 0.01 && std::hypot(b.x - at.x, b.z - at.z) < 2.0);
+            CHECK(held);
+        }
+        for (const auto mesh : {kPropGate, kPropShrine, kPropLantern, kPropDohyo, kPropJoyato}) for (const auto& [at, p] : all[mesh]) CHECK(g.sample(at.x, at.z, none).road_distance > 5.0f);
+        std::printf("ok roadside %llx: %d mounds, %d shrines, %d checkpoints, %d bridgeheads, %zu towers, %zu podium walls\n", static_cast<unsigned long long>(seed), kinds[0], kinds[1], kinds[2], kinds[3], all[kPropPlatform].size(), all[kPropIshigaki].size());
+    }
+}
+
 struct Sink final : NodeSink {
     std::vector<std::uint8_t> live; std::uint32_t commits{}, releases{};
     bool commit_node(std::uint32_t n, const NodeData&) override { if (live.size() <= n) live.resize(n + 1); CHECK(!live[n]); live[n] = 1; ++commits; return true; }
@@ -244,7 +337,7 @@ void streaming() {
     core::JobSystem jobs{{4, 2048, 8192, 1}};
     const auto path = (root / "world.s2w").string();
     CHECK(!World::open(path, &jobs, nullptr, nullptr));
-    const auto cooked = cook_world(path, {1, 0, 0}, &jobs);
+    const auto cooked = cook(path, {1, 0, 0}, &jobs);
     CHECK(cooked);
     std::printf("cook: %u nodes, %u chunks, %.1f -> %.1f MiB, %llu tris, %.2f s\n", cooked->nodes, cooked->chunks, static_cast<double>(cooked->raw_bytes) / 1048576.0,
                 static_cast<double>(cooked->file_bytes) / 1048576.0, static_cast<unsigned long long>(cooked->triangles), cooked->seconds);
@@ -325,7 +418,7 @@ void streaming() {
 void corruption() {
     core::JobSystem jobs{{4, 2048, 8192, 1}};
     const auto path = (root / "world.s2w").string();
-    CHECK(cook_world(path, {1, 0, 0}, &jobs));
+    CHECK(cook(path, {1, 0, 0}, &jobs));
     // Corruption: damaged index is refused; damaged payload is counted, never committed.
     std::vector<char> bytes(static_cast<std::size_t>(fs::file_size(path)));
     std::FILE* f = std::fopen(path.c_str(), "rb"); CHECK(f && std::fread(bytes.data(), 1, bytes.size(), f) == bytes.size()); std::fclose(f);
@@ -375,7 +468,7 @@ struct SmallSink final : NodeSink { // a GPU whose foliage pool is far too small
 void robust() {
     core::JobSystem jobs{{4, 2048, 8192, 1}};
     const auto path = (root / "world.s2w").string();
-    CHECK(cook_world(path, {1, 0, 0}, &jobs));
+    CHECK(cook(path, {1, 0, 0}, &jobs));
     { WorldFile f{path}; CHECK(World::open(f.save("same.s2w"), &jobs, nullptr, nullptr)); }
     const auto refused = [&](const char* what, auto&& edit) { WorldFile f{path}; edit(f); if (World::open(f.save("bad.s2w"), &jobs, nullptr, nullptr)) { std::fprintf(stderr, "accepted: %s\n", what); CHECK(false); } };
     std::uint32_t inner = 0;
@@ -528,10 +621,13 @@ void precision() {
 
 int main(int argc, char** argv) {
     if (argc == 3 && std::strcmp(argv[1], "--lz4-frame") == 0) { lz4_frame(argv[2]); return 0; }
-    root = fs::temp_directory_path() / ("sage2_world_test_" + std::to_string(steady_ns()));
-    fs::create_directories(root);
+    // Tests run side by side and can start in the same clock tick: claim a folder nobody else has.
+    std::random_device random;
+    do root = fs::temp_directory_path() / ("sage2_world_test_" + std::to_string(steady_ns()) + "_" + std::to_string(random()));
+    while (!fs::create_directory(root));
     const std::string part = argc == 2 ? argv[1] : "";
-    if (part.empty() || part == "core") { lz4(); io(); precision(); props(); generation(); }
+    if (part.empty() || part == "core") { lz4(); io(); precision(); props(); look(); generation(); }
+    if (part.empty() || part == "roadside") roadside();
     if (part.empty() || part == "streaming") streaming();
     if (part.empty() || part == "corruption") corruption();
     if (part.empty() || part == "robust") robust();

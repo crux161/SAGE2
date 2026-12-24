@@ -2,6 +2,7 @@
 // Cinematic grade without a lookup table: white balance, lift/gamma/gain, a filmic contrast
 // curve that holds middle grey, split toning and vibrance. All in linear light.
 #include "ReShade.fxh"
+#include "SAGE_Linear.fxh"
 #include "ReShadeUI.fxh"
 
 namespace SageGrade
@@ -30,13 +31,13 @@ namespace SageGrade
 		ui_category = "Colour"; ui_label = "Vibrance"; ui_min = -1.0; ui_max = 1.0; ui_step = 0.01;
 		ui_tooltip = "Saturates muted colours first."; > = 0.14;
 
-	sampler Linear { Texture = ReShade::BackBufferTex; SRGBTexture = true; };
+	sampler Linear { Texture = ReShade::BackBufferTex; SAGE_LINEAR_READ };
 
 	float Luminance(float3 c) { return dot(c, float3(0.2126, 0.7152, 0.0722)); }
 
 	float3 Main(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Target
 	{
-		float3 c = tex2Dlod(Linear, float4(uv, 0, 0)).rgb;
+		float3 c = SageLinear::Decode(tex2Dlod(Linear, float4(uv, 0, 0)).rgb);
 
 		float3 balance = exp2(float3(Temperature * 0.45, Tint * -0.25, Temperature * -0.45));
 		c *= balance / Luminance(balance);
@@ -66,11 +67,11 @@ namespace SageGrade
 		const float peak = max(c.r, max(c.g, c.b)), low = min(c.r, min(c.g, c.b));
 		const float colourful = (peak - low) / max(peak, 1e-4);
 		c = max(lerp(l.xxx, c, Saturation * (1.0 + Vibrance * (1.0 - colourful))), 0.0);
-		return c / max(1.0, max(c.r, max(c.g, c.b))); // keep hue when a channel would clip
+		return SageLinear::Encode(c / max(1.0, max(c.r, max(c.g, c.b)))); // keep hue when a channel would clip
 	}
 
 	technique SAGE_Grade < ui_label = "SAGE Cinematic Grade"; ui_tooltip = "White balance, tone, split toning and vibrance."; >
 	{
-		pass { VertexShader = PostProcessVS; PixelShader = Main; SRGBWriteEnable = true; }
+		pass { VertexShader = PostProcessVS; PixelShader = Main; SAGE_LINEAR_WRITE }
 	}
 }

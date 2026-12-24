@@ -11,7 +11,7 @@ struct PresentPush {
     float dither_strength;
     uint frame_index;
     uint grade;       // 0 = untouched output
-    uint fx_stage;    // 0 = tonemap, gizmo and encode; 1 = tonemap only; 2 = gizmo over the finished effects image
+    uint fx_stage;    // 0 = tonemap, gizmo and encode; 1 = tonemap only; 2 = gizmo over the finished effects image; 3 = the same, image still sRGB-encoded
     float4 gain_sat;  // rgb gain, saturation
     float4 lift_con;  // rgb lift, contrast
 };
@@ -85,6 +85,10 @@ float3 linear_to_srgb(float3 c) {
     float3 lo = c * 12.92;
     float3 hi = 1.055 * pow(max(c, float3(1e-6, 1e-6, 1e-6)), float3(1.0 / 2.4, 1.0 / 2.4, 1.0 / 2.4)) - 0.055;
     return select(c <= 0.0031308, lo, hi);
+}
+
+float3 srgb_to_linear(float3 c) {
+    return select(c <= 0.04045, c / 12.92, pow((max(c, float3(0.04045, 0.04045, 0.04045)) + 0.055) / 1.055, float3(2.4, 2.4, 2.4)));
 }
 
 // Exact symmetric triangular PDF mapping from uniform u in [0, 1] to [-1, 1] (mean 0).
@@ -246,7 +250,8 @@ void eval_gizmo_overlay(float2 uv, inout float3 color) {
 [shader("fragment")]
 float4 fragment_main(VsOut input) : SV_Target0 {
     float3 color = hdr_image.SampleLevel(linear_sampler, input.uv, 0.0).rgb;
-    if (push.fx_stage == 2u) {
+    if (push.fx_stage == 3u) color = srgb_to_linear(color);
+    if (push.fx_stage >= 2u) {
     } else if (push.debug_mode == 0u) {
         color *= exp2(push.exposure_ev);
         if (push.grade != 0u) {
@@ -262,9 +267,12 @@ float4 fragment_main(VsOut input) : SV_Target0 {
         color = saturate(color);
     }
     if (push.fx_stage != 1u) eval_gizmo_overlay(input.uv, color);
-    if (push.apply_srgb != 0u) color = linear_to_srgb(color);
-    if (push.debug_mode == 0u && push.fx_stage != 2u && push.dither_strength > 1e-4) {
-        color = apply_triangular_dither(color, input.pos.xy, push.dither_strength);
-    }
+    const bool dither = push.debug_mode == 0u && push.fx_stage != 2u && push.dither_strength > 1e-4;
+    // One 8-bit step is a step of encoded values: an sRGB target would amplify linear noise in the darks
+    // and leave too little in a bright sky.
+    const bool through_encoded = dither && push.apply_srgb == 0u && (push.grade != 0u || push.fx_stage == 3u);
+    if (push.apply_srgb != 0u || through_encoded) color = linear_to_srgb(color);
+    if (dither) color = apply_triangular_dither(color, input.pos.xy, push.dither_strength);
+    if (through_encoded) color = srgb_to_linear(color);
     return float4(color, 1.0);
 }

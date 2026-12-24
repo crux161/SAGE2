@@ -30,6 +30,7 @@ struct CompileRequest {
     std::vector<std::filesystem::path> include_paths; // searched in order after the including file's directory
     std::vector<std::pair<std::string, std::string>> definitions;
     std::uint32_t width{1920}, height{1080};
+    bool deep_color{}; // the back buffer has 10 bits per channel and no sRGB views, instead of 8
     std::uint32_t vendor{}, device{};
     float depth_far{1000.0f};
     FxLimits limits{};
@@ -47,6 +48,8 @@ struct CompiledEffect {
 [[nodiscard]] CompiledEffect compile_effect(const CompileRequest& request);
 
 [[nodiscard]] std::uint32_t texel_bytes(reshadefx::effect::texture_format format) noexcept; // 0 = unknown
+// True when the effect lets the sampler or blender convert the back buffer between sRGB and linear.
+[[nodiscard]] bool wants_srgb_back_buffer(const reshadefx::effect::effect_module& module) noexcept;
 // True when the module's entry point can reach a discard.
 [[nodiscard]] bool can_discard(const std::vector<std::uint32_t>& spirv) noexcept;
 

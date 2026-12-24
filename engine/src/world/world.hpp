@@ -61,6 +61,7 @@ struct DrawItem { std::uint32_t node{}; bool mesh{}; };
 struct BiomeLook {
     float sun_elevation, sun_azimuth, sun_intensity, rayleigh, mie, aerial, exposure_ev;
     float gain[3], lift[3], saturation, contrast;
+    float fog_density, fog_base, fog_falloff; // extinction per metre at and below fog_base (absolute y, m), 1/e height above it (m)
 };
 [[nodiscard]] BiomeLook blend_look(const std::array<float, kBiomes>& weights) noexcept;
 

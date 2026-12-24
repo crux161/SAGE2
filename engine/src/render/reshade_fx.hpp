@@ -50,7 +50,11 @@ public:
     [[nodiscard]] VkImageView target_view() const noexcept;
     [[nodiscard]] Sage2Result record(RenderGraph& graph, const FxFrame& frame);
     [[nodiscard]] GraphResourceId output() const noexcept;
-    [[nodiscard]] VkImageView output_view() const noexcept; // decodes to linear
+    [[nodiscard]] VkImageView output_view() const noexcept; // decodes to linear unless deep_color()
+    // This frame's back buffer is kDeepColor and holds sRGB-encoded values: every enabled effect can work on
+    // one. Otherwise it is 8-bit, with the swapchain's channel order and sRGB views.
+    [[nodiscard]] bool deep_color() const noexcept;
+    static constexpr VkFormat kDeepColor = VK_FORMAT_A2B10G10R10_UNORM_PACK32;
     void submitted() noexcept;
     void measured(std::span<const Sage2GpuPassTiming> passes) noexcept;
     void destroy_gpu() noexcept; // the device must be idle
@@ -92,6 +96,8 @@ public:
     [[nodiscard]] Sage2Result record(RenderGraph&, const FxFrame&) noexcept { return SAGE2_GRAPHICS_UNSUPPORTED; }
     [[nodiscard]] GraphResourceId output() const noexcept { return kInvalidGraphResource; }
     [[nodiscard]] VkImageView output_view() const noexcept { return VK_NULL_HANDLE; }
+    [[nodiscard]] bool deep_color() const noexcept { return false; }
+    static constexpr VkFormat kDeepColor = VK_FORMAT_A2B10G10R10_UNORM_PACK32;
     void submitted() noexcept {}
     void measured(std::span<const Sage2GpuPassTiming>) noexcept {}
     void destroy_gpu() noexcept {}

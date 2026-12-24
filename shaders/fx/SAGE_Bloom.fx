@@ -2,6 +2,7 @@
 // Filmic bloom with halation: a wide soft glow, plus a tight warm rim from light that would have
 // scattered back through a film base. A five-level pyramid is blended back up with a tent filter.
 #include "ReShade.fxh"
+#include "SAGE_Linear.fxh"
 #include "ReShadeUI.fxh"
 
 namespace SageBloom
@@ -29,7 +30,7 @@ namespace SageBloom
 	sampler S3 { Texture = Level3; };
 	sampler S4 { Texture = Level4; };
 	sampler S5 { Texture = Level5; };
-	sampler Linear { Texture = ReShade::BackBufferTex; SRGBTexture = true; };
+	sampler Linear { Texture = ReShade::BackBufferTex; SAGE_LINEAR_READ };
 
 	float3 Fetch(sampler s, float2 uv) { return tex2Dlod(s, float4(uv, 0, 0)).rgb; }
 
@@ -42,7 +43,7 @@ namespace SageBloom
 		for (int i = 0; i < 4; ++i)
 		{
 			const float2 o = float2((i & 1) ? 1.0 : -1.0, (i & 2) ? 1.0 : -1.0) * px;
-			float3 c = Fetch(Linear, uv + o);
+			float3 c = SageLinear::Decode(Fetch(Linear, uv + o));
 			c /= max(1.0 - 0.82 * max(c.r, max(c.g, c.b)), 0.18);
 			const float peak = max(c.r, max(c.g, c.b));
 			const float knee = saturate((peak - Threshold) / max(Threshold, 0.05));
@@ -85,13 +86,13 @@ namespace SageBloom
 
 	float3 Combine(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Target
 	{
-		const float3 base = Fetch(Linear, uv);
+		const float3 base = SageLinear::Decode(Fetch(Linear, uv));
 		const float3 wide = Tent(S2, uv, ReShade::PixelSize * 4.0);
 		const float3 tight = Tent(S1, uv, ReShade::PixelSize * 3.0);
 		// Halation is what the emulsion did not already absorb, so it is subtracted under bright pixels.
 		const float glow = max(dot(tight, 1.0 / 3.0) - dot(base, 1.0 / 3.0) * 0.6, 0.0);
 		const float3 add = wide * Amount + glow * HalationTint * Halation;
-		return 1.0 - (1.0 - saturate(base)) * exp(-add); // screen-like, never clips
+		return SageLinear::Encode(1.0 - (1.0 - saturate(base)) * exp(-add)); // screen-like, never clips
 	}
 
 	technique SAGE_Bloom < ui_label = "SAGE Bloom"; ui_tooltip = "Filmic bloom and warm halation."; >
@@ -104,6 +105,6 @@ namespace SageBloom
 		pass Up4 { VertexShader = PostProcessVS; PixelShader = Up4; RenderTarget = Level4; BlendEnable = true; SrcBlend = SRCALPHA; DestBlend = INVSRCALPHA; }
 		pass Up3 { VertexShader = PostProcessVS; PixelShader = Up3; RenderTarget = Level3; BlendEnable = true; SrcBlend = SRCALPHA; DestBlend = INVSRCALPHA; }
 		pass Up2 { VertexShader = PostProcessVS; PixelShader = Up2; RenderTarget = Level2; BlendEnable = true; SrcBlend = SRCALPHA; DestBlend = INVSRCALPHA; }
-		pass Combine { VertexShader = PostProcessVS; PixelShader = Combine; SRGBWriteEnable = true; }
+		pass Combine { VertexShader = PostProcessVS; PixelShader = Combine; SAGE_LINEAR_WRITE }
 	}
 }

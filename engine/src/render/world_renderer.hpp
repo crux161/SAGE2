@@ -40,6 +40,7 @@ struct WorldLook {
     bool grade{};
     float gain_sat[4]{1, 1, 1, 1};
     float lift_con[4]{0, 0, 0, 1};
+    HeightFog fog{};
 };
 [[nodiscard]] WorldLook world_look(const world::World& world, const Sage2AtmosphereSettings& user, world::WorldPos camera) noexcept;
 

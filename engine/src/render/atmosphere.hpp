@@ -72,6 +72,16 @@ struct MediumSample {
     return math::normalize({std::sin(az) * ce, std::sin(el), std::cos(az) * ce});
 }
 
+// Ground haze: constant density up to `base`, then thinning by 1/e every `falloff` metres. height_fog_depth()
+// is its exact optical depth along a straight ray; fog_depth() in shaders/lighting_svgf.slang is the same code.
+struct HeightFog { float density{}, base{}, falloff{50.0f}; };
+[[nodiscard]] inline float height_fog_depth(const HeightFog& f, float height, float dir_y, float distance) noexcept {
+    const float a = height - f.base, b = a + dir_y * distance;
+    const auto column = [&](float h) { return h <= 0.0f ? h : f.falloff * (1.0f - std::exp(-h / f.falloff)); };
+    const float mean = std::abs(b - a) > 0.05f * f.falloff ? (column(b) - column(a)) / (b - a) : std::exp(-std::max(0.5f * (a + b), 0.0f) / f.falloff);
+    return f.density * distance * mean;
+}
+
 // Rayleigh phase function normalized over the unit sphere (integral = 1).
 [[nodiscard]] inline float rayleigh_phase(float cos_theta) noexcept {
     return (3.0f / (16.0f * math::kPi)) * (1.0f + cos_theta * cos_theta);

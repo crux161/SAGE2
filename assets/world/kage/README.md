@@ -8,6 +8,9 @@ Twenty independent palace, street and spring-house assets for Meiro. Each has
 a full mesh and a reduced mesh. The [master checklist](CHECKLIST.md) tracks
 the pieces, the reference studies and the next planting work.
 
+The whole castle, floating with the moon, is a separate [film model](source/hollow_moon/README.md) for stills. It is not
+part of this kit.
+
 ## The silhouette
 
 ![Audience hall from below and pavilion from the side at full detail and LOD1](previews/roof.jpg)

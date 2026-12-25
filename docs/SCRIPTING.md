@@ -97,9 +97,10 @@ ABI itself is unchanged. The host permits one active game ALC per process and
 confines operations to its owning thread. The C++ wrapper checks its thread
 before lifecycle mutation; managed entry points independently enforce theirs.
 
-The factory contract is currently `Sage2.SampleGame.EntryPoint.Create()`:
-public static, no arguments, returns `Sage2GameApi`, allocates no native-owned
-state and does not initialize gameplay. The host resolves it once inside a
+A game names its entry type with one assembly attribute,
+`[assembly: Sage2Game(typeof(EntryPoint))]`. The type must be in the game
+assembly itself. Its factory is `Create()`: public static, no arguments, returns
+`Sage2GameApi`, allocates no native-owned state and does not initialize gameplay. The host resolves it once inside a
 noninlineable load frame. The collectible loader shares the default bindings
 assembly for contract identity and resolves game-local dependencies inside the
 collectible context. Factory delegates, reflection objects and exceptions are
@@ -173,6 +174,17 @@ checks actual native transforms, exact ticks, lifecycle messages, stale-entity
 rejection after shutdown and the asset's continued liveness after every reload.
 This initial player is a headless verification executable, not a general game
 launcher or the future SDL window loop.
+
+## Run a standalone project without a window
+
+For a [standalone project](PROJECTS.md), the player loads its scripts, runs the
+given number of ticks and prints where each entity ended. The CoreCLR mode does
+so twice, with an unload in between.
+
+```sh
+sage2_player --run-aot LIBRARY TICKS
+sage2_player --run-coreclr DOTNET_ROOT HOST_DLL GAME_DLL TICKS
+```
 
 See [M0.2 evidence](evidence/M0.2-2026-12-15.md) for measured results. Source
 references: [Microsoft native hosting](https://learn.microsoft.com/en-us/dotnet/core/tutorials/netcore-hosting),

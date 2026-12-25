@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: MPL-2.0
+# Project manifests, creation and script builds, shared by SAGE·Lab and sage2_cli.
+# No Qt or SQLite. The engine and the player must never link this library.
+set(_simdjson "${PROJECT_SOURCE_DIR}/vendor/simdjson/singleheader")
+add_library(sage2_project STATIC project.cpp scene_file.cpp "${_simdjson}/simdjson.cpp")
+add_library(SAGE2::Project ALIAS sage2_project)
+target_include_directories(sage2_project PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}" "${PROJECT_SOURCE_DIR}/include")
+target_include_directories(sage2_project SYSTEM PRIVATE "${_simdjson}")
+target_compile_definitions(sage2_project PRIVATE SIMDJSON_EXCEPTIONS=0)
+if(MSVC)
+    target_compile_options(sage2_project PRIVATE /W4 /WX)
+    set_source_files_properties("${_simdjson}/simdjson.cpp" PROPERTIES COMPILE_OPTIONS "/w")
+else()
+    target_compile_options(sage2_project PRIVATE -Wall -Wextra -Wpedantic -Werror)
+    set_source_files_properties("${_simdjson}/simdjson.cpp" PROPERTIES COMPILE_OPTIONS "-w;-include;cstdlib")
+endif()
+sage2_sanitize(sage2_project)
+
+add_executable(sage2_cli "${PROJECT_SOURCE_DIR}/tools/cli/main.cpp")
+target_link_libraries(sage2_cli PRIVATE SAGE2::Project)
+if(MSVC)
+    target_compile_options(sage2_cli PRIVATE /W4 /WX)
+else()
+    target_compile_options(sage2_cli PRIVATE -Wall -Wextra -Wpedantic -Werror)
+endif()
+sage2_sanitize(sage2_cli)

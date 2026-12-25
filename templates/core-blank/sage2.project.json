@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "name": "Sage2Starter",
+  "category": "core-blank",
+  "engineAbiVersion": 1,
+  "renderMode": "REFERENCE_PT",
+  "entryScene": "Scenes/Main.sage2scene",
+  "scriptSolution": "Sage2Starter.sln",
+  "scriptProject": "Scripts/Sage2Starter.Scripts.csproj",
+  "scriptAssembly": "Sage2Starter.Scripts",
+  "publishAotRidDefaults": ["osx-arm64", "linux-x64", "win-x64"]
+}

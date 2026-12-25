@@ -1,0 +1,10 @@
+# Gives a macOS application bundle its icon. Other systems take the icon from the program itself.
+function(sage2_bundle_icon target icon)
+    if(NOT APPLE)
+        return()
+    endif()
+    get_filename_component(name "${icon}" NAME)
+    target_sources(${target} PRIVATE "${icon}")
+    set_source_files_properties("${icon}" TARGET_DIRECTORY ${target} PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
+    set_target_properties(${target} PROPERTIES MACOSX_BUNDLE_ICON_FILE "${name}")
+endfunction()

@@ -1,0 +1,4 @@
+.sage2/
+bin/
+obj/
+*.user

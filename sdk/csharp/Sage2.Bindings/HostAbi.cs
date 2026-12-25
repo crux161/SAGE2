@@ -21,3 +21,11 @@ public unsafe struct Sage2ScriptHostApi
     public delegate* unmanaged[Cdecl]<Sage2GameApi*, uint*, int> unload;
     public delegate* unmanaged[Cdecl]<Sage2ScriptHostStats*, int> stats;
 }
+
+/// <summary>Names the class whose <c>public static Sage2GameApi Create()</c> starts this game.
+/// Only the CoreCLR development host reads it; Native AOT uses the exported C entry point.</summary>
+[AttributeUsage(AttributeTargets.Assembly, AllowMultiple = false)]
+public sealed class Sage2GameAttribute(Type entryPoint) : Attribute
+{
+    public Type EntryPoint { get; } = entryPoint;
+}

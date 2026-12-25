@@ -34,6 +34,8 @@ class Outliner final : public QWidget {
 public:
     explicit Outliner(QWidget* parent = nullptr);
     void setEntities(const std::vector<EntityView>& entities, Sage2Entity selected);
+    void setTitle(const QString& title);
+    QString title() const;
     void select(Sage2Entity entity);
     void beginRename();
     int entityCount() const;

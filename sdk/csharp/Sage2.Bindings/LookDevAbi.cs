@@ -105,3 +105,13 @@ public unsafe struct Sage2LookDevApi
     public delegate* unmanaged[Cdecl]<ulong, Sage2PostSettings*, int> post_get;
     public delegate* unmanaged[Cdecl]<ulong, Sage2PostSettings*, int> post_set;
 }
+
+/// <summary>GUIDs of the shapes and materials that SAGE·Lab and the look-dev scene provide.
+/// They need a renderer, so <c>asset_find</c> reports not-found in a headless run.</summary>
+public static class BuiltIn
+{
+    private const ulong Base = 0x534147454D310000;
+    public const ulong Floor = Base + 1, Sphere = Base + 2, Box = Base + 3;
+    public const ulong Gold = Base + 10, FloorMatte = Base + 11, Chrome = Base + 12, Clay = Base + 13,
+        WarmLight = Base + 14, CoolLight = Base + 15, Glass = Base + 16;
+}

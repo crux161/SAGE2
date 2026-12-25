@@ -63,5 +63,16 @@ add_custom_command(OUTPUT "${SAGE2_MANAGED_DIR}/complete.stamp"
         "${SAGE2_MANAGED_DIR}/abi-probe-aot/${SAGE2_AOT_PROBE_FILENAME}"
     WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}" VERBATIM
     COMMENT "Building pinned .NET 10 SDK projects and Native AOT (locked restore)")
+# What new projects are made from: packages, the starter template and its locks.
+set(SAGE2_SDK_DIR "${PROJECT_BINARY_DIR}/sdk")
+file(GLOB_RECURSE _template_sources CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/templates/*")
+add_custom_command(OUTPUT "${SAGE2_SDK_DIR}/sdk.json"
+    COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tools/build_sdk.py"
+        --dotnet "${SAGE2_DOTNET}" --output "${SAGE2_SDK_DIR}" --rid "${SAGE2_RUNTIME_ID}"
+    # The locks are made from the compiler packages that the managed build restores first.
+    DEPENDS "${SAGE2_MANAGED_DIR}/complete.stamp" ${_template_sources} "${PROJECT_SOURCE_DIR}/tools/build_sdk.py"
+    WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}" VERBATIM
+    COMMENT "Building the SAGE2 SDK folder for standalone projects")
+add_custom_target(sage2_sdk ALL DEPENDS "${SAGE2_SDK_DIR}/sdk.json")
 add_custom_target(sage2_managed ALL DEPENDS "${SAGE2_MANAGED_DIR}/complete.stamp")
 message(STATUS "SAGE2 scripting: SDK ${_sdk_version}, runtime ${SAGE2_DOTNET_RUNTIME}, RID ${SAGE2_RUNTIME_ID}")

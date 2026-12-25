@@ -13,6 +13,8 @@
 #include "world_panel.hpp"
 #include "fx_panel.hpp"
 #include "process_plugin.hpp"
+#include "project_session.hpp"
+#include "scene_file.hpp"
 #include "scene_import.hpp"
 #include <QAbstractButton>
 #include <QDialog>
@@ -45,6 +47,7 @@
 #include <QLabel>
 #include <QLibrary>
 #include <QMainWindow>
+#include <QMenu>
 #include <QMenuBar>
 #include <QMessageBox>
 #include <QMouseEvent>
@@ -63,6 +66,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <map>
 #include <memory>
 #include <optional>
 #include <tuple>
@@ -132,7 +136,7 @@ public:
         constexpr std::array candidates{"VK_KHR_surface", "VK_EXT_metal_surface", "VK_MVK_macos_surface",
             "VK_KHR_win32_surface", "VK_KHR_xcb_surface", "VK_KHR_xlib_surface", "VK_KHR_wayland_surface"};
         for (auto name : candidates) if (available.contains(name)) extensions.push_back(name);
-        session_->create(reinterpret_cast<std::uint64_t>(proc), extensions, test_ || lookdevTest_ || m2Test_ || m3Test_ || m4Test_ || m5Test_ || m6Test_ || m7Test_ || m8Test_ || QCoreApplication::arguments().contains("--import-report"));
+        session_->create(reinterpret_cast<std::uint64_t>(proc), extensions, test_ || lookdevTest_ || m2Test_ || m3Test_ || m4Test_ || m5Test_ || m6Test_ || m7Test_ || m8Test_ || projectTest_ || QCoreApplication::arguments().contains("--import-report"));
         instance_.setFlags(QVulkanInstance::NoDebugOutputRedirect);
         instance_.setVkInstance(reinterpret_cast<VkInstance>(session_->info().instance));
         if (!instance_.create()) throw std::runtime_error("Qt cannot adopt engine VkInstance");
@@ -140,6 +144,7 @@ public:
         const std::string message = "SAGE·Lab connected through C11 ABI · SQLite editor AssetDB · Jolt + C# M2";
         session_->check(session_->core.log(session_->engine, SAGE2_LOG_INFO, {message.data(), static_cast<std::uint32_t>(message.size()), 0}), "C11 log");
         initAssetDatabase();
+        connectProject();
 
         restoreLayout();
         fpsClock_.start();
@@ -496,15 +501,15 @@ private:
         bar->setIconSize({16, 16});
         bar->toggleViewAction()->setVisible(false);
         auto logo = new QLabel;
-        logo->setPixmap(pixmap(Glyph::LookDev, theme::accentHi, 18, devicePixelRatioF()));
+        logo->setPixmap(QApplication::windowIcon().pixmap(QSize(20, 20), devicePixelRatioF()));
         logo->setContentsMargins(2, 0, 4, 0);
         bar->addWidget(logo);
         auto brand = new QLabel("SAGE·LAB");
         brand->setObjectName("brand");
         bar->addWidget(brand);
-        auto project = new QLabel("Showcase");
-        project->setObjectName("brandSub");
-        bar->addWidget(project);
+        projectLabel_ = new QLabel("Showcase");
+        projectLabel_->setObjectName("brandSub");
+        bar->addWidget(projectLabel_);
         auto spacerL = new QWidget;
         spacerL->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
         bar->addWidget(spacerL);
@@ -541,6 +546,14 @@ private:
 
         // Menus.
         auto file = menuBar()->addMenu("&File");
+        file->addAction(icon(Glyph::Folder, theme::accentHi), "Open Project...", QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_O), this, [this] { openProjectDialog(); });
+        recentMenu_ = file->addMenu("Recent Projects");
+        connect(recentMenu_, &QMenu::aboutToShow, this, [this] { fillRecentMenu(); });
+        buildScripts_ = file->addAction("Build Project Scripts", QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_B), this, [this] { buildProjectScripts(); });
+        closeProject_ = file->addAction("Close Project", this, [this] { closeProject(); });
+        buildScripts_->setEnabled(false);
+        closeProject_->setEnabled(false);
+        file->addSeparator();
         file->addAction(icon(Glyph::Folder), "Open Scene (.sage2scene)...", QKeySequence::Open, this, [this] { openSceneDialog(); });
         file->addAction(icon(Glyph::Folder), "Save Scene (.sage2scene)...", QKeySequence::Save, this, [this] { saveSceneDialog(); });
         file->addSeparator();
@@ -615,9 +628,13 @@ private:
 
         auto help = menuBar()->addMenu("&Help");
         help->addAction(icon(Glyph::Info), "About SAGE·Lab", this, [this] {
-            QMessageBox::about(this, "About SAGE·Lab",
+            QMessageBox about(this);
+            about.setWindowTitle("About SAGE·Lab");
+            about.setIconPixmap(QApplication::windowIcon().pixmap(QSize(96, 96), devicePixelRatioF()));
+            about.setText(
                 "<b>SAGE·Lab</b><br>SAGE2 editor · Qt Widgets (LGPLv3, dynamically linked) · MPL-2.0<br><br>"
                 "Talks to the engine only through the C11 ABI.");
+            about.exec();
         });
 
         // Status bar.
@@ -968,7 +985,7 @@ private:
     }
 
     // Self-tests neither depend on nor overwrite the user's saved layout.
-    bool automated() const noexcept { return test_ || lookdevTest_ || m2Test_ || m3Test_ || m4Test_ || m5Test_ || m6Test_ || m7Test_ || m8Test_; }
+    bool automated() const noexcept { return test_ || lookdevTest_ || m2Test_ || m3Test_ || m4Test_ || m5Test_ || m6Test_ || m7Test_ || m8Test_ || projectTest_; }
 
     void restoreLayout() {
         int ws = (test_ ? Layout : LookDev);
@@ -1707,7 +1724,7 @@ private:
         worldStream_->setOpen(false);
         worldStream_->map()->reset();
         worldPanel_->setState(false, false, WorldPanel::Tone::Idle, "World closed. Its overrides are saved beside the file.");
-        crumb_->setText("<span style='color:#d9dbe1; font-weight:600'>Showcase Scene</span>");
+        crumb_->setText(QString("<span style='color:#d9dbe1; font-weight:600'>%1</span>").arg(sceneTitle().toHtmlEscaped()));
         console_->append(SAGE2_LOG_INFO, "Closed the streamed world");
     }
 
@@ -1999,6 +2016,7 @@ private:
     void initAssetDatabase() {
         const std::filesystem::path dbPath = (m2Test_ || QCoreApplication::arguments().contains("--import-report"))
             ? (captures_ / "sage2_assets.db")
+            : projectTest_ ? (captures_ / "showcase_assets.db")
             : (std::filesystem::path{SAGE2_SOURCE_DIR} / "build/sagelab_assets.db");
         std::string err;
         if (!assetDb_.open(dbPath, &err)) {
@@ -2060,6 +2078,7 @@ private:
 
     bool saveSceneTo(const std::filesystem::path& path) {
         if (!attached_) return false;
+        if (project_.isOpen()) return saveFullScene(path);
         std::filesystem::create_directories(path.parent_path());
         std::ostringstream out;
         if (!out) return false;
@@ -2122,7 +2141,9 @@ private:
         if (!in) return false;
         std::string magic;
         int ver = 0;
-        if (!(in >> magic >> ver) || magic != "SAGE2SCENE" || (ver != 1 && ver != 2)) return false;
+        if (!(in >> magic >> ver) || magic != "SAGE2SCENE") return false;
+        if (ver == 3) return openFullScene(path);
+        if (ver != 1 && ver != 2) return false;
         const auto precedingImports=imports_;
         std::vector<Sage2Entity> newImports;
         auto rollbackImports=[&] {
@@ -2180,15 +2201,499 @@ private:
     }
 
     void saveSceneDialog() {
+        if (project_.isOpen()) {
+            const auto file = QString::fromStdString(projectScene_.string());
+            if (saveSceneTo(projectScene_)) console_->append(SAGE2_LOG_INFO, QString("Saved %1").arg(file));
+            else console_->append(SAGE2_LOG_ERROR, QString("Cannot save %1").arg(file));
+            return;
+        }
         const QString out = QFileDialog::getSaveFileName(this, "Save SAGE2 Scene", "showcase.sage2scene", "SAGE2 Scene (*.sage2scene)");
         if (!out.isEmpty() && saveSceneTo(std::filesystem::path{out.toStdString()}))
             console_->append(SAGE2_LOG_INFO, QString("Saved scene to %1").arg(out));
     }
 
     void openSceneDialog() {
-        const QString in = QFileDialog::getOpenFileName(this, "Open SAGE2 Scene", {}, "SAGE2 Scene (*.sage2scene)");
-        if (!in.isEmpty() && openSceneFrom(std::filesystem::path{in.toStdString()}))
-            console_->append(SAGE2_LOG_INFO, QString("Loaded scene from %1").arg(in));
+        const QString start = project_.isOpen() ? QFileInfo(QString::fromStdString(projectScene_.string())).absolutePath() : QString{};
+        const QString in = QFileDialog::getOpenFileName(this, "Open SAGE2 Scene", start, "SAGE2 Scene (*.sage2scene)");
+        if (in.isEmpty()) return;
+        const std::filesystem::path path{in.toStdString()};
+        if (!openSceneFrom(path)) { console_->append(SAGE2_LOG_ERROR, QString("Cannot open the scene %1").arg(in)); return; }
+        if (project_.isOpen()) { projectScene_ = path; showProjectName(); }
+        console_->append(SAGE2_LOG_INFO, QString("Loaded scene from %1").arg(in));
+    }
+
+    // ------------------------------------------------------------------ standalone projects (LAB.1)
+    QString sceneTitle() const {
+        return project_.isOpen() ? QString::fromStdString(projectScene_.stem().string()) : QStringLiteral("Showcase Scene");
+    }
+
+    // Version 3 scenes describe the whole scene, so they open in a fresh engine.
+    bool saveFullScene(const std::filesystem::path& path) {
+        if (playing_) { console_->append(SAGE2_LOG_ERROR, "Stop Play mode before saving the scene."); return false; }
+        commitEdit();
+        snapshots();
+        sage2::project::SceneFile scene;
+        Sage2Camera camera{};
+        if (session_->lookdev.camera_get(session_->engine, &camera) == SAGE2_OK) scene.camera = worldOpen_ ? sceneCamera_ : camera;
+        QSet<Sage2Entity> imported;
+        for (auto it = imports_.cbegin(); it != imports_.cend(); ++it) {
+            const auto state = captureBundleState(session_->core, session_->scene, session_->lookdev, session_->engine, it.key(), it.value(), names_);
+            if (state.isEmpty()) { console_->append(SAGE2_LOG_ERROR, "Cannot save an imported bundle with foreign asset bindings"); return false; }
+            scene.bundles.push_back(QJsonDocument(state).toJson(QJsonDocument::Compact).toBase64().toStdString());
+            std::uint32_t count{};
+            (void)session_->scene.nodes(session_->engine, it.key(), nullptr, 0, &count);
+            std::vector<Sage2SceneNode> nodes(count);
+            (void)session_->scene.nodes(session_->engine, it.key(), nodes.data(), count, &count);
+            for (const auto& node : nodes) imported.insert(node.entity);
+        }
+        const auto guid = [this](Sage2AssetHandle handle) {
+            Sage2AssetInfo info{};
+            return handle && session_->core.asset_get_info(session_->engine, handle, &info) == SAGE2_OK ? info.guid : Sage2AssetGuid{};
+        };
+        QSet<Sage2AssetHandle> materials;
+        for (const auto& e : entities_) {
+            if (imported.contains(e.id)) continue;
+            auto& out = scene.entities.emplace_back();
+            out.name = e.name.toStdString();
+            out.transform = e.transform;
+            if (!e.hasRenderable) continue;
+            out.mesh = guid(e.renderable.mesh);
+            out.material = guid(e.renderable.material);
+            Sage2MaterialParams params{};
+            if (!materials.contains(e.renderable.material) &&
+                session_->lookdev.material_get(session_->engine, e.renderable.material, &params) == SAGE2_OK) {
+                materials.insert(e.renderable.material);
+                scene.materials.emplace_back(out.material, params);
+            }
+        }
+        // Values of scripts that are not loaded right now are kept, not lost.
+        auto properties = sceneProperties_;
+        forEachScriptProperty([&](const Sage2ScriptTypeDesc& type, const Sage2PropertyDesc& property) {
+            float value{};
+            if (session_->gameplay.script_property_get_f32(session_->engine, type.type_id, property.property_index, &value) == SAGE2_OK)
+                properties[{type.name, property.name}] = value;
+        });
+        for (const auto& [name, value] : properties) scene.properties.push_back({name.first, name.second, value});
+        const auto text = sage2::project::write_scene(scene);
+        QSaveFile file(QString::fromStdString(path.string()));
+        if (!file.open(QIODevice::WriteOnly) || file.write(text.data(), static_cast<qint64>(text.size())) != static_cast<qint64>(text.size()) || !file.commit())
+            return false;
+        sceneProperties_ = std::move(properties);
+        return true;
+    }
+
+    // Everything is read and checked first; only then is the present scene replaced.
+    bool openFullScene(const std::filesystem::path& path) {
+        if (playing_) { console_->append(SAGE2_LOG_ERROR, "Stop Play mode before opening a scene."); return false; }
+        QFile file(QString::fromStdString(path.string()));
+        if (!file.open(QIODevice::ReadOnly) || file.size() > static_cast<qint64>(sage2::project::kMaxSceneBytes)) return false;
+        const auto bytes = file.readAll();
+        const auto scene = sage2::project::read_scene({bytes.constData(), static_cast<std::size_t>(bytes.size())});
+        if (!scene) { console_->append(SAGE2_LOG_ERROR, QString("%1: %2").arg(file.fileName(), QString::fromStdString(scene.error()))); return false; }
+
+        closeWorld();
+        edit_.active = false;
+        undo_.clear(); // its commands name entities that are about to go
+        for (auto it = imports_.cbegin(); it != imports_.cend(); ++it) (void)session_->scene.unload(session_->engine, it.key());
+        imports_.clear();
+        // The look-dev scene brings the built-in shapes and materials; its entities are not wanted.
+        if (session_->lookdev.load_showcase(session_->engine, {}, {}) != SAGE2_OK) return false;
+        std::uint32_t count{};
+        session_->check(session_->graphics.scene_items(session_->engine, nullptr, 0, &count), "scene count");
+        std::vector<Sage2SceneItem> items(count);
+        session_->check(session_->graphics.scene_items(session_->engine, items.data(), count, &count), "scene items");
+        for (const auto& item : items) (void)session_->core.entity_destroy(session_->engine, item.entity);
+        names_.clear();
+        selected_ = 0;
+        selectedAsset_ = 0;
+
+        for (const auto& encoded : scene->bundles) {
+            const auto state = QJsonDocument::fromJson(QByteArray::fromBase64(QByteArray::fromStdString(encoded))).object();
+            ImportedBundle bundle; QString error;
+            if (!restoreBundleState(session_->core, session_->scene, session_->lookdev, session_->engine, state, bundle, error)) {
+                console_->append(SAGE2_LOG_ERROR, "An imported scene could not be restored: " + error);
+                continue;
+            }
+            imports_.insert(bundle.root, bundle.directory);
+            for (auto it = bundle.names.cbegin(); it != bundle.names.cend(); ++it) names_[it.key()] = it.value();
+        }
+        const auto find = [this](Sage2AssetGuid guid, Sage2AssetType type) {
+            Sage2AssetHandle handle{};
+            return session_->core.asset_find(session_->engine, guid, type, &handle) == SAGE2_OK ? handle : Sage2AssetHandle{};
+        };
+        for (const auto& [guid, params] : scene->materials)
+            if (const auto handle = find(guid, SAGE2_ASSET_MATERIAL)) (void)session_->lookdev.material_set(session_->engine, handle, &params);
+        for (const auto& e : scene->entities) {
+            Sage2Entity entity{};
+            if (session_->core.entity_create(session_->engine, &entity) != SAGE2_OK) { console_->append(SAGE2_LOG_ERROR, "Entity capacity reached; the scene is incomplete."); break; }
+            const auto name = QString::fromStdString(e.name);
+            names_[entity] = name;
+            if (session_->world.entity_transform_set(session_->engine, entity, &e.transform) != SAGE2_OK)
+                console_->append(SAGE2_LOG_WARNING, QString("“%1” has a position or scale that the engine refused.").arg(name));
+            if (!e.mesh && !e.material) continue;
+            const Sage2Renderable look{find(e.mesh, SAGE2_ASSET_MESH), find(e.material, SAGE2_ASSET_MATERIAL)};
+            if (!look.mesh || !look.material || session_->core.renderable_set(session_->engine, entity, &look) != SAGE2_OK)
+                console_->append(SAGE2_LOG_WARNING, QString("“%1” uses a mesh or material that is not available, so it is not drawn.").arg(name));
+        }
+        if (scene->camera) (void)session_->lookdev.camera_set(session_->engine, &*scene->camera);
+        sceneProperties_.clear();
+        for (const auto& p : scene->properties) sceneProperties_[{p.type, p.property}] = p.value;
+        applySceneProperties();
+        snapshots();
+        refreshScriptInspector();
+        syncViewportOverlay();
+        return true;
+    }
+
+    template <typename F> void forEachScriptProperty(F&& visit) {
+        std::uint32_t types{};
+        if (session_->gameplay.script_type_count(session_->engine, &types) != SAGE2_OK) return;
+        for (std::uint32_t i = 0; i < types; ++i) {
+            Sage2ScriptTypeDesc type{};
+            if (session_->gameplay.script_get_type(session_->engine, i, &type) != SAGE2_OK) continue;
+            for (std::uint32_t p = 0; p < type.property_count; ++p) {
+                Sage2PropertyDesc property{};
+                if (session_->gameplay.script_get_property(session_->engine, type.type_id, p, &property) == SAGE2_OK) visit(type, property);
+            }
+        }
+    }
+    // The engine remembers script values by name, also from another project. Start from the defaults.
+    void applySceneProperties() {
+        forEachScriptProperty([&](const Sage2ScriptTypeDesc& type, const Sage2PropertyDesc& property) {
+            const auto it = sceneProperties_.find({type.name, property.name});
+            (void)session_->gameplay.script_property_set_f32(session_->engine, type.type_id, property.property_index,
+                                                             it == sceneProperties_.end() ? property.default_value : it->second);
+        });
+    }
+
+    void connectProject() {
+        project_.message = [this](bool error, const QString& text) { console_->append(error ? SAGE2_LOG_ERROR : SAGE2_LOG_WARNING, text); };
+        project_.buildFinished = [this](bool good) { projectBuilt(good); };
+    }
+
+    void openProjectDialog() {
+        const auto file = QFileDialog::getOpenFileName(this, "Open Project", {}, "SAGE2 Project (sage2.project.json)");
+        if (!file.isEmpty()) openProject(file);
+    }
+    void fillRecentMenu() {
+        recentMenu_->clear();
+        const auto recent = ProjectSession::recent();
+        for (const auto& path : recent)
+            recentMenu_->addAction(QDir::toNativeSeparators(path), this, [this, path] { openProject(path); });
+        if (recent.isEmpty()) { recentMenu_->addAction("No recent projects")->setEnabled(false); return; }
+        recentMenu_->addSeparator();
+        recentMenu_->addAction("Clear List", this, [] { ProjectSession::clearRecent(); });
+    }
+
+    bool openProject(const QString& path) {
+        if (!attached_) return false;
+        if (importer_.running()) { console_->append(SAGE2_LOG_WARNING, "Wait for the Blender import to finish before opening a project."); return false; }
+        if (playing_) stopPlayMode();
+        if (!project_.open(path)) {
+            browserDock_->setCurrent(1);
+            if (!automated()) QMessageBox::warning(this, "Open Project", "This project cannot be opened. The Console lists what is wrong.");
+            return false;
+        }
+        // Scripts of the sample game or the previous project are not part of this one.
+        (void)session_->gameplay.script_clear_registry(session_->engine);
+        sceneProperties_.clear();
+        scriptsReady_ = false;
+        const auto& manifest = project_.project().manifest;
+        projectScene_ = project_.entryScene();
+        if (!openSceneFrom(projectScene_)) {
+            // Staying open would let Save write the scene on screen over the file that could not be read.
+            console_->append(SAGE2_LOG_ERROR, QString("The start scene cannot be opened: %1").arg(QString::fromStdString(projectScene_.string())));
+            closeProject();
+            browserDock_->setCurrent(1);
+            if (!automated()) QMessageBox::warning(this, "Open Project", "The project's start scene cannot be read. The Console lists what is wrong.");
+            return false;
+        }
+        Sage2RenderSettings settings{};
+        if (session_->lookdev.settings_get(session_->engine, &settings) == SAGE2_OK) {
+            settings.render_mode = manifest.render_mode == "RASTER_PREVIEW" ? SAGE2_RENDER_MODE_RASTER_PREVIEW
+                                 : manifest.render_mode == "HYBRID_RT_OFF" ? SAGE2_RENDER_MODE_HYBRID_RT_OFF
+                                 : manifest.render_mode == "HYBRID_RT_ON" ? SAGE2_RENDER_MODE_HYBRID_RT_ON : SAGE2_RENDER_MODE_REFERENCE_PT;
+            if (session_->lookdev.settings_set(session_->engine, &settings) == SAGE2_OK) renderSettings_->setSettings(settings);
+        }
+        std::string error;
+        if (!assetDb_.open(project_.project().root / ".sage2" / "assetdb.sqlite", &error))
+            console_->append(SAGE2_LOG_WARNING, QString("SQLite AssetDB open failed: %1").arg(QString::fromStdString(error)));
+        refreshAssetDbSummary();
+        refreshScriptInspector();
+        showProjectName();
+        console_->append(SAGE2_LOG_INFO, QString("Opened project %1").arg(project_.name()));
+
+        if (!project_.trusted() && !automated()) {
+            QMessageBox question(QMessageBox::Question, "Open Project", QString("Do you trust the scripts of “%1”?").arg(project_.name()), QMessageBox::NoButton, this);
+            question.setInformativeText("Building and playing a project runs its code on this computer. Trust only projects whose author you know. "
+                                        "Without scripts you can still look at the scene and edit it.");
+            auto yes = question.addButton("Trust and Build", QMessageBox::AcceptRole);
+            question.setDefaultButton(question.addButton("Open Without Scripts", QMessageBox::RejectRole));
+            question.exec();
+            if (question.clickedButton() == yes) project_.trust();
+        }
+        if (project_.trusted()) buildProjectScripts();
+        return true;
+    }
+
+    void closeProject() {
+        if (!project_.isOpen()) return;
+        if (playing_) stopPlayMode();
+        project_.close();
+        scriptsReady_ = false;
+        projectScene_.clear();
+        sceneProperties_.clear();
+        (void)session_->gameplay.script_clear_registry(session_->engine);
+        undo_.clear();
+        for (auto it = imports_.cbegin(); it != imports_.cend(); ++it) (void)session_->scene.unload(session_->engine, it.key());
+        imports_.clear();
+        for (const auto& e : entities_) (void)session_->core.entity_destroy(session_->engine, e.id);
+        loadShowcaseScene();
+        initAssetDatabase();
+        refreshScriptInspector();
+        showProjectName();
+        console_->append(SAGE2_LOG_INFO, "Closed the project");
+    }
+
+    void showProjectName() {
+        const bool open = project_.isOpen();
+        setWindowTitle(open ? project_.name() + QStringLiteral(" — SAGE·Lab") : QStringLiteral("SAGE·Lab"));
+        projectLabel_->setTextFormat(Qt::PlainText);
+        projectLabel_->setText(open ? project_.name() : QStringLiteral("Showcase"));
+        outliner_->setTitle(sceneTitle());
+        buildScripts_->setEnabled(open);
+        closeProject_->setEnabled(open);
+    }
+
+    void buildProjectScripts() {
+        if (!project_.isOpen() || project_.building()) return;
+        if (!project_.trusted()) {
+            if (automated() || QMessageBox::question(this, "Build Scripts", QString("Building runs code from “%1” on this computer. Do you trust its author?")
+                                   .arg(project_.name())) != QMessageBox::Yes) return;
+            project_.trust();
+        }
+        console_->append(SAGE2_LOG_INFO, "Building the project's scripts...");
+        buildScripts_->setEnabled(false);
+        project_.build();
+    }
+    void projectBuilt(bool good) {
+        ++projectBuilds_;
+        buildScripts_->setEnabled(project_.isOpen());
+        if (!good) {
+            console_->append(SAGE2_LOG_ERROR, playing_ ? "Script build failed; the last good scripts keep running." : "Script build failed.");
+            browserDock_->setCurrent(1);
+            return;
+        }
+        console_->append(SAGE2_LOG_INFO, "Script build finished.");
+        if (playing_) swapProjectScripts();
+        else loadProjectScripts();
+    }
+
+    bool startScripts(const std::filesystem::path& library) {
+#ifdef SAGE2_WITH_SCRIPTING
+        if (library.empty()) return false;
+        if (!scriptHost_) {
+            scriptHost_ = std::make_unique<sage2::player::CoreClrHost>(
+                std::filesystem::path{SAGE2_DOTNET_ROOT}, std::filesystem::path{SAGE2_MANAGED_DIR} / "host/Sage2.Host.dll");
+        }
+        if (scriptHost_->load(library) == SAGE2_OK &&
+            scriptHost_->initialize(session_->core, session_->engine, &session_->gameplay) == SAGE2_OK) return true;
+        std::uint32_t cycles{};
+        (void)scriptHost_->unload(&cycles);
+#else
+        (void)library;
+#endif
+        return false;
+    }
+    // Starting the scripts once registers their inspector fields and proves that they load.
+    void loadProjectScripts() {
+#ifdef SAGE2_WITH_SCRIPTING
+        (void)session_->gameplay.script_clear_registry(session_->engine);
+        if (!startScripts(project_.stage())) { console_->append(SAGE2_LOG_ERROR, "The project's scripts were built but do not start."); return; }
+        (void)session_->gameplay.physics_quiesce(session_->engine);
+        std::uint32_t cycles{};
+        if (scriptHost_->unload(&cycles) != SAGE2_OK) { console_->append(SAGE2_LOG_ERROR, "The project's scripts could not be unloaded. Restart SAGE·Lab before playing."); return; }
+        applySceneProperties();
+        refreshScriptInspector();
+        snapshots();
+        scriptsReady_ = true;
+        console_->append(SAGE2_LOG_INFO, "The project's scripts are ready to play.");
+#endif
+    }
+    void swapProjectScripts() {
+#ifdef SAGE2_WITH_SCRIPTING
+        const auto library = project_.stage();
+        if (library.empty()) return;
+        (void)session_->gameplay.physics_quiesce(session_->engine);
+        std::uint32_t cycles{};
+        const bool unloaded = scriptHost_->unload(&cycles) == SAGE2_OK;
+        if (!unloaded || !startScripts(library)) {
+            console_->append(SAGE2_LOG_ERROR, unloaded ? "The new scripts do not start; Play mode ended." : "The old scripts could not be unloaded; Play mode ended.");
+            endPlay();
+            return;
+        }
+        ++scriptReloadCount_;
+        gameplayPanel_->setPlaying(true, ++playRevision_);
+        refreshScriptInspector();
+        snapshots();
+        console_->append(SAGE2_LOG_INFO, QString("Reloaded the project's scripts (old ones collected in %1 GC cycles).").arg(cycles));
+#endif
+    }
+    void endPlay() {
+        playing_ = false;
+        for (const auto& [id, pose] : prePlaySnapshot_) (void)session_->world.entity_transform_set(session_->engine, id, &pose);
+        prePlaySnapshot_.clear();
+        gameplayPanel_->setPlaying(false, playRevision_);
+        snapshots();
+    }
+    // LAB.1 self-test: one step after another, each waiting for what the one before started.
+    bool projectTestStep(const Sage2GraphicsFrame& frame) {
+        const auto need = [](bool good, const char* what) { if (!good) throw std::runtime_error(std::string{"project self-test: "} + what); };
+        const auto path = argument("--project-self-test");
+        const auto script = QDir(path).filePath("Scripts/GameMode.cs");
+        const auto rewriteFile = [&](const QString& name, const QByteArray& from, const QByteArray& to) {
+            QFile file(name);
+            need(file.open(QIODevice::ReadOnly), "read the file");
+            auto text = file.readAll();
+            file.close();
+            need(text.count(from) == 1, "the text to change");
+            need(file.open(QIODevice::WriteOnly) && file.write(text.replace(from, to)) > 0, "write the file");
+        };
+        const auto rewrite = [&](const QByteArray& from, const QByteArray& to) { rewriteFile(script, from, to); };
+        const auto named = [&](const QString& name) -> const EntityView* {
+            for (const auto& e : entities_) if (e.name == name) return &e;
+            return nullptr;
+        };
+        const auto ball = [&] { // the only entity that the scripts made
+            snapshots();
+            need(entities_.size() == 5, "scene entities and one ball");
+            return newestPose();
+        };
+        const auto radius = [&](std::optional<float> set) {
+            Sage2ScriptTypeDesc type{};
+            std::uint32_t types{};
+            session_->check(session_->gameplay.script_type_count(session_->engine, &types), "script types");
+            need(types == 1, "exactly the project's script type");
+            session_->check(session_->gameplay.script_get_type(session_->engine, 0, &type), "script type");
+            need(std::string{type.name} == "GameMode" && type.property_count == 2, "GameMode with two fields");
+            if (set) session_->check(session_->gameplay.script_property_set_f32(session_->engine, type.type_id, 0, *set), "set Radius");
+            float value{};
+            session_->check(session_->gameplay.script_property_get_f32(session_->engine, type.type_id, 0, &value), "get Radius");
+            return value;
+        };
+        need(++projectWait_ < 6000, "a step took too long");
+        if (projectWait_ < 5) return false;
+        switch (projectStep_) {
+        case 0: {
+            need(!openProject(path + "/nowhere") && !project_.isOpen(), "a missing project must not open");
+            need(entities_.size() == 7, "a failed open must leave the scene alone");
+            const auto sceneFile = QDir(path).filePath("Scenes/Main.sage2scene");
+            rewriteFile(sceneFile, "ENTITY Pillar", "ENTITYPillar");
+            need(!openProject(path) && !project_.isOpen() && entities_.size() == 7, "a project with a damaged scene must not open");
+            rewriteFile(sceneFile, "ENTITYPillar", "ENTITY Pillar");
+            need(openProject(path) && project_.isOpen() && entities_.size() == 4 && named("Pillar"), "the start scene");
+            need(windowTitle().startsWith("Orbit") && outliner_->title() == "Main", "the project and scene names");
+            std::uint32_t types{};
+            session_->check(session_->gameplay.script_type_count(session_->engine, &types), "script types");
+            need(!project_.trusted() && !project_.building() && types == 0, "no script may be built or run before the project is trusted");
+            project_.trust();
+            buildProjectScripts();
+            break;
+        }
+        case 1:
+            if (!projectBuilds_) return false;
+            need(scriptsReady_ && entities_.size() == 4, "the project's scripts load");
+            need(radius({}) == 1.5f && radius(1.25f) == 1.25f, "the script's fields");
+            togglePlayMode();
+            need(playing_, "Play starts the project's scripts");
+            break;
+        case 2: {
+            if (projectWait_ < 40) return false;
+            const auto at = ball();
+            need(std::abs(std::hypot(at.position.x, at.position.z) - 1.25) < 1e-3 && at.position.y == 0.5 && at.position.z != 0, "the ball moves on the edited radius");
+            if (!frame.captured_bytes) { captureRequested_ = true; return false; }
+            captureRequested_ = false;
+            session_->capture(captures_ / "project_play.ppm", frame);
+            rewrite("y = 0.5f", "y = 1.25f");
+            hotReloadGameplay();
+            break;
+        }
+        case 3:
+            if (projectBuilds_ < 2) return false;
+            need(playing_ && playRevision_ == 2 && scriptReloadCount_ == 1 && ball().position.y == 1.25, "the changed script runs");
+            rewrite("y = 1.25f", "y = oops");
+            hotReloadGameplay();
+            break;
+        case 4: {
+            if (projectBuilds_ < 3) return false;
+            need(playing_ && playRevision_ == 2 && ball().position.y == 1.25, "a failed build keeps the last good scripts");
+            rewrite("y = oops", "y = 0.5f");
+            togglePlayMode();
+            need(!playing_ && entities_.size() == 4, "Stop removes what the scripts made");
+            const auto pillar = named("Pillar")->id;
+            Pose pose{};
+            session_->check(session_->world.entity_transform_get(session_->engine, pillar, &pose), "Pillar pose");
+            pose.position.x = 0.1;
+            applyTransform(pillar, pose);
+            applyName(pillar, "Café 100%");
+            need(saveSceneTo(projectScene_), "save the scene");
+            closeProject();
+            need(!project_.isOpen() && entities_.size() == 7 && windowTitle() == "SAGE·Lab" && outliner_->title() == "Showcase Scene", "Close Project returns to the showcase");
+            const auto recent = ProjectSession::recent();
+            need(recent.size() == 1, "one recent project");
+            scriptsReady_ = false;
+            need(openProject(recent.front()) && project_.building(), "a trusted recent project opens and builds");
+            need(entities_.size() == 4 && named("Café 100%") && named("Café 100%")->transform.position.x == 0.1, "the saved scene");
+            break;
+        }
+        case 5: {
+            if (projectBuilds_ < 4) return false;
+            need(scriptsReady_ && radius({}) == 1.25f, "the saved script value");
+            if (projectWait_ < 40) return false;
+            if (!frame.captured_bytes) { captureRequested_ = true; return false; }
+            session_->capture(captures_ / "project_scene.ppm", frame);
+            need(grab().save(QString::fromStdString((captures_ / "project_window.png").string())), "window picture");
+            const auto info = session_->info();
+            need(!info.validation_errors && !info.validation_warnings, "no Vulkan validation messages");
+            std::ofstream{captures_ / "project_result.json"} << "{\"builds\":" << projectBuilds_ << ",\"reloads\":" << scriptReloadCount_
+                << ",\"validation_errors\":" << info.validation_errors << ",\"validation_warnings\":" << info.validation_warnings << "}\n";
+            std::puts("PASS Qt project: open, trust, build, play, reload, failed build, save, close and reopen");
+            timer_.stop();
+            close();
+            return true;
+        }
+        }
+        ++projectStep_;
+        projectWait_ = 0;
+        return false;
+    }
+    // The entity that was not there before Play.
+    Pose newestPose() const {
+        for (const auto& e : entities_)
+            if (std::none_of(prePlaySnapshot_.begin(), prePlaySnapshot_.end(), [&](const auto& p) { return p.first == e.id; })) return e.transform;
+        throw std::runtime_error("project self-test: no script entity");
+    }
+
+    void startProjectPlay() {
+        if (!project_.built() || project_.building()) {
+            console_->append(SAGE2_LOG_WARNING, project_.building() ? "The project's scripts are still building." : "Build the project's scripts before playing.");
+            if (!project_.building()) buildProjectScripts();
+            return;
+        }
+        commitEdit();
+        prePlaySnapshot_.clear();
+        for (const auto& e : entities_) prePlaySnapshot_.emplace_back(e.id, e.transform);
+        if (!startScripts(project_.stage())) {
+            prePlaySnapshot_.clear();
+            console_->append(SAGE2_LOG_ERROR, "The project's scripts do not start.");
+            return;
+        }
+        playing_ = true;
+        playRevision_ = 1;
+        gameplayPanel_->setPlaying(true, playRevision_);
+        refreshScriptInspector();
+        snapshots();
+        console_->append(SAGE2_LOG_INFO, QString("Playing %1.").arg(project_.name()));
     }
 
     // --------------------------------------------------------- M2 Play / Reload / Stop (CoreCLR + Jolt)
@@ -2220,6 +2725,7 @@ private:
     void startPlayMode(int revision) {
 #ifdef SAGE2_WITH_SCRIPTING
         if (!attached_ || playing_) return;
+        if (project_.isOpen()) { startProjectPlay(); return; }
         prePlaySnapshot_.clear();
         for (const auto& e : entities_) prePlaySnapshot_.emplace_back(e.id, e.transform);
         if (!scriptHost_) {
@@ -2272,6 +2778,7 @@ private:
     void hotReloadGameplay() {
 #ifdef SAGE2_WITH_SCRIPTING
         if (!playing_ || !scriptHost_) return;
+        if (project_.isOpen()) { buildProjectScripts(); return; } // projectBuilt swaps them in
         const int nextRev = (playRevision_ == 1) ? 2 : 1;
         (void)session_->gameplay.physics_quiesce(session_->engine);
         std::uint32_t cycles = 0;
@@ -2580,12 +3087,12 @@ private:
                                         .arg(static_cast<double>(vst.total_virtual_triangles) / 1e6, 0, 'f', 1)
                                         .arg(lst.active_lights).arg(lst.rt_switch_reallocs));
                 } else if (session_->lookdev.settings_get(session_->engine, &rs) == SAGE2_OK && rs.render_mode == SAGE2_RENDER_MODE_PATH_TRACE) {
-                    crumb_->setText(QString("<span style='color:#d9dbe1; font-weight:600'>Showcase Scene</span>"
-                                            "<span style='color:#62666f'>&nbsp;&nbsp;/&nbsp;&nbsp;Path Trace · %1 spp · %2 ms</span>")
-                                        .arg(st.accumulated_frames).arg(st.last_frame_ms, 0, 'f', 1));
+                    crumb_->setText(QString("<span style='color:#d9dbe1; font-weight:600'>%1</span>"
+                                            "<span style='color:#62666f'>&nbsp;&nbsp;/&nbsp;&nbsp;Path Trace · %2 spp · %3 ms</span>")
+                                        .arg(sceneTitle().toHtmlEscaped()).arg(st.accumulated_frames).arg(st.last_frame_ms, 0, 'f', 1));
                 } else {
-                    crumb_->setText("<span style='color:#d9dbe1; font-weight:600'>Showcase Scene</span>"
-                                    "<span style='color:#62666f'>&nbsp;&nbsp;/&nbsp;&nbsp;Clip-space preview</span>");
+                    crumb_->setText(QString("<span style='color:#d9dbe1; font-weight:600'>%1</span>"
+                                            "<span style='color:#62666f'>&nbsp;&nbsp;/&nbsp;&nbsp;Clip-space preview</span>").arg(sceneTitle().toHtmlEscaped()));
                 }
             }
             if (telemetryPanel_) {
@@ -2634,7 +3141,7 @@ private:
             if (test_ && ticks_ == 67) showNormal();
             if (test_ && ticks_ == 90) replace_viewport();
             // Another window may cover this one while the world self-test runs: it draws all the same.
-            if (!viewport_->isExposed() && !(m8Test_ && attached_ && !isMinimized())) {
+            if (!viewport_->isExposed() && !((m8Test_ || projectTest_) && attached_ && !isMinimized())) {
                 if (attached_) {
                     Sage2GraphicsFrame frame{};
                     session_->check(session_->graphics.draw(session_->engine, 0, 0, 0, &frame), "Qt hidden suspension");
@@ -2669,6 +3176,7 @@ private:
                         if (session_->lookdev.settings_get(session_->engine, &rs) == SAGE2_OK) renderSettings_->setSettings(rs);
                     } else if (m2Test_ || m3Test_) loadGlassDragonShowcase();
                     else loadShowcaseScene();
+                    if (const auto path = argument("--project"); !path.isEmpty()) QTimer::singleShot(0, this, [this, path] { openProject(path); });
                 }
             }
             if (m7Test_ && attached_) {
@@ -3117,7 +3625,8 @@ private:
             if (worldOpen_) refreshWorldPanels();
             if (fxDock_->isVisible() && (!fxClock_.isValid() || fxClock_.elapsed() > 250)) refreshEffects();
             if (m8Test_ && !frame.skipped && worldTestStep(frame)) return;
-            if (capture && frame.captured_bytes && !m8Test_) {
+            if (projectTest_ && !frame.skipped && projectTestStep(frame)) return;
+            if (capture && frame.captured_bytes && !m8Test_ && !projectTest_) {
                 std::string fname = std::to_string(ticks_) + ".ppm";
                 if (lookdevTest_) {
                     if (ticks_ == 22) fname = "lit.ppm";
@@ -3229,6 +3738,34 @@ private:
     // State.
     bool test_{}, lookdevTest_{}, m2Test_{}, m3Test_{}, m4Test_{}, m5Test_{}, m6Test_{}, m7Test_{}, m8Test_{}, attached_{}, captureRequested_{}, layoutReady_{}, showcaseBooted_{}, rightMouseHeld_{};
     bool playing_{}, hudEnabled_{};
+    // Standalone project.
+    static QString argument(const QString& option) {
+        const auto all = QCoreApplication::arguments();
+        const auto at = all.indexOf(option);
+        return at > 0 && at + 1 < all.size() ? all[at + 1] : QString{};
+    }
+    static ProjectSession::Tools projectTools() {
+        ProjectSession::Tools tools;
+#ifdef SAGE2_WITH_SCRIPTING
+#if defined(_WIN32)
+        tools.dotnet = std::filesystem::path{SAGE2_DOTNET_ROOT} / "dotnet.exe";
+#else
+        tools.dotnet = std::filesystem::path{SAGE2_DOTNET_ROOT} / "dotnet";
+#endif
+#endif
+        if (const auto config = argument("--nuget-config"); !config.isEmpty()) tools.nugetConfig = std::filesystem::absolute(config.toStdString());
+        return tools;
+    }
+    const bool projectTest_{!argument("--project-self-test").isEmpty()};
+    bool scriptsReady_{};
+    int projectStep_{}, projectWait_{};
+    ProjectSession project_{projectTools()};
+    std::filesystem::path projectScene_;
+    std::map<std::pair<std::string, std::string>, float> sceneProperties_; // script values by type and field
+    unsigned projectBuilds_{};
+    QLabel* projectLabel_{};
+    QMenu* recentMenu_{};
+    QAction *buildScripts_{}, *closeProject_{};
     int playRevision_{1};
     unsigned scriptReloadCount_{}, m3Picks_{}, splineSpawnCount_{};
     Sage2FontId hudFont_{SAGE2_INVALID_FONT};
@@ -3378,6 +3915,7 @@ int main(int argc, char** argv) {
     theme::apply(app);
     app.setApplicationName("SAGE·Lab");
     app.setOrganizationName("SAGE2");
+    app.setWindowIcon(QIcon(":/icons/sagelab.png"));
     bool test = false, lookdevTest = false, m2Test = false, m3Test = false, m4Test = false, m5Test = false, m6Test = false, m7Test = false, m8Test = false;
     std::filesystem::path captures = "captures/qt";
     std::filesystem::path gltfPath, hdrPath, fontPath;
@@ -3400,6 +3938,11 @@ int main(int argc, char** argv) {
         else if (arg == "--import-blend" && i+1<argc) importBlend=QString::fromUtf8(argv[++i]);
         else if (arg == "--import-bundle" && i+1<argc) importBundlePath=QString::fromUtf8(argv[++i]);
         else if (arg == "--import-report" && i+1<argc) importReport=QString::fromUtf8(argv[++i]);
+    }
+    // Tests keep their settings to themselves.
+    if (app.arguments().contains("--project-self-test")) {
+        QSettings::setDefaultFormat(QSettings::IniFormat);
+        QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, QString::fromStdString((captures / "settings").string()));
     }
     if (!importReport.isEmpty()) {
         QSettings::setDefaultFormat(QSettings::IniFormat);

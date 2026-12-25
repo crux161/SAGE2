@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <AssemblyName>Sage2Starter.Scripts</AssemblyName>
+    <RootNamespace>Sage2Starter</RootNamespace>
+    <!-- Shipping build: dotnet publish -r <runtime> makes one native library. -->
+    <PublishAot Condition="'$(RuntimeIdentifier)' != ''">true</PublishAot>
+    <NativeLib>Shared</NativeLib>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Sage2.Bindings" Version="[$(Sage2SdkVersion)]" />
+    <PackageReference Include="Sage2.SourceGen" Version="[$(Sage2SdkVersion)]" PrivateAssets="all" />
+  </ItemGroup>
+</Project>

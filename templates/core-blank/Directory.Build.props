@@ -1,0 +1,35 @@
+<Project>
+  <PropertyGroup>
+    <Sage2SdkVersion>0.0.0-sdk</Sage2SdkVersion>
+    <TargetFramework>net10.0</TargetFramework>
+    <RuntimeFrameworkVersion>10.0.16</RuntimeFrameworkVersion>
+    <RollForward>Disable</RollForward>
+    <LangVersion>14.0</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <Deterministic>true</Deterministic>
+
+    <!-- Every warning is an error. The one exception: working without a network must not break the build. -->
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <ILLinkTreatWarningsAsErrors>true</ILLinkTreatWarningsAsErrors>
+    <WarningsNotAsErrors>$(WarningsNotAsErrors);NU1900</WarningsNotAsErrors>
+
+    <!-- Scripts must stay fit for Native AOT, also in the fast CoreCLR builds. -->
+    <IsAotCompatible>true</IsAotCompatible>
+    <EnableTrimAnalyzer>true</EnableTrimAnalyzer>
+    <EnableAotAnalyzer>true</EnableAotAnalyzer>
+
+    <!-- Everything generated goes to .sage2, separately for CoreCLR and each Native AOT runtime. -->
+    <Sage2Flavor Condition="'$(RuntimeIdentifier)' == ''">jit</Sage2Flavor>
+    <Sage2Flavor Condition="'$(RuntimeIdentifier)' != ''">aot-$(RuntimeIdentifier)</Sage2Flavor>
+    <BaseIntermediateOutputPath>$(MSBuildThisFileDirectory).sage2/obj/$(MSBuildProjectName)/$(Sage2Flavor)/</BaseIntermediateOutputPath>
+    <BaseOutputPath>$(MSBuildThisFileDirectory).sage2/ide/$(MSBuildProjectName)/$(Sage2Flavor)/</BaseOutputPath>
+
+    <!-- Exact package contents are locked. After changing a package: dotnet restore -p:RestoreLockedMode=false -->
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+    <NuGetLockFilePath Condition="'$(RuntimeIdentifier)' == ''">$(MSBuildProjectDirectory)/packages.lock.json</NuGetLockFilePath>
+    <NuGetLockFilePath Condition="'$(RuntimeIdentifier)' != ''">$(MSBuildProjectDirectory)/packages.$(RuntimeIdentifier).lock.json</NuGetLockFilePath>
+    <RestoreLockedMode Condition="'$(RestoreLockedMode)' == '' And Exists('$(NuGetLockFilePath)')">true</RestoreLockedMode>
+  </PropertyGroup>
+</Project>

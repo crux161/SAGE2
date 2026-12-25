@@ -11,6 +11,7 @@ and verified on macOS arm64.** M0.3 Vulkan/SDL/Qt presentation is next.
 - [Roadmap and v1 migration decisions](docs/ROADMAP.md)
 - [Bootstrap provenance, verification, and next steps](docs/BOOTSTRAP.md)
 - [Architecture contract](docs/decisions/0001-sage2-architecture.md)
+- [Independent raylib example ports and controls](examples/raylib/README.md)
 - [Dependency inventory](vendor/README.md)
 - [C11 ABI contract](docs/ABI.md)
 - [M0.1 verification](docs/evidence/M0.1-2026-12-15.md)

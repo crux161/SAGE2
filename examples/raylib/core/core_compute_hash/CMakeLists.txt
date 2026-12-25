@@ -1,0 +1,6 @@
+cmake_minimum_required(VERSION 3.25)
+project(core_compute_hash LANGUAGES C CXX)
+include(../../common/Example.cmake)
+sage2_example(core_compute_hash)
+find_package(OpenSSL REQUIRED COMPONENTS Crypto)
+target_link_libraries(core_compute_hash PRIVATE OpenSSL::Crypto)

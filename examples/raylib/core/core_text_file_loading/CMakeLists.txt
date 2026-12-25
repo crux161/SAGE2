@@ -1,0 +1,5 @@
+cmake_minimum_required(VERSION 3.25)
+project(core_text_file_loading LANGUAGES C CXX)
+include(../../common/Example.cmake)
+sage2_example(core_text_file_loading)
+target_compile_definitions(core_text_file_loading PRIVATE SAMPLE_TEXT="${CMAKE_CURRENT_SOURCE_DIR}/reading.txt")

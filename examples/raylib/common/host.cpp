@@ -49,10 +49,10 @@ struct Canvas::Context {
         tint(shape.color, color, alpha);
         s.check(s.overlay.push_shape(s.engine, &shape), "push shape");
     }
-    void paint(const Example &app) {
+    void paint(const Example &app, Point size = {800, 450}) {
         s.check(s.overlay.clear(s.engine), "clear overlay");
         Canvas canvas(*this);
-        canvas.rect({-1, -1, 802, 452}, paper);
+        canvas.rect({-1, -1, size.x + 2, size.y + 2}, paper);
         app.draw(canvas);
     }
 };
@@ -100,6 +100,38 @@ namespace {
 struct Video {
     SDL_Window *window{};
     SDL_Cursor *ibeam{};
+    SDL_Gamepad *pad{};
+    std::bitset<32> previous;
+    void gamepad(Controls &controls, Input &in) {
+        int count{};
+        SDL_JoystickID *ids = SDL_GetGamepads(&count);
+        auto id =
+            ids && controls.padIndex >= 0 && controls.padIndex < count ? ids[controls.padIndex] : 0;
+        SDL_free(ids);
+        if (pad && SDL_GetGamepadID(pad) != id) {
+            SDL_CloseGamepad(pad);
+            pad = nullptr;
+            previous.reset();
+        }
+        if (id && !pad)
+            pad = SDL_OpenGamepad(id);
+        if (!pad) {
+            controls.rumble = false;
+            return;
+        }
+        if (auto name = SDL_GetGamepadName(pad))
+            in.padName = name;
+        for (int i = 0; i < SDL_GAMEPAD_BUTTON_COUNT && i < 32; i++)
+            in.pad[i] = SDL_GetGamepadButton(pad, SDL_GamepadButton(i));
+        in.padPressed = in.pad & ~previous;
+        in.padReleased = previous & ~in.pad;
+        previous = in.pad;
+        for (int i = 0; i < 6; i++)
+            in.axes[i] = SDL_GetGamepadAxis(pad, SDL_GamepadAxis(i)) / 32768.f;
+        if (controls.rumble)
+            SDL_RumbleGamepad(pad, 65535, 65535, 1000);
+        controls.rumble = false;
+    }
     bool loaded{};
     void open(const char *title) {
         sage2::window::ignore_saved_windows();
@@ -116,6 +148,8 @@ struct Video {
         ibeam = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_TEXT);
     }
     ~Video() {
+        if (pad)
+            SDL_CloseGamepad(pad);
         if (ibeam)
             SDL_DestroyCursor(ibeam);
         if (window)
@@ -146,15 +180,27 @@ struct Surface {
     }
     ~Surface() { disconnect(); }
 };
-Input poll(float dt) {
+Input poll(SDL_Window *window, float dt) {
     Input in;
     in.dt = dt;
+    int w, h, pw, ph;
+    if (!SDL_GetWindowSize(window, &w, &h) || !SDL_GetWindowSizeInPixels(window, &pw, &ph))
+        throw std::runtime_error(SDL_GetError());
+    in.extent = {float(std::max(1, w)), float(std::max(1, h))};
+    in.pixels = {float(pw), float(ph)};
     SDL_Event e;
     while (SDL_PollEvent(&e)) {
         switch (e.type) {
         case SDL_EVENT_QUIT:
         case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
             in.close = true;
+            break;
+        case SDL_EVENT_DROP_FILE:
+            if (e.drop.data)
+                in.files.emplace_back(e.drop.data);
+            break;
+        case SDL_EVENT_KEY_UP:
+            in.released.set(e.key.scancode);
             break;
         case SDL_EVENT_KEY_DOWN:
             if (!e.key.repeat)
@@ -177,6 +223,16 @@ Input poll(float dt) {
             break;
         }
     }
+    int devices{};
+    auto ids = SDL_GetTouchDevices(&devices);
+    for (int i = 0; ids && i < devices; ++i) {
+        int count{};
+        auto fingers = SDL_GetTouchFingers(ids[i], &count);
+        for (int j = 0; fingers && j < count && in.touches.size() < 32; ++j)
+            in.touches.push_back({fingers[j]->x * in.extent.x, fingers[j]->y * in.extent.y});
+        SDL_free(fingers);
+    }
+    SDL_free(ids);
     auto buttons = SDL_GetMouseState(&in.mouse.x, &in.mouse.y);
     for (int i = 1; i < 8; ++i)
         in.buttons[i] = (buttons & SDL_BUTTON_MASK(i)) != 0;
@@ -214,10 +270,26 @@ void checkFrame(const char *path, const Sage2GraphicsFrame &frame) {
     require(canvas > pixels / 20, "missing canvas");
     require(pixels - canvas > 100, "blank frame");
 }
+void SAGE2_CDECL customLog(void *user, Sage2LogLevel level, Sage2StringView message) noexcept {
+    try {
+        static_cast<Example *>(user)->log(level, {message.data, message.len});
+    } catch (...) {
+    }
+}
 void window(const char *title, Example &app, const char *capture) {
     Video video;
     video.open(title);
-    Session s;
+    app.native = video.window;
+    app.capturing = capture;
+    if (app.controls.resizable) {
+        SDL_SetWindowResizable(video.window, true);
+        SDL_SetWindowMinimumSize(video.window, 480, 300);
+    }
+    if (app.controls.gamepad && !SDL_InitSubSystem(SDL_INIT_GAMEPAD))
+        SDL_Log("Gamepad unavailable: %s", SDL_GetError());
+    Session s(app.customLog() ? customLog : Session::log, &app);
+    if (app.customLog())
+        s.check(s.core.log(s.engine, SAGE2_LOG_INFO, view("SAGE2 example initialized")), "custom log");
     uint32_t count{};
     auto extensions = SDL_Vulkan_GetInstanceExtensions(&count);
     if (!extensions)
@@ -237,24 +309,39 @@ void window(const char *title, Example &app, const char *capture) {
     Canvas::Context context(s);
     using Clock = std::chrono::steady_clock;
     auto previous = Clock::now();
-    unsigned frames = 0;
+    unsigned frames = 0, fixtureTick = 72;
     Input fixture;
     fixture.mouse = {330, 218};
     if (capture) {
         // Advance the example clock before presenting three real window frames.
-        for (int i = 0; i < 72; ++i)
-            app.step(fixture);
+        for (int i = 0; i < 72; ++i) {
+            auto in = fixture;
+            app.fixture(in, i);
+            app.step(in);
+        }
+    }
+    if (capture && app.controls.resizable) {
+        if (!SDL_SetWindowSize(video.window, 920, 510) || !SDL_SyncWindow(video.window))
+            throw std::runtime_error(SDL_GetError());
     }
     while (!app.controls.quit) {
         auto start = Clock::now();
         float dt = std::chrono::duration<float>(start - previous).count();
         previous = start;
-        auto input = poll(!frames || capture ? 1.f / 60 : dt);
-        if (capture)
+        auto input = poll(video.window, !frames || capture ? 1.f / 60 : dt);
+        if (app.controls.gamepad)
+            video.gamepad(app.controls, input);
+        if (capture) {
+            fixture.extent = input.extent;
+            fixture.pixels = input.pixels;
             input = fixture;
+            app.fixture(input, fixtureTick++);
+        }
         app.step(input);
         if (app.controls.quit)
             break;
+        if (!capture && app.controls.relative != SDL_GetWindowRelativeMouseMode(video.window))
+            SDL_SetWindowRelativeMouseMode(video.window, app.controls.relative);
         if (app.controls.hideCursor == SDL_CursorVisible()) {
             if (app.controls.hideCursor)
                 SDL_HideCursor();
@@ -271,15 +358,16 @@ void window(const char *title, Example &app, const char *capture) {
         int width{}, height{};
         if (!SDL_GetWindowSizeInPixels(video.window, &width, &height))
             throw std::runtime_error(SDL_GetError());
-        if (width <= 0 || height <= 0) {
-            SDL_Delay(25);
+        if (width <= 0 || height <= 0 ||
+            (SDL_GetWindowFlags(video.window) & (SDL_WINDOW_HIDDEN | SDL_WINDOW_MINIMIZED))) {
+            SDL_Delay(app.controls.background ? 16 : 33);
             continue;
         }
-        context.scale = width / 800.f;
-        context.paint(app);
+        context.scale = width / input.extent.x;
+        context.paint(app, input.extent);
         Sage2GraphicsFrame frame{};
         const bool save = capture && frames >= 2;
-        auto status = s.graphics.draw(s.engine, width, height, save, &frame);
+        auto status = s.graphics.draw(s.engine, width, height, save || app.needsPixels(), &frame);
         if (status == SAGE2_GRAPHICS_SURFACE_LOST) {
             surface.disconnect();
             surface.connect(video.window);
@@ -289,7 +377,18 @@ void window(const char *title, Example &app, const char *capture) {
         if (frame.skipped)
             continue;
         ++frames;
+        if (app.needsPixels()) {
+            std::vector<uint8_t> bytes(frame.captured_bytes);
+            uint32_t count{};
+            s.check(s.graphics.read_pixels(s.engine, bytes.data(), uint32_t(bytes.size()), &count),
+                    "read recording");
+            require(count == 4ull * frame.width * frame.height && count == bytes.size(),
+                    "invalid recording frame");
+            app.pixels(frame.width, frame.height, bytes);
+        }
         if (save) {
+            if (app.controls.resizable)
+                require(input.extent.x != 800 || input.extent.y != 450, "resize not applied");
             s.capture(capture, frame);
             checkFrame(capture, frame);
             return;

@@ -1,6 +1,6 @@
 # raylib example inventory
 
-20 ported · 207 pending · 227 total
+58 ported · 169 pending · 227 total
 
 [Pinned upstream examples](https://github.com/raysan5/raylib/tree/914034f1880b53e8c861a7dc68762e7655f2192d/examples) · [Build and controls](README.md)
 
@@ -20,57 +20,57 @@ Checked entries link to independent SAGE2 projects. Unchecked entries record ups
 - [ ] `audio/audio_stream_callback.c`
 - [ ] `audio/audio_stream_effects.c`
 
-## core (11/49)
+## core (49/49)
 
-- [ ] `core/core_2d_camera.c`
+- [x] [`core/core_2d_camera.c`](core/core_2d_camera/main.cpp)
 - [x] [`core/core_2d_camera_mouse_zoom.c`](core/core_2d_camera_mouse_zoom/main.cpp)
 - [x] [`core/core_2d_camera_platformer.c`](core/core_2d_camera_platformer/main.cpp)
-- [ ] `core/core_2d_camera_split_screen.c`
-- [ ] `core/core_3d_camera_first_person.c`
-- [ ] `core/core_3d_camera_fps.c`
-- [ ] `core/core_3d_camera_free.c`
-- [ ] `core/core_3d_camera_mode.c`
-- [ ] `core/core_3d_camera_split_screen.c`
-- [ ] `core/core_3d_picking.c`
-- [ ] `core/core_automation_events.c`
+- [x] [`core/core_2d_camera_split_screen.c`](core/core_2d_camera_split_screen/main.cpp)
+- [x] [`core/core_3d_camera_first_person.c`](core/core_3d_camera_first_person/main.cpp)
+- [x] [`core/core_3d_camera_fps.c`](core/core_3d_camera_fps/main.cpp)
+- [x] [`core/core_3d_camera_free.c`](core/core_3d_camera_free/main.cpp)
+- [x] [`core/core_3d_camera_mode.c`](core/core_3d_camera_mode/main.cpp)
+- [x] [`core/core_3d_camera_split_screen.c`](core/core_3d_camera_split_screen/main.cpp)
+- [x] [`core/core_3d_picking.c`](core/core_3d_picking/main.cpp)
+- [x] [`core/core_automation_events.c`](core/core_automation_events/main.cpp)
 - [x] [`core/core_basic_screen_manager.c`](core/core_basic_screen_manager/main.cpp)
 - [x] [`core/core_basic_window.c`](core/core_basic_window/main.cpp)
-- [ ] `core/core_clipboard_text.c`
-- [ ] `core/core_compute_hash.c`
-- [ ] `core/core_custom_frame_control.c`
-- [ ] `core/core_custom_logging.c`
+- [x] [`core/core_clipboard_text.c`](core/core_clipboard_text/main.cpp)
+- [x] [`core/core_compute_hash.c`](core/core_compute_hash/main.cpp)
+- [x] [`core/core_custom_frame_control.c`](core/core_custom_frame_control/main.cpp)
+- [x] [`core/core_custom_logging.c`](core/core_custom_logging/main.cpp)
 - [x] [`core/core_delta_time.c`](core/core_delta_time/main.cpp)
-- [ ] `core/core_directory_files.c`
-- [ ] `core/core_drop_files.c`
-- [ ] `core/core_highdpi_demo.c`
-- [ ] `core/core_highdpi_testbed.c`
-- [ ] `core/core_input_actions.c`
-- [ ] `core/core_input_gamepad.c`
-- [ ] `core/core_input_gestures.c`
-- [ ] `core/core_input_gestures_testbed.c`
+- [x] [`core/core_directory_files.c`](core/core_directory_files/main.cpp)
+- [x] [`core/core_drop_files.c`](core/core_drop_files/main.cpp)
+- [x] [`core/core_highdpi_demo.c`](core/core_highdpi_demo/main.cpp)
+- [x] [`core/core_highdpi_testbed.c`](core/core_highdpi_testbed/main.cpp)
+- [x] [`core/core_input_actions.c`](core/core_input_actions/main.cpp)
+- [x] [`core/core_input_gamepad.c`](core/core_input_gamepad/main.cpp)
+- [x] [`core/core_input_gestures.c`](core/core_input_gestures/main.cpp)
+- [x] [`core/core_input_gestures_testbed.c`](core/core_input_gestures_testbed/main.cpp)
 - [x] [`core/core_input_keys.c`](core/core_input_keys/main.cpp)
 - [x] [`core/core_input_mouse.c`](core/core_input_mouse/main.cpp)
 - [x] [`core/core_input_mouse_wheel.c`](core/core_input_mouse_wheel/main.cpp)
-- [ ] `core/core_input_multitouch.c`
-- [ ] `core/core_input_virtual_controls.c`
-- [ ] `core/core_keyboard_testbed.c`
-- [ ] `core/core_monitor_detector.c`
-- [ ] `core/core_random_sequence.c`
+- [x] [`core/core_input_multitouch.c`](core/core_input_multitouch/main.cpp)
+- [x] [`core/core_input_virtual_controls.c`](core/core_input_virtual_controls/main.cpp)
+- [x] [`core/core_keyboard_testbed.c`](core/core_keyboard_testbed/main.cpp)
+- [x] [`core/core_monitor_detector.c`](core/core_monitor_detector/main.cpp)
+- [x] [`core/core_random_sequence.c`](core/core_random_sequence/main.cpp)
 - [x] [`core/core_random_values.c`](core/core_random_values/main.cpp)
-- [ ] `core/core_render_texture.c`
+- [x] [`core/core_render_texture.c`](core/core_render_texture/main.cpp)
 - [x] [`core/core_scissor_test.c`](core/core_scissor_test/main.cpp)
-- [ ] `core/core_screen_recording.c`
-- [ ] `core/core_smooth_pixelperfect.c`
-- [ ] `core/core_storage_values.c`
-- [ ] `core/core_text_file_loading.c`
-- [ ] `core/core_undo_redo.c`
-- [ ] `core/core_viewport_scaling.c`
-- [ ] `core/core_vr_simulator.c`
-- [ ] `core/core_window_flags.c`
-- [ ] `core/core_window_letterbox.c`
+- [x] [`core/core_screen_recording.c`](core/core_screen_recording/main.cpp)
+- [x] [`core/core_smooth_pixelperfect.c`](core/core_smooth_pixelperfect/main.cpp)
+- [x] [`core/core_storage_values.c`](core/core_storage_values/main.cpp)
+- [x] [`core/core_text_file_loading.c`](core/core_text_file_loading/main.cpp)
+- [x] [`core/core_undo_redo.c`](core/core_undo_redo/main.cpp)
+- [x] [`core/core_viewport_scaling.c`](core/core_viewport_scaling/main.cpp)
+- [x] [`core/core_vr_simulator.c`](core/core_vr_simulator/main.cpp)
+- [x] [`core/core_window_flags.c`](core/core_window_flags/main.cpp)
+- [x] [`core/core_window_letterbox.c`](core/core_window_letterbox/main.cpp)
 - [x] [`core/core_window_should_close.c`](core/core_window_should_close/main.cpp)
-- [ ] `core/core_window_web.c`
-- [ ] `core/core_world_screen.c`
+- [x] [`core/core_window_web.c`](core/core_window_web/main.cpp)
+- [x] [`core/core_world_screen.c`](core/core_world_screen/main.cpp)
 
 ## models (0/32)
 

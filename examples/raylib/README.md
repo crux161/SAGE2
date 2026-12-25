@@ -1,6 +1,8 @@
 # raylib examples for SAGE2
 
-[20 independent ports · 207 remaining](CATALOG.md). Each project has its own CMake entry point, `main.cpp`, interactive window and behavioral test. Open a project directory directly or build the collection. The main SAGE2 build is unchanged.
+[58 independent ports · 169 remaining](CATALOG.md). Each project has its own CMake entry point, `main.cpp`, interactive window and behavioral test. Open a project directory directly or build the collection. The main SAGE2 build is unchanged.
+
+All 49 core examples are available. The [inventory](CATALOG.md) also tracks the shapes and text ports and the remaining categories.
 
 ## Run one
 
@@ -15,6 +17,8 @@ ctest --test-dir build/one-port --output-on-failure
 
 ## Run the collection
 
+The full build also needs development headers and libraries for OpenSSL Crypto (digest example) and giflib 5.1+ (screen recording). On Homebrew the packages are `openssl` and `giflib`. The individual projects request only their own dependencies.
+
 ```sh
 cmake -S examples/raylib -B build/ports -G Ninja -DCMAKE_BUILD_TYPE=Release -DSAGE2_EXAMPLE_WINDOWS=ON
 cmake --build build/ports -j 8
@@ -22,11 +26,17 @@ ctest --test-dir build/ports --output-on-failure
 ./build/ports/core/core_2d_camera_platformer/core_2d_camera_platformer
 ```
 
-Leave `SAGE2_EXAMPLE_WINDOWS` off for display-free tests. Each executable accepts `--test` to run its state checks and submit overlay batches at two scales through the SAGE2 ABI. The collection also checks the inventory and notice. Window tests run serially with `--capture frame.ppm`, advance 72 simulated steps, present three frames and check dimensions, background coverage and foreground contrast in the Vulkan readback. Each capture stays in that project's build directory. These checks use scripted input and do not verify physical devices.
+Leave `SAGE2_EXAMPLE_WINDOWS` off for display-free tests. Each executable accepts `--test` to run its state checks and submit overlay batches at two scales through the SAGE2 ABI. The collection also checks the inventory and notice. Window tests run serially with `--capture frame.ppm`, advance 72 simulated steps, present three frames and check dimensions, background coverage and foreground contrast in the Vulkan readback. The resizable examples also request a native window resize. Each capture stays in that project's build directory. Scripted input exercises the state machines. Physical multitouch, controller vibration, monitor switching and exclusive fullscreen require separate hardware checks.
+
+To run the core group alone in a configured collection build, use the following command.
+
+```sh
+ctest --test-dir build/ports -R '^raylib[.](window[.])?core_' --output-on-failure
+```
 
 ## Controls
 
-Escape closes the window except in the confirmation example. Each name matches the executable and its upstream filename stem.
+Escape closes the window except in the confirmation example. On macOS the clipboard, recording and undo shortcuts also accept Command. Each name matches the executable and its upstream filename stem.
 
 | Core | Interaction |
 | --- | --- |
@@ -41,6 +51,44 @@ Escape closes the window except in the confirmation example. Each name matches t
 | [core_scissor_test](core/core_scissor_test/main.cpp) | Move the 300 × 300 clip region. S toggles clipping. |
 | [core_2d_camera_mouse_zoom](core/core_2d_camera_mouse_zoom/main.cpp) | Pan with left drag. 1 selects wheel zoom and 2 selects horizontal right drag. |
 | [core_2d_camera_platformer](core/core_2d_camera_platformer/main.cpp) | Left/right move, Space jumps, wheel zooms, C cycles five camera policies and R resets. |
+| [core_2d_camera](core/core_2d_camera/main.cpp) | Left/right walk. A/S rotate to ±40°. The wheel zooms. R resets rotation and zoom. |
+| [core_2d_camera_split_screen](core/core_2d_camera_split_screen/main.cpp) | WASD and arrows independently move the red and blue players. Each half tracks its own player. |
+| [core_3d_camera_mode](core/core_3d_camera_mode/main.cpp) | Inspect the perspective projection of a cube and ground grid. |
+| [core_3d_camera_free](core/core_3d_camera_free/main.cpp) | WASD fly, Space/Ctrl rise and fall, mouse looks, wheel moves forward or back and Z aims at the origin. |
+| [core_3d_camera_first_person](core/core_3d_camera_first_person/main.cpp) | 1–4 select free, first person, third person and orbit. P toggles orthographic projection. |
+| [core_3d_camera_fps](core/core_3d_camera_fps/main.cpp) | WASD move, mouse looks, Space jumps and left Ctrl crouches. Watch acceleration, drag and head bob. |
+| [core_3d_camera_split_screen](core/core_3d_camera_split_screen/main.cpp) | W/S move the first camera on Z. Up/down move the second camera on X. |
+| [core_3d_picking](core/core_3d_picking/main.cpp) | Left click casts a ray or clears selection. Right click toggles free movement. |
+| [core_world_screen](core/core_world_screen/main.cpp) | Move with WASD, orbit with the mouse and zoom with the wheel. The label follows a point above the cube. |
+| [core_vr_simulator](core/core_vr_simulator/main.cpp) | WASD and mouse drive a simulated stereo pair with radial distortion and per-channel correction. |
+| [core_automation_events](core/core_automation_events/main.cpp) | Arrows and Space play the platformer. R resets and the wheel zooms. S starts or stops recording, A replays, and dropping a .rae or .txt event list loads it. |
+| [core_clipboard_text](core/core_clipboard_text/main.cpp) | Type or use Ctrl+X/C/V to cut, copy or paste. Buttons also clear or select sample text. |
+| [core_compute_hash](core/core_compute_hash/main.cpp) | Type, clear with Ctrl+A and press Enter to display Base64, CRC32, MD5, SHA-1 and SHA-256. |
+| [core_custom_frame_control](core/core_custom_frame_control/main.cpp) | Up/down adjust the frame limit by 20 fps. Space pauses motion. |
+| [core_custom_logging](core/core_custom_logging/main.cpp) | The engine sends a startup message to a timestamped callback. Space adds a message. |
+| [core_directory_files](core/core_directory_files/main.cpp) | Click folders to descend. Up or Backspace goes to the parent. Scroll the filtered .png and .c list. |
+| [core_drop_files](core/core_drop_files/main.cpp) | Drop files to append their paths. Scroll the list of up to 4,096 entries. |
+| [core_highdpi_demo](core/core_highdpi_demo/main.cpp) | Resize the two rulers. N moves to the next display. |
+| [core_highdpi_testbed](core/core_highdpi_testbed/main.cpp) | Compare pointer, window and drawable coordinates. Space toggles desktop fullscreen and F requests exclusive fullscreen. |
+| [core_input_actions](core/core_input_actions/main.cpp) | Tab alternates WASD and arrows or D-pad and face buttons. Fire with Space or the mapped controller button to recenter. Release changes color. |
+| [core_input_gamepad](core/core_input_gamepad/main.cpp) | Left/right select a controller. Inspect sticks, triggers and buttons. Click Vibrate to request one second of rumble. |
+| [core_input_gestures](core/core_input_gestures/main.cpp) | Tap, double tap, hold, drag, swipe or pinch in the panel. A mouse can simulate one contact. |
+| [core_input_gestures_testbed](core/core_input_gestures_testbed/main.cpp) | Compare drag and pinch angles. Toggle the repeat and hold filters. |
+| [core_input_multitouch](core/core_input_multitouch/main.cpp) | Track up to ten fingers. Hold the left mouse button for one contact. |
+| [core_input_virtual_controls](core/core_input_virtual_controls/main.cpp) | Hold a direction on the virtual pad with a finger or mouse. |
+| [core_keyboard_testbed](core/core_keyboard_testbed/main.cpp) | Press keys to see held scancodes, key names and entered characters. |
+| [core_monitor_detector](core/core_monitor_detector/main.cpp) | Inspect the desktop map. Enter moves the window to the next display. |
+| [core_random_sequence](core/core_random_sequence/main.cpp) | Space shuffles the bars. Up/down change the number of distinct ranks. |
+| [core_render_texture](core/core_render_texture/main.cpp) | A ball bounces within a rotating 300 × 300 offscreen target. The red corner marks its origin. |
+| [core_screen_recording](core/core_screen_recording/main.cpp) | Ctrl+R starts or stops a GIF of the sine-wave motion. |
+| [core_smooth_pixelperfect](core/core_smooth_pixelperfect/main.cpp) | S toggles fractional camera motion and O toggles overscan on the 160 × 90 target. |
+| [core_storage_values](core/core_storage_values/main.cpp) | R generates a score pair. Enter saves both slots. Space loads them. |
+| [core_text_file_loading](core/core_text_file_loading/main.cpp) | Scroll the included reading sample or drop a text file smaller than 1 MB. |
+| [core_undo_redo](core/core_undo_redo/main.cpp) | Move with the arrows and change color with Space. Ctrl+Z/Y traverse 26 states. A new edit replaces the redo branch. |
+| [core_viewport_scaling](core/core_viewport_scaling/main.cpp) | Resize and use the two arrow pairs to cycle four resolutions and six scaling rules. |
+| [core_window_flags](core/core_window_flags/main.cpp) | F/B select fullscreen modes. R/D/T/M toggle resize, decorations, topmost and maximize. H/N/U hide, minimize or unfocus for 240 ticks. A/V control background updates and frame pacing. |
+| [core_window_letterbox](core/core_window_letterbox/main.cpp) | Resize around a 640 × 480 canvas. Move the pointer into the margins to see clamping. Space changes the bands. |
+| [core_window_web](core/core_window_web/main.cpp) | Watch the callback advance a frame counter in the native host. |
 
 | Shapes | Interaction |
 | --- | --- |
@@ -57,11 +105,21 @@ Escape closes the window except in the confirmation example. Each name matches t
 | [text_input_box](text/text_input_box/main.cpp) | Hover to type up to nine ASCII characters (32–125). Backspace deletes. |
 | [text_writing_anim](text/text_writing_anim/main.cpp) | Hold Space to reveal text faster. Enter restarts. |
 
+## Files, recording and replay
+
+Interactive saves use the SDL preference directory for `SAGE2/CoreExamples`. The storage sample writes `storage.data`. Automation writes `automation.rae` with a 180-frame lead-in. It supports the platformer's key transitions and integer wheel events at 60 simulation ticks per second. Replaying a file affects only the sample's simulated player.
+
+The recorder writes a timestamped GIF from Vulkan RGBA readback every sixth tick using giflib and a fixed 256-color palette. The live test records three successive frames beside the requested capture as `frame.ppm.gif`, decodes them and checks dimensions and motion. Clipboard tests use an in-memory substitute. Interactive clipboard operations access the system clipboard.
+
 ## Implementation choices
 
 The [host](common/host.cpp) uses SDL3 for events and Vulkan surface creation. It submits SAGE2 vector primitives and TrueType text through the C11 ABI. The renderer composites overlays in its post-processing path. The background uses quarter scale and one sample while the 800 × 450 logical canvas maps to the drawable at native pixel density. The default typeface is the existing Karla file in the Recast demo tree. Set `SAGE2_EXAMPLE_FONT` to an absolute TTF path to replace it.
 
 Frame-based examples retain their nominal 60 Hz counters. The platformer and pendulum use elapsed time. The platformer centers maps smaller than the viewport and clears velocity on reset. The pendulum caps stalls at 100 ms and redraws a bounded trail instead of keeping a render texture. Overlay ABI v1 clips shapes only, so the scissor reveals concentric rings. The resize handle is square. Labels, colors and typography are adapted for SAGE2.
+
+The [camera helpers](common/camera.hpp) project and depth-test boxes on the CPU. The [raster helper](common/raster.hpp) submits horizontal color runs through the same vector ABI. The camera and stereo views use a 320 × 180 raster shared across the viewport. The rotating render target and pixel-perfect examples use CPU images for offscreen passes. The stereo example simulates lens distortion on a monitor. The web example runs the frame callback on the native SDL3 loop. There is no browser or headset backend in these projects.
+
+The window flags example maps V to host pacing because the current public API does not expose presentation mode. The monitor map reports logical bounds and refresh rate. SDL and the OS determine which window and display operations are supported. The gamepad panel uses a generic diagram. The hash panel uses OpenSSL EVP digest functions and SDL CRC32, with conventional hexadecimal byte order.
 
 ## Origin and source redistribution
 

@@ -10,6 +10,9 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <vector>
+#include <span>
+struct SDL_Window;
 
 namespace sample {
 struct Point {
@@ -30,15 +33,27 @@ constexpr Color paper = 0xf7f8f6, ink = 0x192637, gray = 0x506277, red = 0xcc385
                 blue = 0x2661ce, purple = 0x8053c7, gold = 0xf6bd47, pale = 0xdce4ed;
 
 struct Input {
-    std::bitset<SDL_SCANCODE_COUNT> held, pressed;
+    std::bitset<SDL_SCANCODE_COUNT> held, pressed, released;
     std::bitset<8> buttons, clicked;
     Point mouse = center, delta{};
     float wheel{}, dt = 1.f / 60;
     bool close{};
     std::string text;
+    Point extent{800, 450}, pixels{800, 450};
+    std::vector<Point> touches;
+    std::vector<std::string> files;
+    std::bitset<32> pad, padPressed, padReleased;
+    std::array<float, 6> axes{};
+    std::string padName;
+    bool command() const {
+        return held[SDL_SCANCODE_LCTRL] || held[SDL_SCANCODE_RCTRL] || held[SDL_SCANCODE_LGUI] ||
+               held[SDL_SCANCODE_RGUI];
+    }
 };
 struct Controls {
     int fps = 60;
+    bool resizable{}, relative{}, gamepad{}, rumble{}, background = true;
+    int padIndex{};
     bool quit{}, hideCursor{}, editing{};
 };
 class Canvas {
@@ -64,6 +79,13 @@ inline void require(bool ok, const char *message) {
 struct Example {
     virtual ~Example() = default;
     Controls controls;
+    SDL_Window *native{};
+    const char *capturing{};
+    virtual void fixture(Input &, unsigned) {}
+    virtual bool needsPixels() const { return false; }
+    virtual void pixels(unsigned, unsigned, std::span<const uint8_t>) {}
+    virtual void log(unsigned, std::string_view) {}
+    virtual bool customLog() const { return false; }
     virtual void update(const Input &) {}
     virtual void draw(Canvas &) const = 0;
     virtual void verify() = 0;

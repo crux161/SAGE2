@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Runs the generators, the analyzer and the quick fixes inside one process. A plain program, because a
+       test framework would be another package to pin. Roslyn is loaded from the pinned SDK, see Program.cs. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <_Sage2RoslynDir>$(MSBuildBinPath)/Roslyn/bincore</_Sage2RoslynDir>
+    <_Sage2WorkspacesDir>$(MSBuildBinPath)/DotnetTools/dotnet-format</_Sage2WorkspacesDir>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Sage2.Bindings/Sage2.Bindings.csproj" />
+    <ProjectReference Include="../Sage2.SourceGen/Sage2.SourceGen.csproj" />
+    <ProjectReference Include="../Sage2.CodeFixes/Sage2.CodeFixes.csproj" />
+    <Reference Include="Microsoft.CodeAnalysis" HintPath="$(_Sage2RoslynDir)/Microsoft.CodeAnalysis.dll" Private="false" />
+    <Reference Include="Microsoft.CodeAnalysis.CSharp" HintPath="$(_Sage2RoslynDir)/Microsoft.CodeAnalysis.CSharp.dll" Private="false" />
+    <Reference Include="Microsoft.CodeAnalysis.Workspaces" HintPath="$(_Sage2WorkspacesDir)/Microsoft.CodeAnalysis.Workspaces.dll" Private="false" />
+  </ItemGroup>
+</Project>

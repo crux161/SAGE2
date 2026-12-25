@@ -1,4 +1,6 @@
-.sage2/
+.sage2/*
+# Names of assets and scenes for the scripts. Committed, so that a fresh copy compiles.
+!.sage2/project.meta.json
 bin/
 obj/
 *.user

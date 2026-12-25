@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-// Roslyn Incremental Source Generator for SAGE2 M2.
-// Emits AOT-safe, zero-reflection C11 ABI script & inspector registration code
-// and compile-time diagnostics (SAGE2001, SAGE2002, SAGE2003).
+// Writes the registration code of scripts and their inspector fields: no reflection, fit for Native AOT.
+// Mistakes are reported by ScriptAnalyzer. A generator that reports them itself repeats its work after
+// every edit, and editors offer no quick fix for them.
 using System.Collections.Immutable;
 using System.Globalization;
 using System.Text;
@@ -14,30 +14,6 @@ namespace Sage2.SourceGen;
 [Generator(LanguageNames.CSharp)]
 public sealed class ScriptRegistrationGenerator : IIncrementalGenerator
 {
-    private static readonly DiagnosticDescriptor MustBePublicPartialNonGeneric = new(
-        id: "SAGE2001",
-        title: "Invalid [Sage2Script] declaration",
-        messageFormat: "Type '{0}' marked with [Sage2Script] must be public, partial, and non-generic",
-        category: "SAGE2.SourceGen",
-        defaultSeverity: DiagnosticSeverity.Error,
-        isEnabledByDefault: true);
-
-    private static readonly DiagnosticDescriptor UnsupportedInspectType = new(
-        id: "SAGE2002",
-        title: "Unsupported [Sage2Inspect] member type",
-        messageFormat: "Member '{0}' of type '{1}' is not supported by [Sage2Inspect]; use float, int, or bool",
-        category: "SAGE2.SourceGen",
-        defaultSeverity: DiagnosticSeverity.Error,
-        isEnabledByDefault: true);
-
-    private static readonly DiagnosticDescriptor InvalidInspectRange = new(
-        id: "SAGE2003",
-        title: "Invalid [Sage2Inspect] range",
-        messageFormat: "Member '{0}' has [Sage2Inspect] Min ({1}) greater than Max ({2})",
-        category: "SAGE2.SourceGen",
-        defaultSeverity: DiagnosticSeverity.Error,
-        isEnabledByDefault: true);
-
     private sealed record PropModel(
         string FieldName,
         string Label,
@@ -47,102 +23,68 @@ public sealed class ScriptRegistrationGenerator : IIncrementalGenerator
         float Step,
         float DefaultValue);
 
+    private sealed record RefModel(string FieldName, string Id, bool Asset);
+
     private sealed record ScriptModel(
         string Namespace,
         string TypeName,
         string DisplayName,
         uint TypeId,
-        ImmutableArray<PropModel> Props,
-        ImmutableArray<Diagnostic> Diagnostics);
+        bool Valid,
+        EquatableArray<PropModel> Props,
+        EquatableArray<RefModel> Refs);
 
     public void Initialize(IncrementalGeneratorInitializationContext context)
     {
         var scripts = context.SyntaxProvider.ForAttributeWithMetadataName(
-            fullyQualifiedMetadataName: "Sage2.Bindings.Sage2ScriptAttribute",
+            fullyQualifiedMetadataName: ScriptRules.Script,
             predicate: static (node, _) => node is ClassDeclarationSyntax,
-            transform: static (ctx, _) => ExtractScript(ctx));
-
-        var collected = scripts.Collect();
-        context.RegisterSourceOutput(collected, static (spc, list) => Emit(spc, list));
+            transform: static (ctx, _) => ExtractScript((INamedTypeSymbol)ctx.TargetSymbol, ctx.Attributes[0])).WithTrackingName("Scripts");
+        var metadata = context.AdditionalTextsProvider.Where(ProjectMetadata.IsMetadata)
+            .Select(static (file, cancel) => ProjectMetadata.Parse(file.GetText(cancel), out _)).Collect();
+        // Only what the scripts refer to, so other changes to the metadata do not touch this output.
+        var resolved = scripts.Combine(metadata).Select(static (pair, _) => (Script: pair.Left, Values: Resolve(pair.Left, pair.Right)))
+            .WithTrackingName("Resolved");
+        context.RegisterSourceOutput(resolved.Collect(), static (output, list) => Emit(output, list));
     }
 
-    private static ScriptModel ExtractScript(GeneratorAttributeSyntaxContext ctx)
+    // One assignment for each [Sage2AssetRef] and [Sage2SceneRef] field whose target exists.
+    private static EquatableArray<string> Resolve(ScriptModel script, ImmutableArray<ProjectMetadata?> metadata)
     {
-        var classDecl = (ClassDeclarationSyntax)ctx.TargetNode;
-        var symbol = (INamedTypeSymbol)ctx.TargetSymbol;
-        var diags = ImmutableArray.CreateBuilder<Diagnostic>();
-
-        bool isPublic = symbol.DeclaredAccessibility == Accessibility.Public;
-        bool isPartial = classDecl.Modifiers.Any(static m => m.IsKind(SyntaxKind.PartialKeyword));
-        bool isGeneric = symbol.IsGenericType;
-        if (!isPublic || !isPartial || isGeneric)
+        var known = metadata.FirstOrDefault(static m => m is not null);
+        var lines = ImmutableArray.CreateBuilder<string>();
+        if (known is null) return default;
+        foreach (var r in script.Refs)
         {
-            diags.Add(Diagnostic.Create(MustBePublicPartialNonGeneric, classDecl.Identifier.GetLocation(), symbol.Name));
+            if (r.Asset && known.Assets.FirstOrDefault(a => a.Id == r.Id) is { } asset) lines.Add($"{r.FieldName} = 0x{asset.Guid:X16}ul;");
+            if (!r.Asset && known.Scenes.FirstOrDefault(s => s.Id == r.Id) is { } scene) lines.Add($"{r.FieldName} = {Literal(scene.Path)};");
         }
-
-        string displayName = symbol.Name;
-        var scriptAttr = ctx.Attributes.FirstOrDefault();
-        if (scriptAttr is { ConstructorArguments.Length: > 0 } &&
-            scriptAttr.ConstructorArguments[0].Value is string s && !string.IsNullOrWhiteSpace(s))
-        {
-            displayName = s;
-        }
-
-        var props = ImmutableArray.CreateBuilder<PropModel>();
-        foreach (var member in symbol.GetMembers())
-        {
-            if (member is not IFieldSymbol field) continue;
-            var inspectAttr = field.GetAttributes().FirstOrDefault(
-                static a => a.AttributeClass?.ToDisplayString() == "Sage2.Bindings.Sage2InspectAttribute");
-            if (inspectAttr is null) continue;
-
-            uint propType;
-            switch (field.Type.SpecialType)
-            {
-                case SpecialType.System_Single: propType = 0; break;
-                case SpecialType.System_Int32:  propType = 1; break;
-                case SpecialType.System_Boolean: propType = 2; break;
-                default:
-                    diags.Add(Diagnostic.Create(
-                        UnsupportedInspectType,
-                        field.Locations.FirstOrDefault() ?? Location.None,
-                        field.Name,
-                        field.Type.ToDisplayString()));
-                    continue;
-            }
-
-            string label = field.Name;
-            if (inspectAttr.ConstructorArguments.Length > 0 &&
-                inspectAttr.ConstructorArguments[0].Value is string lbl && !string.IsNullOrWhiteSpace(lbl))
-            {
-                label = lbl;
-            }
-
-            float min = -1000f, max = 1000f, step = 0.1f;
-            foreach (var na in inspectAttr.NamedArguments)
-            {
-                if (na.Key == "Min" && na.Value.Value is float fmin) min = fmin;
-                else if (na.Key == "Max" && na.Value.Value is float fmax) max = fmax;
-                else if (na.Key == "Step" && na.Value.Value is float fstep) step = fstep;
-            }
-
-            if (min > max)
-            {
-                diags.Add(Diagnostic.Create(
-                    InvalidInspectRange,
-                    field.Locations.FirstOrDefault() ?? Location.None,
-                    field.Name, min, max));
-                continue;
-            }
-
-            float defVal = ExtractDefaultFloat(field, propType);
-            props.Add(new PropModel(field.Name, label, propType, min, max, step > 0f ? step : 0.1f, defVal));
-        }
-
-        string ns = symbol.ContainingNamespace.IsGlobalNamespace ? "" : symbol.ContainingNamespace.ToDisplayString();
-        uint typeId = Fnv1a32(string.IsNullOrEmpty(ns) ? symbol.Name : $"{ns}.{symbol.Name}");
-        return new ScriptModel(ns, symbol.Name, displayName, typeId, props.ToImmutable(), diags.ToImmutable());
+        return new(lines.ToImmutable());
     }
+
+    private static ScriptModel ExtractScript(INamedTypeSymbol symbol, AttributeData script)
+    {
+        var props = ImmutableArray.CreateBuilder<PropModel>();
+        var refs = ImmutableArray.CreateBuilder<RefModel>();
+        foreach (var field in symbol.GetMembers().OfType<IFieldSymbol>())
+        {
+            string name = Name(field.Name);
+            foreach (bool asset in (ReadOnlySpan<bool>)[true, false])
+                if (ScriptRules.Find(field, asset ? ScriptRules.AssetRef : ScriptRules.SceneRef) is { } reference &&
+                    ScriptRules.ValidReference(field, asset) && ScriptRules.Argument(reference) is { } id)
+                    refs.Add(new(name, id, asset));
+            if (ScriptRules.Find(field, ScriptRules.Inspect) is not { } inspect || ScriptRules.InspectKind(field) is not { } kind) continue;
+            var (min, max, step) = ScriptRules.Range(inspect);
+            if (min > max) continue;
+            string label = ScriptRules.Argument(inspect) is { } text && !string.IsNullOrWhiteSpace(text) ? text : field.Name;
+            props.Add(new(name, label, kind, min, max, step, ExtractDefaultFloat(field, kind)));
+        }
+        string ns = symbol.ContainingNamespace.IsGlobalNamespace ? "" : symbol.ContainingNamespace.ToDisplayString();
+        string display = ScriptRules.Argument(script) is { } shown && !string.IsNullOrWhiteSpace(shown) ? shown : symbol.Name;
+        uint typeId = Fnv1a32(string.IsNullOrEmpty(ns) ? symbol.Name : $"{ns}.{symbol.Name}");
+        return new(ns, symbol.Name, display, typeId, ScriptRules.ValidClass(symbol), new(props.ToImmutable()), new(refs.ToImmutable()));
+    }
+    private static string Name(string identifier) => SyntaxFacts.GetKeywordKind(identifier) != SyntaxKind.None ? "@" + identifier : identifier;
 
     private static float ExtractDefaultFloat(IFieldSymbol field, uint propType)
     {
@@ -157,7 +99,7 @@ public sealed class ScriptRegistrationGenerator : IIncrementalGenerator
         return 0f;
     }
 
-    private static uint Fnv1a32(string text)
+    internal static uint Fnv1a32(string text)
     {
         uint h = 2166136261u;
         foreach (char c in text)
@@ -170,17 +112,13 @@ public sealed class ScriptRegistrationGenerator : IIncrementalGenerator
 
     private static string Fmt(float v) => v.ToString("R", CultureInfo.InvariantCulture) + "f";
 
-    private static void Emit(SourceProductionContext spc, ImmutableArray<ScriptModel> list)
+    private static void Emit(SourceProductionContext spc, ImmutableArray<(ScriptModel Script, EquatableArray<string> Values)> list)
     {
-        foreach (var item in list)
-        {
-            foreach (var d in item.Diagnostics) spc.ReportDiagnostic(d);
-        }
-
-        var valid = list.Where(static s => s.Diagnostics.Length == 0)
-                        .OrderBy(static s => s.DisplayName, StringComparer.Ordinal)
+        if (list.IsEmpty) return;
+        // An invalid class is left out, but the registry stays: otherwise one mistake would cause many errors.
+        var valid = list.Where(static s => s.Script.Valid)
+                        .OrderBy(static s => s.Script.DisplayName, StringComparer.Ordinal).ThenBy(static s => s.Script.TypeId)
                         .ToImmutableArray();
-        if (valid.IsEmpty) return;
 
         var sb = new StringBuilder();
         sb.AppendLine("// <auto-generated/>");
@@ -188,7 +126,7 @@ public sealed class ScriptRegistrationGenerator : IIncrementalGenerator
         sb.AppendLine("using Sage2.Bindings;");
         sb.AppendLine();
 
-        foreach (var s in valid)
+        foreach (var (s, values) in valid)
         {
             if (!string.IsNullOrEmpty(s.Namespace))
             {
@@ -199,13 +137,13 @@ public sealed class ScriptRegistrationGenerator : IIncrementalGenerator
             sb.AppendLine($"public partial class {s.TypeName}");
             sb.AppendLine("{");
             sb.AppendLine($"    public const uint GeneratedTypeId = 0x{s.TypeId:X8}u;");
-            sb.AppendLine($"    public const uint GeneratedPropertyCount = {s.Props.Length}u;");
+            sb.AppendLine($"    public const uint GeneratedPropertyCount = {s.Props.Count}u;");
             sb.AppendLine();
             sb.AppendLine("    public unsafe int SyncFromEngine(Sage2GameplayApi* gp, ulong engine)");
             sb.AppendLine("    {");
             sb.AppendLine("        if (gp == null || gp->script_property_get_f32 == null) return Abi.Argument;");
-            sb.AppendLine("        float val = 0f;");
-            for (int i = 0; i < s.Props.Length; ++i)
+            if (s.Props.Count > 0) sb.AppendLine("        float val = 0f;");
+            for (int i = 0; i < s.Props.Count; ++i)
             {
                 var p = s.Props[i];
                 sb.AppendLine($"        if (gp->script_property_get_f32(engine, GeneratedTypeId, {i}u, &val) == Abi.Ok)");
@@ -216,6 +154,7 @@ public sealed class ScriptRegistrationGenerator : IIncrementalGenerator
                 else
                     sb.AppendLine($"            {p.FieldName} = val != 0f;");
             }
+            foreach (string line in values) sb.AppendLine("        " + line);
             sb.AppendLine("        return Abi.Ok;");
             sb.AppendLine("    }");
             sb.AppendLine("}");
@@ -226,7 +165,7 @@ public sealed class ScriptRegistrationGenerator : IIncrementalGenerator
             sb.AppendLine();
         }
 
-        string regNs = valid[0].Namespace;
+        string regNs = (valid.IsEmpty ? list[0] : valid[0]).Script.Namespace;
         if (!string.IsNullOrEmpty(regNs))
         {
             sb.AppendLine($"namespace {regNs}");
@@ -248,20 +187,20 @@ public sealed class ScriptRegistrationGenerator : IIncrementalGenerator
         sb.AppendLine("        if (gp == null || gp->script_register_type == null) return Abi.Argument;");
         for (int si = 0; si < valid.Length; ++si)
         {
-            var s = valid[si];
+            var s = valid[si].Script;
             sb.AppendLine("        {");
             sb.AppendLine("            Sage2ScriptTypeDesc td = default;");
-            sb.AppendLine($"            CopyAscii32(\"{Escape(s.DisplayName)}\"u8, td.name);");
+            sb.AppendLine($"            CopyAscii32({Literal(s.DisplayName)}u8, td.name);");
             sb.AppendLine($"            td.type_id = 0x{s.TypeId:X8}u;");
-            sb.AppendLine($"            td.property_count = {s.Props.Length}u;");
-            if (s.Props.Length > 0)
+            sb.AppendLine($"            td.property_count = {s.Props.Count}u;");
+            if (s.Props.Count > 0)
             {
-                sb.AppendLine($"            Sage2PropertyDesc* props = stackalloc Sage2PropertyDesc[{s.Props.Length}];");
-                for (int pi = 0; pi < s.Props.Length; ++pi)
+                sb.AppendLine($"            Sage2PropertyDesc* props = stackalloc Sage2PropertyDesc[{s.Props.Count}];");
+                for (int pi = 0; pi < s.Props.Count; ++pi)
                 {
                     var p = s.Props[pi];
                     sb.AppendLine($"            props[{pi}] = default;");
-                    sb.AppendLine($"            CopyAscii32(\"{Escape(p.Label)}\"u8, props[{pi}].name);");
+                    sb.AppendLine($"            CopyAscii32({Literal(p.Label)}u8, props[{pi}].name);");
                     sb.AppendLine($"            props[{pi}].type = {p.PropType}u;");
                     sb.AppendLine($"            props[{pi}].property_index = {pi}u;");
                     sb.AppendLine($"            props[{pi}].min_value = {Fmt(p.Min)};");
@@ -269,7 +208,7 @@ public sealed class ScriptRegistrationGenerator : IIncrementalGenerator
                     sb.AppendLine($"            props[{pi}].step_value = {Fmt(p.Step)};");
                     sb.AppendLine($"            props[{pi}].default_value = {Fmt(p.DefaultValue)};");
                 }
-                sb.AppendLine($"            int r = gp->script_register_type(engine, &td, props, {s.Props.Length}u);");
+                sb.AppendLine($"            int r = gp->script_register_type(engine, &td, props, {s.Props.Count}u);");
             }
             else
             {
@@ -286,8 +225,8 @@ public sealed class ScriptRegistrationGenerator : IIncrementalGenerator
             sb.AppendLine("}");
         }
 
-        spc.AddSource("Sage2GeneratedRegistry.g.cs", sb.ToString());
+        spc.AddSource("Sage2GeneratedRegistry.g.cs", sb.ToString().ReplaceLineEndings("\n"));
     }
 
-    private static string Escape(string s) => s.Replace("\\", "\\\\").Replace("\"", "\\\"");
+    private static string Literal(string text) => SymbolDisplay.FormatLiteral(text, quote: true);
 }

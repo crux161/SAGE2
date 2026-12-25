@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: MPL-2.0
 #include "project_session.hpp"
+#include "metadata.hpp"
 #include <QCoreApplication>
 #include <QDir>
+#include <QDirIterator>
 #include <QFileInfo>
 #include <QSettings>
 
@@ -49,6 +51,12 @@ ProjectSession::ProjectSession(Tools tools, QObject* parent) : QObject(parent), 
         built_ = built_ || good;
         if (buildFinished) buildFinished(good);
     });
+    // Copying or renaming a folder makes many events; one refresh after the last is enough.
+    refresh_.setSingleShot(true);
+    refresh_.setInterval(300);
+    connect(&refresh_, &QTimer::timeout, this, &ProjectSession::refreshMetadata);
+    connect(&watcher_, &QFileSystemWatcher::directoryChanged, this, [this] { refresh_.start(); });
+    connect(&watcher_, &QFileSystemWatcher::fileChanged, this, [this] { refresh_.start(); });
 }
 ProjectSession::~ProjectSession() {
     message = {};
@@ -65,7 +73,38 @@ bool ProjectSession::open(const QString& path) {
     close();
     project_ = std::move(next);
     remember();
+    refreshMetadata();
     return true;
+}
+void ProjectSession::refreshMetadata() {
+    if (!project_) return;
+    refresh_.stop();
+    watch(); // before reading, so that no later change is missed
+    sage2::project::Diagnostics problems;
+    const auto written = sage2::project::write_metadata(*project_, problems);
+    QStringList found;
+    for (const auto& p : problems) found << QString::fromStdString(sage2::project::format(p));
+    if (!written) found << QString::fromStdString(written.error());
+    if (message) for (const auto& line : found) if (!metadataProblems_.contains(line)) message(!written && line == found.back(), line);
+    metadataProblems_ = found;
+}
+void ProjectSession::watch() {
+    QStringList wanted;
+    for (const char* name : {"Assets", "Scenes"}) {
+        const auto folder = QDir(text(project_->root)).filePath(name);
+        if (!QFileInfo(folder).isDir()) continue;
+        wanted << folder;
+        for (QDirIterator it(folder, QDir::Dirs | QDir::NoDotAndDotDot, QDirIterator::Subdirectories); it.hasNext();) wanted << it.next();
+        // A folder does not change when a file in it is written in place.
+        for (QDirIterator it(folder, {"scene.gltf"}, QDir::Files, QDirIterator::Subdirectories); it.hasNext();) wanted << it.next();
+    }
+    wanted << text(project_->root); // Assets itself may come later
+    const auto present = watcher_.directories() + watcher_.files();
+    QStringList gone, added;
+    for (const auto& path : present) if (!wanted.contains(path)) gone << path;
+    for (const auto& path : wanted) if (!present.contains(path)) added << path;
+    if (!gone.isEmpty()) watcher_.removePaths(gone);
+    if (!added.isEmpty()) watcher_.addPaths(added);
 }
 void ProjectSession::close() {
     if (building()) {
@@ -77,6 +116,9 @@ void ProjectSession::close() {
         message = report;
     }
     dropStages();
+    refresh_.stop();
+    if (const auto watched = watcher_.directories() + watcher_.files(); !watched.isEmpty()) watcher_.removePaths(watched);
+    metadataProblems_.clear();
     project_.reset();
     built_ = false;
 }
@@ -97,6 +139,7 @@ void ProjectSession::build() {
         return;
     }
     const auto command = sage2::project::build_command(*project_, {tools_.dotnet, {}, tools_.nugetConfig});
+    refreshMetadata();
     QStringList arguments;
     for (std::size_t i = 1; i < command.size(); ++i) arguments << QString::fromStdString(command[i]);
     auto environment = QProcessEnvironment::systemEnvironment();

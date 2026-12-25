@@ -65,7 +65,9 @@ adjustment is confined to the managed build process.
 | `Sage2.Host` | CoreCLR-only default-ALC bootstrap, collectible game loading/unloading and weak-reference proof |
 | `Sage2.SampleGame` | One reflection-free gameplay implementation used in both execution modes |
 | `Sage2.AbiProbe` | Measures actual sizeof/alignment/offsets/constants; built for both CoreCLR and Native AOT |
-| `Sage2.SourceGen` | Compiling project placeholder; actual Roslyn script/inspector registration is M2 |
+| `Sage2.SourceGen` | Source generators and the analyzer: script registration, constants for assets and scenes, `SAGE2001`–`SAGE2006` ([list](PROJECTS.md#messages-from-the-compiler)) |
+| `Sage2.CodeFixes` | Quick fixes for editors. Separate, because they need Roslyn's Workspaces library, which the compiler does not have. The pinned SDK holds it in `DotnetTools/dotnet-format` |
+| `Sage2.SourceGen.Tests` | Tests of the two above, in one process |
 
 Bindings, gameplay and ABI probes enable `IsAotCompatible`, `EnableTrimAnalyzer`
 and `EnableAotAnalyzer`. Warnings and trim/AOT diagnostics are errors. The

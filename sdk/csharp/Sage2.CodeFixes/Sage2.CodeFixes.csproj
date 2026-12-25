@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Quick fixes for editors. They need Roslyn's Workspaces library, which the compiler does not have, so
+       they stay out of Sage2.SourceGen. The pinned .NET SDK holds that library as part of dotnet format, in
+       the compiler's own version: no download, and its hash is covered by sdk/dotnet-sdk.json. -->
+  <PropertyGroup>
+    <EnforceExtendedAnalyzerRules>false</EnforceExtendedAnalyzerRules>
+    <IsRoslynComponent>true</IsRoslynComponent>
+    <CopyLocalLockFileAssemblies>false</CopyLocalLockFileAssemblies>
+    <_Sage2RoslynDir>$(MSBuildBinPath)/Roslyn/bincore</_Sage2RoslynDir>
+    <_Sage2WorkspacesDir>$(MSBuildBinPath)/DotnetTools/dotnet-format</_Sage2WorkspacesDir>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../Sage2.SourceGen/Nearest.cs" Link="Nearest.cs" />
+    <Reference Include="Microsoft.CodeAnalysis" HintPath="$(_Sage2RoslynDir)/Microsoft.CodeAnalysis.dll" Private="false" />
+    <Reference Include="Microsoft.CodeAnalysis.CSharp" HintPath="$(_Sage2RoslynDir)/Microsoft.CodeAnalysis.CSharp.dll" Private="false" />
+    <Reference Include="Microsoft.CodeAnalysis.Workspaces" HintPath="$(_Sage2WorkspacesDir)/Microsoft.CodeAnalysis.Workspaces.dll" Private="false" />
+    <Reference Include="Microsoft.CodeAnalysis.CSharp.Workspaces" HintPath="$(_Sage2WorkspacesDir)/Microsoft.CodeAnalysis.CSharp.Workspaces.dll" Private="false" />
+    <Reference Include="System.Composition.AttributedModel" HintPath="$(_Sage2WorkspacesDir)/System.Composition.AttributedModel.dll" Private="false" />
+  </ItemGroup>
+</Project>

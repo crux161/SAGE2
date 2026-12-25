@@ -22,5 +22,7 @@ bool importBundle(const Sage2SceneApi&,Sage2Engine,const QString& directory,
 QJsonObject captureBundleState(const Sage2EngineApi&,const Sage2SceneApi&,const Sage2LookDevApi&,
     Sage2Engine,Sage2Entity,const QString& directory,const QHash<Sage2Entity,QString>& names);
 bool restoreBundleState(const Sage2EngineApi&,const Sage2SceneApi&,const Sage2LookDevApi&,
-    Sage2Engine,const QJsonObject&,ImportedBundle&,QString& error);
+    Sage2Engine,const QJsonObject&,ImportedBundle&,QString& error,Sage2AssetGuid assetNamespace=0);
+// The namespace that scripts know, unless a loaded import uses it already: then, as for 0, a random one.
+Sage2AssetGuid freeAssetNamespace(const Sage2EngineApi&,Sage2Engine,Sage2AssetGuid wanted);
 } // namespace lab

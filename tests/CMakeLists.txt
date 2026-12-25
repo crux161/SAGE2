@@ -571,6 +571,19 @@ add_test(NAME lab.project-files COMMAND project_test)
 set_tests_properties(lab.project-files PROPERTIES LABELS lab TIMEOUT 120)
 
 if(SAGE2_BUILD_SCRIPTING)
+    # Generators, SAGE2001 to SAGE2006 and the quick fixes, inside one process.
+    add_test(NAME lab.script-tools
+        COMMAND "${SAGE2_DOTNET}" "${SAGE2_MANAGED_DIR}/sourcegen-tests/Sage2.SourceGen.Tests.dll"
+            "${PROJECT_SOURCE_DIR}/templates/core-blank/Scripts"
+            "${SAGE2_DOTNET_ROOT}/sdk/${SAGE2_DOTNET_VERSION}/Roslyn/bincore"
+            "${SAGE2_DOTNET_ROOT}/sdk/${SAGE2_DOTNET_VERSION}/DotnetTools/dotnet-format")
+    set_tests_properties(lab.script-tools PROPERTIES LABELS lab TIMEOUT 60)
+    # The LAB.2 exit check: a renamed asset is a compile error at every use.
+    add_test(NAME lab.metadata
+        COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tools/check_metadata.py"
+            --cli "$<TARGET_FILE:sage2_cli>" --sdk "${SAGE2_SDK_DIR}" --dotnet-root "${SAGE2_DOTNET_ROOT}"
+            --cache "${PROJECT_SOURCE_DIR}/.cache/nuget/packages")
+    set_tests_properties(lab.metadata PROPERTIES LABELS lab TIMEOUT 180)
     # The LAB.1 exit check: a project outside this repository, built without a network.
     add_test(NAME lab.standalone-project
         COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tools/check_project.py"

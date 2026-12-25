@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: MPL-2.0
-# Project manifests, creation and script builds, shared by SAGE·Lab and sage2_cli.
+# Project manifests, metadata for scripts, creation and script builds, shared by SAGE·Lab and sage2_cli.
 # No Qt or SQLite. The engine and the player must never link this library.
 set(_simdjson "${PROJECT_SOURCE_DIR}/vendor/simdjson/singleheader")
-add_library(sage2_project STATIC project.cpp scene_file.cpp "${_simdjson}/simdjson.cpp")
+add_library(sage2_project STATIC project.cpp metadata.cpp scene_file.cpp "${_simdjson}/simdjson.cpp")
 add_library(SAGE2::Project ALIAS sage2_project)
 target_include_directories(sage2_project PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}" "${PROJECT_SOURCE_DIR}/include")
 target_include_directories(sage2_project SYSTEM PRIVATE "${_simdjson}")

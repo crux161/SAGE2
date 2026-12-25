@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 // sage2_cli: project commands without the editor. Never asks a question.
 // Exit codes: 0 done, 1 the project or its build failed, 2 wrong use.
+#include "metadata.hpp"
 #include "project.hpp"
 #include <cstdio>
 #include <cstring>
@@ -22,6 +23,7 @@ using namespace sage2::project;
 constexpr const char* kUsage =
     "usage: sage2_cli check PROJECT\n"
     "       sage2_cli new DIRECTORY --name NAME --sdk SDK\n"
+    "       sage2_cli meta PROJECT\n"
     "       sage2_cli build PROJECT --dotnet DOTNET [--aot RID] [--nuget-config FILE]\n"
     "PROJECT is a project folder or its sage2.project.json. See docs/PROJECTS.md.\n";
 
@@ -36,6 +38,16 @@ std::optional<Project> open(const std::string& path) {
     auto project = load_project(path, diagnostics);
     for (const auto& d : diagnostics) std::fprintf(stderr, "%s: %s\n", path.c_str(), format(d).c_str());
     return project;
+}
+
+// Scripts name assets and scenes through this file, so it is refreshed before every build.
+bool refresh_metadata(const Project& project, const std::string& path, bool report) {
+    Diagnostics diagnostics;
+    const auto written = write_metadata(project, diagnostics);
+    for (const auto& d : diagnostics) std::fprintf(stderr, "%s: %s\n", path.c_str(), format(d).c_str());
+    if (!written) std::fprintf(stderr, "sage2_cli: %s\n", written.error().c_str());
+    else if (report || *written) std::printf("%s %s\n", *written ? "Updated" : "Unchanged", std::string{kMetadataPath}.c_str());
+    return written.has_value();
 }
 
 // Arguments go to the program as they are; no shell reads them.
@@ -83,6 +95,10 @@ int main(int argc, char** argv) {
     if (command == "check") {
         const auto project = open(target);
         if (!project) return 1;
+        Diagnostics diagnostics;
+        if (!metadata_current(*project, diagnostics))
+            diagnostics.push_back({Severity::Warning, std::string{kMetadataPath}, "is out of date; run sage2_cli meta"});
+        for (const auto& d : diagnostics) std::fprintf(stderr, "%s: %s\n", target.c_str(), format(d).c_str());
         std::printf("OK %s (%s, schema %lld)\n", project->manifest.name.c_str(), project->manifest.category.c_str(),
                     static_cast<long long>(project->manifest.schema_version));
         return 0;
@@ -94,11 +110,16 @@ int main(int argc, char** argv) {
         std::printf("Created %s\n", project->file.string().c_str());
         return 0;
     }
+    if (command == "meta") {
+        const auto project = open(target);
+        return project && refresh_metadata(*project, target, true) ? 0 : 1;
+    }
     if (command == "build") {
         if (dotnet.empty()) return usage("build needs --dotnet");
         if (!rid.empty() && !known_rid(rid)) return usage("unknown runtime " + rid);
         const auto project = open(target);
         if (!project) return 1;
+        if (!refresh_metadata(*project, target, false)) return 1;
         const auto absolute = [](const std::string& path) { return path.empty() ? std::filesystem::path{} : std::filesystem::absolute(path); };
         std::fflush(stdout);
         if (const int status = run(build_command(*project, {absolute(dotnet), rid, absolute(nuget)}), project->root)) return status;

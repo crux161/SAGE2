@@ -13,6 +13,7 @@
 #include "world_panel.hpp"
 #include "fx_panel.hpp"
 #include "process_plugin.hpp"
+#include "metadata.hpp"
 #include "project_session.hpp"
 #include "scene_file.hpp"
 #include "scene_import.hpp"
@@ -2194,6 +2195,7 @@ private:
         }
         for (auto it=precedingImports.cbegin();it!=precedingImports.cend();++it) {
             (void)session_->scene.unload(session_->engine,it.key()); imports_.remove(it.key());
+            lostBundles_.clear();
         }
         snapshots();
         refreshScriptInspector();
@@ -2237,7 +2239,10 @@ private:
         if (session_->lookdev.camera_get(session_->engine, &camera) == SAGE2_OK) scene.camera = worldOpen_ ? sceneCamera_ : camera;
         QSet<Sage2Entity> imported;
         for (auto it = imports_.cbegin(); it != imports_.cend(); ++it) {
-            const auto state = captureBundleState(session_->core, session_->scene, session_->lookdev, session_->engine, it.key(), it.value(), names_);
+            // Inside the project the path is relative, so the project can move.
+            const auto folder = bundleFolder(it.value());
+            const auto state = captureBundleState(session_->core, session_->scene, session_->lookdev, session_->engine, it.key(),
+                                                  folder.isEmpty() ? it.value() : folder, names_);
             if (state.isEmpty()) { console_->append(SAGE2_LOG_ERROR, "Cannot save an imported bundle with foreign asset bindings"); return false; }
             scene.bundles.push_back(QJsonDocument(state).toJson(QJsonDocument::Compact).toBase64().toStdString());
             std::uint32_t count{};
@@ -2246,6 +2251,7 @@ private:
             (void)session_->scene.nodes(session_->engine, it.key(), nodes.data(), count, &count);
             for (const auto& node : nodes) imported.insert(node.entity);
         }
+        scene.bundles.insert(scene.bundles.end(), lostBundles_.begin(), lostBundles_.end());
         const auto guid = [this](Sage2AssetHandle handle) {
             Sage2AssetInfo info{};
             return handle && session_->core.asset_get_info(session_->engine, handle, &info) == SAGE2_OK ? info.guid : Sage2AssetGuid{};
@@ -2279,7 +2285,17 @@ private:
         if (!file.open(QIODevice::WriteOnly) || file.write(text.data(), static_cast<qint64>(text.size())) != static_cast<qint64>(text.size()) || !file.commit())
             return false;
         sceneProperties_ = std::move(properties);
+        project_.refreshMetadata();
         return true;
+    }
+    // Folder of an import relative to the open project; empty if it lies elsewhere.
+    QString bundleFolder(const QString& directory) const {
+        return project_.isOpen() ? QString::fromStdString(sage2::project::path_in_project(project_.project(), directory.toStdString())) : QString{};
+    }
+    // Zero, which means any, for imports outside the project: scripts cannot name those.
+    Sage2AssetGuid bundleNamespace(const QString& directory) const {
+        const auto folder = bundleFolder(directory).toStdString();
+        return folder.empty() ? 0 : sage2::project::bundle_namespace(folder);
     }
 
     // Everything is read and checked first; only then is the present scene replaced.
@@ -2296,6 +2312,7 @@ private:
         undo_.clear(); // its commands name entities that are about to go
         for (auto it = imports_.cbegin(); it != imports_.cend(); ++it) (void)session_->scene.unload(session_->engine, it.key());
         imports_.clear();
+        lostBundles_.clear();
         // The look-dev scene brings the built-in shapes and materials; its entities are not wanted.
         if (session_->lookdev.load_showcase(session_->engine, {}, {}) != SAGE2_OK) return false;
         std::uint32_t count{};
@@ -2308,10 +2325,14 @@ private:
         selectedAsset_ = 0;
 
         for (const auto& encoded : scene->bundles) {
-            const auto state = QJsonDocument::fromJson(QByteArray::fromBase64(QByteArray::fromStdString(encoded))).object();
+            auto state = QJsonDocument::fromJson(QByteArray::fromBase64(QByteArray::fromStdString(encoded))).object();
+            const auto folder = state["bundle"].toString();
+            if (project_.isOpen() && QDir::isRelativePath(folder)) state["bundle"] = QString::fromStdString((project_.project().root / folder.toStdString()).string());
             ImportedBundle bundle; QString error;
-            if (!restoreBundleState(session_->core, session_->scene, session_->lookdev, session_->engine, state, bundle, error)) {
-                console_->append(SAGE2_LOG_ERROR, "An imported scene could not be restored: " + error);
+            if (!restoreBundleState(session_->core, session_->scene, session_->lookdev, session_->engine, state, bundle, error,
+                                    bundleNamespace(state["bundle"].toString()))) {
+                lostBundles_.push_back(encoded);
+                console_->append(SAGE2_LOG_ERROR, QString("The imported scene %1 cannot be restored: %2. It stays in the scene file and returns once its folder is back.").arg(folder, error));
                 continue;
             }
             imports_.insert(bundle.root, bundle.directory);
@@ -2447,6 +2468,7 @@ private:
         undo_.clear();
         for (auto it = imports_.cbegin(); it != imports_.cend(); ++it) (void)session_->scene.unload(session_->engine, it.key());
         imports_.clear();
+        lostBundles_.clear();
         for (const auto& e : entities_) (void)session_->core.entity_destroy(session_->engine, e.id);
         loadShowcaseScene();
         initAssetDatabase();
@@ -2581,6 +2603,24 @@ private:
             session_->check(session_->gameplay.script_property_get_f32(session_->engine, type.type_id, 0, &value), "get Radius");
             return value;
         };
+        const auto metadata = [&] {
+            QFile file(QDir(path).filePath(".sage2/project.meta.json"));
+            need(file.open(QIODevice::ReadOnly), "the metadata file");
+            return QJsonDocument::fromJson(file.readAll()).object();
+        };
+        const auto listed = [&](const char* list, const QString& id) {
+            for (const auto& item : metadata()[list].toArray()) if (item.toObject()["id"] == id) return item.toObject();
+            return QJsonObject{};
+        };
+        // The engine knows the import under the numbers that scripts are compiled with.
+        const auto imported = [&] {
+            for (const auto& [id, type] : {std::pair{"Tree/Mesh/Crown", SAGE2_ASSET_MESH}, std::pair{"Tree/Material/Leaf", SAGE2_ASSET_MATERIAL}}) {
+                const auto guid = listed("assets", id)["guid"].toString().toULongLong(nullptr, 16);
+                Sage2AssetHandle handle{};
+                if (!guid || session_->core.asset_find(session_->engine, guid, type, &handle) != SAGE2_OK) return false;
+            }
+            return imports_.size() == 1;
+        };
         need(++projectWait_ < 6000, "a step took too long");
         if (projectWait_ < 5) return false;
         switch (projectStep_) {
@@ -2636,6 +2676,9 @@ private:
             pose.position.x = 0.1;
             applyTransform(pillar, pose);
             applyName(pillar, "Café 100%");
+            need(listed("scenes", "Main")["path"] == "Scenes/Main.sage2scene" && metadata()["assets"].toArray().isEmpty(), "metadata of a new project");
+            completeBundleImport(QDir(path).filePath("../Bundle"));
+            need(imported() && bundleFolder(imports_.cbegin().value()) == "Assets/Tree" && entities_.size() == 7, "the import lies in the project under fixed GUIDs");
             need(saveSceneTo(projectScene_), "save the scene");
             closeProject();
             need(!project_.isOpen() && entities_.size() == 7 && windowTitle() == "SAGE·Lab" && outliner_->title() == "Showcase Scene", "Close Project returns to the showcase");
@@ -2643,11 +2686,20 @@ private:
             need(recent.size() == 1, "one recent project");
             scriptsReady_ = false;
             need(openProject(recent.front()) && project_.building(), "a trusted recent project opens and builds");
-            need(entities_.size() == 4 && named("Café 100%") && named("Café 100%")->transform.position.x == 0.1, "the saved scene");
+            need(imported() && entities_.size() == 7, "the import comes back with the same GUIDs");
+            // Without its folder an import cannot be shown, but saving must not lose it.
+            QDir assets(QDir(path).filePath("Assets"));
+            need(assets.rename("Tree", "Moved") && openSceneFrom(projectScene_) && imports_.isEmpty() && entities_.size() == 4, "a missing import");
+            need(saveSceneTo(projectScene_) && listed("assets", "Tree/Mesh/Crown").isEmpty() && !listed("assets", "Moved/Mesh/Crown").isEmpty(), "the renamed asset");
+            need(assets.rename("Moved", "Tree") && openSceneFrom(projectScene_), "the folder is back");
+            project_.refreshMetadata();
+            need(imported() && entities_.size() == 7, "the import is back");
+            need(QFile::copy(QString::fromStdString(projectScene_.string()), QDir(path).filePath("Scenes/Copy.sage2scene")), "copy a scene");
+            need(named("Café 100%") && named("Café 100%")->transform.position.x == 0.1, "the saved scene");
             break;
         }
         case 5: {
-            if (projectBuilds_ < 4) return false;
+            if (projectBuilds_ < 4 || listed("scenes", "Copy").isEmpty()) return false; // noticed without being told
             need(scriptsReady_ && radius({}) == 1.25f, "the saved script value");
             if (projectWait_ < 40) return false;
             if (!frame.captured_bytes) { captureRequested_ = true; return false; }
@@ -2657,7 +2709,7 @@ private:
             need(!info.validation_errors && !info.validation_warnings, "no Vulkan validation messages");
             std::ofstream{captures_ / "project_result.json"} << "{\"builds\":" << projectBuilds_ << ",\"reloads\":" << scriptReloadCount_
                 << ",\"validation_errors\":" << info.validation_errors << ",\"validation_warnings\":" << info.validation_warnings << "}\n";
-            std::puts("PASS Qt project: open, trust, build, play, reload, failed build, save, close and reopen");
+            std::puts("PASS Qt project: open, trust, build, play, reload, failed build, import, save, close and reopen, metadata");
             timer_.stop();
             close();
             return true;
@@ -2892,14 +2944,31 @@ private:
         ImportedBundle bundle; QString hydrationError;
         // Keep handles session-local; the persisted source bundle carries
         // stable node/primitive associations rather than EnTT entity IDs.
-        const auto guid=QRandomGenerator::global()->generate64() & UINT64_C(0x7FFFFFFFFFFFFFFF);
-        if (!importBundle(session_->scene,session_->engine,staging,guid ? guid : 1,bundle,hydrationError)) {
+        auto directory=staging; bool adopted=false;
+        if (project_.isOpen() && !bundleFolder(staging).startsWith("Assets/")) {
+            // A project owns its assets: the import becomes a folder that is saved and shared with it.
+            QFile sidecar(staging+"/scene.sage_meta.json"); (void)sidecar.open(QIODevice::ReadOnly);
+            const auto source=QFileInfo(QJsonDocument::fromJson(sidecar.readAll()).object()["source"].toString()).completeBaseName();
+            const auto folder=sage2::project::adopt_bundle(project_.project(),staging.toStdString(),source.toStdString());
+            if (!folder) {
+                if (!job.isEmpty()) QDir(job).removeRecursively();
+                importFailure(QString::fromStdString(folder.error())); return;
+            }
+            directory=QString::fromStdString(folder->string()); adopted=true;
+        }
+        const auto guid=freeAssetNamespace(session_->core,session_->engine,bundleNamespace(directory));
+        if (!importBundle(session_->scene,session_->engine,directory,guid,bundle,hydrationError)) {
             const auto diagnostic=QString::fromUtf8(session_->info().diagnostic);
             if (!job.isEmpty()) QDir(job).removeRecursively();
+            if (adopted) QDir(directory).removeRecursively();
             importFailure(hydrationError+"\n"+diagnostic); return;
         }
         for (auto it=bundle.names.cbegin();it!=bundle.names.cend();++it) names_[it.key()]=it.value();
-        imports_.insert(bundle.root,staging);
+        imports_.insert(bundle.root,directory);
+        if (adopted) {
+            if (!job.isEmpty()) QDir(job).removeRecursively();
+            project_.refreshMetadata();
+        }
         if (!importReport_.isEmpty()) {
             const unsigned stress=qEnvironmentVariableIsSet("SAGE2_IMPORT_STRESS") ?
                 static_cast<unsigned>(std::clamp(qEnvironmentVariableIntValue("SAGE2_IMPORT_STRESS"),0,10)) : 2u;
@@ -3782,6 +3851,7 @@ private:
     std::unique_ptr<Session> session_;
     ProcessPlugin importer_;
     QHash<Sage2Entity,QString> imports_;
+    std::vector<std::string> lostBundles_; // imports whose folder is missing, as the scene file has them
     QString importReport_;
     Viewport* viewport_{};
     QWidget* container_{};

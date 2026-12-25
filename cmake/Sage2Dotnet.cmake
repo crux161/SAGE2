@@ -48,10 +48,13 @@ set(SAGE2_MANAGED_DIR "${PROJECT_BINARY_DIR}/managed")
 file(GLOB_RECURSE _managed_sources CONFIGURE_DEPENDS
     "${PROJECT_SOURCE_DIR}/sdk/csharp/*.cs" "${PROJECT_SOURCE_DIR}/sdk/csharp/*.csproj"
     "${PROJECT_SOURCE_DIR}/sdk/csharp/*.props" "${PROJECT_SOURCE_DIR}/sdk/csharp/*.lock.json")
+# A deleted source is not newer than anything, so the list of names is an input of its own.
+set(_managed_list "${PROJECT_BINARY_DIR}/managed-sources.txt")
+file(CONFIGURE OUTPUT "${_managed_list}" CONTENT "${_managed_sources}" @ONLY)
 add_custom_command(OUTPUT "${SAGE2_MANAGED_DIR}/complete.stamp"
     COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tools/build_managed.py"
         --dotnet "${SAGE2_DOTNET}" --build "${PROJECT_BINARY_DIR}" --rid "${SAGE2_RUNTIME_ID}"
-    DEPENDS ${_managed_sources} "${PROJECT_SOURCE_DIR}/global.json" "${PROJECT_SOURCE_DIR}/NuGet.Config"
+    DEPENDS ${_managed_sources} "${_managed_list}" "${PROJECT_SOURCE_DIR}/global.json" "${PROJECT_SOURCE_DIR}/NuGet.Config"
         "${PROJECT_SOURCE_DIR}/sdk/dotnet-sdk.json" "${PROJECT_SOURCE_DIR}/tools/build_managed.py"
     BYPRODUCTS "${SAGE2_MANAGED_DIR}/host/Sage2.Host.dll"
         "${SAGE2_MANAGED_DIR}/host/Sage2.Host.runtimeconfig.json"
@@ -66,11 +69,13 @@ add_custom_command(OUTPUT "${SAGE2_MANAGED_DIR}/complete.stamp"
 # What new projects are made from: packages, the starter template and its locks.
 set(SAGE2_SDK_DIR "${PROJECT_BINARY_DIR}/sdk")
 file(GLOB_RECURSE _template_sources CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/templates/*")
+set(_template_list "${PROJECT_BINARY_DIR}/template-sources.txt")
+file(CONFIGURE OUTPUT "${_template_list}" CONTENT "${_template_sources}" @ONLY)
 add_custom_command(OUTPUT "${SAGE2_SDK_DIR}/sdk.json"
     COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tools/build_sdk.py"
         --dotnet "${SAGE2_DOTNET}" --output "${SAGE2_SDK_DIR}" --rid "${SAGE2_RUNTIME_ID}"
     # The locks are made from the compiler packages that the managed build restores first.
-    DEPENDS "${SAGE2_MANAGED_DIR}/complete.stamp" ${_template_sources} "${PROJECT_SOURCE_DIR}/tools/build_sdk.py"
+    DEPENDS "${SAGE2_MANAGED_DIR}/complete.stamp" ${_template_sources} "${_template_list}" "${PROJECT_SOURCE_DIR}/tools/build_sdk.py"
     WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}" VERBATIM
     COMMENT "Building the SAGE2 SDK folder for standalone projects")
 add_custom_target(sage2_sdk ALL DEPENDS "${SAGE2_SDK_DIR}/sdk.json")

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 #include "process_plugin.hpp"
 #include "scene_import.hpp"
+#include "metadata.hpp"
 #include "check.h"
 #include <sage2/sage2_graphics_abi.h>
 #include <sage2/sage2_lookdev_abi.h>
@@ -104,6 +105,28 @@ int main(int argc,char** argv) {
         }
     }
     CHECK(materials.size()==2 && primitiveMeshes.size()==2);
+    // Scripts are compiled with GUIDs that the project library works out from the file alone.
+    {
+        const auto base=sage2::project::bundle_namespace("Assets/Fixture");
+        lab::ImportedBundle own;
+        CHECK(lab::freeAssetNamespace(core,engine,base)==base);
+        CHECK(lab::importBundle(scene,engine,directory.path(),base,own,error));
+        CHECK(lab::freeAssetNamespace(core,engine,base)!=base);
+        QFile source(directory.path()+"/scene.gltf"); CHECK(source.open(QIODevice::ReadOnly));
+        std::vector<sage2::project::MetaAsset> assets; std::string problem;
+        CHECK(sage2::project::bundle_assets(source.readAll().toStdString(),"Assets/Fixture",assets,problem));
+        CHECK(assets.size()==4 && assets[0].id=="Fixture/Material/Material 1" && assets[3].id=="Fixture/Mesh/Mesh 1/2");
+        for (const auto& node : own.nodes) {
+            if (node.primitive_index==UINT32_MAX) continue;
+            Sage2Renderable renderable{}; CHECK(core.renderable_get(engine,node.entity,&renderable)==SAGE2_OK);
+            const auto& mesh=assets[2+node.primitive_index]; const auto& material=assets[node.primitive_index];
+            Sage2AssetHandle found{};
+            CHECK(mesh.type==SAGE2_ASSET_MESH && core.asset_find(engine,mesh.guid,mesh.type,&found)==SAGE2_OK && found==renderable.mesh);
+            CHECK(material.type==SAGE2_ASSET_MATERIAL && core.asset_find(engine,material.guid,material.type,&found)==SAGE2_OK && found==renderable.material);
+        }
+        CHECK(scene.unload(engine,own.root)==SAGE2_OK);
+        CHECK(lab::freeAssetNamespace(core,engine,base)==base);
+    }
     const Sage2SceneTags tags{SAGE2_SCENE_TAG_LOD|SAGE2_SCENE_TAG_COLLIDER,SAGE2_COLLIDER_BOX,2,0};
     CHECK(scene.tags_set(engine,child,&tags)==SAGE2_OK);
     Sage2SceneTags copied{}; CHECK(scene.tags_get(engine,child,&copied)==SAGE2_OK);

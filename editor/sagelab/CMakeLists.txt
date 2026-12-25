@@ -62,7 +62,7 @@ add_custom_target(run-lab COMMAND "${CMAKE_COMMAND}" -E env ${SAGE2_WINDOW_ENV} 
 
 if(BUILD_TESTING)
     add_executable(scene_import_test "${PROJECT_SOURCE_DIR}/tests/scene_import_test.cpp")
-    target_link_libraries(scene_import_test PRIVATE sagelab_import SAGE2::Engine Qt6::Core)
+    target_link_libraries(scene_import_test PRIVATE sagelab_import SAGE2::Project SAGE2::Engine Qt6::Core)
     target_compile_definitions(scene_import_test PRIVATE
         SAGE2_VULKAN_LIBRARY="${SAGE2_VULKAN_LIBRARY}"
         SAGE2_TEST_PYTHON="${Python3_EXECUTABLE}")

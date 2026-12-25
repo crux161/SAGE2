@@ -59,6 +59,9 @@ script execution is independently disabled before the file is opened.
   Saved scenes depend on those bundles: retain them or deliberately relocate
   and update the saved references. They are source snapshots, not disposable
   frame caches. Full portable project packaging/DDC remains separate work.
+- With a [project](PROJECTS.md) open, the finished import is copied to
+  `Assets/<name>/` instead, scenes refer to it by a relative path, and its
+  assets have fixed GUIDs that scripts can name.
 - The GUI needs no system Python installation. The manifest invokes Blender
   directly with factory startup, disabled autoexec, Python-exit-code 1, and the
   worker script. The standalone Python CLI adapter remains optional.

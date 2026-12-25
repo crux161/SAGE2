@@ -2,10 +2,12 @@
 // The project open in SAGE·Lab: its manifest, its script build and the copy of the scripts that runs.
 #pragma once
 #include "project.hpp"
+#include <QFileSystemWatcher>
 #include <QObject>
 #include <QProcess>
 #include <QString>
 #include <QStringList>
+#include <QTimer>
 #include <functional>
 #include <optional>
 
@@ -39,6 +41,9 @@ public:
     // rebuilt while the copy runs. Empty on failure.
     std::filesystem::path stage();
 
+    // Brings .sage2/project.meta.json up to date. Also happens on its own soon after files in Assets or Scenes change.
+    void refreshMetadata();
+
     // Newest first; folders that are gone are left out.
     static QStringList recent();
     static void clearRecent();
@@ -48,6 +53,7 @@ public:
 
 private:
     void remember();
+    void watch();
     void dropStages() noexcept;
     Tools tools_;
     std::optional<sage2::project::Project> project_;
@@ -55,5 +61,8 @@ private:
     QByteArray output_;
     bool built_{};
     unsigned stage_{};
+    QFileSystemWatcher watcher_;
+    QTimer refresh_;
+    QStringList metadataProblems_; // reported already
 };
 } // namespace lab

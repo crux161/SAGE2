@@ -9,5 +9,7 @@
   <ItemGroup>
     <PackageReference Include="Sage2.Bindings" Version="[$(Sage2SdkVersion)]" />
     <PackageReference Include="Sage2.SourceGen" Version="[$(Sage2SdkVersion)]" PrivateAssets="all" />
+    <!-- Names of assets and scenes: Sage2Assets, Sage2Scenes, Sage2Inputs and Sage2Biomes come from here. -->
+    <AdditionalFiles Include="../.sage2/project.meta.json" Condition="Exists('../.sage2/project.meta.json')" />
   </ItemGroup>
 </Project>

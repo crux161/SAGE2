@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 // Project manifests and project creation, without .NET: the SDK folder here is a small stand-in.
 #include "check.h"
+#include "metadata.hpp"
 #include "project.hpp"
 #include "scene_file.hpp"
 #include <fstream>
@@ -222,6 +223,88 @@ void scenes() {
     }
     CHECK(read_scene(read(fs::path{SAGE2_TEMPLATE_DIR} / "Scenes/Main.sage2scene"))->entities.size() == 4);
 }
+
+void metadata(const fs::path& root) {
+    // Materials, the default material, then the primitives of meshes that the scene shows.
+    const std::string gltf = R"({"scene":1,"scenes":[{"nodes":[0]},{"nodes":[1]}],
+        "nodes":[{"mesh":0},{"children":[2,3]},{"mesh":2},{"mesh":1}],
+        "materials":[{"name":"Bark"},{},{"name":"Bark"}],
+        "meshes":[{"name":"Hidden","primitives":[{}]},{"name":"a/b","primitives":[{},{}]},{"primitives":[{}]}]})";
+    std::vector<MetaAsset> assets;
+    std::string error;
+    CHECK(bundle_assets(gltf, "Assets/Tree", assets, error) && error.empty());
+    const auto base = bundle_namespace("Assets/Tree");
+    const std::vector<std::pair<std::string, std::uint64_t>> expected{{"Tree/Material/Bark#1", 1}, {"Tree/Material/Material 2", 2},
+        {"Tree/Material/Bark#3", 3}, {"Tree/Mesh/a_b/1", 5}, {"Tree/Mesh/a_b/2", 6}, {"Tree/Mesh/Mesh 3", 7}};
+    CHECK(assets.size() == expected.size());
+    for (std::size_t i = 0; i < assets.size(); ++i) CHECK(assets[i].id == expected[i].first && assets[i].guid == base + expected[i].second);
+    CHECK(base && !(base >> 63) && !(base & 0xFFFFF) && base != bundle_namespace("Assets/Tree2") && base == bundle_namespace("Assets/Tree"));
+    // Fixed for all time: scripts and saved scenes hold these numbers.
+    CHECK(bundle_namespace("") == (14695981039346656037ull & 0x7FFFFFFFFFF00000ull));
+    for (const char* bad : {"", "{", "[]", R"({"scenes":[]  ,"nodes":[{"mesh":4}]})", R"({"scenes":[{}]})", R"({"scenes":[{"nodes":[9]}]})"}) {
+        std::vector<MetaAsset> none;
+        error.clear();
+        const bool good = bundle_assets(bad, "Assets/X", none, error);
+        CHECK(good ? none.empty() : !error.empty());
+        CHECK(good == (std::string{bad} == "[]"));
+    }
+    // A node that is its own ancestor must not hang the scan.
+    assets.clear();
+    CHECK(bundle_assets(R"({"scenes":[{"nodes":[0]}],"nodes":[{"children":[0]}]})", "Assets/X", assets, error) && assets.empty());
+    std::mt19937 random{4};
+    for (int i = 0; i < 20000; ++i) {
+        auto damaged = gltf;
+        for (int n = 0; n < 3; ++n) damaged[random() % damaged.size()] = static_cast<char>(random());
+        assets.clear();
+        (void)bundle_assets(damaged, "Assets/X", assets, error);
+    }
+
+    const auto home = root / "meta";
+    write(home / "sage2.project.json", read(fs::path{SAGE2_TEMPLATE_DIR} / "sage2.project.json"));
+    write(home / "Sage2Starter.sln", "");
+    write(home / "Scripts/Sage2Starter.Scripts.csproj", "");
+    write(home / "Scenes/Main.sage2scene", "SAGE2SCENE 3\n");
+    write(home / "Scenes/Caves/Deep \"one\".sage2scene", "SAGE2SCENE 3\n");
+    write(home / "Assets/Tree/scene.gltf", gltf);
+    write(home / "Assets/Tree/scene.sage_meta.json", "{}");
+    write(home / "Assets/Bad/scene.gltf", "{");
+    write(home / "Assets/Bad/scene.sage_meta.json", "{}");
+    write(home / "Assets/.hidden/scene.gltf", gltf);
+    write(home / "Assets/.hidden/scene.sage_meta.json", "{}");
+    write(home / "Assets/NotImported/scene.gltf", gltf);
+    Diagnostics d;
+    const auto project = load_project(home, d);
+    CHECK(project && !metadata_current(*project, d));
+    d.clear();
+    const auto wrote = write_metadata(*project, d);
+    CHECK(wrote && *wrote && d.size() == 1 && d[0].where == "Assets/Bad/scene.gltf" && d[0].severity == Severity::Warning);
+    const auto text = read(home / kMetadataPath);
+    const auto again = write_metadata(*project, d);
+    CHECK(again && !*again && metadata_current(*project, d) && read(home / kMetadataPath) == text);
+    CHECK(text.find("{ \"id\": \"Caves/Deep \\\"one\\\"\", \"path\": \"Scenes/Caves/Deep \\\"one\\\".sage2scene\" }") != std::string::npos);
+    CHECK(text.find("Tree/Mesh/a_b/2") != std::string::npos && text.find("hidden") == std::string::npos && text.find("NotImported") == std::string::npos);
+    CHECK(text.find("\"Jump\", \"button\": 1") != std::string::npos && text.find("\"Mountain\", \"index\": 2") != std::string::npos);
+    // No temporary file stays behind.
+    CHECK(std::distance(fs::directory_iterator{home / ".sage2"}, fs::directory_iterator{}) == 1);
+
+    // An import moves in under a clean, free name.
+    write(root / "staging/scene.gltf", gltf);
+    write(root / "staging/scene.sage_meta.json", "{}");
+    write(root / "staging/textures/a.png", "png");
+    const auto one = adopt_bundle(*project, root / "staging", " My tree (v2).blend"), two = adopt_bundle(*project, root / "staging", " My tree (v2).blend");
+    CHECK(one && two && path_in_project(*project, *one) == "Assets/My_tree_v2_blend" && path_in_project(*project, *two) == "Assets/My_tree_v2_blend_2");
+    CHECK(read(*two / "textures/a.png") == "png" && fs::exists(root / "staging/scene.gltf"));
+    CHECK(!adopt_bundle(*project, root / "missing", "x") && !fs::exists(home / "Assets/x"));
+    const auto odd = adopt_bundle(*project, root / "staging", "松/../..");
+    CHECK(odd && path_in_project(*project, *odd) == "Assets/Imported");
+    CHECK(std::distance(fs::directory_iterator{home / ".sage2"}, fs::directory_iterator{}) == 1);
+    CHECK(path_in_project(*project, root / "staging").empty() && path_in_project(*project, home).empty());
+#if !defined(_WIN32)
+    fs::remove_all(home / ".sage2");
+    write(home / ".sage2", "a file in the way");
+    CHECK(!write_metadata(*project, d));
+#endif
+}
 } // namespace
 
 int main() {
@@ -230,6 +313,7 @@ int main() {
     names();
     scenes();
     creation(root);
+    metadata(root);
     fs::remove_all(root);
-    std::puts("PASS project manifests, names, scenes, creation and build commands");
+    std::puts("PASS project manifests, names, scenes, creation, build commands and script metadata");
 }

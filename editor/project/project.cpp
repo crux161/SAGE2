@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 #include "project.hpp"
+#include "internal.hpp"
+#include "metadata.hpp"
 #include <sage2/sage2_abi.h>
 #include <simdjson.h>
 #include <algorithm>
@@ -12,6 +14,51 @@
 
 namespace sage2::project {
 namespace fs = std::filesystem;
+namespace detail {
+std::string utf8(const fs::path& path) {
+    const auto text = path.generic_u8string();
+    return {reinterpret_cast<const char*>(text.data()), text.size()};
+}
+fs::path from_utf8(std::string_view text) {
+    return fs::path{std::u8string{reinterpret_cast<const char8_t*>(text.data()), text.size()}};
+}
+std::expected<std::string, std::string> read_file(const fs::path& path, std::uintmax_t limit) {
+    std::error_code ec;
+    if (!fs::is_regular_file(path, ec)) return std::unexpected("not a file: " + utf8(path));
+    const auto size = fs::file_size(path, ec);
+    if (ec) return std::unexpected("cannot read " + utf8(path) + ": " + ec.message());
+    if (size > limit) return std::unexpected("file is too large: " + utf8(path));
+    std::ifstream in{path, std::ios::binary};
+    std::string text{std::istreambuf_iterator<char>{in}, std::istreambuf_iterator<char>{}};
+    if (!in.good() && !in.eof()) return std::unexpected("cannot read " + utf8(path));
+    return text;
+}
+bool write_file(const fs::path& path, std::string_view text) {
+    std::error_code ec;
+    fs::create_directories(path.parent_path(), ec);
+    std::ofstream out{path, std::ios::binary | std::ios::trunc};
+    out.write(text.data(), static_cast<std::streamsize>(text.size()));
+    out.close();
+    return out.good();
+}
+bool inside(const fs::path& root, const fs::path& path) {
+    std::error_code ec;
+    const auto base = fs::weakly_canonical(root, ec);
+    if (ec) return false;
+    const auto full = fs::weakly_canonical(path, ec);
+    if (ec) return false;
+    const auto [a, b] = std::mismatch(base.begin(), base.end(), full.begin(), full.end());
+    (void)b;
+    return a == base.end();
+}
+TemporaryDirectory::~TemporaryDirectory() {
+    if (path.empty()) return;
+    std::error_code ec;
+    fs::remove_all(path, ec);
+}
+} // namespace detail
+using namespace detail;
+
 namespace {
 constexpr std::uintmax_t kMaxManifestBytes = 1024 * 1024;
 constexpr std::string_view kTemplateName = "Sage2Starter";
@@ -32,14 +79,6 @@ bool contains(const std::array<std::string_view, N>& values, std::string_view va
 bool alpha(char c) noexcept { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'); }
 bool digit(char c) noexcept { return c >= '0' && c <= '9'; }
 char lower(char c) noexcept { return c >= 'A' && c <= 'Z' ? static_cast<char>(c + ('a' - 'A')) : c; }
-
-std::string utf8(const fs::path& path) {
-    const auto text = path.generic_u8string();
-    return {reinterpret_cast<const char*>(text.data()), text.size()};
-}
-fs::path from_utf8(std::string_view text) {
-    return fs::path{std::u8string{reinterpret_cast<const char8_t*>(text.data()), text.size()}};
-}
 
 // Empty when the text is a safe relative path, otherwise the reason. Rules hold on every platform,
 // so a project made on one opens on the others.
@@ -111,46 +150,9 @@ private:
     Diagnostics& out_;
 };
 
-std::expected<std::string, std::string> read_file(const fs::path& path, std::uintmax_t limit) {
-    std::error_code ec;
-    if (!fs::is_regular_file(path, ec)) return std::unexpected("not a file: " + utf8(path));
-    const auto size = fs::file_size(path, ec);
-    if (ec) return std::unexpected("cannot read " + utf8(path) + ": " + ec.message());
-    if (size > limit) return std::unexpected("file is too large: " + utf8(path));
-    std::ifstream in{path, std::ios::binary};
-    std::string text{std::istreambuf_iterator<char>{in}, std::istreambuf_iterator<char>{}};
-    if (!in.good() && !in.eof()) return std::unexpected("cannot read " + utf8(path));
-    return text;
-}
-bool write_file(const fs::path& path, std::string_view text) {
-    std::error_code ec;
-    fs::create_directories(path.parent_path(), ec);
-    std::ofstream out{path, std::ios::binary | std::ios::trunc};
-    out.write(text.data(), static_cast<std::streamsize>(text.size()));
-    out.close();
-    return out.good();
-}
 void replace_all(std::string& text, std::string_view from, std::string_view to) {
     for (std::size_t at = 0; (at = text.find(from, at)) != std::string::npos; at += to.size()) text.replace(at, from.size(), to);
 }
-bool inside(const fs::path& root, const fs::path& path) {
-    std::error_code ec;
-    const auto base = fs::weakly_canonical(root, ec);
-    if (ec) return false;
-    const auto full = fs::weakly_canonical(path, ec);
-    if (ec) return false;
-    const auto [a, b] = std::mismatch(base.begin(), base.end(), full.begin(), full.end());
-    (void)b;
-    return a == base.end();
-}
-struct TemporaryDirectory {
-    fs::path path;
-    ~TemporaryDirectory() {
-        if (path.empty()) return;
-        std::error_code ec;
-        fs::remove_all(path, ec);
-    }
-};
 } // namespace
 
 bool has_errors(const Diagnostics& diagnostics) noexcept {
@@ -324,8 +326,9 @@ std::expected<Project, std::string> create_project(const CreateOptions& options)
     if (ec || count == 0) return std::unexpected("cannot copy the SAGE2 packages: " + (ec ? ec.message() : std::string{"none found"}));
 
     Diagnostics problems;
-    if (!load_project(staging.path, problems))
-        return std::unexpected("the new project is not valid: " + (problems.empty() ? std::string{} : format(problems.front())));
+    const auto fresh = load_project(staging.path, problems);
+    if (!fresh) return std::unexpected("the new project is not valid: " + (problems.empty() ? std::string{} : format(problems.front())));
+    if (const auto written = write_metadata(*fresh, problems); !written) return std::unexpected(written.error());
     if (exists) fs::remove(target, ec); // only succeeds while it is still empty
     fs::rename(staging.path, target, ec);
     if (ec) return std::unexpected("cannot create " + utf8(target) + ": " + ec.message());

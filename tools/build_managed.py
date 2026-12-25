@@ -47,6 +47,7 @@ def build(name, directory, revision='1', aot=False):
 build('Sage2.Host', 'host')
 build('Sage2.AbiProbe', 'abi-probe')
 build('Sage2.SourceGen', 'sourcegen')
+build('Sage2.SourceGen.Tests', 'sourcegen-tests')
 build('Sage2.SampleGame', 'game-v1')
 build('Sage2.SampleGame', 'game-v2', '2')
 build('Sage2.SampleGame', 'game-bad-abi', '99')

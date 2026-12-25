@@ -61,7 +61,7 @@ else:
     raise SystemExit('Binary policy audit requires otool/nm, ldd/nm, or Windows dumpbin')
 if re.search(r'Qt[56]|sqlite', imports, re.IGNORECASE):
     raise SystemExit('Engine links forbidden Qt/SQLite dependency:\n' + imports)
-for name in ['sage2_get_engine_api', 'sage2_validate_game_api', 'sage2_get_telemetry_api', 'sage2_get_visbuf_api', 'sage2_get_lighting_api', 'sage2_get_world_api', 'sage2_get_fx_api']:
+for name in ['sage2_get_engine_api', 'sage2_validate_game_api', 'sage2_get_telemetry_api', 'sage2_get_visbuf_api', 'sage2_get_lighting_api', 'sage2_get_world_api', 'sage2_get_fields_api', 'sage2_get_fx_api']:
     if not re.search(r'\b_?' + name + r'\b', exports):
         raise SystemExit('Missing unmangled C export: ' + name)
 if re.search(r'__cxa_throw|__dynamic_cast', undefined):

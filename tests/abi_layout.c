@@ -12,6 +12,7 @@
 #include <sage2/sage2_lighting_abi.h>
 #include <sage2/sage2_scene_abi.h>
 #include <sage2/sage2_world_abi.h>
+#include <sage2/sage2_fields_abi.h>
 #include <sage2/sage2_fx_abi.h>
 #include <stdio.h>
 #include <inttypes.h>
@@ -549,6 +550,79 @@ int main(void) {
     printf("offset.Sage2WorldApi.biomes_text\t%zu\n", offsetof(Sage2WorldApi, biomes_text));
     printf("offset.Sage2WorldApi.grade_cube_set\t%zu\n", offsetof(Sage2WorldApi, grade_cube_set));
     printf("constant.world_version\t%u\n", SAGE2_WORLD_ABI_VERSION);
+    printf("size.Sage2WeatherTarget\t%zu\nalign.Sage2WeatherTarget\t%zu\n", sizeof(Sage2WeatherTarget), _Alignof(Sage2WeatherTarget));
+    printf("offset.Sage2WeatherTarget.wind_speed_mps\t%zu\n", offsetof(Sage2WeatherTarget, wind_speed_mps));
+    printf("offset.Sage2WeatherTarget.wind_heading_deg\t%zu\n", offsetof(Sage2WeatherTarget, wind_heading_deg));
+    printf("offset.Sage2WeatherTarget.gustiness\t%zu\n", offsetof(Sage2WeatherTarget, gustiness));
+    printf("offset.Sage2WeatherTarget.turbulence\t%zu\n", offsetof(Sage2WeatherTarget, turbulence));
+    printf("offset.Sage2WeatherTarget.rain\t%zu\n", offsetof(Sage2WeatherTarget, rain));
+    printf("offset.Sage2WeatherTarget.temperature_c\t%zu\n", offsetof(Sage2WeatherTarget, temperature_c));
+    printf("offset.Sage2WeatherTarget.transition_s\t%zu\n", offsetof(Sage2WeatherTarget, transition_s));
+    printf("offset.Sage2WeatherTarget.reserved\t%zu\n", offsetof(Sage2WeatherTarget, reserved));
+    printf("size.Sage2WeatherState\t%zu\nalign.Sage2WeatherState\t%zu\n", sizeof(Sage2WeatherState), _Alignof(Sage2WeatherState));
+    printf("offset.Sage2WeatherState.time_s\t%zu\n", offsetof(Sage2WeatherState, time_s));
+    printf("offset.Sage2WeatherState.drift_x\t%zu\n", offsetof(Sage2WeatherState, drift_x));
+    printf("offset.Sage2WeatherState.drift_z\t%zu\n", offsetof(Sage2WeatherState, drift_z));
+    printf("offset.Sage2WeatherState.wind_x\t%zu\n", offsetof(Sage2WeatherState, wind_x));
+    printf("offset.Sage2WeatherState.wind_z\t%zu\n", offsetof(Sage2WeatherState, wind_z));
+    printf("offset.Sage2WeatherState.gustiness\t%zu\n", offsetof(Sage2WeatherState, gustiness));
+    printf("offset.Sage2WeatherState.turbulence\t%zu\n", offsetof(Sage2WeatherState, turbulence));
+    printf("offset.Sage2WeatherState.rain\t%zu\n", offsetof(Sage2WeatherState, rain));
+    printf("offset.Sage2WeatherState.temperature_c\t%zu\n", offsetof(Sage2WeatherState, temperature_c));
+    printf("offset.Sage2WeatherState.wetness\t%zu\n", offsetof(Sage2WeatherState, wetness));
+    printf("offset.Sage2WeatherState.standing_water\t%zu\n", offsetof(Sage2WeatherState, standing_water));
+    printf("offset.Sage2WeatherState.snow_depth_m\t%zu\n", offsetof(Sage2WeatherState, snow_depth_m));
+    printf("offset.Sage2WeatherState.ice\t%zu\n", offsetof(Sage2WeatherState, ice));
+    printf("offset.Sage2WeatherState.transition_left_s\t%zu\n", offsetof(Sage2WeatherState, transition_left_s));
+    printf("offset.Sage2WeatherState.reserved\t%zu\n", offsetof(Sage2WeatherState, reserved));
+    printf("offset.Sage2WeatherState.target\t%zu\n", offsetof(Sage2WeatherState, target));
+    printf("size.Sage2FieldSample\t%zu\nalign.Sage2FieldSample\t%zu\n", sizeof(Sage2FieldSample), _Alignof(Sage2FieldSample));
+    printf("offset.Sage2FieldSample.wind\t%zu\n", offsetof(Sage2FieldSample, wind));
+    printf("offset.Sage2FieldSample.wetness\t%zu\n", offsetof(Sage2FieldSample, wetness));
+    printf("offset.Sage2FieldSample.standing_water\t%zu\n", offsetof(Sage2FieldSample, standing_water));
+    printf("offset.Sage2FieldSample.snow_depth_m\t%zu\n", offsetof(Sage2FieldSample, snow_depth_m));
+    printf("offset.Sage2FieldSample.ice\t%zu\n", offsetof(Sage2FieldSample, ice));
+    printf("offset.Sage2FieldSample.friction_scale\t%zu\n", offsetof(Sage2FieldSample, friction_scale));
+    printf("size.Sage2FieldImpulse\t%zu\nalign.Sage2FieldImpulse\t%zu\n", sizeof(Sage2FieldImpulse), _Alignof(Sage2FieldImpulse));
+    printf("offset.Sage2FieldImpulse.position\t%zu\n", offsetof(Sage2FieldImpulse, position));
+    printf("offset.Sage2FieldImpulse.velocity\t%zu\n", offsetof(Sage2FieldImpulse, velocity));
+    printf("offset.Sage2FieldImpulse.outward_mps\t%zu\n", offsetof(Sage2FieldImpulse, outward_mps));
+    printf("offset.Sage2FieldImpulse.lift_mps\t%zu\n", offsetof(Sage2FieldImpulse, lift_mps));
+    printf("offset.Sage2FieldImpulse.radius_m\t%zu\n", offsetof(Sage2FieldImpulse, radius_m));
+    printf("offset.Sage2FieldImpulse.duration_s\t%zu\n", offsetof(Sage2FieldImpulse, duration_s));
+    printf("offset.Sage2FieldImpulse.heat\t%zu\n", offsetof(Sage2FieldImpulse, heat));
+    printf("offset.Sage2FieldImpulse.press\t%zu\n", offsetof(Sage2FieldImpulse, press));
+    printf("offset.Sage2FieldImpulse.reserved\t%zu\n", offsetof(Sage2FieldImpulse, reserved));
+    printf("size.Sage2FieldSettings\t%zu\nalign.Sage2FieldSettings\t%zu\n", sizeof(Sage2FieldSettings), _Alignof(Sage2FieldSettings));
+    printf("offset.Sage2FieldSettings.cosmetic_fields\t%zu\n", offsetof(Sage2FieldSettings, cosmetic_fields));
+    printf("offset.Sage2FieldSettings.reserved\t%zu\n", offsetof(Sage2FieldSettings, reserved));
+    printf("size.Sage2FieldStats\t%zu\nalign.Sage2FieldStats\t%zu\n", sizeof(Sage2FieldStats), _Alignof(Sage2FieldStats));
+    printf("offset.Sage2FieldStats.ticks\t%zu\n", offsetof(Sage2FieldStats, ticks));
+    printf("offset.Sage2FieldStats.impulses\t%zu\n", offsetof(Sage2FieldStats, impulses));
+    printf("offset.Sage2FieldStats.impulses_dropped\t%zu\n", offsetof(Sage2FieldStats, impulses_dropped));
+    printf("offset.Sage2FieldStats.gpu_updates\t%zu\n", offsetof(Sage2FieldStats, gpu_updates));
+    printf("offset.Sage2FieldStats.impulses_alive\t%zu\n", offsetof(Sage2FieldStats, impulses_alive));
+    printf("offset.Sage2FieldStats.probe_valid\t%zu\n", offsetof(Sage2FieldStats, probe_valid));
+    printf("offset.Sage2FieldStats.probe_position\t%zu\n", offsetof(Sage2FieldStats, probe_position));
+    printf("offset.Sage2FieldStats.probe_wind\t%zu\n", offsetof(Sage2FieldStats, probe_wind));
+    printf("offset.Sage2FieldStats.probe_heat\t%zu\n", offsetof(Sage2FieldStats, probe_heat));
+    printf("offset.Sage2FieldStats.probe_wetness\t%zu\n", offsetof(Sage2FieldStats, probe_wetness));
+    printf("offset.Sage2FieldStats.probe_snow\t%zu\n", offsetof(Sage2FieldStats, probe_snow));
+    printf("offset.Sage2FieldStats.probe_scorch\t%zu\n", offsetof(Sage2FieldStats, probe_scorch));
+    printf("offset.Sage2FieldStats.probe_press\t%zu\n", offsetof(Sage2FieldStats, probe_press));
+    printf("size.Sage2FieldsApi\t%zu\nalign.Sage2FieldsApi\t%zu\n", sizeof(Sage2FieldsApi), _Alignof(Sage2FieldsApi));
+    printf("offset.Sage2FieldsApi.abi_version\t%zu\n", offsetof(Sage2FieldsApi, abi_version));
+    printf("offset.Sage2FieldsApi.struct_size\t%zu\n", offsetof(Sage2FieldsApi, struct_size));
+    printf("offset.Sage2FieldsApi.weather_target_set\t%zu\n", offsetof(Sage2FieldsApi, weather_target_set));
+    printf("offset.Sage2FieldsApi.weather_state_get\t%zu\n", offsetof(Sage2FieldsApi, weather_state_get));
+    printf("offset.Sage2FieldsApi.weather_state_set\t%zu\n", offsetof(Sage2FieldsApi, weather_state_set));
+    printf("offset.Sage2FieldsApi.weather_advance\t%zu\n", offsetof(Sage2FieldsApi, weather_advance));
+    printf("offset.Sage2FieldsApi.sample\t%zu\n", offsetof(Sage2FieldsApi, sample));
+    printf("offset.Sage2FieldsApi.impulses_add\t%zu\n", offsetof(Sage2FieldsApi, impulses_add));
+    printf("offset.Sage2FieldsApi.settings_get\t%zu\n", offsetof(Sage2FieldsApi, settings_get));
+    printf("offset.Sage2FieldsApi.settings_set\t%zu\n", offsetof(Sage2FieldsApi, settings_set));
+    printf("offset.Sage2FieldsApi.stats_get\t%zu\n", offsetof(Sage2FieldsApi, stats_get));
+    printf("constant.fields_version\t%u\n", SAGE2_FIELDS_ABI_VERSION);
     printf("size.Sage2SceneNode\t%zu\nalign.Sage2SceneNode\t%zu\n",sizeof(Sage2SceneNode),_Alignof(Sage2SceneNode));
     printf("offset.Sage2SceneNode.entity\t%zu\n",offsetof(Sage2SceneNode,entity));
     printf("offset.Sage2SceneNode.parent\t%zu\n",offsetof(Sage2SceneNode,parent));

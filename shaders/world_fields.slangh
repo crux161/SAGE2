@@ -1,0 +1,118 @@
+// SPDX-License-Identifier: Apache-2.0
+// M9 world field bus, GPU half: the wind function that engine/src/world/weather.cpp also evaluates,
+// and how the passes read the two clipmaps. Positions are relative to the render origin.
+#ifndef SAGE2_WORLD_FIELDS
+#define SAGE2_WORLD_FIELDS
+
+static const uint kWindLevels = 3u, kWindSide = 64u, kWindTall = 32u; // cells per level
+static const uint kMarkLevels = 3u, kMarkSide = 256u;
+static const float kWindCell[3] = { 1.0, 4.0, 16.0 };
+static const float kMarkCell[3] = { 0.25, 1.0, 4.0 };
+
+struct FieldUniforms {
+    float4 wind;         // mean x and z, gustiness, turbulence
+    float4 drift;        // gust offset x and z, eddy evolution, time step (s)
+    float4 weather;      // wetness, standing water, snow depth (m), ice
+    uint4  info;         // sources, 1 = use the clipmaps, 1 = the last frame's fields are usable
+    float4 origin;       // render origin modulo 4096 m
+    float4 eye;          // camera, w = ground height below it
+    float4 wind_min[3];  // lower corner of each level, w = 1 / cell size
+    int4   wind_shift[3]; // cells that corner has moved since the last frame
+    int4   mark_min[3];  // lower corner in cells from the origin: xy now, zw last frame
+    int4   mark_wrap[3]; // xy = origin cell modulo kMarkSide
+};
+
+struct WindParams { float mean_x, mean_z, gustiness, turbulence, offset_x, offset_z, evolve; };
+WindParams wind_params(FieldUniforms f) {
+    WindParams w;
+    w.mean_x = f.wind.x; w.mean_z = f.wind.y; w.gustiness = f.wind.z; w.turbulence = f.wind.w;
+    w.offset_x = f.drift.x; w.offset_z = f.drift.y; w.evolve = f.drift.z;
+    return w;
+}
+
+// ---- Shared with engine/src/world/weather.cpp, line for line -------------------------
+uint lattice_hash(int x, int y, int z, uint seed) {
+    uint h = uint(x) * 374761393u + uint(y) * 668265263u + uint(z) * 2246822519u + seed * 3266489917u;
+    h = (h ^ (h >> 13)) * 1274126177u;
+    h = (h ^ (h >> 16)) * 2654435769u;
+    return h ^ (h >> 15);
+}
+float signed_unit(uint h) { return float(h & 1023u) * (2.0 / 1023.0) - 1.0; }
+float fade(float t) { return t * t * t * (t * (t * 6.0 - 15.0) + 10.0); }
+float fade_slope(float t) { return 30.0 * t * t * (t * (t - 2.0) + 1.0); }
+float noise2(float x, float z, int cells, uint seed) {
+    float bx = floor(x), bz = floor(z), u = fade(x - bx), v = fade(z - bz);
+    int m = cells - 1, x0 = int(bx) & m, z0 = int(bz) & m, x1 = (x0 + 1) & m, z1 = (z0 + 1) & m;
+    float a = signed_unit(lattice_hash(x0, 0, z0, seed)), b = signed_unit(lattice_hash(x1, 0, z0, seed));
+    float c = signed_unit(lattice_hash(x0, 0, z1, seed)), d = signed_unit(lattice_hash(x1, 0, z1, seed));
+    float low = a + (b - a) * u, high = c + (d - c) * u;
+    return low + (high - low) * v;
+}
+float3 curl3(float3 p, int cells, uint seed) {
+    float3 b = floor(p), f = p - b;
+    float ux = fade(f.x), uy = fade(f.y), uz = fade(f.z), dx = fade_slope(f.x), dy = fade_slope(f.y), dz = fade_slope(f.z);
+    int m = cells - 1, x0 = int(b.x), y0 = int(b.y), z0 = int(b.z);
+    float3 gx = 0.0, gy = 0.0, gz = 0.0;
+    [unroll] for (int k = 0; k < 8; ++k) {
+        int i = k & 1, j = (k >> 1) & 1, l = k >> 2;
+        uint h = lattice_hash((x0 + i) & m, (y0 + j) & m, (z0 + l) & m, seed);
+        float3 a = float3(signed_unit(h), signed_unit(h >> 10), signed_unit(h >> 20));
+        float wx = i != 0 ? ux : 1.0 - ux, wy = j != 0 ? uy : 1.0 - uy, wz = l != 0 ? uz : 1.0 - uz;
+        gx += a * ((i != 0 ? dx : -dx) * wy * wz);
+        gy += a * (wx * (j != 0 ? dy : -dy) * wz);
+        gz += a * (wx * wy * (l != 0 ? dz : -dz));
+    }
+    return float3(gy.z - gz.y, gz.x - gx.z, gx.y - gy.x);
+}
+float3 wind_eddies(float3 p) {
+    return curl3(p * (1.0 / 16.0), 256, 7u) * 0.457 + curl3(p * (1.0 / 4.0), 1024, 11u) * 0.280;
+}
+float3 wind_at(WindParams w, float3 p, float height) {
+    float x = p.x + w.offset_x, z = p.z + w.offset_z;
+    float speed = sqrt(w.mean_x * w.mean_x + w.mean_z * w.mean_z);
+    float gust = noise2(x * (1.0 / 32.0), z * (1.0 / 32.0), 128, 3u) * 0.68 + noise2(x * (1.0 / 8.0), z * (1.0 / 8.0), 512, 5u) * 0.32;
+    float veer = noise2(x * (1.0 / 64.0), z * (1.0 / 64.0), 64, 13u) * 0.45 * w.gustiness;
+    float c = 1.0 - 0.5 * veer * veer;
+    float profile = pow(clamp(height, 0.25, 300.0) * 0.1, 0.16);
+    float strength = max(1.0 + 0.85 * w.gustiness * gust, 0.0) * profile;
+    float3 e = wind_eddies(float3(x, p.y + w.evolve, z)) * (w.turbulence * speed * 0.40);
+    return float3((w.mean_x * c - w.mean_z * veer) * strength + e.x,
+                  e.y * clamp(height * 0.25, 0.0, 1.0),
+                  (w.mean_x * veer + w.mean_z * c) * strength + e.z);
+}
+// ---- End of the shared part ----------------------------------------------------------
+
+// Air at a point: xyz = m/s with impulses, w = heat. Levels lie one above the other in the texture's
+// depth; sampling stays half a cell inside each, and the outer eighth of a level fades into the next.
+float4 field_air(FieldUniforms f, Texture3D<float4> air, SamplerState clamped, float3 p) {
+    float4 calm = float4(f.wind.x, 0.0, f.wind.y, 0.0);
+    if (f.info.y == 0u) return calm;
+    static const float3 side = float3(float(kWindSide), float(kWindTall), float(kWindSide));
+    float4 sum = 0.0; float left = 1.0;
+    for (uint l = 0u; l < kWindLevels && left > 0.0; ++l) {
+        float3 c = (p - f.wind_min[l].xyz) * f.wind_min[l].w;
+        float3 edge = min(c, side - c) / side;
+        float share = left * saturate(min(edge.x, min(edge.y, edge.z)) * 8.0);
+        if (share <= 0.0) continue;
+        c = clamp(c, 0.5, side - 0.5);
+        sum += air.SampleLevel(clamped, float3(c.x, c.y, c.z + float(l * kWindSide)) / float3(side.x, side.y, side.z * float(kWindLevels)), 0.0) * share;
+        left -= share;
+    }
+    return sum + calm * left;
+}
+// Marks on the ground: wetness, snow depth (m), scorch, press. The texture wraps, so a window can move without a copy.
+float4 field_marks(FieldUniforms f, Texture2DArray<float4> marks, SamplerState wrapped, float2 xz) {
+    float4 calm = float4(f.weather.x, f.weather.z, 0.0, 0.0);
+    if (f.info.y == 0u) return calm;
+    float4 sum = 0.0; float left = 1.0;
+    for (uint l = 0u; l < kMarkLevels && left > 0.0; ++l) {
+        float2 c = xz / kMarkCell[l], in_window = c - float2(f.mark_min[l].xy);
+        float2 edge = min(in_window, float(kMarkSide) - in_window) / float(kMarkSide);
+        float share = left * saturate((min(edge.x, edge.y) - 0.005) * 8.0);
+        if (share <= 0.0) continue;
+        sum += marks.SampleLevel(wrapped, float3((c + float2(f.mark_wrap[l].xy)) / float(kMarkSide), float(l)), 0.0) * share;
+        left -= share;
+    }
+    return sum + calm * left;
+}
+#endif

@@ -1,0 +1,144 @@
+// SPDX-License-Identifier: Apache-2.0
+// M9 field bus in the streamed world, included by world_tour.cpp.
+//   --m9-self-test   one meadow through calm, a blast, storm, rain and snow; tools/check_m9_player.py judges it
+struct FieldTour {
+    Tour& tour;
+    const Session& s;
+    std::filesystem::path dir;
+
+    [[nodiscard]] Sage2WeatherState weather() const { Sage2WeatherState w{}; s.check(s.fields.weather_state_get(s.engine, &w), "weather"); return w; }
+    [[nodiscard]] Sage2FieldStats stats() const { Sage2FieldStats f{}; s.check(s.fields.stats_get(s.engine, &f), "field stats"); return f; }
+    [[nodiscard]] Sage2FieldSample sample(const Sage2WorldPosition& p) const { Sage2FieldSample f{}; s.check(s.fields.sample(s.engine, &p, &f), "field sample"); return f; }
+    void target(float speed, float rain, float celsius) const {
+        const Sage2WeatherTarget t{speed, 25.0f, 0.7f, 0.6f, rain, celsius, 0.0f, 0u};
+        s.check(s.fields.weather_target_set(s.engine, &t), "weather target");
+    }
+    void advance(float seconds) const { s.check(s.fields.weather_advance(s.engine, seconds), "advance"); }
+    void impulse(const Sage2FieldImpulse& i) const { s.check(s.fields.impulses_add(s.engine, &i, 1), "impulse"); }
+    void draw(int frames) const { for (int i = 0; i < frames; ++i) (void)tour.draw(); }
+    void fields(bool on) const { const Sage2FieldSettings f{on ? 1u : 0u, 0u}; s.check(s.fields.settings_set(s.engine, &f), "field settings"); }
+    std::vector<std::uint8_t> shot(const char* name) const { return tour.shoot(dir / (std::string{"m9_"} + name + ".ppm")); }
+    [[nodiscard]] Sage2WorldPosition ahead(double metres, double above) const {
+        const double yaw = static_cast<double>(tour.yaw) * kPi / 180.0;
+        Sage2WorldPosition p{tour.eye.x + std::sin(yaw) * metres, 0.0, tour.eye.z - std::cos(yaw) * metres};
+        p.y = tour.sample(p.x, 5000.0, p.z).height + above;
+        return p;
+    }
+};
+double wind_gap(const Sage2Vec3& a, const Sage2Vec3& b) { return std::hypot(static_cast<double>(a.x - b.x), static_cast<double>(a.y - b.y), static_cast<double>(a.z - b.z)); }
+
+void field_self_test(Tour& tour, const std::filesystem::path& dir) {
+    FieldTour f{tour, tour.session, dir};
+    const auto& s = tour.session;
+    std::filesystem::create_directories(dir);
+    const auto start = Clock::now();
+    const Station meadow{"meadow", 900.0, 2.6, -70.0, 30.0f, -9.0f};
+    tour.place(meadow);
+    (void)tour.settle(25.0, 40);
+    Json j;
+
+    // 1. The clipmap at the camera against the authoritative wind, while the camera moves and the weather blows.
+    f.target(14.0f, 0.0f, 14.0f);
+    f.advance(30.0f);
+    double worst = 0.0, sum = 0.0, speed = 0.0;
+    int points = 0;
+    for (int i = 0; i < 160; ++i) {
+        tour.eye.x = meadow.x + i * 1.7;
+        tour.eye.y = tour.sample(tour.eye.x, 5000.0, meadow.z).height + 3.0 + (i % 40) * 0.5;
+        f.advance(0.0f); // sets the visual clock to the authoritative one, so that both sides mean the same instant
+        const auto state = f.weather();
+        const auto expected = f.sample(tour.eye);
+        (void)tour.draw();
+        s.check(s.fields.weather_state_set(s.engine, &state), "state");
+        (void)tour.draw(); // reports the frame before
+        const auto probe = f.stats();
+        if (!probe.probe_valid || std::abs(probe.probe_position.x - tour.eye.x) > 1e-3) throw std::runtime_error("the field probe did not report: valid " + std::to_string(probe.probe_valid) + " at " + std::to_string(probe.probe_position.x) + ", camera " + std::to_string(tour.eye.x) + ", updates " + std::to_string(probe.gpu_updates));
+        const double gap = wind_gap(probe.probe_wind, expected.wind);
+        worst = std::max(worst, gap); sum += gap; speed += std::hypot(static_cast<double>(expected.wind.x), static_cast<double>(expected.wind.z)); ++points;
+    }
+    { Json p; p.count("points", static_cast<std::uint64_t>(points)); p.num("mean_gap_mps", sum / points); p.num("worst_gap_mps", worst); p.num("mean_speed_mps", speed / points); j.raw("probe_against_sample", p.done()); }
+
+    // 2. Calm, and what the fields cost.
+    tour.place(meadow);
+    f.target(4.0f, 0.0f, 14.0f); f.advance(1.0f);
+    (void)tour.settle(20.0, 60, 1.0);
+    const auto measure = [&] { std::vector<float> total; tour.passes.clear(); for (int i = 0; i < 60; ++i) { (void)tour.draw(); total.push_back(tour.sample_passes()); } return percentile(total, 0.5); };
+    const float on_ms = measure();
+    const auto passes = pass_json(tour.passes);
+    const auto calm = f.shot("calm");
+    const auto calm_mean = tour.mean(), calm_again = tour.mean();
+    f.fields(false); f.draw(30);
+    const float off_ms = measure();
+    (void)f.shot("fields_off");
+    const bool off_probe = f.stats().probe_valid != 0;
+    f.fields(true); f.draw(60);
+    { Json g; g.num("gpu_ms_on", on_ms); g.num("gpu_ms_off", off_ms); g.raw("probe_when_off", off_probe ? "true" : "false"); g.raw("passes", passes); j.raw("cost", g.done()); }
+
+    // 3. Storm: the same plants, bent further.
+    f.target(26.0f, 0.0f, 14.0f); f.advance(5.0f); f.draw(60);
+    (void)f.shot("storm");
+    const auto storm_mean = tour.mean();
+    { Json w; w.num("calm_again_psnr_db", tour.psnr(calm_mean, calm_again)); w.num("storm_psnr_db", tour.psnr(calm_mean, storm_mean)); j.raw("storm", w.done()); }
+    f.target(4.0f, 0.0f, 14.0f); f.advance(1.0f); f.draw(60);
+
+    // 4. A blast in front of the camera: seen in the air and on the ground, unknown to gameplay.
+    const auto state_before = f.weather();
+    const auto here = f.ahead(9.0, 0.6);
+    const auto feel_before = f.sample(here);
+    const auto quiet = f.stats().probe_wind;
+    f.impulse({here, {0, 0, 0}, 45.0f, 14.0f, 16.0f, 0.5f, 1.0f, 0.6f, 0u});
+    float push = 0.0f, heat = 0.0f;
+    for (int i = 0; i < 24; ++i) { (void)tour.draw(); const auto p = f.stats(); push = std::max(push, static_cast<float>(wind_gap(p.probe_wind, quiet))); heat = std::max(heat, p.probe_heat); if (i == 14) (void)f.shot("blast"); }
+    f.draw(600);
+    const auto held = f.weather();
+    f.advance(0.0f); // both clocks at the same instant again
+    const auto expected = f.sample(tour.eye);
+    (void)tour.draw(); (void)tour.draw();
+    const auto rest = f.stats();
+    const auto scorched = f.shot("scorched");
+    const auto feel_after = f.sample(here);
+    { Json b; b.num("probe_push_mps", push); b.num("probe_heat", heat); b.num("probe_heat_after_10s", rest.probe_heat); b.num("push_after_10s_mps", wind_gap(rest.probe_wind, expected.wind));
+      float rmse{}; (void)tour.psnr(calm, scorched, &rmse); b.num("scorch_rmse", rmse);
+      b.raw("weather_unchanged", std::memcmp(&state_before, &held, sizeof state_before) == 0 && std::memcmp(&feel_before, &feel_after, sizeof feel_before) == 0 ? "true" : "false");
+      j.raw("blast", b.done()); }
+
+    // 5. Rain, long enough for puddles.
+    f.target(9.0f, 1.0f, 12.0f); f.advance(180.0f); f.draw(1200); // the marks follow in some seconds
+    (void)f.shot("rain");
+    { const auto w = f.weather(); const auto p = f.stats(); Json r; r.num("wetness", w.wetness); r.num("standing_water", w.standing_water); r.num("probe_wetness", p.probe_wetness); r.num("friction", f.sample(tour.eye).friction_scale); j.raw("rain", r.done()); }
+
+    // 6. Snow, and a trail trodden through it. The camera leaves and returns: cells that were out of the window start from the weather.
+    f.target(6.0f, 1.0f, -8.0f); f.advance(1500.0f);
+    tour.eye.x += 3000.0; (void)tour.draw(); tour.place(meadow);
+    (void)tour.settle(20.0, 60, 1.0);
+    (void)f.shot("snow");
+    const auto snow_mean = tour.mean();
+    for (int i = 0; i < 240; ++i) {
+        const double d = 2.5 + i * 0.10, side = 1.6 * std::sin(d * 0.35);
+        auto step = f.ahead(d, 0.1);
+        const double yaw = static_cast<double>(tour.yaw) * kPi / 180.0;
+        step.x += std::cos(yaw) * side; step.z += std::sin(yaw) * side; step.y = tour.sample(step.x, 5000.0, step.z).height + 0.1;
+        f.impulse({step, {static_cast<float>(std::sin(yaw)) * 1.5f, 0, static_cast<float>(-std::cos(yaw)) * 1.5f}, 0, 0, 0.8f, 0, 0, 1.0f, 0u});
+        (void)tour.draw();
+    }
+    f.draw(30);
+    (void)f.shot("trail");
+    { const auto w = f.weather(); const auto p = f.stats(); Json n; n.num("snow_depth_m", w.snow_depth_m); n.num("probe_snow_m", p.probe_snow); n.num("friction", f.sample(tour.eye).friction_scale);
+      float rmse{}; (void)tour.psnr(snow_mean, tour.mean(), &rmse); n.num("trail_rmse", rmse); n.count("dropped", p.impulses_dropped); j.raw("snow", n.done()); }
+
+    const auto info = s.info();
+    Json out;
+    out.str("device", info.device_name);
+#ifdef NDEBUG
+    out.str("build_type", "optimised (NDEBUG)");
+#else
+    out.str("build_type", "Debug");
+#endif
+    out.raw("validation_enabled", info.validation_enabled ? "true" : "false");
+    out.count("validation_errors", info.validation_errors); out.count("validation_warnings", info.validation_warnings);
+    out.count("width", tour.width); out.count("height", tour.height); out.count("settle_timeouts", tour.unsettled);
+    out.count("gpu_updates", f.stats().gpu_updates); out.num("test_seconds", since(start));
+    out.raw("steps", j.done());
+    std::ofstream(dir / "m9_player_result.json") << out.done() << '\n';
+    std::printf("DONE m9 self-test in %.1f s\n", since(start));
+}

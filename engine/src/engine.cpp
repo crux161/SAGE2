@@ -22,6 +22,8 @@
 #include <sage2/sage2_scene_abi.h>
 #include "world/world.hpp"
 #include <sage2/sage2_world_abi.h>
+#include <sage2/sage2_fields_abi.h>
+#include "world/weather.hpp"
 #include <sage2/sage2_fx_abi.h>
 #include <chrono>
 #ifdef SAGE2_WITH_GRAPHICS
@@ -101,6 +103,7 @@ struct Engine {
     WorldColliders colliders{physics};
     std::unique_ptr<world::World> world;
     world::WorldPos world_camera{};
+    world::FieldBus fields;             // M9; the renderer keeps a pointer to it
     Sage2Camera world_lens{};           // used headless; the renderer owns the live one
     std::chrono::steady_clock::time_point world_drawn{};
     Sage2InputState input{};
@@ -315,6 +318,7 @@ Sage2Result SAGE2_CDECL graphics_create(Sage2Engine token, const Sage2GraphicsCo
         engine.graphics_diagnostic = renderer->info().diagnostic;
         if (!result) return result;
         engine.renderer = std::move(renderer);
+        engine.renderer->set_fields(&engine.fields);
         if (engine.world) { engine.renderer->attach_world(engine.world.get()); engine.push_world_camera(); }
         return {};
 #else
@@ -674,7 +678,11 @@ Sage2Result SAGE2_CDECL gp_physics_add_impulse(Sage2Engine token, Sage2Entity en
 Sage2Result SAGE2_CDECL gp_physics_step(Sage2Engine token, float fixed_dt) noexcept {
     return access(token, [&](Engine& engine) {
         const auto ready = [](const void* user, const PrecisePosition& p) noexcept { return static_cast<const world::World*>(user)->ground_ready({p.x, p.y, p.z}); };
-        return engine.physics.step(engine.scene, fixed_dt, engine.world ? +ready : nullptr, engine.world.get());
+        // The ground is as wet as the last tick left it; the weather moves on only if the bodies did.
+        engine.physics.set_ground_friction(world::friction_scale(engine.fields.weather()));
+        auto stepped = engine.physics.step(engine.scene, fixed_dt, engine.world ? +ready : nullptr, engine.world.get());
+        if (stepped) engine.fields.step(fixed_dt);
+        return stepped;
     });
 }
 Sage2Result SAGE2_CDECL gp_physics_drain_contacts(Sage2Engine token, Sage2ContactEvent* out_events,
@@ -1638,6 +1646,49 @@ Sage2Result SAGE2_CDECL scene_unload(Sage2Engine token,Sage2Entity root) noexcep
     });
 }
 
+// ---- M9 world field bus --------------------------------------------------------
+Sage2Result SAGE2_CDECL fd_target_set(Sage2Engine token, const Sage2WeatherTarget* value) noexcept {
+    if (!value || !world::valid(*value)) return SAGE2_ERROR_ARGUMENT;
+    return access(token, [&](Engine& engine) -> Result<void> { engine.fields.set_target(*value); return {}; });
+}
+Sage2Result SAGE2_CDECL fd_state_get(Sage2Engine token, Sage2WeatherState* out) noexcept {
+    if (!out) return SAGE2_ERROR_ARGUMENT;
+    return access(token, [&](Engine& engine) -> Result<void> { *out = engine.fields.weather(); return {}; });
+}
+Sage2Result SAGE2_CDECL fd_state_set(Sage2Engine token, const Sage2WeatherState* value) noexcept {
+    if (!value || !world::valid(*value)) return SAGE2_ERROR_ARGUMENT;
+    return access(token, [&](Engine& engine) -> Result<void> { engine.fields.set_state(*value); return {}; });
+}
+Sage2Result SAGE2_CDECL fd_advance(Sage2Engine token, float seconds) noexcept {
+    if (!(seconds >= 0.0f && seconds <= 86400.0f)) return SAGE2_ERROR_ARGUMENT;
+    return access(token, [&](Engine& engine) -> Result<void> { engine.fields.advance(seconds); return {}; });
+}
+Sage2Result SAGE2_CDECL fd_sample(Sage2Engine token, const Sage2WorldPosition* p, Sage2FieldSample* out) noexcept {
+    if (!p || !out || !(std::abs(p->x) < 1e9 && std::abs(p->y) < 1e9 && std::abs(p->z) < 1e9)) return SAGE2_ERROR_ARGUMENT;
+    return access(token, [&](Engine& engine) -> Result<void> {
+        const world::WorldPos at{p->x, p->y, p->z};
+        *out = engine.fields.sample(at, engine.world ? engine.world->sample_surface(at).height : 0.0);
+        return {};
+    });
+}
+Sage2Result SAGE2_CDECL fd_impulses_add(Sage2Engine token, const Sage2FieldImpulse* list, std::uint32_t count) noexcept {
+    if (count > SAGE2_FIELDS_MAX_IMPULSES || (count && !list)) return SAGE2_ERROR_ARGUMENT;
+    for (std::uint32_t i = 0; i < count; ++i) if (!world::valid(list[i])) return SAGE2_ERROR_ARGUMENT;
+    return access(token, [&](Engine& engine) -> Result<void> { engine.fields.add({list, count}); return {}; });
+}
+Sage2Result SAGE2_CDECL fd_settings_get(Sage2Engine token, Sage2FieldSettings* out) noexcept {
+    if (!out) return SAGE2_ERROR_ARGUMENT;
+    return access(token, [&](Engine& engine) -> Result<void> { *out = engine.fields.settings(); return {}; });
+}
+Sage2Result SAGE2_CDECL fd_settings_set(Sage2Engine token, const Sage2FieldSettings* value) noexcept {
+    if (!value || value->cosmetic_fields > 1u || value->reserved) return SAGE2_ERROR_ARGUMENT;
+    return access(token, [&](Engine& engine) -> Result<void> { engine.fields.set_settings(*value); return {}; });
+}
+Sage2Result SAGE2_CDECL fd_stats_get(Sage2Engine token, Sage2FieldStats* out) noexcept {
+    if (!out) return SAGE2_ERROR_ARGUMENT;
+    return access(token, [&](Engine& engine) -> Result<void> { *out = engine.fields.stats(); return {}; });
+}
+
 // ---- M8 streamed 64-bit world --------------------------------------------------
 bool text_view(Sage2StringView v) noexcept { return v.data && v.len && v.len < 4096u && v.reserved == 0; }
 bool finite(const Sage2WorldPosition& p) noexcept { return std::isfinite(p.x) && std::isfinite(p.y) && std::isfinite(p.z) && std::abs(p.x) < 1e9 && std::abs(p.y) < 1e9 && std::abs(p.z) < 1e9; }
@@ -1934,6 +1985,17 @@ Sage2Result SAGE2_CDECL sage2_get_world_api(uint32_t version, uint32_t size, Sag
         sage2::wd_cook, sage2::wd_open, sage2::wd_close, sage2::wd_settings_get, sage2::wd_settings_set, sage2::wd_stats_get,
         sage2::wd_set_foci, sage2::wd_camera_set, sage2::wd_camera_get, sage2::wd_update, sage2::wd_entity_get, sage2::wd_entity_set,
         sage2::wd_sample, sage2::wd_route, sage2::wd_override_add, sage2::wd_override_remove, sage2::wd_nodes, sage2::wd_overrides, sage2::wd_raycast, sage2::wd_biomes_check, sage2::wd_biomes_text, sage2::wd_grade_cube,
+    };
+    return SAGE2_OK;
+}
+Sage2Result SAGE2_CDECL sage2_get_fields_api(uint32_t version, uint32_t size, Sage2FieldsApi* output) noexcept {
+    if (!output) return SAGE2_ERROR_ARGUMENT;
+    if (version != SAGE2_FIELDS_ABI_VERSION) return SAGE2_ERROR_ABI_VERSION;
+    if (size < sizeof(Sage2FieldsApi)) return SAGE2_ERROR_BUFFER_SIZE;
+    *output = Sage2FieldsApi{
+        SAGE2_FIELDS_ABI_VERSION, sizeof(Sage2FieldsApi),
+        sage2::fd_target_set, sage2::fd_state_get, sage2::fd_state_set, sage2::fd_advance, sage2::fd_sample,
+        sage2::fd_impulses_add, sage2::fd_settings_get, sage2::fd_settings_set, sage2::fd_stats_get,
     };
     return SAGE2_OK;
 }

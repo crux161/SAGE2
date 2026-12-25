@@ -149,6 +149,9 @@ if(SAGE2_SLANGC)
         "world_lighting_eval|lighting_eval|lighting_eval_main|compute|-DSAGE2_WORLD"
         "world_lighting_svgf_temporal|lighting_svgf|svgf_temporal_main|compute|-DSAGE2_WORLD"
         "world_lighting_svgf_atrous|lighting_svgf|svgf_atrous_main|compute|-DSAGE2_WORLD -DSTAGE_ATROUS"
+        "world_field_wind|world_fields|field_wind_main|compute|"
+        "world_field_marks|world_fields|field_marks_main|compute|"
+        "world_field_parity|world_fields|field_parity_main|compute|-DFIELD_PARITY"
         "world_ground_page|ground_page|ground_page_main|compute|"
         "fx_depth|fx_depth|fx_depth_main|compute|")
     set(SAGE2_WORLD_EMBEDS)
@@ -166,7 +169,7 @@ if(SAGE2_SLANGC)
             COMMAND "${SAGE2_SLANGC}" "${PROJECT_SOURCE_DIR}/shaders/${source}.slang" ${defines} -target spirv -profile spirv_1_5
                 -entry ${entry} -stage ${stage} -fvk-use-entrypoint-name -o "${spv}"
             COMMAND "${SAGE2_SPIRV_VAL}" --target-env vulkan1.3 "${spv}"
-            DEPENDS "${PROJECT_SOURCE_DIR}/shaders/${source}.slang" "${PROJECT_SOURCE_DIR}/shaders/world_common.slangh"
+            DEPENDS "${PROJECT_SOURCE_DIR}/shaders/${source}.slang" "${PROJECT_SOURCE_DIR}/shaders/world_common.slangh" "${PROJECT_SOURCE_DIR}/shaders/world_fields.slangh"
                 "${PROJECT_SOURCE_DIR}/shaders/terrain_material.slangh" VERBATIM)
         list(APPEND SAGE2_WORLD_EMBEDS --extra "${name}_${stage}=${spv}")
         list(APPEND SAGE2_WORLD_SPV "${spv}")

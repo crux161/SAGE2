@@ -1,6 +1,6 @@
 # ADR 0003 — Keep Jolt; take ideas, not code, from Atomics
 
-Status: proposed, 2026-12-24. The project owner asked what [Atomics Physics Engine](https://github.com/ncmmusicproductionz-del/AtomicsPhysicsEngine) could bring as an alternative to Jolt, possibly for certain cinematics.
+Status: accepted by the project owner, 2026-12-25 (proposed 2026-12-24). The project owner asked what [Atomics Physics Engine](https://github.com/ncmmusicproductionz-del/AtomicsPhysicsEngine) could bring as an alternative to Jolt, possibly for certain cinematics.
 Read, not built or run: commit `d736b41f36df2f95a90258b8bec81aa27a796485` (v1.10, MIT). Paths below are inside that repository unless they link to ours.
 
 ## Decision

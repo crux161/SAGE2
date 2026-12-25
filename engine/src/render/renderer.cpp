@@ -310,6 +310,7 @@ struct VulkanState {
     world::World* world{};
     std::uint32_t mode_before_world{};
     world::WorldPos world_camera{};
+    world::FieldBus* fields{};
     std::unique_ptr<render::WorldRenderer> world_renderer;
     render::WorldLook world_look{};
     bool device_features_first_instance{};
@@ -1943,6 +1944,7 @@ void Renderer::attach_world(world::World* world) {
     s.world = world; // GPU side is created on the first draw, once a device exists
 }
 void Renderer::set_world_camera(world::WorldPos camera) noexcept { state_->world_camera = camera; }
+void Renderer::set_fields(world::FieldBus* fields) noexcept { state_->fields = fields; }
 
 namespace {
 // Where the gizmo sits: the centre of the entity's bounds, or its origin when it draws nothing. Relative to `eye`.
@@ -1994,7 +1996,7 @@ Result<void> Renderer::ensure_world_renderer() {
     s.drop_world_renderer();
     if (!s.device_features_first_instance) return s.fail("The streamed world needs drawIndirectFirstInstance", VK_ERROR_FEATURE_NOT_PRESENT, SAGE2_GRAPHICS_UNSUPPORTED);
     const render::WorldShadersSpv spv{
-        world_reset_compute, world_expand_compute, world_args_compute, world_shadow_cull_compute, world_ground_page_compute,
+        world_reset_compute, world_expand_compute, world_args_compute, world_shadow_cull_compute, world_ground_page_compute, world_field_wind_compute, world_field_marks_compute,
         world_shadow_vertex, world_card_vertex, world_card_fragment, world_card_shadow_vertex, world_card_shadow_fragment,
         {visbuf_clear_compute, world_visbuf_cull_pass1_compute, visbuf_prep_pass2_compute, world_visbuf_cull_pass2_compute,
          visbuf_hw_vertex, visbuf_hw_fragment, visbuf_sw_raster_compute, visbuf_hiz_compute, visbuf_shade_compute},
@@ -2999,7 +3001,7 @@ Result<void> Renderer::draw_visbuf(Assets& assets, Scene& scene, std::uint32_t i
         s.world_renderer->visbuf().set_settings(vb);
         const auto light = s.lighting.settings();
         render::WorldRenderer::Frame wf{};
-        wf.world = s.world; wf.lights = s.lighting.lights(); wf.camera = &cam; wf.look = &s.world_look; wf.lighting = &light; wf.scene = world_meshes;
+        wf.world = s.world; wf.fields = s.fields; wf.lights = s.lighting.lights(); wf.camera = &cam; wf.look = &s.world_look; wf.lighting = &light; wf.scene = world_meshes;
         wf.staging = &s.staging_ring; wf.serial = s.submission_serial + 1u; wf.width = rw; wf.height = rh; wf.exposure_ev = exposure;
         wf.post = post_id; wf.sky = atmo_sky_id; wf.aerial = atmo_aerial_id;
         wf.post_view = s.post_view; wf.sky_view = s.atmo_sky_view; wf.aerial_view = s.atmo_aerial_view; wf.sampler = s.atmo_clamp_sampler;
@@ -3167,7 +3169,7 @@ Result<Sage2GraphicsFrame> Renderer::draw(Assets& assets, Scene& scene, std::uin
     s.completed_serial = s.submission_serial;
     (void)s.staging_ring.reclaim(s.completed_serial);
     (void)s.deferred_destroy.reclaim(s.completed_serial);
-    if (s.world_drawn && s.world_renderer && s.world) s.world_renderer->readback(*s.world, s.stats.frames);
+    if (s.world_drawn && s.world_renderer && s.world) s.world_renderer->readback(*s.world, *s.fields, s.stats.frames);
     else s.visbuf.process_gpu_readback(s.stats.frames);
     if (s.has_pending_timestamps && s.timestamp_pool) {
         s.render_graph.resolve_gpu_timestamps(s.timestamp_pool);

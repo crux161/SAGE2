@@ -63,6 +63,11 @@ float3 transform_point(GpuVisInstance inst, float3 p) {
 [[vk::binding(11, 0)]] StructuredBuffer<GpuClusterDesc> clusters;
 [[vk::binding(12, 0)]] StructuredBuffer<uint> page_table;
 [[vk::binding(14, 0)]] RWStructuredBuffer<GpuVisibleCluster> shadow_visible;
+[[vk::binding(16, 0)]] ConstantBuffer<FieldUniforms> fields; // M9 field bus
+[[vk::binding(17, 0)]] Texture3D<float4> field_air_map;
+[[vk::binding(18, 0)]] SamplerState field_air_sampler;
+[[vk::binding(19, 0)]] Texture2DArray<float4> field_marks_map;
+[[vk::binding(20, 0)]] SamplerState field_marks_sampler;
 
 static const uint kMeshTree = 51u, kMeshCount = 59u; // meshes[lod * kMeshCount + mesh]; props carry two coarse proxies
 static const uint kMeshRubble = 19u; // kPropIshigaki and the corner after it: podium stones
@@ -149,18 +154,23 @@ void expand_foliage(WorldBatch b, uint i) {
     float jitter = unit(hash1(h + 1u));
     float half_size = wp.card_extent[species].x * scale;
     float3 centre = pos + float3(0.0, wp.card_extent[species].y * scale, 0.0);
-    // Gusts travel across the canopy; shear keeps every later stage consistent.
-    float gust = 0.55 + 0.45 * sin(wp.sun_dir.w * 0.55 + pos.x * 0.0245437 + pos.z * 0.0490874);
-    float sway = sin(wp.sun_dir.w * (1.3 + 0.7 * jitter) + jitter * 40.0) * gust;
     bool ground = species == 3u || species == 7u;
+    // The shared wind bends a plant downwind and makes it swing about that; shear keeps every later stage consistent.
+    float2 wind = field_air(fields, field_air_map, field_air_sampler, centre).xz;
+    float speed = length(wind);
+    float swing = sin(wp.sun_dir.w * (1.3 + 0.7 * jitter) + jitter * 40.0);
+    float2 give = species == 3u ? float2(0.022, 0.030) : species == 7u ? float2(0.008, 0.012) : float2(0.0010, 0.0022); // steady, swinging; per m/s
+    float2 bend = (wind * (give.x + give.y * swing) + float2(-wind.y, wind.x) * (give.y * 0.4 * sin(wp.sun_dir.w * 0.9 + jitter * 23.0))) / (1.0 + speed * (ground ? 0.045 : 0.012));
     // A tree keeps the lean it grew with; packed over +-kMaxLean.
-    float2 lean = float2(sway, sway * 0.6) * (species == 3u ? 0.16 : species == 7u ? 0.06 : 0.010)
+    float2 lean = bend
                 + (float2(float((f.traits >> 16) & 255u), float(f.traits >> 24)) * (2.0 / 255.0) - 1.0) * 0.35;
     bool visible = in_frustum(centre, half_size * 1.45);
     if (ground) {
         float reach = wp.foliage.z * (0.55 + 0.45 * jitter);
         if (dist > reach || !visible) return;
         scale *= 1.0 - smoothstep(0.82, 1.0, dist / max(reach, 1.0));
+        float4 marks = field_marks(fields, field_marks_map, field_marks_sampler, pos.xz);
+        scale *= (1.0 - 0.75 * marks.w) * (1.0 - 0.85 * marks.z) * (1.0 - 0.6 * saturate(marks.y * 4.0)); // trodden, burnt, buried
     } else {
         if (dist > wp.foliage.y * kReach[species].y * (0.68 + 0.32 * jitter)) return;
         bool caster = dist < wp.shadow.x && casts_into_view(centre, half_size * 1.45) && (species != 6u || dist < 60.0);
@@ -221,6 +231,10 @@ void world_args_main() {
     args[0] = min(args[3], wp.limits.y);
     args[5] = min(args[5], wp.limits.z);
     args[9] = min(args[9], wp.limits.z);
+    // What the fields hold at the camera, for Sage2FieldStats.
+    float4 air = field_air(fields, field_air_map, field_air_sampler, fields.eye.xyz);
+    float4 marks = field_marks(fields, field_marks_map, field_marks_sampler, fields.eye.xz);
+    for (uint i = 0u; i < 4u; ++i) { args[32u + i] = asuint(air[i]); args[36u + i] = asuint(marks[i]); }
 }
 
 [shader("compute")]

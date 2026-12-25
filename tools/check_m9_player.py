@@ -1,0 +1,81 @@
+#!/usr/bin/env python3
+"""Verify the M9 world field bus in the SDL3 player: one meadow through calm, a blast, storm, rain and snow."""
+import argparse
+import json
+from pathlib import Path
+import subprocess
+
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("--player", type=Path, required=True)
+parser.add_argument("--output", type=Path, required=True)
+args = parser.parse_args()
+
+failures: list[str] = []
+
+
+def expect(ok: bool, message: str) -> None:
+    if not ok:
+        failures.append(message)
+
+
+args.output.mkdir(parents=True, exist_ok=True)
+names = [f"m9_{n}.ppm" for n in ("calm", "fields_off", "blast", "scorched", "storm", "rain", "snow", "trail")]
+result_json = args.output / "m9_player_result.json"
+for stale in [result_json, *(args.output / n for n in names)]:
+    stale.unlink(missing_ok=True)  # evidence must come from this run
+
+res = subprocess.run([str(args.player), "--m9-self-test", "--capture-dir", str(args.output)], capture_output=True, text=True, check=False)
+print(res.stdout)
+if res.stderr:
+    print(res.stderr)
+if res.returncode != 0:
+    raise SystemExit(f"M9 SDL3 player failed with exit {res.returncode}")
+
+for name in names:
+    path = args.output / name
+    if not path.is_file() or path.stat().st_size < 1024:
+        expect(False, f"missing or empty capture {name}")
+        continue
+    magic, size, depth, pixels = path.read_bytes().split(b"\n", 3)
+    width, height = map(int, size.split())
+    expect(magic == b"P6" and depth == b"255" and len(pixels) == width * height * 3, f"malformed capture {name}")
+    sample = sorted(pixels[::97])
+    expect(sample[len(sample) * 95 // 100] - sample[len(sample) * 5 // 100] >= 40, f"{name} is nearly flat")
+
+data = json.loads(result_json.read_text())
+steps = data["steps"]
+wind, cost, blast, storm, rain, snow = (steps[k] for k in ("probe_against_sample", "cost", "blast", "storm", "rain", "snow"))
+expect(data["settle_timeouts"] == 0, f"{data['settle_timeouts']} times streaming did not go idle within its limit")
+expect(data["validation_enabled"], "validation layers were not active, so 0 messages prove nothing")
+expect(data["validation_errors"] == 0 and data["validation_warnings"] == 0, f"validation errors/warnings {data['validation_errors']}/{data['validation_warnings']}")
+
+# Plants see the wind through metre cells, gameplay evaluates the function: the difference is what the cells smooth away.
+expect(wind["points"] >= 100 and wind["mean_speed_mps"] > 5.0, "the wind was not compared")
+expect(wind["mean_gap_mps"] < 0.04 * wind["mean_speed_mps"], f"drawn and authoritative wind differ by {wind['mean_gap_mps']:.2f} m/s on average")
+expect(wind["worst_gap_mps"] < 0.12 * wind["mean_speed_mps"], f"drawn and authoritative wind differ by up to {wind['worst_gap_mps']:.2f} m/s")
+
+passes = cost["passes"]
+field_ms = sum(passes[p]["p50"] for p in ("WorldFieldWind", "WorldFieldMarks") if p in passes)
+expect("WorldFieldWind" in passes and "WorldFieldMarks" in passes and 0.0 < field_ms < 1.0, f"the field passes take {field_ms:.3f} ms")
+expect(not cost["probe_when_off"], "the probe still reports with the cosmetic fields off")
+
+expect(blast["probe_push_mps"] > 3.0, f"the blast moved the air at the camera by only {blast['probe_push_mps']:.1f} m/s")
+expect(blast["probe_heat"] > 0.02 and blast["probe_heat_after_10s"] < 0.02, "the heat of the blast did not come and go")
+expect(blast["push_after_10s_mps"] < 0.5, f"{blast['push_after_10s_mps']:.2f} m/s of the blast are left after ten seconds")
+expect(blast["scorch_rmse"] > 0.01, "the blast left no mark")
+expect(blast["weather_unchanged"], "a cosmetic impulse reached the authoritative weather")
+
+expect(storm["storm_psnr_db"] < storm["calm_again_psnr_db"] - 1.0, "a storm looks like a calm day")
+expect(rain["wetness"] > 0.95 and rain["standing_water"] > 0.5 and rain["friction"] < 0.75, f"three minutes of rain: {rain}")
+expect(abs(rain["probe_wetness"] - rain["wetness"]) < 0.05, f"the ground marks do not follow the rain: {rain['probe_wetness']:.2f}")
+expect(0.2 < snow["snow_depth_m"] < 0.4 and abs(snow["probe_snow_m"] - snow["snow_depth_m"]) < 0.02, f"snow on the ground: {snow}")
+expect(snow["friction"] < 0.5, "snow is not slippery")
+expect(snow["trail_rmse"] > 0.004, "walking through snow left no trail")
+expect(snow["dropped"] == 0, f"{snow['dropped']} impulses were dropped")
+
+if failures:
+    raise SystemExit("m9.player-fields failed:\n  " + "\n  ".join(failures))
+print(f"OK m9.player-fields: device={data['device']} build={data['build_type']} wind_gap={wind['mean_gap_mps']:.2f}/{wind['worst_gap_mps']:.2f}m/s "
+      f"of {wind['mean_speed_mps']:.1f} fields={field_ms:.3f}ms gpu={cost['gpu_ms_on']:.2f}/{cost['gpu_ms_off']:.2f}ms on/off "
+      f"push={blast['probe_push_mps']:.1f}m/s storm={storm['storm_psnr_db']:.1f}dB (calm {storm['calm_again_psnr_db']:.1f}) wet={rain['probe_wetness']:.2f} "
+      f"snow={snow['probe_snow_m']:.2f}m trail={snow['trail_rmse']:.4f} validation=0/0")

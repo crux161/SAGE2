@@ -1615,6 +1615,7 @@ Sage2Result HybridLightingPipeline::record_passes(RenderGraph& rg,
         (void)rg.use(p_gbuf, world_->rg_ground_color, GraphAccess::ComputeSampledRead);
         (void)rg.use(p_gbuf, world_->rg_ground_tilt, GraphAccess::ComputeSampledRead);
         (void)rg.use(p_gbuf, world_->rg_ground_marks, GraphAccess::BufferStorageReadWrite);
+        (void)rg.use(p_gbuf, world_->rg_field_marks, GraphAccess::ComputeSampledRead);
     }
 
     // Pass B: Unified Hybrid Lighting (RT-OFF: CSM + Clustered Lights + GTAO + SSGI + Hi-Z SSR + DDGI |

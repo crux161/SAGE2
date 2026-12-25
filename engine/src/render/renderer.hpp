@@ -16,7 +16,7 @@
 #include <string>
 #include <string_view>
 
-namespace sage2::world { class World; struct WorldPos; }
+namespace sage2::world { class World; class FieldBus; struct WorldPos; }
 namespace sage2::render { class ReshadeFx; }
 
 namespace sage2 {
@@ -104,6 +104,7 @@ public:
     void attach_world(world::World* world);
     void idle_for_world() noexcept;
     void set_world_camera(world::WorldPos camera) noexcept;
+    void set_fields(world::FieldBus* fields) noexcept; // M9; outlives the renderer
 
     render::ReshadeFx& effects() noexcept;
 

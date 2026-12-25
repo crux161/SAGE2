@@ -5,6 +5,7 @@
 // materials never swim or jump when the origin moves.
 #ifndef SAGE2_WORLD_COMMON
 #define SAGE2_WORLD_COMMON
+#include "world_fields.slangh"
 
 struct WorldUniforms {
     float4 delta_aerial;   // xyz = this origin - previous origin, w = aerial range (m)
@@ -123,6 +124,9 @@ float3 foliage_albedo(uint species, float tint, float shade, float height, bool 
 [[vk::binding(9, 1)]] Texture2D<float4> ground_color;        // square root of albedo, roughness
 [[vk::binding(10, 1)]] Texture2D<float2> ground_tilt;        // slope that the material adds to the normal
 [[vk::binding(11, 1)]] SamplerState ground_sampler;
+[[vk::binding(12, 1)]] ConstantBuffer<FieldUniforms> fields; // M9 field bus
+[[vk::binding(13, 1)]] Texture2DArray<float4> field_marks_map;
+[[vk::binding(14, 1)]] SamplerState field_marks_sampler;
 
 static const float kSurfTexel[3] = { 1.0, 4.0, 16.0 };
 

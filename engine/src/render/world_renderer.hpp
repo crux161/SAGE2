@@ -6,6 +6,7 @@
 #pragma once
 #ifdef SAGE2_WITH_GRAPHICS
 #include "../core/jobs.hpp"
+#include "../world/weather.hpp"
 #include "../world/world.hpp"
 #include "atmosphere.hpp"
 #include "ground_pages.hpp"
@@ -19,7 +20,7 @@
 namespace sage2::render {
 
 struct WorldShadersSpv {
-    std::span<const std::uint32_t> reset_cs, expand_cs, args_cs, shadow_cull_cs, ground_page_cs;
+    std::span<const std::uint32_t> reset_cs, expand_cs, args_cs, shadow_cull_cs, ground_page_cs, field_wind_cs, field_marks_cs;
     std::span<const std::uint32_t> shadow_vs, card_vs, card_fs, card_shadow_vs, card_shadow_fs;
     VisBufShadersSpv visbuf;
     LightingShadersSpv lighting;
@@ -50,6 +51,7 @@ class WorldRenderer final : public world::NodeSink {
 public:
     struct Frame {
         world::World* world{};
+        world::FieldBus* fields{};   // never null
         const Sage2Camera* camera{}; // position already relative to the render origin
         const WorldLook* look{};
         const Sage2LightingSettings* lighting{};
@@ -80,7 +82,7 @@ public:
     [[nodiscard]] float usage() const override;
 
     // After the frame fence: counters from the finished frame.
-    void readback(world::World& world, std::uint64_t completed_frame);
+    void readback(world::World& world, world::FieldBus& fields, std::uint64_t completed_frame);
     [[nodiscard]] Sage2Result record(RenderGraph& rg, const Frame& frame);
 
     [[nodiscard]] VisBufPipeline& visbuf() noexcept { return visbuf_; }
@@ -122,6 +124,9 @@ private:
     [[nodiscard]] bool make_shadow_map();
     [[nodiscard]] bool make_ground(std::span<const std::uint32_t> spv);
     void plan_ground(world::WorldPos eye, world::WorldPos origin);
+    [[nodiscard]] bool make_fields(const WorldShadersSpv& spv);
+    void plan_fields(const Frame& frame, world::WorldPos eye, world::WorldPos origin);
+    void record_fields(RenderGraph& rg);
     [[nodiscard]] bool cook_meshes();
     [[nodiscard]] SceneMesh add_mesh(const CookedClusterMesh& mesh);
     void trim_scene_meshes();
@@ -158,6 +163,21 @@ private:
     VkPipeline ground_pipe_{};
     std::uint32_t ground_count_{};
     bool ground_ready_{}, ground_was_ready_{}; // the atlas holds pages; what that was before the last recorded frame
+
+    // M9 field bus: the push field has two copies, one read while the other is written.
+    Image field_push_[2], field_air_, field_marks_;
+    Buf field_ubo_, field_sources_;
+    VkSampler field_clamp_{}, field_wrap_{};
+    VkDescriptorSetLayout field_layout_{};
+    VkPipelineLayout field_pl_{};
+    VkDescriptorSet field_set_[2]{};
+    VkPipeline field_wind_pipe_{}, field_marks_pipe_{};
+    std::array<std::array<std::int64_t, 3>, 3> wind_corner_{}, wind_corner_was_{};
+    std::array<std::array<std::int64_t, 2>, 3> mark_corner_{}, mark_corner_was_{};
+    std::uint32_t field_flip_{};
+    bool field_history_{}, field_history_was_{}, field_images_ready_{}, field_images_were_ready_{}, field_run_{}, field_was_run_{};
+    world::WorldPos field_eye_{};
+    GraphResourceId rg_field_air_{}, rg_field_marks_{};
 
     VkDescriptorSetLayout set_layout_{}, light_layout_{};
     VkDescriptorPool pool_desc_{};

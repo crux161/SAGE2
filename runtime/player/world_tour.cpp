@@ -2,6 +2,7 @@
 // M8 streamed world in the SDL3 player.
 //   --world            fly the world (WASD, mouse, Q/E, Shift; R = ray tracing, 1-5 = biomes)
 //   --m8-self-test     measured 10 km traversal, captures in every biome, RT toggle, multi-focus
+//   --m9-self-test     weather and field bus (field_tour.inl)
 //   --world-shots FILE "name x y z yaw pitch [rt]" per line; a y of "+h" is metres above the ground
 #include "../common/mac_restore.hpp"
 #include "../common/window_support.hpp"
@@ -13,6 +14,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
+#include <cstring>
 #include <fstream>
 #include <functional>
 #include <map>
@@ -594,10 +596,11 @@ void self_test(Tour& tour, const std::filesystem::path& captures, const Sage2Wor
     if (!csv) throw std::runtime_error("cannot write the timeline");
     std::printf("DONE m8 self-test in %.1f s; tools/check_m8_player.py judges %s\n", since(start) + cooked.seconds, (captures / "m8_player_result.json").string().c_str());
 }
+#include "field_tour.inl"
 } // namespace
 
 int run_world_tour(int argc, char** argv) {
-    bool test = false, cook = false, validation = false;
+    bool test = false, field_test = false, cook = false, validation = false;
     int width = 1280, height = 720;
     double speed = 120.0;
     std::string shots, fx;
@@ -607,6 +610,7 @@ int run_world_tour(int argc, char** argv) {
         const std::string arg{argv[i]};
         const bool more = i + 1 < argc;
         if (arg == "--m8-self-test") test = validation = true;
+        else if (arg == "--m9-self-test") field_test = validation = true;
         else if (arg == "--cook") cook = true;
         else if (arg == "--biomes" && more) { biomes = argv[++i]; cook = true; }
         else if (arg == "--validation") validation = true;
@@ -620,7 +624,7 @@ int run_world_tour(int argc, char** argv) {
         else if (arg == "--size" && more) (void)std::sscanf(argv[++i], "%dx%d", &width, &height);
     }
     if (file.empty()) file = captures / "world.sage2world";
-    if (test) { // vsync lowers the GPU clock, which would make the timings meaningless; an explicit setting wins
+    if (test || field_test) { // vsync lowers the GPU clock, which would make the timings meaningless; an explicit setting wins
 #ifdef _WIN32
         if (!std::getenv("SAGE2_PRESENT_IMMEDIATE")) (void)_putenv_s("SAGE2_PRESENT_IMMEDIATE", "1");
 #else
@@ -646,6 +650,7 @@ int run_world_tour(int argc, char** argv) {
         }
         if (!fx.empty()) sage2::window::enable_fx(tour.session, fx);
         if (test) self_test(tour, captures, cooked, speed);
+        else if (field_test) field_self_test(tour, captures);
         else if (!shots.empty()) run_shots(tour, shots, captures);
         else fly(tour);
     } catch (const std::exception& e) { std::fprintf(stderr, "world tour: %s\n", e.what()); result = 1; }

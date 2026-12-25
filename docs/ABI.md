@@ -169,3 +169,9 @@ must be zero. Callbacks must copy any bytes they keep after returning.
 and accumulates double simulation time. `timing_get` returns a copy. No wall
 clock, scheduling or game callback is implied by advancing time in M0.1.
 SQLite, Qt, .NET and Vulkan are not linked by this gate.
+
+## World field bus
+
+[sage2_fields_abi.h](../include/sage2/sage2_fields_abi.h) (version 1, `sage2_get_fields_api`) holds the weather. `Sage2WeatherState` is
+authoritative: it moves only with `physics_step` and `weather_advance`, and an engine that is given a copy continues identically, so it
+can go into a save or to another player as it is. `impulses_add` and the GPU statistics are cosmetic and never change what `sample` returns.

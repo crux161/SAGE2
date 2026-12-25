@@ -416,6 +416,33 @@ sage2_sanitize(world_abi_test)
 add_test(NAME m8.world-abi COMMAND world_abi_test "${CMAKE_CURRENT_BINARY_DIR}/world_abi_test.sageworld")
 set_tests_properties(m8.biome-graph m8.ground-pages m8.world-core m8.world-roadside m8.world-ecology m8.world-streaming m8.world-corruption m8.world-robust m8.world-abi PROPERTIES LABELS m8 TIMEOUT 1800) # ten times slower under the thread sanitizer
 
+# M9 world field bus: authoritative weather, the wind function on both processors, and the C table
+add_executable(weather_test weather_test.cpp "${PROJECT_SOURCE_DIR}/engine/src/world/weather.cpp")
+add_executable(fields_abi_test fields_abi_test.cpp)
+target_link_libraries(fields_abi_test PRIVATE SAGE2::Engine)
+set(SAGE2_M9_TESTS weather_test fields_abi_test)
+add_test(NAME m9.weather COMMAND weather_test)
+add_test(NAME m9.fields-abi COMMAND fields_abi_test)
+if(SAGE2_BUILD_GRAPHICS AND SAGE2_SLANGC)
+    add_executable(field_bus_vk_test field_bus_vk_test.cpp "${PROJECT_SOURCE_DIR}/engine/src/world/weather.cpp")
+    add_dependencies(field_bus_vk_test sage2_shaders)
+    target_link_libraries(field_bus_vk_test PRIVATE volk::volk ${CMAKE_DL_LIBS})
+    target_compile_definitions(field_bus_vk_test PRIVATE SAGE2_VULKAN_LIBRARY="${SAGE2_VULKAN_LIBRARY}")
+    list(APPEND SAGE2_M9_TESTS field_bus_vk_test)
+    add_test(NAME m9.wind-parity COMMAND field_bus_vk_test "${SAGE2_SHADER_DIR}/world_field_parity.compute.spv")
+    set_tests_properties(m9.wind-parity PROPERTIES LABELS m9 ENVIRONMENT "${SAGE2_WINDOW_ENV}" TIMEOUT 60)
+endif()
+foreach(target IN LISTS SAGE2_M9_TESTS)
+    target_include_directories(${target} PRIVATE "${PROJECT_SOURCE_DIR}/engine/src" "${PROJECT_SOURCE_DIR}/include")
+    if(MSVC)
+        target_compile_options(${target} PRIVATE /W4 /WX)
+    else()
+        target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic -Werror -ffp-contract=off -Wno-nullability-completeness -Wno-nullability-extension)
+    endif()
+    sage2_sanitize(${target})
+endforeach()
+set_tests_properties(m9.weather m9.fields-abi PROPERTIES LABELS m9 TIMEOUT 120)
+
 # M7 Toggleable Hybrid Lighting, Shadows, Temporal Pipeline (SVGF + TAA/TAAU) & RT GI tests
 add_executable(hybrid_lighting_test hybrid_lighting_test.cpp "${PROJECT_SOURCE_DIR}/engine/src/render/hybrid_lighting.cpp")
 target_include_directories(hybrid_lighting_test PRIVATE "${PROJECT_SOURCE_DIR}/engine/src" "${PROJECT_SOURCE_DIR}/include")
@@ -470,6 +497,11 @@ if(SAGE2_BUILD_GRAPHICS)
             --shader-dir "${SAGE2_SHADER_DIR}"
             --output "${PROJECT_BINARY_DIR}/captures/m8-sdl")
     set_tests_properties(m8.player-world PROPERTIES LABELS m8 ENVIRONMENT "${SAGE2_WINDOW_ENV}" TIMEOUT 300 RUN_SERIAL TRUE)
+    add_test(NAME m9.player-fields
+        COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tools/check_m9_player.py"
+            --player "$<TARGET_FILE:sage2_player>"
+            --output "${PROJECT_BINARY_DIR}/captures/m9-sdl")
+    set_tests_properties(m9.player-fields PROPERTIES LABELS m9 ENVIRONMENT "${SAGE2_WINDOW_ENV}" TIMEOUT 300 RUN_SERIAL TRUE)
 endif()
 
 if(SAGE2_BUILD_GRAPHICS AND SAGE2_BUILD_EDITOR)

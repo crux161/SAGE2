@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // M8 headless world ABI: guards, cook/open, 64-bit entities, colliders far from the origin, foci, overrides.
 #include <sage2/sage2_world_abi.h>
+#include <sage2/sage2_fields_abi.h>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -149,6 +150,41 @@ int main(int argc, char** argv) {
         Sage2WorldTransform after{};
         ok(world.entity_transform_get(engine, ball, &after), "pose after reset");
         check(after.position.x == back.position.x && after.position.z == back.position.z, "reset does not round");
+    }
+    // M9: a crate pushed along the road slides further when it has iced over, and as far as before once that is gone.
+    {
+        Sage2FieldsApi fields{};
+        ok(sage2_get_fields_api(SAGE2_FIELDS_ABI_VERSION, sizeof fields, &fields), "fields API");
+        Sage2Entity crate{};
+        ok(core.entity_create(engine, &crate), "crate");
+        Sage2PhysicsBodyDesc box{};
+        box.shape_type = SAGE2_SHAPE_BOX; box.motion_type = SAGE2_MOTION_DYNAMIC;
+        box.half_extents = {0.4f, 0.2f, 0.4f}; box.mass = 20.0f; box.friction = 0.8f;
+        Sage2WeatherState dry{}, icy{};
+        ok(fields.weather_state_get(engine, &dry), "weather");
+        icy = dry; icy.ice = 1.0f; icy.temperature_c = icy.target.temperature_c = -10.0f;
+        double slid[3]{};
+        for (int run = 0; run < 3; ++run) {
+            ok(fields.weather_state_set(engine, run == 1 ? &icy : &dry), "set weather");
+            Sage2WorldTransform at{};
+            at.position = {ground.x, ground.y + 0.25, ground.z}; at.rotation.w = 1.0f; at.scale = {1, 1, 1};
+            ok(world.entity_transform_set(engine, crate, &at), "place crate");
+            if (!run) ok(gp.physics_body_add(engine, crate, &box), "crate body");
+            ok(world.entity_transform_get(engine, crate, &at), "crate placed");
+            Sage2Transform pose{};
+            ok(core.transform_get(engine, crate, &pose), "crate pose");
+            const Sage2Vec3 push{5.0f, 0.0f, 0.0f}, none{};
+            ok(gp.physics_reset_pose(engine, crate, &pose, &push, &none), "push crate");
+            for (int i = 0; i < 60; ++i) ok(gp.physics_step(engine, 1.0f / 60.0f), "slide");
+            Sage2WorldTransform end{};
+            ok(world.entity_transform_get(engine, crate, &end), "crate slid");
+            slid[run] = std::hypot(end.position.x - at.position.x, end.position.z - at.position.z);
+        }
+        std::printf("crate slides %.2f m dry, %.2f m on ice, %.2f m dry again\n", slid[0], slid[1], slid[2]);
+        check(slid[1] > slid[0] * 1.5, "ice is slippery");
+        check(std::abs(slid[2] - slid[0]) < 0.05, "dry ground is as it was");
+        ok(gp.physics_body_remove(engine, crate), "remove crate body");
+        ok(core.entity_destroy(engine, crate), "destroy crate");
     }
     // The ball waits for its ground while the camera is 5 km away, and is still there afterwards.
     {

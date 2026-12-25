@@ -12,6 +12,7 @@
 #include <sage2/sage2_lighting_abi.h>
 #include <sage2/sage2_scene_abi.h>
 #include <sage2/sage2_world_abi.h>
+#include <sage2/sage2_fields_abi.h>
 #include <sage2/sage2_fx_abi.h>
 #include <cstdio>
 #include <cstring>
@@ -34,6 +35,7 @@ struct Session {
     Sage2LightingApi lighting{};
     Sage2SceneApi scene{};
     Sage2WorldApi world{};
+    Sage2FieldsApi fields{};
     Sage2FxApi fx{};
     Sage2Engine engine{};
     Session(void (SAGE2_CDECL *callback)(void*, Sage2LogLevel, Sage2StringView) = &log, void* user = nullptr,
@@ -51,6 +53,7 @@ struct Session {
         check(sage2_get_lighting_api(SAGE2_LIGHTING_ABI_VERSION, sizeof(lighting), &lighting), "lighting API");
         check(sage2_get_scene_api(SAGE2_SCENE_ABI_VERSION,sizeof(scene),&scene), "scene import API");
         check(sage2_get_world_api(SAGE2_WORLD_ABI_VERSION, sizeof(world), &world), "world API");
+        check(sage2_get_fields_api(SAGE2_FIELDS_ABI_VERSION, sizeof(fields), &fields), "fields API");
         check(sage2_get_fx_api(SAGE2_FX_ABI_VERSION, sizeof(fx), &fx), "fx API");
         const Sage2EngineConfig config{SAGE2_ABI_VERSION, sizeof(config), max_entities, max_assets, callback, user};
         check(core.create(&config, &engine), "engine create");

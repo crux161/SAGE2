@@ -243,6 +243,7 @@ struct PhysicsWorld::Impl final : public JPH::ContactListener {
     std::mutex contact_mutex;
     std::vector<Sage2ContactEvent> pending_contacts;
     std::atomic<bool> quiesced{false};
+    float ground_friction{1.0f}; // written between steps only
 
     explicit Impl(core::JobSystem* jobs) {
         temp_alloc = std::make_unique<JPH::TempAllocatorImpl>(8 * 1024 * 1024);
@@ -310,15 +311,24 @@ struct PhysicsWorld::Impl final : public JPH::ContactListener {
         }
     }
 
+    // Static bodies that belong to no entity are the streamed world.
+    void weather_ground(const JPH::Body& b1, const JPH::Body& b2, JPH::ContactSettings& settings) const noexcept {
+        if (ground_friction == 1.0f) return;
+        const auto streamed = [this](const JPH::Body& b) { return b.IsStatic() && !body_to_entity.contains(b.GetID().GetIndexAndSequenceNumber()); };
+        if (streamed(b1) || streamed(b2)) settings.mCombinedFriction *= ground_friction;
+    }
+
     void OnContactAdded(const JPH::Body& b1, const JPH::Body& b2,
                         const JPH::ContactManifold& manifold,
-                        JPH::ContactSettings&) override {
+                        JPH::ContactSettings& settings) override {
+        weather_ground(b1, b2, settings);
         record_contact(b1, b2, manifold);
     }
 
     void OnContactPersisted(const JPH::Body& b1, const JPH::Body& b2,
                             const JPH::ContactManifold& manifold,
-                            JPH::ContactSettings&) override {
+                            JPH::ContactSettings& settings) override {
+        weather_ground(b1, b2, settings); // Jolt combines the bodies' own friction anew every step
         if (b1.IsSensor() || b2.IsSensor()) {
             record_contact(b1, b2, manifold);
         }
@@ -510,6 +520,8 @@ Result<void> PhysicsWorld::step(Scene& scene, float fixed_dt, GroundReady ground
     }
     return {};
 }
+
+void PhysicsWorld::set_ground_friction(float scale) noexcept { impl_->ground_friction = scale; }
 
 struct PhysicsWorld::StaticShape {
     GlobalJoltGuard guard; // the shape must not outlive Jolt's allocator/type registry

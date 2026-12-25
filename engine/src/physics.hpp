@@ -56,6 +56,8 @@ public:
     [[nodiscard]] bool raycast(const PrecisePosition& from, math::Vec3 direction, float max_distance, RayHit& out) const;
     // Teleports a body, if the entity has one, without rounding its position.
     void sync_position(Sage2Entity entity, const PrecisePosition& position, const Sage2Quat& rotation) noexcept;
+    // M9: wet, snowy or icy ground. Scales the friction of contacts with the streamed world from the next step on.
+    void set_ground_friction(float scale) noexcept;
     void quiesce() noexcept;
     void destroy_all() noexcept;
 

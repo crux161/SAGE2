@@ -537,14 +537,37 @@ Surface world_material(GpuVisInstance inst, uint2 pixel, float3 wp, float3 wn, f
     if (grounded) ground_contact(wp, view_z, style == 9u ? 0.45 * length(float3(inst.model_r0.y, inst.model_r1.y, inst.model_r2.y)) : 0.5, splat, s);
     return s;
 }
-void world_rain(float3 wp, float rain, float time, inout Surface s) {
+void world_rain(float3 wp, float rain, float gloss, float standing, inout Surface s) {
     if (rain <= 0.01) return;
     float up = smoothstep(0.45, 0.92, s.n.y);
-    float pool = up * smoothstep(0.62 - rain * 0.42, 0.82 - rain * 0.36, wfbm(wp.xz, 56));
+    float pool = up * smoothstep(0.62 - standing * 0.42, 0.82 - standing * 0.36, wfbm(wp.xz, 56)) * saturate(standing * 20.0);
     s.albedo *= lerp(1.0, 0.55, rain * lerp(0.45, 1.0, up));
-    s.rough = lerp(lerp(s.rough, max(0.08, s.rough * 0.40), rain * lerp(0.45, 1.0, up)), 0.045, pool);
+    s.rough = lerp(lerp(s.rough, max(0.08, s.rough * 0.40), gloss * lerp(0.45, 1.0, up)), 0.045, pool);
     s.n = normalize(lerp(s.n, float3(0.0, 1.0, 0.0), pool * 0.9));
-    s.puddle = max(pool, rain * 0.35 * up);
+    s.puddle = max(pool, gloss * 0.35 * up);
+}
+// M9: what the weather and the impulses have left on the ground. Dry, bare ground comes out untouched.
+void world_marks(float3 wp, float user_rain, inout Surface s) {
+    float4 m = field_marks(fields, field_marks_map, field_marks_sampler, wp.xz); // wetness, snow (m), scorch, press
+    bool leaf = s.metal <= -0.5;
+    float grain = wfbm(wp.xz, 56);
+    if (m.z > 0.004) {
+        float burnt = smoothstep(0.0, 0.75, m.z + (grain - 0.5) * 0.35 * step(0.02, m.z));
+        s.albedo = lerp(s.albedo, float3(0.030, 0.027, 0.025), burnt * 0.9); s.rough = lerp(s.rough, 0.95, burnt);
+    }
+    float rain = max(user_rain, m.x);
+    if (leaf) { s.albedo *= 1.0 - 0.25 * rain; s.rough *= 1.0 - 0.35 * rain; }
+    else { // soil drinks what stone would show, and water only stands where the ground is level
+        float standing = fields.weather.y * 0.7 * saturate(m.x * 2.0) * (1.0 - m.z) * smoothstep(0.93, 0.985, s.n.y);
+        world_rain(wp, rain, max(user_rain, m.x * 0.45), max(user_rain, standing), s);
+    }
+    if (m.y > 0.0004) {
+        float lies = smoothstep(leaf ? 0.15 : 0.35, 0.80, s.n.y + (grain - 0.5) * 0.25);
+        float cover = lies * smoothstep(0.0, 0.035, m.y * (0.5 + grain)) * (leaf ? 0.65 : 1.0) * (1.0 - 0.45 * m.w);
+        s.albedo = lerp(s.albedo, float3(0.80, 0.835, 0.885) * (1.0 - 0.25 * m.w), cover);
+        s.rough = lerp(s.rough, 0.78, cover); s.puddle *= 1.0 - cover;
+        if (!leaf) s.metal *= 1.0 - cover;
+    }
 }
 // Analytic sea: a plane, travelling swell, depth absorption and shoreline foam.
 float3 sea_normal(float2 p, float t, float view_z) {
@@ -676,8 +699,7 @@ void gbuffer_main(uint3 tid : SV_DispatchThreadID) {
         // A dark swash band ties the beach to the water.
         float wet = smoothstep(2.4, 0.4, wp.y - ws.sea.x) * step(ws.sea.x - 0.5, wp.y);
         s.albedo *= 1.0 - 0.42 * wet; s.rough = lerp(s.rough, 0.34, wet);
-        if (s.metal > -0.5) world_rain(wp, lubo.params0.x, lubo.cam_pos_time.w, s);
-        else { s.albedo *= 1.0 - 0.25 * lubo.params0.x; s.rough *= 1.0 - 0.35 * lubo.params0.x; }
+        world_marks(wp, lubo.params0.x, s);
     }
     float4 cur = mul_rows(lubo.vp_r, float4(wp, 1.0)), prev = mul_rows(lubo.prev_vp_r, float4(wp, 1.0));
     float2 motion = prev.w > 1e-4 && cur.w > 1e-4 ? (prev.xy / prev.w - cur.xy / cur.w) * 0.5 : float2(0.0, 0.0);

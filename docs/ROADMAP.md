@@ -2,7 +2,7 @@
 
 **Direction:** [SEED.md](../SEED.md), [ADR 0001](decisions/0001-sage2-architecture.md), [ADR 0002](decisions/0002-hybrid-gpu-driven-architecture.md), and [notes/thoughts.md](../notes/thoughts.md). **Ratified:** 2026-12-22.
 **Current delivery:** Milestones 0 to 7 complete on macOS arm64, and the M8 exit gate passed with follow-ups open (bootstrap, M0.1 C++23 core/C11 ABI, M0.2 dual-mode C# host, M0.3 Vulkan 1.3+ player & redesigned SAGE·Lab Qt6 shell, M1 Laura-inspired Vulkan 1.3+ compute path tracer + Look-Dev showcase, M2 Gameplay & Authoring Loop with Roslyn SourceGen/SQLite AssetDB/Jolt/MarbleCourse, M3 Viewport Ray-Picking, 3D Gizmo, Selection Outlines & Playable Native AOT SDL3 Runtime, M4 Physical Atmosphere LUTs, RMF Spline Geometry & GPU Vector HUD, and M5 Work-Stealing JobSystem, Parallel EnTT Phases, Production Vulkan 1.3+ Render Graph, Hardware GPU Profiler & C11 Telemetry ABI — 50/50 `m03` CTests + 13/13 ASan/UBSan + 13/13 ThreadSanitizer passing; Linux/Windows native host execution pending). M6, M7 and M8 are summarised in the table below.
-**Next task:** **M9 — Unified World Field Bus, Reactive Fog, Water & XPBD Cloth/Hair**. The field bus works ([evidence](evidence/M9-FIELD-BUS-2026-12-25.md)); reactive fog is next. LAB.1 has passed ([evidence](evidence/LAB.1-2026-12-25.md)). LAB.2 and the crash reporter of M10.1 touch none of M9's code and may run beside it. Linux and Windows qualification waits for the RTX 2080 Ti test machine. See [M8 acceptance evidence](evidence/M8-2026-12-23.md).
+**Next task:** **M9 — Unified World Field Bus, Reactive Fog, Water & XPBD Cloth/Hair**. The field bus works ([evidence](evidence/M9-FIELD-BUS-2026-12-25.md)); reactive fog is next. LAB.1 and LAB.2 have passed ([evidence](evidence/LAB.2-2026-12-25.md)). LAB.3 and the crash reporter of M10.1 touch none of M9's code and may run beside it. Linux and Windows qualification waits for the RTX 2080 Ti test machine. See [M8 acceptance evidence](evidence/M8-2026-12-23.md).
 
 SAGE v1 remains a frozen C99 reference baseline. SAGE2 is a C++23 engine with
 C#/.NET 10 gameplay, a pure C11 ABI, exclusive Vulkan 1.3+, and the Qt6 Widgets
@@ -33,7 +33,7 @@ evidence rather than unchecked feature breadth.
 | M9 — unified world field bus, reactive fog, 3-tier water & XPBD cloth/hair | In progress; first slice done on macOS arm64, 2026-12-25 | Shared 3D Wind/Velocity & Surface Wetness/Snow clipmaps, Temporal Froxel fog + local GPU Eulerian velocity advection + volumetric clouds, 3-tier water (FFT Ocean + GPU SWE shoreline + proximity-activated GPU FLIP bubble), GPU XPBD cloth & strand hair + Marschner/sheen shading. Field bus: 114/114 CTests, 28/28 ASan/UBSan, 28/28 TSan; [report](evidence/M9-FIELD-BUS-2026-12-25.md) |
 | M10 — gameplay foundation, characters, animation, spatial audio, GPU VFX & 3D crowd AI | Planned; gates M10.1–M10.6 | Crash reporter, console and input map; character controller, volumes and spatial queries; GPU skeletal skinning + IK + Motion Matching + Jolt active ragdoll; spatial 3D audio + occlusion + FDN reverb + stems; modular GPU compute VFX, render-to-texture and HDR output; tiled + 3D volumetric navmesh, perception & tiered crowd/battlefield LOD |
 | M11 — production authoring scale, DDC, prefabs, saves, in-game UI, DCC & packaging | Planned; gates M11.1–M11.8 | Content-addressed DDC and `sage2_cli`, nested prefabs/variants + One-File-Per-Actor world layering in SAGE·Lab, versioned atomic saves and travel, in-game UI and localization, OpenUSD/Alembic/Blender live-link, project export to a finished application, installers for each platform, offline PSO precompile manifests & zero-stutter Native AOT release |
-| LAB — SAGE·Lab workbench (runs beside M9–M11) | In progress; LAB.1 passed on macOS arm64, 2026-12-25; [report](evidence/LAB.1-2026-12-25.md) | Gates LAB.1–LAB.11: standalone project format, C# metadata bridge, language server, code editor, project wizard and templates, 2D support, version control, Radicle, C# and C++ debugging, media tools |
+| LAB — SAGE·Lab workbench (runs beside M9–M11) | In progress; LAB.1 ([report](evidence/LAB.1-2026-12-25.md)) and LAB.2 ([report](evidence/LAB.2-2026-12-25.md)) passed on macOS arm64, 2026-12-25 | Gates LAB.1–LAB.11: standalone project format, C# metadata bridge, language server, code editor, project wizard and templates, 2D support, version control, Radicle, C# and C++ debugging, media tools |
 | OPT — optional modules | Not scheduled; OPT.1–OPT.2 | Portals, mirrors and 3D skyboxes; royalty-free video playback |
 
 Keep all prior CTest and sanitizer gates green as M5–M11 advance. The
@@ -510,7 +510,7 @@ to the massive, vertical, multi-biome open-world architecture required by
 - [ ] A separate process shows the crash and writes one `.zip` with personal paths removed. Player and SAGE·Lab both use it.
 - [ ] Console variables and commands in `engine/src/core/console.*`, exposed through `sage2_console_abi.h`: typed values, flags, completion, commands chained with `|`.
 - [ ] `[Sage2Exec("name")]` in `Sage2.SourceGen` registers C# commands without reflection.
-- [ ] Input map from keys, gamepad and aliases to `Sage2InputState` command frames. User settings are saved as a difference from the shipped defaults.
+- [ ] Input map from keys, gamepad and aliases to `Sage2InputState` command frames. User settings are saved as a difference from the shipped defaults. A project's own actions go into `.sage2/project.meta.json`, which so far lists the engine's three buttons, and from there into `Sage2Inputs`.
 - [ ] Drop-down console and live statistics in the player through `Sage2OverlayApi`; command entry in SAGE·Lab's existing Console page.
 
 **Exit:** a CTest crashes a child process on purpose and finds a complete, valid bundle without a hang. Variables, chained commands and `[Sage2Exec]` work in CoreCLR, after a hot reload, and in Native AOT. A rebound key survives a restart and leaves the shipped file untouched. Crash capture counts only for hosts where it has run.
@@ -737,10 +737,12 @@ This track merges the [C# language server and templates proposal](CSHARP_LSP_AND
 
 ### Gate LAB.2 — metadata bridge, analyzers and quick fixes
 
-- [ ] SAGE·Lab writes `.sage2/project.meta.json` atomically whenever assets, scenes, input actions or biomes change.
-- [ ] `Sage2.SourceGen` turns it into constants (`Sage2Assets`, `Sage2Scenes`, `Sage2Inputs`, `Sage2Biomes`).
-- [ ] New diagnostics: `SAGE2004` unknown asset or scene, `SAGE2005` reflection or code unfit for AOT, `SAGE2006` direct input polling in `fixed_update`.
-- [ ] Quick fixes in a **separate assembly**. They need Roslyn's Workspaces library, which the generator must not reference and which is not among the compiler files the generator builds against now. Pin that package for offline use.
+**Passed on macOS arm64, 2026-12-25:** [report](evidence/LAB.2-2026-12-25.md), [guide](PROJECTS.md#assets-and-scenes-in-scripts). Linux and Windows have not run.
+
+- [x] SAGE·Lab writes `.sage2/project.meta.json` atomically whenever assets or scenes change. Input actions and biomes are the engine's fixed lists; M10.1 adds a project's own actions.
+- [x] `Sage2.SourceGen` turns it into constants (`Sage2Assets`, `Sage2Scenes`, `Sage2Inputs`, `Sage2Biomes`).
+- [x] New diagnostics: `SAGE2004` unknown asset or scene, `SAGE2005` reflection or code unfit for AOT, `SAGE2006` direct input polling in `fixed_update`.
+- [x] Quick fixes in a **separate assembly**, `Sage2.CodeFixes`. They need Roslyn's Workspaces library, which the generator must not reference. No extra package is pinned: the .NET SDK, itself pinned by SHA-512, holds the library in the compiler's own version.
 
 **Exit:** tests cover every diagnostic and fix, identical output from identical input, and no regeneration after an unrelated edit. A renamed asset becomes a compile error at each use.
 

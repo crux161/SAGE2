@@ -30,6 +30,22 @@ public sealed class Sage2InspectAttribute(string label) : Attribute
     public float Step { get; set; } = 0.1f;
 }
 
+/// <summary>On a <c>ulong</c> field of a script: SyncFromEngine sets it to the GUID of this asset, such as
+/// "Tree/Mesh/Leaves". A name the project does not have is a compile error, SAGE2004.</summary>
+[AttributeUsage(AttributeTargets.Field, Inherited = false, AllowMultiple = false)]
+public sealed class Sage2AssetRefAttribute(string id) : Attribute
+{
+    public string Id { get; } = id;
+}
+
+/// <summary>On a <c>string</c> field of a script: SyncFromEngine sets it to the file of this scene, such as
+/// "Main". A name the project does not have is a compile error, SAGE2004.</summary>
+[AttributeUsage(AttributeTargets.Field, Inherited = false, AllowMultiple = false)]
+public sealed class Sage2SceneRefAttribute(string id) : Attribute
+{
+    public string Id { get; } = id;
+}
+
 [StructLayout(LayoutKind.Sequential)]
 public struct Sage2PhysicsBodyDesc
 {

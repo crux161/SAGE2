@@ -24,11 +24,13 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 PLACEHOLDER = '0.0.0-sdk'
+# Description, folder inside the package, extra nuspec lines, and the projects whose output goes in.
 PACKAGES = {
     'Sage2.Bindings': ('C# view of the SAGE2 engine: C ABI structs, function tables and script attributes.',
-                       'lib/net10.0', ''),
-    'Sage2.SourceGen': ('Compile-time registration of SAGE2 scripts and inspector fields.',
-                        'analyzers/dotnet/cs', '<developmentDependency>true</developmentDependency>'),
+                       'lib/net10.0', '', ('Sage2.Bindings',)),
+    'Sage2.SourceGen': ('Compile-time registration of SAGE2 scripts, constants for assets and scenes, checks and quick fixes.',
+                        'analyzers/dotnet/cs', '<developmentDependency>true</developmentDependency>',
+                        ('Sage2.SourceGen', 'Sage2.CodeFixes')),
 }
 parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
 parser.add_argument('--dotnet', type=Path, required=True)
@@ -53,7 +55,7 @@ def run(*command, cwd=ROOT):
 
 def package(output, name, version, files):
     """A NuGet package written by hand: `dotnet pack` puts times and random names into it."""
-    description, _, extra = PACKAGES[name]
+    description, _, extra, _ = PACKAGES[name]
     nuspec = f'''<?xml version="1.0" encoding="utf-8"?>
 <package xmlns="http://schemas.microsoft.com/packaging/2013/05/nuspec.xsd">
   <metadata>
@@ -91,11 +93,13 @@ with tempfile.TemporaryDirectory(prefix='sage2-sdk-') as temporary:
                   '-p:DebugType=none', '-p:IncludeSourceRevisionInInformationalVersion=false', '-p:ContinuousIntegrationBuild=true',
                   '-p:GenerateDocumentationFile=true', '-p:NoWarn=1701%3B1702%3B1591']
     contents = {}
-    for name, (_, folder, _) in PACKAGES.items():
-        project = ROOT / 'sdk/csharp' / name / f'{name}.csproj'
-        run(dotnet, 'restore', project, '--locked-mode', *properties)
-        run(dotnet, 'build', project, '-c', 'Release', '--no-restore', '-o', work / name, *properties)
-        contents[name] = {f'{folder}/{name}.{kind}': (work / name / f'{name}.{kind}').read_bytes() for kind in ('dll', 'xml')}
+    for name, (_, folder, _, projects) in PACKAGES.items():
+        contents[name] = {}
+        for part in projects:
+            project = ROOT / 'sdk/csharp' / part / f'{part}.csproj'
+            run(dotnet, 'restore', project, '--locked-mode', *properties)
+            run(dotnet, 'build', project, '-c', 'Release', '--no-restore', '-o', work / part, *properties)
+            contents[name].update({f'{folder}/{part}.{kind}': (work / part / f'{part}.{kind}').read_bytes() for kind in ('dll', 'xml')})
 
     digest = hashlib.sha256()
     for name in sorted(contents):

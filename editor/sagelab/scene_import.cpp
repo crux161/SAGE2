@@ -295,12 +295,19 @@ QJsonObject captureBundleState(const Sage2EngineApi& core,const Sage2SceneApi& a
     return {{"version",1},{"bundle",directory},{"nodes",records}};
 }
 
+Sage2AssetGuid freeAssetNamespace(const Sage2EngineApi& core,Sage2Engine engine,Sage2AssetGuid wanted) {
+    // The first asset of every import is a material.
+    Sage2AssetHandle taken{};
+    if (wanted && core.asset_find(engine,wanted+1,SAGE2_ASSET_MATERIAL,&taken)!=SAGE2_OK) return wanted;
+    const auto guid=QRandomGenerator::global()->generate64() & UINT64_C(0x7FFFFFFFFFFFFFFF);
+    return guid ? guid : 1;
+}
+
 bool restoreBundleState(const Sage2EngineApi& core,const Sage2SceneApi& api,const Sage2LookDevApi& lookdev,
-    Sage2Engine engine,const QJsonObject& state,ImportedBundle& output,QString& error) {
+    Sage2Engine engine,const QJsonObject& state,ImportedBundle& output,QString& error,Sage2AssetGuid assetNamespace) {
     if (state["version"].toInt()!=1 || !state["nodes"].isArray()) { error="Unsupported bundle state"; return false; }
     ImportedBundle result;
-    const auto guid=QRandomGenerator::global()->generate64() & UINT64_C(0x7FFFFFFFFFFFFFFF);
-    if (!importBundle(api,engine,state["bundle"].toString(),guid ? guid : 1,result,error)) return false;
+    if (!importBundle(api,engine,state["bundle"].toString(),freeAssetNamespace(core,engine,assetNamespace),result,error)) return false;
     auto fail=[&](QString message) { (void)api.unload(engine,result.root); error=std::move(message); return false; };
     auto key=[](const QJsonArray& value) { return QString::fromUtf8(QJsonDocument(value).toJson(QJsonDocument::Compact)); };
     QHash<QString,Sage2Entity> entities;

@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "dependencies": {
+    "net10.0": {
+      "sage2.bindings": {
+        "type": "Project"
+      },
+      "sage2.codefixes": {
+        "type": "Project"
+      },
+      "sage2.sourcegen": {
+        "type": "Project"
+      }
+    }
+  }
+}

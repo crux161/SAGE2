@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Kage · Court of the Hollow Moon</title>
+<style>
+:root{color-scheme:dark;--gold:#e1bc75;--ivory:#f7ecd4;--dim:#96b4ad;--line:#344243}
+*{box-sizing:border-box}
+body{margin:0;background:#081315;color:var(--ivory);font:16px/1.5 system-ui,sans-serif}
+main{max-width:1700px;padding:3.2vw;margin:auto}
+header,.row,.ribbon,nav{display:flex;align-items:center;justify-content:space-between;gap:14px}
+h1,h2{margin:0;line-height:1.18;font:normal clamp(28px,3.1vw,56px)/1.15 Georgia,serif}
+h2{font-size:clamp(24px,2.1vw,40px)}
+small,nav button{font-size:11px;text-transform:uppercase;letter-spacing:.17em;color:var(--gold)}
+header{padding-bottom:24px;border-bottom:1px solid var(--line);margin-bottom:26px}
+b{font-weight:500;color:var(--dim)}
+.row{align-items:start;gap:2vw}
+section{flex:1;min-width:0}
+aside{width:31%}
+button,a{color:inherit;background:none;border:0;font:inherit;cursor:pointer;text-decoration:none}
+button:hover,a:hover,button[aria-current=true]{color:var(--gold)}
+figure{position:relative;margin:0;aspect-ratio:1;overflow:hidden;background:#082e30}
+figure img{width:100%;height:100%;object-fit:cover;display:block}
+figure button{position:absolute;transform:translate(-50%,-50%);border-radius:50%;width:clamp(20px,2vw,32px);padding:0;aspect-ratio:1;background:#091415e6;color:white;border:1px solid #ffdda4;font:12px Georgia}
+figure button[aria-current=true],figure button:hover{background:#ffda90;color:#110b08;box-shadow:0 0 0 4px #ffda9066}
+#plate{width:100%;display:block;aspect-ratio:2048/1200;object-fit:cover}
+.ribbon{padding:10px 0;min-height:43px}
+p{max-width:65ch;color:#b8c8c3;margin:10px 0}
+nav button{border:1px solid var(--line);padding:11px}
+#thumbs{display:grid;grid-template-columns:repeat(auto-fit,minmax(124px,1fr));gap:14px;margin-top:24px}
+#thumbs button{text-align:left;padding:0;line-height:1.2;font-size:13px;color:#c6d4cc}
+#thumbs img{width:100%;display:block;margin-bottom:7px;border-bottom:2px solid transparent;aspect-ratio:1.71;object-fit:cover}
+#thumbs button[aria-current=true] img,#thumbs button:hover img{border-color:var(--gold)}
+#thumbs button[aria-current=true]{color:var(--gold)}
+@media(max-width:810px){.row{display:block}aside{width:100%;max-width:450px;margin:25px auto}header{display:block}nav{justify-content:start;margin-top:16px}.ribbon{flex-wrap:wrap}small{letter-spacing:.1em}}
+</style>
+<main>
+<header><div><small>Meiro &nbsp; / &nbsp; Kage &nbsp; · &nbsp; 影</small>
+<h1>Court of the Hollow Moon</h1></div><nav><button id="prev" aria-label="Previous view">← Back</button><small id="count"></small><button id="next" aria-label="Next view">Next →</button></nav></header>
+<div class="row">
+<section aria-live="polite">
+<a id="full" href="sovereign.jpg"><img id="plate" src="sovereign.jpg" alt="Royal city seen from the south"></a>
+<div class="ribbon"><small id="tag"></small><a id="open" href="sovereign.jpg"><small>Full resolution ↗</small></a></div>
+<h2 id="name"></h2><p id="caption"></p>
+</section>
+<aside>
+<figure id="map"><img src="survey.jpg" alt="Island plan, north up, with the royal axis between the dry walk and the river"></figure>
+<div class="ribbon"><small>North ↑</small><a href="survey.jpg"><small>Survey ↗</small></a></div>
+<p>Choose a numbered point or use the arrow keys. Room markers show the associated precinct.</p>
+</aside></div>
+<div id="thumbs"></div>
+</main>
+<script>
+const views=[
+['sovereign','The royal city','Approach from the south','The central court steps up to the high house. Five smaller courtyard compounds occupy the flanks.'],
+['earth','Under the moon','Earth sightline','The moon and the island rise together. The palace remains level while the stone roots turn against the sky.'],
+['south','Suzaku','South','A vermilion bird opens its wings above the first threshold.',0,-169],
+['veils','Passage of veils','Outer gate · Interior','Four hanging screens narrow the approach to a black dot of shadow.',0,-138],
+['recognition','The succession','Centre','The Kirin stills one forefoot and looks north, toward the empty door.',0,0],
+['witness','The witness','Centre','Gilt tines, scale inlays and whiskers pick up the light around a jade bronze.'],
+['threshold','Looking back','High house · Interior','Seen through a pierced transom, the Kirin meets the gaze of whoever stands in the doorway.',0,26],
+['audience','The vacant seat','High house · Interior','A gold pattern divides the red runner. Rows of candles lead to the eclipsed sun.',0,55],
+['vigil','Chamber of the ordeal','Western court · Interior','A crouching winged figure holds vigil over a censer at the centre of a twelve-spoke web.',-78,-56],
+['tiger','White Tiger walk','West','Dark stone stripes cross a dry ribbon of pale steps beneath the western wall.',-131,7],
+['garden','Black Tortoise','North','A bronze shell stands between the planted garden and the northern rampart.',0,149],
+['spring','The source','Northeast','The high cataract and dragon mouth meet in the same spring basin.',114,139],
+['mirror','Mirror of the spring','Spring precinct · Interior','A black ovoid hangs over the still water beneath a descending ring of points.',143,117],
+['dragon','Azure Dragon','East','The river bends around the terraces on its way from the source to the swimming basin.',117,48],
+['lagoon','The natural pool','Southeast','A broad swimming area opens inside the planted shelf.',96,-78],
+['shelf','The planted shelf','Pool margin','Rushes, floating leaves and flowering lotus mark the shallow regeneration zone.',134,-53],
+['strand','The white strand','Pool margin','The gravel sill opens toward the sand on the southern bank.',94,-137],
+['pavilion','Water gallery','West bank','Trestles carry the gallery across the shallows beneath the high house.',56,-86],
+['grotto','Under the ledge','Shore pavilion · Interior','An enclosed study of the pavilion, with deep arches above the sand and candlelight on the inlet.'],
+['summit','The high house','Royal enclosure','Scroll-shaped bronze standards rise through the eaves of the central shrine.'],
+['survey','Island plan','North up','The cross-axis joins the west walk to the river bridges. The city is drawn in metres.']
+]
+const byId=id=>document.getElementById(id)
+let current=0
+function choose(i){
+current=(i+views.length)%views.length
+const [id,title,section,desc]=views[current]
+byId('plate').src=byId('open').href=byId('full').href=id+'.jpg'
+byId('plate').alt=title
+byId('name').textContent=title
+byId('caption').textContent=desc
+byId('count').textContent=(current+1)+' / '+views.length
+byId('tag').textContent=section
+document.querySelectorAll('button[data-view]').forEach(b=>b.setAttribute('aria-current',String(+b.dataset.view===current)))
+}
+views.forEach(([id,title,section,desc,x,y],i)=>{
+const button=document.createElement('button')
+button.dataset.view=i
+button.title=title
+button.onclick=()=>{choose(i);window.scrollTo(0,0)}
+const img=new Image()
+img.src=id+'.jpg'
+img.alt=''
+button.append(img,document.createTextNode((i+1)+' · '+title))
+byId('thumbs').append(button)
+if(x===undefined)return
+const point=button.cloneNode(false)
+point.textContent=String(i+1)
+point.setAttribute('aria-label',title)
+point.style.left=(50+x*100/(778*1200/2048))+'%'
+point.style.top=(50-y*100/(778*1200/2048))+'%'
+point.onclick=button.onclick
+byId('map').append(point)
+})
+byId('prev').onclick=()=>choose(current-1)
+byId('next').onclick=()=>choose(current+1)
+document.addEventListener('keydown',e=>{if(e.key==='ArrowRight')choose(current+1);if(e.key==='ArrowLeft')choose(current-1)})
+choose(0)
+</script>
+</html>

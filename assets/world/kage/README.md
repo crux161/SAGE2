@@ -1,5 +1,7 @@
 # Kage · 影 · Court of the Hollow Moon
 
+[Explore the floating court and six interiors](previews/moon/index.html) · [Blender scene guide](source/moon/README.md)
+
 ![A dark audience hall and bell tower beyond the lanterns](previews/vista.jpg)
 
 Twenty independent palace, street and spring-house assets for Meiro. Each has

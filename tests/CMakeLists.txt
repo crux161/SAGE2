@@ -556,3 +556,26 @@ if(SAGE2_BUILD_GRAPHICS AND SAGE2_HAS_RESHADE_FX)
             --output "${PROJECT_BINARY_DIR}/captures/fx-sdl")
     set_tests_properties(fx.player PROPERTIES LABELS fx ENVIRONMENT "${SAGE2_WINDOW_ENV}" TIMEOUT 300 RUN_SERIAL TRUE)
 endif()
+
+# LAB.1 standalone projects.
+add_executable(project_test project_test.cpp)
+target_link_libraries(project_test PRIVATE SAGE2::Project)
+target_compile_definitions(project_test PRIVATE SAGE2_TEMPLATE_DIR="${PROJECT_SOURCE_DIR}/templates/core-blank")
+if(MSVC)
+    target_compile_options(project_test PRIVATE /W4 /WX /utf-8)
+else()
+    target_compile_options(project_test PRIVATE -Wall -Wextra -Wpedantic -Werror)
+endif()
+sage2_sanitize(project_test)
+add_test(NAME lab.project-files COMMAND project_test)
+set_tests_properties(lab.project-files PROPERTIES LABELS lab TIMEOUT 120)
+
+if(SAGE2_BUILD_SCRIPTING)
+    # The LAB.1 exit check: a project outside this repository, built without a network.
+    add_test(NAME lab.standalone-project
+        COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tools/check_project.py"
+            --source "${PROJECT_SOURCE_DIR}" --cli "$<TARGET_FILE:sage2_cli>" --player "$<TARGET_FILE:sage2_player>"
+            --sdk "${SAGE2_SDK_DIR}" --dotnet-root "${SAGE2_DOTNET_ROOT}" --rid "${SAGE2_RUNTIME_ID}"
+            --host-dll "${SAGE2_MANAGED_DIR}/host/Sage2.Host.dll")
+    set_tests_properties(lab.standalone-project PROPERTIES LABELS lab TIMEOUT 300)
+endif()

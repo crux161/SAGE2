@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <limits>
 #include <stdexcept>
@@ -283,6 +284,92 @@ void run_m2_coreclr(const std::filesystem::path& root, const std::filesystem::pa
     check(fix.has_log("marble:goal") && fix.has_log("marble:reset"), "M2 CoreCLR goal + reset logs");
     std::puts("PASS M2 CoreCLR: SourceGen persistence across reload, Jolt MarbleCourse, clean ALC unload");
 }
+
+// Runs any project's game library without a window: --run-aot and --run-coreclr.
+struct ProjectRun {
+    inline static ProjectRun* active{};
+    Sage2EngineApi real{}, bridge{};
+    Sage2GameplayApi gameplay{};
+    Sage2Engine engine{};
+    std::vector<Sage2Entity> entities;
+
+    ProjectRun() {
+        ok(sage2_get_engine_api(SAGE2_ABI_VERSION, sizeof(real), &real), "engine API");
+        ok(sage2_get_gameplay_api(SAGE2_GAMEPLAY_ABI_VERSION, sizeof(gameplay), &gameplay), "gameplay API");
+        const Sage2EngineConfig config{SAGE2_ABI_VERSION, sizeof(config), 4096, 4096, &logger, nullptr};
+        ok(real.create(&config, &engine), "engine create");
+        bridge = real;
+        bridge.entity_create = &entity_create;
+        active = this;
+    }
+    ~ProjectRun() { if (engine) (void)real.destroy(engine); active = nullptr; }
+    static void SAGE2_CDECL logger(void*, Sage2LogLevel, Sage2StringView text) noexcept {
+        std::printf("game: %.*s\n", static_cast<int>(text.len), text.data);
+    }
+    static Sage2Result SAGE2_CDECL entity_create(Sage2Engine token, Sage2Entity* out) noexcept {
+        const auto result = active->real.entity_create(token, out);
+        if (result == SAGE2_OK) active->entities.push_back(*out);
+        return result;
+    }
+    void play(const Sage2GameApi& game, unsigned ticks) {
+        constexpr float dt = 1.0f / 60.0f;
+        for (unsigned i = 0; i < ticks; ++i) {
+            ok(real.advance_time(engine, dt), "advance time");
+            ok(game.update(&gameplay, dt), "game update");
+            ok(game.fixed_update(&gameplay, dt), "game fixed update");
+        }
+        Sage2Timing timing{};
+        ok(real.timing_get(engine, &timing), "engine timing");
+        check(timing.tick_index % ticks == 0 && timing.tick_index != 0, "every tick must reach the engine");
+        // Read back from the engine, so this shows what the game really did.
+        for (const auto entity : entities) {
+            Sage2Transform t{};
+            if (real.transform_get(engine, entity, &t) == SAGE2_OK)
+                std::printf("entity %llu at %.4f %.4f %.4f\n", static_cast<unsigned long long>(entity), t.position.x, t.position.y, t.position.z);
+        }
+        ok(gameplay.physics_quiesce(engine), "physics quiesce");
+    }
+    void left_clean() {
+        Sage2Transform t{};
+        for (const auto entity : entities)
+            if (real.transform_get(engine, entity, &t) == SAGE2_OK) std::printf("warning: the game left entity %llu behind\n", static_cast<unsigned long long>(entity));
+        entities.clear();
+    }
+};
+unsigned tick_count(const char* text) {
+    const auto value = std::strtoul(text, nullptr, 10);
+    check(value > 0 && value <= 1000000, "the number of ticks must be 1 to 1000000");
+    return static_cast<unsigned>(value);
+}
+void run_project_aot(const std::filesystem::path& library, unsigned ticks) {
+    ProjectRun run;
+    using GetApi = Sage2Result(SAGE2_CDECL*)(std::uint32_t, std::uint32_t, Sage2GameApi*);
+    const auto get_api = reinterpret_cast<GetApi>(library_symbol(open_library(library), "sage2_game_get_api"));
+    Sage2GameApi game{};
+    ok(get_api(SAGE2_ABI_VERSION, sizeof(game), &game), "game export");
+    ok(sage2_validate_game_api(&game), "game ABI");
+    ok(game.init(&run.gameplay, &run.bridge, run.engine), "game init");
+    run.play(game, ticks);
+    game.shutdown(&run.gameplay);
+    run.left_clean();
+    check(!coreclr_loaded(), "a Native AOT game must not load CoreCLR");
+    std::printf("PASS project (Native AOT): %u ticks, no CoreCLR loaded\n", ticks);
+}
+void run_project_coreclr(const std::filesystem::path& root, const std::filesystem::path& bootstrap,
+                         const std::filesystem::path& assembly, unsigned ticks) {
+    ProjectRun run;
+    CoreClrHost host{root, bootstrap};
+    // Twice: a project must also survive the reload that SAGE·Lab does.
+    for (int pass = 0; pass < 2; ++pass) {
+        ok(host.load(assembly), "load the game assembly");
+        ok(host.initialize(run.bridge, run.engine, &run.gameplay), "game init");
+        run.play(host.game(), ticks);
+        std::uint32_t cycles{};
+        ok(host.unload(&cycles), "unload the game assembly");
+        run.left_clean();
+    }
+    std::printf("PASS project (CoreCLR): %u ticks, twice, with a clean unload after each\n", ticks);
+}
 }
 int main(int argc, char** argv) {
     try {
@@ -305,7 +392,12 @@ int main(int argc, char** argv) {
             run_m2_coreclr(std::filesystem::absolute(argv[2]), std::filesystem::absolute(argv[3]),
                            std::filesystem::absolute(argv[4]), std::filesystem::absolute(argv[5]),
                            std::filesystem::absolute(argv[6]));
-        else throw std::runtime_error("usage: sage2_player --aot LIBRARY | --coreclr DOTNET HOST V1 V2 BAD | --m2-aot LIB MANIFEST | --m2-coreclr DOTNET HOST V1 V2 MANIFEST");
+        else if (argc == 4 && std::string{argv[1]} == "--run-aot")
+            run_project_aot(std::filesystem::absolute(argv[2]), tick_count(argv[3]));
+        else if (argc == 6 && std::string{argv[1]} == "--run-coreclr")
+            run_project_coreclr(std::filesystem::absolute(argv[2]), std::filesystem::absolute(argv[3]),
+                                std::filesystem::absolute(argv[4]), tick_count(argv[5]));
+        else throw std::runtime_error("usage: sage2_player --run-aot LIBRARY TICKS | --run-coreclr DOTNET HOST ASSEMBLY TICKS | --aot LIBRARY | --coreclr DOTNET HOST V1 V2 BAD | --m2-aot LIB MANIFEST | --m2-coreclr DOTNET HOST V1 V2 MANIFEST");
         return 0;
     // libnethost.a brings private type info for std::exception that never matches the one libc++
     // throws on macOS, so the class our own errors use is named first.

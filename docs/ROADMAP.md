@@ -2,7 +2,7 @@
 
 **Direction:** [SEED.md](../SEED.md), [ADR 0001](decisions/0001-sage2-architecture.md), [ADR 0002](decisions/0002-hybrid-gpu-driven-architecture.md), and [notes/thoughts.md](../notes/thoughts.md). **Ratified:** 2026-12-22.
 **Current delivery:** Milestones 0 to 7 complete on macOS arm64, and the M8 exit gate passed with follow-ups open (bootstrap, M0.1 C++23 core/C11 ABI, M0.2 dual-mode C# host, M0.3 Vulkan 1.3+ player & redesigned SAGE·Lab Qt6 shell, M1 Laura-inspired Vulkan 1.3+ compute path tracer + Look-Dev showcase, M2 Gameplay & Authoring Loop with Roslyn SourceGen/SQLite AssetDB/Jolt/MarbleCourse, M3 Viewport Ray-Picking, 3D Gizmo, Selection Outlines & Playable Native AOT SDL3 Runtime, M4 Physical Atmosphere LUTs, RMF Spline Geometry & GPU Vector HUD, and M5 Work-Stealing JobSystem, Parallel EnTT Phases, Production Vulkan 1.3+ Render Graph, Hardware GPU Profiler & C11 Telemetry ABI — 50/50 `m03` CTests + 13/13 ASan/UBSan + 13/13 ThreadSanitizer passing; Linux/Windows native host execution pending). M6, M7 and M8 are summarised in the table below.
-**Next task:** **M9 — Unified World Field Bus, Reactive Fog, Water & XPBD Cloth/Hair**. The field bus works ([evidence](evidence/M9-FIELD-BUS-2026-12-25.md)); reactive fog is next. LAB.1, LAB.2 and the crash reporter of M10.1 touch none of M9's code and may run beside it. Linux and Windows qualification waits for the RTX 2080 Ti test machine. See [M8 acceptance evidence](evidence/M8-2026-12-23.md).
+**Next task:** **M9 — Unified World Field Bus, Reactive Fog, Water & XPBD Cloth/Hair**. The field bus works ([evidence](evidence/M9-FIELD-BUS-2026-12-25.md)); reactive fog is next. LAB.1 has passed ([evidence](evidence/LAB.1-2026-12-25.md)). LAB.2 and the crash reporter of M10.1 touch none of M9's code and may run beside it. Linux and Windows qualification waits for the RTX 2080 Ti test machine. See [M8 acceptance evidence](evidence/M8-2026-12-23.md).
 
 SAGE v1 remains a frozen C99 reference baseline. SAGE2 is a C++23 engine with
 C#/.NET 10 gameplay, a pure C11 ABI, exclusive Vulkan 1.3+, and the Qt6 Widgets
@@ -33,7 +33,7 @@ evidence rather than unchecked feature breadth.
 | M9 — unified world field bus, reactive fog, 3-tier water & XPBD cloth/hair | In progress; first slice done on macOS arm64, 2026-12-25 | Shared 3D Wind/Velocity & Surface Wetness/Snow clipmaps, Temporal Froxel fog + local GPU Eulerian velocity advection + volumetric clouds, 3-tier water (FFT Ocean + GPU SWE shoreline + proximity-activated GPU FLIP bubble), GPU XPBD cloth & strand hair + Marschner/sheen shading. Field bus: 114/114 CTests, 28/28 ASan/UBSan, 28/28 TSan; [report](evidence/M9-FIELD-BUS-2026-12-25.md) |
 | M10 — gameplay foundation, characters, animation, spatial audio, GPU VFX & 3D crowd AI | Planned; gates M10.1–M10.6 | Crash reporter, console and input map; character controller, volumes and spatial queries; GPU skeletal skinning + IK + Motion Matching + Jolt active ragdoll; spatial 3D audio + occlusion + FDN reverb + stems; modular GPU compute VFX, render-to-texture and HDR output; tiled + 3D volumetric navmesh, perception & tiered crowd/battlefield LOD |
 | M11 — production authoring scale, DDC, prefabs, saves, in-game UI, DCC & packaging | Planned; gates M11.1–M11.8 | Content-addressed DDC and `sage2_cli`, nested prefabs/variants + One-File-Per-Actor world layering in SAGE·Lab, versioned atomic saves and travel, in-game UI and localization, OpenUSD/Alembic/Blender live-link, project export to a finished application, installers for each platform, offline PSO precompile manifests & zero-stutter Native AOT release |
-| LAB — SAGE·Lab workbench (runs beside M9–M11) | Planned; gates LAB.1–LAB.11 | Standalone project format, C# metadata bridge, language server, code editor, project wizard and templates, 2D support, version control, Radicle, C# and C++ debugging, media tools |
+| LAB — SAGE·Lab workbench (runs beside M9–M11) | In progress; LAB.1 passed on macOS arm64, 2026-12-25; [report](evidence/LAB.1-2026-12-25.md) | Gates LAB.1–LAB.11: standalone project format, C# metadata bridge, language server, code editor, project wizard and templates, 2D support, version control, Radicle, C# and C++ debugging, media tools |
 | OPT — optional modules | Not scheduled; OPT.1–OPT.2 | Portals, mirrors and 3D skyboxes; royalty-free video playback |
 
 Keep all prior CTest and sanitizer gates green as M5–M11 advance. The
@@ -93,7 +93,7 @@ M0/M1/M2 are a separate sequence.
 
 ### 2D development: SAGE v1 is upstream
 
-Decided by the project owner, 2026-12-25. New 2D features are developed in [SAGE v1](https://github.com/crux161/sage), and SAGE2 takes them from there.
+Decided by the project owner, 2026-12-25. New 2D features are developed in [SAGE v1](https://github.com/crux161/sage), and SAGE2 takes them from there and upgrades them. SAGE v1 is to SAGE2 what CentOS Stream is to its downstream: work lands there first.
 
 - **Stays the same:** `legacy/sage` is a pinned, read-only copy. Nobody edits it here, and the default build never needs it.
 - **To take new 2D work:** move the pin on purpose, in its own commit, together with [sage1-baseline.json](migration/sage1-baseline.json), which the bootstrap check compares. Then port the change and its tests, naming the v1 commit it came from.
@@ -587,10 +587,10 @@ to the massive, vertical, multi-biome open-world architecture required by
 
 #### Gate M11.1 — derived data cache and command line (includes P15)
 
-**Entry:** LAB.5, which creates `sage2_cli` with its `new` command.
+**Entry:** LAB.1, which created `sage2_cli` with `new`, `check` and `build`, and LAB.5, which adds templates.
 
 - [ ] Content-addressed derived data cache keyed by source hash, cooker version, settings, and target profile (local + shared filesystem cache, corruption recovery) feeding M6 Cluster-DAG, virtual texture, and biome cooks.
-- [ ] `sage2_cli` commands `cook`, `export`, `validate-scene`, `nav-bake` and `collision-probe`: no prompts, fixed exit codes, JSON messages.
+- [ ] More `sage2_cli` commands: `cook`, `export`, `validate-scene`, `nav-bake` and `collision-probe`: no prompts, fixed exit codes, JSON messages.
 
 **Exit:** a second cook does no work, one changed asset recooks only what depends on it, and a damaged cache entry is rebuilt. Cached and clean cooks are identical to the byte.
 
@@ -716,7 +716,7 @@ This track merges the [C# language server and templates proposal](CSHARP_LSP_AND
 | LAB.2 | Metadata bridge, analyzers, quick fixes | LAB.1 | L1 |
 | LAB.3 | Shared JSON-RPC transport and language server client | LAB.2 | W0, L2 |
 | LAB.4 | Code editor and save–build–reload | LAB.3 | W1, L3 |
-| LAB.5 | Project wizard, first templates, `sage2_cli new` | LAB.3 | L4, W2 |
+| LAB.5 | Project wizard and first templates | LAB.3 | L4, W2 |
 | LAB.6 | 2D support and remaining templates | LAB.5, M10.2 | L5 |
 | LAB.7 | Git and Jujutsu | LAB.4 | W3 |
 | LAB.8 | Radicle | LAB.7 | W3 |
@@ -726,10 +726,12 @@ This track merges the [C# language server and templates proposal](CSHARP_LSP_AND
 
 ### Gate LAB.1 — standalone project format
 
-- [ ] `sage2.project.json` with a versioned schema, including room for the export and installer settings of M11.6 and M11.7, and a parser and validator shared by SAGE·Lab and command-line tools.
-- [ ] Package `Sage2.Bindings` and `Sage2.SourceGen` into a local, repeatable package feed, so projects need no path into this repository.
-- [ ] **Open Project** and **Recent Projects** in SAGE·Lab load the start scene and the project's own scripts.
-- [ ] Generated projects keep the AOT and trim analyzers, warnings as errors and locked restores.
+**Passed on macOS arm64, 2026-12-25:** [report](evidence/LAB.1-2026-12-25.md), [guide](PROJECTS.md). Linux and Windows have not run.
+
+- [x] `sage2.project.json` with a versioned schema, including room for the export and installer settings of M11.6 and M11.7, and a parser and validator shared by SAGE·Lab and command-line tools.
+- [x] Package `Sage2.Bindings` and `Sage2.SourceGen` into a local, repeatable package feed, so projects need no path into this repository.
+- [x] **Open Project** and **Recent Projects** in SAGE·Lab load the start scene and the project's own scripts.
+- [x] Generated projects keep the AOT and trim analyzers, warnings as errors and locked restores.
 
 **Exit:** a CTest creates a project outside the source tree, builds it offline for CoreCLR and Native AOT, and runs 60 ticks in each. The AOT output links neither SQLite nor CoreCLR.
 
@@ -763,12 +765,12 @@ This gate goes straight to Scintilla. The simpler `QPlainTextEdit` editor of pro
 
 **Exit:** a live capture shows an inspector range broken, underlined, fixed by quick fix, saved and reloaded, with the inspector updated and no surviving old assembly. The license and Qt linkage audits pass, including a test that a planted QScintilla header is refused.
 
-### Gate LAB.5 — project wizard, first templates and `sage2_cli new`
+### Gate LAB.5 — project wizard and first templates
 
-- [ ] One template format under `templates/`, usable by the wizard, `sage2_cli new` and `dotnet new`.
+- [ ] Extend the template format that LAB.1 started with `templates/core-blank`, so that the wizard, `sage2_cli new` and `dotnet new` can all use it.
 - [ ] Wizard steps: template, name and folder, technical choices, optional version control (`git init` or `jj git init` only; remotes come with LAB.7), and a review of the files to be written. Cancelling or failing leaves nothing behind.
-- [ ] `sage2_cli` with `new`, giving the same result as the wizard.
-- [ ] Five templates that use only what the engine already has: `core-blank`, `3d-third-person`, `3d-open-world`, `3d-vehicle-spline` and `2d-vector-arcade`. The proposal's sixth, `25d-side-scroller`, needs the plane constraint and moves to LAB.6.
+- [ ] `sage2_cli new` chooses among the templates and gives the same result as the wizard.
+- [ ] Four more templates that use only what the engine already has: `3d-third-person`, `3d-open-world`, `3d-vehicle-spline` and `2d-vector-arcade`. The proposal's sixth, `25d-side-scroller`, needs the plane constraint and moves to LAB.6.
 
 **Exit:** every template is created in a temporary folder, builds for CoreCLR and Native AOT without warnings, runs 60 ticks, survives a reload and opens with no diagnostics. Wizard and command line write identical files.
 

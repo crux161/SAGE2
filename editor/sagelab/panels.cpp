@@ -215,6 +215,13 @@ void Outliner::setEntities(const std::vector<EntityView>& entities, Sage2Entity 
     syncing_ = false;
 }
 
+void Outliner::setTitle(const QString& title) {
+    syncing_ = true;
+    root_->setText(0, title);
+    syncing_ = false;
+}
+QString Outliner::title() const { return root_->text(0); }
+
 void Outliner::select(Sage2Entity entity) {
     syncing_ = true;
     for (QTreeWidgetItemIterator it(tree_); *it; ++it)

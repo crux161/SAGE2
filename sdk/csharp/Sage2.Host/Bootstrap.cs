@@ -78,7 +78,9 @@ public static unsafe class Bootstrap
             // The single reflective factory is isolated to this JIT-only tool.
             // Gameplay and bindings contain no reflection; the factory delegate
             // and MethodInfo never escape this noninlineable frame.
-            Type type = assembly.GetType("Sage2.SampleGame.EntryPoint", throwOnError: true)!;
+            Type type = assembly.GetCustomAttribute<Sage2GameAttribute>()?.EntryPoint
+                ?? throw new InvalidOperationException("The assembly has no [assembly: Sage2Game(typeof(...))]");
+            if (type.Assembly != assembly) throw new InvalidOperationException("The game entry point must be in the game assembly");
             MethodInfo method = type.GetMethod("Create", BindingFlags.Public | BindingFlags.Static)
                 ?? throw new MissingMethodException("Game factory not found");
             var factory = method.CreateDelegate<Func<Sage2GameApi>>();

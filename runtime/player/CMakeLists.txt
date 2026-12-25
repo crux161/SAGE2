@@ -57,6 +57,7 @@ if(SAGE2_BUILD_GRAPHICS)
     target_compile_definitions(sage2_player PRIVATE SAGE2_WITH_GRAPHICS SAGE2_VULKAN_LIBRARY="${SAGE2_VULKAN_LIBRARY}"
         SAGE2_FX_DIR="${PROJECT_SOURCE_DIR}/shaders/fx")
     set_target_properties(sage2_player PROPERTIES MACOSX_BUNDLE TRUE MACOSX_BUNDLE_GUI_IDENTIFIER org.sage2.player)
+    sage2_bundle_icon(sage2_player "${PROJECT_SOURCE_DIR}/resources/icons/sage2.icns")
 endif()
 
 if(SAGE2_BUILD_GRAPHICS)

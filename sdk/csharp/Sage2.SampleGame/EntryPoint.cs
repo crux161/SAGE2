@@ -3,6 +3,8 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Sage2.Bindings;
 
+[assembly: Sage2Game(typeof(Sage2.SampleGame.EntryPoint))]
+
 namespace Sage2.SampleGame;
 
 // The exact same source is JIT-loaded and Native AOT-published. No reflection,

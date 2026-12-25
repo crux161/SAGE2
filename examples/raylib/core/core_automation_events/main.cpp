@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Zlib
 // Altered SAGE2 port of raylib examples/core/core_automation_events.c (914034f1880b).
+// Example based on 2d_camera_platformer example by arvyy (@arvyy)
 // Copyright (c) 2023-2025 Ramon Santamaria (@raysan5)
 // Original license notice in ../../LICENSE.
 #include "core.hpp"

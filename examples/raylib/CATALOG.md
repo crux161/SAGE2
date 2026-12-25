@@ -1,6 +1,6 @@
 # raylib example inventory
 
-58 ported · 169 pending · 227 total
+97 ported · 130 pending · 227 total
 
 [Pinned upstream examples](https://github.com/raysan5/raylib/tree/914034f1880b53e8c861a7dc68762e7655f2192d/examples) · [Build and controls](README.md)
 
@@ -153,53 +153,53 @@ Checked entries link to independent SAGE2 projects. Unchecked entries record ups
 - [ ] `shaders/shaders_texture_waves.c`
 - [ ] `shaders/shaders_vertex_displacement.c`
 
-## shapes (6/45)
+## shapes (45/45)
 
-- [ ] `shapes/shapes_ball_physics.c`
-- [ ] `shapes/shapes_basic_shapes.c`
+- [x] [`shapes/shapes_ball_physics.c`](shapes/shapes_ball_physics/main.cpp)
+- [x] [`shapes/shapes_basic_shapes.c`](shapes/shapes_basic_shapes/main.cpp)
 - [x] [`shapes/shapes_bouncing_ball.c`](shapes/shapes_bouncing_ball/main.cpp)
-- [ ] `shapes/shapes_bullet_hell.c`
-- [ ] `shapes/shapes_circle_sector_drawing.c`
-- [ ] `shapes/shapes_clock_of_clocks.c`
+- [x] [`shapes/shapes_bullet_hell.c`](shapes/shapes_bullet_hell/main.cpp)
+- [x] [`shapes/shapes_circle_sector_drawing.c`](shapes/shapes_circle_sector_drawing/main.cpp)
+- [x] [`shapes/shapes_clock_of_clocks.c`](shapes/shapes_clock_of_clocks/main.cpp)
 - [x] [`shapes/shapes_collision_area.c`](shapes/shapes_collision_area/main.cpp)
-- [ ] `shapes/shapes_colors_palette.c`
-- [ ] `shapes/shapes_dashed_line.c`
-- [ ] `shapes/shapes_digital_clock.c`
+- [x] [`shapes/shapes_colors_palette.c`](shapes/shapes_colors_palette/main.cpp)
+- [x] [`shapes/shapes_dashed_line.c`](shapes/shapes_dashed_line/main.cpp)
+- [x] [`shapes/shapes_digital_clock.c`](shapes/shapes_digital_clock/main.cpp)
 - [x] [`shapes/shapes_double_pendulum.c`](shapes/shapes_double_pendulum/main.cpp)
-- [ ] `shapes/shapes_drag_puzzle.c`
-- [ ] `shapes/shapes_easings_ball.c`
-- [ ] `shapes/shapes_easings_box.c`
-- [ ] `shapes/shapes_easings_rectangles.c`
-- [ ] `shapes/shapes_easings_testbed.c`
-- [ ] `shapes/shapes_ellipse_collision.c`
+- [x] [`shapes/shapes_drag_puzzle.c`](shapes/shapes_drag_puzzle/main.cpp)
+- [x] [`shapes/shapes_easings_ball.c`](shapes/shapes_easings_ball/main.cpp)
+- [x] [`shapes/shapes_easings_box.c`](shapes/shapes_easings_box/main.cpp)
+- [x] [`shapes/shapes_easings_rectangles.c`](shapes/shapes_easings_rectangles/main.cpp)
+- [x] [`shapes/shapes_easings_testbed.c`](shapes/shapes_easings_testbed/main.cpp)
+- [x] [`shapes/shapes_ellipse_collision.c`](shapes/shapes_ellipse_collision/main.cpp)
 - [x] [`shapes/shapes_following_eyes.c`](shapes/shapes_following_eyes/main.cpp)
-- [ ] `shapes/shapes_hilbert_curve.c`
-- [ ] `shapes/shapes_kaleidoscope.c`
+- [x] [`shapes/shapes_hilbert_curve.c`](shapes/shapes_hilbert_curve/main.cpp)
+- [x] [`shapes/shapes_kaleidoscope.c`](shapes/shapes_kaleidoscope/main.cpp)
 - [x] [`shapes/shapes_lines_bezier.c`](shapes/shapes_lines_bezier/main.cpp)
-- [ ] `shapes/shapes_lines_drawing.c`
-- [ ] `shapes/shapes_logo_raylib.c`
-- [ ] `shapes/shapes_logo_raylib_anim.c`
-- [ ] `shapes/shapes_math_angle_rotation.c`
-- [ ] `shapes/shapes_math_sine_cosine.c`
-- [ ] `shapes/shapes_mouse_trail.c`
-- [ ] `shapes/shapes_outlines_testbed.c`
-- [ ] `shapes/shapes_outlines_thickness.c`
-- [ ] `shapes/shapes_penrose_tile.c`
-- [ ] `shapes/shapes_pie_chart.c`
-- [ ] `shapes/shapes_polygon_lines.c`
-- [ ] `shapes/shapes_rectangle_advanced.c`
+- [x] [`shapes/shapes_lines_drawing.c`](shapes/shapes_lines_drawing/main.cpp)
+- [x] [`shapes/shapes_logo_raylib.c`](shapes/shapes_logo_raylib/main.cpp)
+- [x] [`shapes/shapes_logo_raylib_anim.c`](shapes/shapes_logo_raylib_anim/main.cpp)
+- [x] [`shapes/shapes_math_angle_rotation.c`](shapes/shapes_math_angle_rotation/main.cpp)
+- [x] [`shapes/shapes_math_sine_cosine.c`](shapes/shapes_math_sine_cosine/main.cpp)
+- [x] [`shapes/shapes_mouse_trail.c`](shapes/shapes_mouse_trail/main.cpp)
+- [x] [`shapes/shapes_outlines_testbed.c`](shapes/shapes_outlines_testbed/main.cpp)
+- [x] [`shapes/shapes_outlines_thickness.c`](shapes/shapes_outlines_thickness/main.cpp)
+- [x] [`shapes/shapes_penrose_tile.c`](shapes/shapes_penrose_tile/main.cpp)
+- [x] [`shapes/shapes_pie_chart.c`](shapes/shapes_pie_chart/main.cpp)
+- [x] [`shapes/shapes_polygon_lines.c`](shapes/shapes_polygon_lines/main.cpp)
+- [x] [`shapes/shapes_rectangle_advanced.c`](shapes/shapes_rectangle_advanced/main.cpp)
 - [x] [`shapes/shapes_rectangle_scaling.c`](shapes/shapes_rectangle_scaling/main.cpp)
-- [ ] `shapes/shapes_recursive_tree.c`
-- [ ] `shapes/shapes_ring_drawing.c`
-- [ ] `shapes/shapes_rlgl_color_wheel.c`
-- [ ] `shapes/shapes_rlgl_triangle.c`
-- [ ] `shapes/shapes_rounded_rectangle_drawing.c`
-- [ ] `shapes/shapes_simple_particles.c`
-- [ ] `shapes/shapes_splines_drawing.c`
-- [ ] `shapes/shapes_starfield_effect.c`
-- [ ] `shapes/shapes_top_down_lights.c`
-- [ ] `shapes/shapes_triangle_strip.c`
-- [ ] `shapes/shapes_vector_angle.c`
+- [x] [`shapes/shapes_recursive_tree.c`](shapes/shapes_recursive_tree/main.cpp)
+- [x] [`shapes/shapes_ring_drawing.c`](shapes/shapes_ring_drawing/main.cpp)
+- [x] [`shapes/shapes_rlgl_color_wheel.c`](shapes/shapes_rlgl_color_wheel/main.cpp)
+- [x] [`shapes/shapes_rlgl_triangle.c`](shapes/shapes_rlgl_triangle/main.cpp)
+- [x] [`shapes/shapes_rounded_rectangle_drawing.c`](shapes/shapes_rounded_rectangle_drawing/main.cpp)
+- [x] [`shapes/shapes_simple_particles.c`](shapes/shapes_simple_particles/main.cpp)
+- [x] [`shapes/shapes_splines_drawing.c`](shapes/shapes_splines_drawing/main.cpp)
+- [x] [`shapes/shapes_starfield_effect.c`](shapes/shapes_starfield_effect/main.cpp)
+- [x] [`shapes/shapes_top_down_lights.c`](shapes/shapes_top_down_lights/main.cpp)
+- [x] [`shapes/shapes_triangle_strip.c`](shapes/shapes_triangle_strip/main.cpp)
+- [x] [`shapes/shapes_vector_angle.c`](shapes/shapes_vector_angle/main.cpp)
 
 ## text (3/17)
 

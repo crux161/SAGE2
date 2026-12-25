@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Zlib
 // Altered SAGE2 port of raylib examples/core/core_input_virtual_controls.c (914034f1880b).
 // Example contributed by GreenSnakeLinux (@GreenSnakeLinux),
+// reviewed by Ramon Santamaria (@raysan5), oblerion (@oblerion) and danilwhale (@danilwhale)
 // Copyright (c) 2024-2025 GreenSnakeLinux (@GreenSnakeLinux) and Ramon Santamaria (@raysan5)
 // Original license notice in ../../LICENSE.
 #include "core.hpp"

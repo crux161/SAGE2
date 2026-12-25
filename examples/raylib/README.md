@@ -1,8 +1,8 @@
 # raylib examples for SAGE2
 
-[58 independent ports · 169 remaining](CATALOG.md). Each project has its own CMake entry point, `main.cpp`, interactive window and behavioral test. Open a project directory directly or build the collection. The main SAGE2 build is unchanged.
+[97 independent ports · 130 remaining](CATALOG.md). Each project has its own CMake entry point, `main.cpp`, interactive window and behavioral test. Open a project directory directly or build the collection. The main SAGE2 build is unchanged.
 
-All 49 core examples are available. The [inventory](CATALOG.md) also tracks the shapes and text ports and the remaining categories.
+All 49 core and 45 shapes examples are available, along with three text examples. See the [inventory](CATALOG.md) for the remaining work.
 
 ## Run one
 
@@ -28,10 +28,11 @@ ctest --test-dir build/ports --output-on-failure
 
 Leave `SAGE2_EXAMPLE_WINDOWS` off for display-free tests. Each executable accepts `--test` to run its state checks and submit overlay batches at two scales through the SAGE2 ABI. The collection also checks the inventory and notice. Window tests run serially with `--capture frame.ppm`, advance 72 simulated steps, present three frames and check dimensions, background coverage and foreground contrast in the Vulkan readback. The resizable examples also request a native window resize. Each capture stays in that project's build directory. Scripted input exercises the state machines. Physical multitouch, controller vibration, monitor switching and exclusive fullscreen require separate hardware checks.
 
-To run the core group alone in a configured collection build, use the following command.
+To run just one category in a configured collection build, choose its command below.
 
 ```sh
 ctest --test-dir build/ports -R '^raylib[.](window[.])?core_' --output-on-failure
+ctest --test-dir build/ports -R '^raylib[.](window[.])?shapes_' --output-on-failure
 ```
 
 ## Controls
@@ -92,12 +93,51 @@ Escape closes the window except in the confirmation example. On macOS the clipbo
 
 | Shapes | Interaction |
 | --- | --- |
+| [shapes_ball_physics](shapes/shapes_ball_physics/main.cpp) | Drag and throw balls. Right click spawns one, Ctrl + right drag spawns continuously, middle click shakes and the wheel changes gravity. |
+| [shapes_basic_shapes](shapes/shapes_basic_shapes/main.cpp) | Compare filled, gradient and outlined primitives and watch the rotating hexagon. |
 | [shapes_bouncing_ball](shapes/shapes_bouncing_ball/main.cpp) | Space pauses. G toggles gravity. |
+| [shapes_bullet_hell](shapes/shapes_bullet_hell/main.cpp) | Arrows or WASD adjust rows and speed. Z/X change the interval. Hold Space to change rotation, Enter toggles outlines and C clears. |
+| [shapes_circle_sector_drawing](shapes/shapes_circle_sector_drawing/main.cpp) | Drag angle, radius and segment sliders to compare automatic and manual tessellation. |
+| [shapes_clock_of_clocks](shapes/shapes_clock_of_clocks/main.cpp) | Space changes between 12 and 24 hours. Watch the hands form six local time digits. |
 | [shapes_collision_area](shapes/shapes_collision_area/main.cpp) | Move the blue square. Space freezes the gold rectangle. |
+| [shapes_colors_palette](shapes/shapes_colors_palette/main.cpp) | Hover a swatch or hold Space to reveal all names. |
+| [shapes_dashed_line](shapes/shapes_dashed_line/main.cpp) | Up/Down set dash length. Left/Right set the gap. C cycles colors. |
+| [shapes_digital_clock](shapes/shapes_digital_clock/main.cpp) | Space switches between seven-segment digits and analog hands. |
 | [shapes_double_pendulum](shapes/shapes_double_pendulum/main.cpp) | Watch the two coupled arms and fading endpoint trail. |
+| [shapes_drag_puzzle](shapes/shapes_drag_puzzle/main.cpp) | Drag each piece into the matching outline. |
+| [shapes_easings_ball](shapes/shapes_easings_ball/main.cpp) | R restarts the current stage. Enter replays the completed slide, expansion and fade. |
+| [shapes_easings_box](shapes/shapes_easings_box/main.cpp) | Space resets the drop, bounce, spin, stretch and fade. |
+| [shapes_easings_rectangles](shapes/shapes_easings_rectangles/main.cpp) | Space replays the shrinking grid after it finishes. |
+| [shapes_easings_testbed](shapes/shapes_easings_testbed/main.cpp) | Left/Right choose X motion and Up/Down choose Y. Q/W and A/S change duration. Enter plays or pauses, T toggles the time limit and Space resets. |
+| [shapes_ellipse_collision](shapes/shapes_ellipse_collision/main.cpp) | A or B chooses the ellipse that follows the pointer. Check overlap and point containment. |
 | [shapes_following_eyes](shapes/shapes_following_eyes/main.cpp) | Move the pointer inside and beyond each eye. |
+| [shapes_hilbert_curve](shapes/shapes_hilbert_curve/main.cpp) | Set order, size and thickness. Toggle animation to trace one step per frame or show the whole curve. |
+| [shapes_kaleidoscope](shapes/shapes_kaleidoscope/main.cpp) | Draw with the left button. Use < and > to step through mirrored strokes or Reset to clear. |
 | [shapes_lines_bezier](shapes/shapes_lines_bezier/main.cpp) | Drag either endpoint to change the cubic curve. |
+| [shapes_lines_drawing](shapes/shapes_lines_drawing/main.cpp) | Left drag paints, right drag erases, middle click clears and the wheel changes width. |
+| [shapes_logo_raylib](shapes/shapes_logo_raylib/main.cpp) | Inspect the centered square and typeset wordmark. |
+| [shapes_logo_raylib_anim](shapes/shapes_logo_raylib_anim/main.cpp) | Watch the border grow and letters appear. R replays after the fade. |
+| [shapes_math_angle_rotation](shapes/shapes_math_angle_rotation/main.cpp) | Compare the moving radius with four fixed angles. |
+| [shapes_math_sine_cosine](shapes/shapes_math_sine_cosine/main.cpp) | Pause and scrub the angle to compare projections, waves and trigonometric values. |
+| [shapes_mouse_trail](shapes/shapes_mouse_trail/main.cpp) | Move the pointer to leave a shrinking trail. |
+| [shapes_outlines_testbed](shapes/shapes_outlines_testbed/main.cpp) | Adjust outline and shape sliders to compare single-pixel, world and screen widths. Drag or use WASD to pan. Wheel or Up/Down zoom. C recenters and Z resets zoom. |
+| [shapes_outlines_thickness](shapes/shapes_outlines_thickness/main.cpp) | Slide across zero to move the stroke inside or outside each boundary. |
+| [shapes_penrose_tile](shapes/shapes_penrose_tile/main.cpp) | Up/Down change the generation and restart the turtle drawing. |
+| [shapes_pie_chart](shapes/shapes_pie_chart/main.cpp) | Set the slice count, edit labels and drag values. Hover slices and toggle values, percentages or a donut hole. |
+| [shapes_polygon_lines](shapes/shapes_polygon_lines/main.cpp) | Up/Down adjust the outlines of rotating polygons. |
+| [shapes_rectangle_advanced](shapes/shapes_rectangle_advanced/main.cpp) | Compare independent left and right corner radii across five gradients. |
 | [shapes_rectangle_scaling](shapes/shapes_rectangle_scaling/main.cpp) | Drag the lower-right handle to the minimum or window edges. |
+| [shapes_recursive_tree](shapes/shapes_recursive_tree/main.cpp) | Tune angle, length, decay, depth and width. Switch between straight and curved branches. |
+| [shapes_ring_drawing](shapes/shapes_ring_drawing/main.cpp) | Adjust angles, radii and segments. Toggle fill, ring outline and sector outline independently. |
+| [shapes_rlgl_color_wheel](shapes/shapes_rlgl_color_wheel/main.cpp) | Drag to pick a color or adjust center value. Wheel changes triangle count, Up/Down resize, hold Space to show edges and Ctrl+C copies hex. |
+| [shapes_rlgl_triangle](shapes/shapes_rlgl_triangle/main.cpp) | Drag RGB vertices. Space toggles wireframe. Left enables backface culling, Right disables it and R resets positions. |
+| [shapes_rounded_rectangle_drawing](shapes/shapes_rounded_rectangle_drawing/main.cpp) | Change dimensions, roundness, thickness and segment count. Compare the fill and outline with the reference box. |
+| [shapes_simple_particles](shapes/shapes_simple_particles/main.cpp) | Left/Right select water, smoke or fire. Up/Down adjust emission. Drag to move the source. |
+| [shapes_splines_drawing](shapes/shapes_splines_drawing/main.cpp) | Choose linear, B-spline, Catmull–Rom or cubic Bézier with 1–4 or the tabs. Drag points and handles, right click to add a point and adjust width or guides. |
+| [shapes_starfield_effect](shapes/shapes_starfield_effect/main.cpp) | Wheel controls speed. Space switches between streaks and dots. |
+| [shapes_top_down_lights](shapes/shapes_top_down_lights/main.cpp) | Left drag moves the first light. Right click adds lights up to 16. F1 shows the first light's shadow volumes. |
+| [shapes_triangle_strip](shapes/shapes_triangle_strip/main.cpp) | Change the segment count and toggle triangle outlines. |
+| [shapes_vector_angle](shapes/shapes_vector_angle/main.cpp) | Move the pointer and right drag the reference vector. Space switches between signed vector and line angles. |
 
 | Text | Interaction |
 | --- | --- |
@@ -116,6 +156,8 @@ The recorder writes a timestamped GIF from Vulkan RGBA readback every sixth tick
 The [host](common/host.cpp) uses SDL3 for events and Vulkan surface creation. It submits SAGE2 vector primitives and TrueType text through the C11 ABI. The renderer composites overlays in its post-processing path. The background uses quarter scale and one sample while the 800 × 450 logical canvas maps to the drawable at native pixel density. The default typeface is the existing Karla file in the Recast demo tree. Set `SAGE2_EXAMPLE_FONT` to an absolute TTF path to replace it.
 
 Frame-based examples retain their nominal 60 Hz counters. The platformer and pendulum use elapsed time. The platformer centers maps smaller than the viewport and clears velocity on reset. The pendulum caps stalls at 100 ms and redraws a bounded trail instead of keeping a render texture. Overlay ABI v1 clips shapes only, so the scissor reveals concentric rings. The resize handle is square. Labels, colors and typography are adapted for SAGE2.
+
+The [shape helpers](common/shapes.hpp) convert polygons to horizontal spans and provide draggable controls. The [easing functions](common/easing.hpp) operate on normalized time. The two rlgl exercises use CPU color interpolation, with a 320 × 180 triangle surface and a 248 × 248 color wheel. Top-down lights combine shadow masks at 320 × 180. The painting example retains the latest 64,000 segments and dense bullet waves switch to a raster above 30,000 shots to stay within the overlay budget. The logo examples draw the name using the host typeface. The color wheel writes to the clipboard only during interactive use.
 
 The [camera helpers](common/camera.hpp) project and depth-test boxes on the CPU. The [raster helper](common/raster.hpp) submits horizontal color runs through the same vector ABI. The camera and stereo views use a 320 × 180 raster shared across the viewport. The rotating render target and pixel-perfect examples use CPU images for offscreen passes. The stereo example simulates lens distortion on a monitor. The web example runs the frame callback on the native SDL3 loop. There is no browser or headset backend in these projects.
 

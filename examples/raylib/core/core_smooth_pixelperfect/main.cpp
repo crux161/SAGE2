@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Zlib
 // Altered SAGE2 port of raylib examples/core/core_smooth_pixelperfect.c (914034f1880b).
 // Example contributed by Giancamillo Alessandroni (@NotManyIdeasDev) and
+// reviewed by Ramon Santamaria (@raysan5)
 // Copyright (c) 2021-2025 Giancamillo Alessandroni (@NotManyIdeasDev) and Ramon Santamaria (@raysan5)
 // Original license notice in ../../LICENSE.
 #include "core.hpp"

@@ -2,7 +2,7 @@
 
 **Direction:** [SEED.md](../SEED.md), [ADR 0001](decisions/0001-sage2-architecture.md), [ADR 0002](decisions/0002-hybrid-gpu-driven-architecture.md), and [notes/thoughts.md](../notes/thoughts.md). **Ratified:** 2026-12-22.
 **Current delivery:** Milestones 0 to 7 complete on macOS arm64, and the M8 exit gate passed with follow-ups open (bootstrap, M0.1 C++23 core/C11 ABI, M0.2 dual-mode C# host, M0.3 Vulkan 1.3+ player & redesigned SAGE·Lab Qt6 shell, M1 Laura-inspired Vulkan 1.3+ compute path tracer + Look-Dev showcase, M2 Gameplay & Authoring Loop with Roslyn SourceGen/SQLite AssetDB/Jolt/MarbleCourse, M3 Viewport Ray-Picking, 3D Gizmo, Selection Outlines & Playable Native AOT SDL3 Runtime, M4 Physical Atmosphere LUTs, RMF Spline Geometry & GPU Vector HUD, and M5 Work-Stealing JobSystem, Parallel EnTT Phases, Production Vulkan 1.3+ Render Graph, Hardware GPU Profiler & C11 Telemetry ABI — 50/50 `m03` CTests + 13/13 ASan/UBSan + 13/13 ThreadSanitizer passing; Linux/Windows native host execution pending). M6, M7 and M8 are summarised in the table below.
-**Next task:** **M9 — Unified World Field Bus, Reactive Fog, Water & XPBD Cloth/Hair**. The field bus works ([evidence](evidence/M9-FIELD-BUS-2026-12-25.md)); reactive fog is next. Linux and Windows qualification waits for the RTX 2080 Ti test machine. See [M8 acceptance evidence](evidence/M8-2026-12-23.md).
+**Next task:** **M9 — Unified World Field Bus, Reactive Fog, Water & XPBD Cloth/Hair**. The field bus works ([evidence](evidence/M9-FIELD-BUS-2026-12-25.md)); reactive fog is next. LAB.1, LAB.2 and the crash reporter of M10.1 touch none of M9's code and may run beside it. Linux and Windows qualification waits for the RTX 2080 Ti test machine. See [M8 acceptance evidence](evidence/M8-2026-12-23.md).
 
 SAGE v1 remains a frozen C99 reference baseline. SAGE2 is a C++23 engine with
 C#/.NET 10 gameplay, a pure C11 ABI, exclusive Vulkan 1.3+, and the Qt6 Widgets
@@ -31,8 +31,10 @@ evidence rather than unchecked feature breadth.
 | M7 — toggleable hybrid lighting, shadows, temporal pipeline & RT GI | Passed on macOS arm64, 2026-12-22 *(correction: its cascaded shadow maps were computed but never drawn; see the M8 report)* | 70/70 CTests; clustered lights, GTAO/SSGI/SSR/DDGI with RT off, compute-BVH shadows, reflections and GI with RT on, SVGF, TAA, ACEScg, path-tracer reference; [report](evidence/M7-2026-12-22.md) |
 | M8 — 64-bit large-world 3D partition, async I/O & biome PCG | Exit gate passed on macOS arm64, 2026-12-23; follow-ups open | 101/101 CTests, 22/22 ASan/UBSan, 22/22 TSan; 10.6 km flight across five biomes, streaming p99 0.73 ms, no hitches, 2,270 of 2,600 pages; [report](evidence/M8-2026-12-23.md). ReShade FX added alongside; [report](evidence/RESHADE-FX-2026-12-23.md). Open-world look Phase 1 done, 102/102, 23/23, 23/23; [report](evidence/OPEN-WORLD-LOOK-2026-12-23.md). Phase 2 done, 103/103, 24/24, 24/24; [report](evidence/OPEN-WORLD-LOOK-PHASE2-2026-12-24.md) |
 | M9 — unified world field bus, reactive fog, 3-tier water & XPBD cloth/hair | In progress; first slice done on macOS arm64, 2026-12-25 | Shared 3D Wind/Velocity & Surface Wetness/Snow clipmaps, Temporal Froxel fog + local GPU Eulerian velocity advection + volumetric clouds, 3-tier water (FFT Ocean + GPU SWE shoreline + proximity-activated GPU FLIP bubble), GPU XPBD cloth & strand hair + Marschner/sheen shading. Field bus: 114/114 CTests, 28/28 ASan/UBSan, 28/28 TSan; [report](evidence/M9-FIELD-BUS-2026-12-25.md) |
-| M10 — characters, animation, spatial audio, GPU VFX & 3D crowd AI | Planned | GPU skeletal skinning + IK + Motion Matching + Jolt active ragdoll, spatial 3D audio + occlusion + FDN reverb + stems, modular GPU compute VFX, tiled + 3D volumetric navmesh & tiered crowd/battlefield LOD |
-| M11 — production authoring scale, DDC, prefabs, saves, DCC & packaging | Planned | Content-addressed DDC, nested prefabs/variants + One-File-Per-Actor world layering in SAGE·Lab, versioned atomic saves, OpenUSD/Alembic/Blender live-link, offline PSO precompile manifests & zero-stutter Native AOT shipping export |
+| M10 — gameplay foundation, characters, animation, spatial audio, GPU VFX & 3D crowd AI | Planned; gates M10.1–M10.6 | Crash reporter, console and input map; character controller, volumes and spatial queries; GPU skeletal skinning + IK + Motion Matching + Jolt active ragdoll; spatial 3D audio + occlusion + FDN reverb + stems; modular GPU compute VFX, render-to-texture and HDR output; tiled + 3D volumetric navmesh, perception & tiered crowd/battlefield LOD |
+| M11 — production authoring scale, DDC, prefabs, saves, in-game UI, DCC & packaging | Planned; gates M11.1–M11.8 | Content-addressed DDC and `sage2_cli`, nested prefabs/variants + One-File-Per-Actor world layering in SAGE·Lab, versioned atomic saves and travel, in-game UI and localization, OpenUSD/Alembic/Blender live-link, project export to a finished application, installers for each platform, offline PSO precompile manifests & zero-stutter Native AOT release |
+| LAB — SAGE·Lab workbench (runs beside M9–M11) | Planned; gates LAB.1–LAB.11 | Standalone project format, C# metadata bridge, language server, code editor, project wizard and templates, 2D support, version control, Radicle, C# and C++ debugging, media tools |
+| OPT — optional modules | Not scheduled; OPT.1–OPT.2 | Portals, mirrors and 3D skyboxes; royalty-free video playback |
 
 Keep all prior CTest and sanitizer gates green as M5–M11 advance. The
 bootstrap's `bootstrap.*` tests only check repository provenance and source
@@ -74,7 +76,7 @@ M0/M1/M2 are a separate sequence.
 | v1 M5 sky/weather; M8.5/M13 RT; M14–M18 materials; M21–M25 cinematic rendering; M46–M47 lighting/materials | M4 delivered Hillaire physical sky/aerial LUTs; M1 compute path tracer serves as the Look-Dev Reference Oracle. Adopt temporal motion vectors/TAAU, VSM/CSM, clustered lights/decals, toggleable RT-OFF/RT-ON GI & reflections, and ACEScg/OCIO color calibration | M1/M4 shipped; **M6** clustered decals/micro-displacement; **M7** toggleable hybrid lighting & RT GI; **M9** reactive froxel fog & volumetric clouds |
 | v1 M6 physics/vehicles; M19 collision research | Use Jolt v5.7.0 (`JPH_DOUBLE_PRECISION` in M8) as the single physics foundation; adapt contact delivery, fixed-tick determinism, and active-ragdoll/buoyancy coupling. [ADR 0003](decisions/0003-jolt-and-atomics.md) keeps Jolt and lists ideas to take from Atomics | M2 rigid-body baseline; **M8** LWC physics; **M9** fluid/cloth colliders; **M10** active ragdoll |
 | v1 M7 animation/ragdolls; M40–M41 character production | Build GPU skeletal skinning (with skinned motion vectors), IK, Motion Matching, retargeting, active ragdolls and facial blendshapes natively in C++23/Vulkan | **M10** characters & animation |
-| v1 M8 audio/radio; M50 audio production | Build streaming 3D spatial audio, Jolt raycast occlusion, FDN reverb zones, adaptive stems and authorable DSP graphs | **M10** spatial audio & acoustics |
+| v1 M8 audio/radio; M50 audio production | Build streaming 3D spatial audio, Jolt raycast occlusion, FDN reverb zones, adaptive stems and authorable DSP graphs | **M10.4** spatial audio & acoustics |
 | v1 M9 streaming/terrain; M10 AI; M43–M45 and M49 production scale | Adopt and modernize for *Meiro*: 64-bit LWC + 3D World Partition (supporting floating islands), GPU-driven Cluster-DAG virtualized geometry + VRAM eviction, hybrid terrain/overhangs, biome PCG, and 3D volumetric nav + tiered crowd LOD | **M6** virtualized geometry; **M8** 3D World Partition & biome PCG; **M10** 3D nav & crowd AI |
 | v1 M11/M36 Waka/custom VM, bindings/graphs; retained UI/React-Lua; Ω UI work | Replaced by C#/.NET 10 (CoreCLR hot-reload + Native AOT shipping) + Roslyn SourceGen behind C11 ABI; M4 GPU vector text & 2D SDF overlays form the runtime HUD/UI foundation | M0.2/M2/M4 shipped; no Waka or React-Lua carryover |
 | v1 M12 VFX/destruction; M20/M20.5 Vibrant volumes; M26–M30 fluid solvers; M42/M48 authoring | Port proven numerical foundations (conservative SWE + particle exchange, Narrow-Band FLIP/PBF, Eulerian advection + curl noise, XPBD cloth/hair) directly to Vulkan compute behind the Unified World Field Bus | **M9** 3-tier water, reactive fog & XPBD cloth/hair; **M10** GPU compute VFX |
@@ -82,12 +84,38 @@ M0/M1/M2 are a separate sequence.
 | v1 M33 graph and GPU lifetime contracts | Evolve M1's 3-pass `Sync2Scheduler` into a full Vulkan 1.3+ Render Graph with transient VMA aliasing, indirect args, cross-frame Hi-Z/history tracking and async compute/transfer | **M5** Render Graph |
 | v1 M35 scenes/saves; S3/S4 identities/hierarchy/reflection | Persistent 128-bit GUIDs, nested prefabs/variants, One-File-Per-Actor world layering, versioned atomic saves, and explicit authority metadata tags | M2 baseline; **M8** persistent world IDs; **M11** prefabs, OFPA & atomic saves |
 | v1 M38–M39/M58 networking/services | Multiplayer development deferred out of M5–M11, **while preserving clean architectural seams** for future online co-op (authoritative vs cosmetic sim split, multi-source streaming foci, GUID authority tags, command-frame input) | Seams maintained across **M5–M11**; network transport/replication in a future post-M11 track |
-| v1 M51 UI/localization, M52 cinematics/capture; D/C-tracks | Extend M4 GPU vector text/SDF as needed; add host-only OpenUSD/Alembic/Blender live-link interchange and offline PSO precompile manifests | **M11** DCC interchange & shipping export |
-| v1 S0–S7, old Lab/Mochibu E0–E9, M53 authoring | Replaced by Qt6 Widgets SAGE·Lab strictly behind the C11 ABI; grow into world partition, biome PCG, prefab, look-dev and profiler tools | M0.3/M1–M4 shipped; **M5–M11** companion SAGE·Lab views |
+| v1 M51 UI/localization, M52 cinematics/capture; D/C-tracks | Extend M4 GPU vector text/SDF as needed; add host-only OpenUSD/Alembic/Blender live-link interchange and offline PSO precompile manifests | **M11.3** in-game UI, localization and camera rails; **M11.5** DCC interchange; **M11.8** PSO manifests |
+| v1 S0–S7, old Lab/Mochibu E0–E9, M53 authoring | Replaced by Qt6 Widgets SAGE·Lab strictly behind the C11 ABI; grow into world partition, biome PCG, prefab, look-dev and profiler tools | M0.3/M1–M4 shipped; **M5–M11** companion SAGE·Lab views; **LAB** track for projects, code, version control and debugging |
 | v1 M54/M59 platform/console and KUMO/RK3588/128 MiB profile | Active M5–M11 design center is desktop Vulkan 1.3+ (Linux/Windows discrete GPUs + Apple Silicon dev parity). **KUMO lies dormant for now:** v1's 128 MiB cap was solely a first-light constraint for KUMO's immature GPU/framebuffer stack and is not baked into SAGE2's desktop architecture; KUMO will be revived later against a mature spec as a scaled quality/residency profile | **M5** Linux/Windows desktop qualification; future KUMO revival track when driver/FB stack matures |
-| v1 M55 packaging, M56 SDK, M57 production qualification | Carry provenance, notices, offline PSO manifests and standalone Native AOT packaged-run discipline into every gate | **M11** zero-stutter shipping export |
-| v1 M60 XR/Web/2D/virtual production | Out of active scope; optional future profiles only | Separate product decision |
+| v1 M55 packaging, M56 SDK, M57 production qualification | Carry provenance, notices, offline PSO manifests and standalone Native AOT packaged-run discipline into every gate. Of v1 M55, delta patches and automatic updates are not planned yet | **M11.6** project export; **M11.7** installers; **M11.8** zero-stutter release |
+| v1 M60 XR/Web/2D/virtual production | XR, Web and virtual production stay out of active scope. 2D is in scope, with SAGE v1 as its upstream (see [2D development](#2d-development-sage-v1-is-upstream)) | **LAB.6** for 2D; the rest is a separate product decision |
 | Meiro reference game | Evolved per [notes/thoughts.md](../notes/thoughts.md) from v1's single-district night driver into a massive, vertical, multi-biome open-world showcase driving M5–M11 | Pulls and validates **M5–M11** acceptance fixtures |
+
+### 2D development: SAGE v1 is upstream
+
+Decided by the project owner, 2026-12-25. New 2D features are developed in [SAGE v1](https://github.com/crux161/sage), and SAGE2 takes them from there.
+
+- **Stays the same:** `legacy/sage` is a pinned, read-only copy. Nobody edits it here, and the default build never needs it.
+- **To take new 2D work:** move the pin on purpose, in its own commit, together with [sage1-baseline.json](migration/sage1-baseline.json), which the bootstrap check compares. Then port the change and its tests, naming the v1 commit it came from.
+- **Belongs to SAGE2:** what connects 2D to this engine, such as the Vulkan sprite pass, the orthographic camera, the C11 ABI, the C# API, templates and editor pages.
+- **Porting means rewriting** for C++23, Slang or C#. V1's C99 runtime, Waka scripts and second renderer are not linked. A 2D bug that also exists in v1 is fixed there first.
+
+### SAGE v1 code to review first
+
+V1 already has working versions of several planned parts. Each gate below starts by reading them and records what it ported, what it only used as a test reference, and what it left behind. V1's own code is Apache-2.0; check each asset's origin separately.
+
+| V1 source | Contents | Gate |
+| --- | --- | --- |
+| `vendor/waka/tools/waka_player.c` | Small 2D player: tile maps, tile collision with sliding, overlap events, camera kept inside the map, sprite frames | LAB.6 |
+| `vendor/waka/tools/waka_pack_tool.cpp` | Tile map and entity packing | LAB.6 |
+| `shaders/sage_sprite.*`, `examples/sdl3_demo.cpp` | Pixel-art sprites, atlas frames, flipping | LAB.6 |
+| `src/sage_author_vector.c` | Bézier paths, fill and stroke, polygon operations | LAB.6 |
+| `src/sage_character.c` | Character controller with steps, slopes and moving platforms | M10.2 |
+| `src/sage_audio.c` | Mixer with streaming, occlusion, reverb and stems on the beat | M10.4 |
+| `src/sage_nav.c` | Navmesh baking, path search and smoothing | M10.6 |
+| `src/sage_save.c`, `src/sage_save_file.c` | Versioned saves with migration | M11.2 |
+| `src/sage_ui.c`, `src/sage_seq.c` | Retained UI with flexible layout and focus; timeline with camera, audio and event tracks | M11.3 |
+| `src/sage_player_main.c`, `src/sage_pack_lib.cpp` | Standalone player start-up; pack builder | M11.6 |
 
 V1's engineering discipline survives: explicit ownership, bounded memory/frame
 budgets, representative fixtures, license provenance, and honest evidence.
@@ -113,7 +141,7 @@ architecture contracts.
 | Co-Op Readiness | Authoritative gameplay simulation strictly separated from cosmetic client-local GPU simulation; multi-source streaming foci; persistent GUID authority tags; no networking stack built in M5–M11 |
 | Target Hardware | Active M5–M11 design center: Desktop Vulkan 1.3+ (Linux/Windows discrete GPUs + Apple Silicon MoltenVK dev parity). KUMO lies dormant until its GPU/framebuffer stack matures beyond v1's 128 MiB bring-up cap |
 | Shader tools | Slang (`slangc` + `spirv-val --target-env vulkan1.3`) as primary compilation & hot-reload path; offline PSO precompile manifests in M11 |
-| Editor | MPL-2.0, dynamically linked Qt6 Core/Gui/Widgets only; engine access strictly through C11; adopted `QVulkanInstance`/`surfaceForWindow()` |
+| Editor | MPL-2.0, dynamically linked Qt6 Core/Gui/Widgets only; engine access strictly through C11; adopted `QVulkanInstance`/`surfaceForWindow()`. Language servers, debuggers, version control and media tools run as separate processes and are never linked. QScintilla (GPLv3) is banned |
 | Dependency policy | Consume local pinned source snapshots; no configure-time downloads. External tool versions and actual redistribution notices are recorded at the gate that uses them |
 
 ## M0 — Bootstrap and vertical slice
@@ -353,6 +381,7 @@ to the massive, vertical, multi-biome open-world architecture required by
 **Sequencing & qualification rules (inherited by every milestone M5–M11):**
 - Every milestone extends the C11 ABI (`include/sage2/sage2_*_abi.h`) with matching C# layout parity checks (`m02.abi-parity`), retains private engine `-fno-exceptions -fno-rtti`, keeps SQLite/Qt out of the shipping player, and stays compatible with Native AOT shipping builds.
 - Every milestone preserves the four future co-op architectural seams defined in [ADR 0002 §6](decisions/0002-hybrid-gpu-driven-architecture.md#6-architectural-seams-preserved-for-future-online-co-op): authoritative vs. cosmetic simulation separation, multi-source streaming foci, persistent 128-bit GUID authority metadata, and command-frame C# input.
+- M10 and M11 are split into gates. A gate is promoted only on its own evidence, and the milestone passes when all its gates and its closing exit pass.
 - Every milestone publishes reproducible captures, per-pass GPU/CPU timings (`p50`/`p95`/`p99` + hitch counts), peak RAM/VRAM, and named hardware/driver metadata under `docs/evidence/`.
 
 ### M5 — Engine Scale, Production Render Graph, Profiler & Cross-Platform Qualification
@@ -466,35 +495,390 @@ to the massive, vertical, multi-biome open-world architecture required by
 
 **Exit:** Single showcase traversing rocky shoreline → misty lantern-lit street → windy tower bridge proving: shoreline waves interact with terrain, near-player volumetric FLIP splashes activate and hibernate cleanly on proximity, fog visibly swirls around movement and firelight, and cloth/hair/foliage respond coherently to the same wind and contact impulses within desktop frame budgets.
 
-### M10 — Characters, Animation, Spatial Audio, GPU VFX & 3D Crowd AI
+### M10 — Gameplay Foundation, Characters, Animation, Spatial Audio, GPU VFX & 3D Crowd AI
 
 **Goal:** Populate *Meiro*'s massive cities, forests, and battlefields with responsive characters, acoustics, effects, and scalable AI ([notes/thoughts.md](../notes/thoughts.md) §0).
 
-1. **Animation, Motion Matching & Active Ragdoll:**
-   - GPU skeletal skinning emitting per-vertex skinned motion vectors for M7 TAA/RT; compressed clips, additive/layered blend spaces, uneven-terrain foot/full-body IK, **Motion Matching** locomotion search, skeletal retargeting, facial morph targets, and Jolt PD-motor active ragdolls.
-2. **Spatial 3D Audio & Acoustics:**
-   - Streaming QOA/Opus banks (zero audio-callback allocations), 3D spatialization/Doppler, Jolt raycast occlusion, biome/interior Hadamard FDN reverb zones, authorable DSP buses, adaptive music stems, and physical-material footsteps/impacts driven by M9 surface state.
-3. **Modular GPU Compute VFX:**
-   - Data-driven GPU emitter/ribbon/mesh particle system reading M9's Velocity Field & SWE/Terrain heightfields, emitting fire embers, rain splashes, snow flurries, and battlefield smoke/sparks coupled to M7 clustered/RT lighting.
-4. **3D Navigation & Tiered Battlefield/City Crowd AI:**
-   - Tiled dynamic navmesh + **3D volumetric navigation** for vertical cities and floating islands; perception, utility/behavior trees, and **tiered ECS Crowd LOD** (1,000+ background agents promoted seamlessly to full Jolt/skinned/AI characters near focus points).
+**Order:** M10.1 and M10.2 come first. M10.3 to M10.6 all need M10.2 and can then run in any order, except that lip-sync joins M10.4 to the face shapes of M10.3.
+`P` numbers refer to the [parity proposal](SURREAL_ENGINE_PARITY_PROPOSAL.md); see [adopted proposals](#adopted-proposals).
 
-**Exit:** Populated vertical city + battlefield skirmish slice running 1,000+ tiered agents, responsive Motion-Matched player traversal, occluded/reverberant biome audio, and GPU VFX within the 16.67 ms desktop budget.
+#### Gate M10.1 — crash reporter, console and input map (P1, P2)
 
-### M11 — Production Authoring Scale, DDC, Prefabs, Saves, DCC Interchange & Shipping Export
+**Entry:** none for the crash reporter, which may start during M9. The console and input map follow the M9 exit gate.
+
+- [ ] Crash handler for macOS (`sigaltstack`), Windows (`MiniDumpWriteDump`) and Linux (`sigaction`), safe to run inside a signal. It records native stacks, recent log lines, `VK_EXT_device_fault` breadcrumbs and build and driver versions.
+- [ ] A separate process shows the crash and writes one `.zip` with personal paths removed. Player and SAGE·Lab both use it.
+- [ ] Console variables and commands in `engine/src/core/console.*`, exposed through `sage2_console_abi.h`: typed values, flags, completion, commands chained with `|`.
+- [ ] `[Sage2Exec("name")]` in `Sage2.SourceGen` registers C# commands without reflection.
+- [ ] Input map from keys, gamepad and aliases to `Sage2InputState` command frames. User settings are saved as a difference from the shipped defaults.
+- [ ] Drop-down console and live statistics in the player through `Sage2OverlayApi`; command entry in SAGE·Lab's existing Console page.
+
+**Exit:** a CTest crashes a child process on purpose and finds a complete, valid bundle without a hang. Variables, chained commands and `[Sage2Exec]` work in CoreCLR, after a hot reload, and in Native AOT. A rebound key survives a restart and leaves the shipped file untouched. Crash capture counts only for hosts where it has run.
+
+#### Gate M10.2 — character controller, volumes, spatial queries and script timing (P5, P7)
+
+**Entry:** M10.1; M9 water surface height for swimming.
+
+- [ ] Spatial queries for C# through the C11 ABI: ray, swept sphere/box/capsule, overlap and line of sight. Today only a single ray (`Sage2WorldApi`) is exposed.
+- [ ] Character controller on `JPH::CharacterVirtual` with 64-bit positions: grounded (step-up, slope limit, ledge guard, M9 surface friction), airborne, swimming, flying and climbing.
+- [ ] Kinematic movers that carry characters, including rotation, and report when they are blocked.
+- [ ] Volumes with separate body, foot and head probes and enter/exit events, for gravity, drag, currents, hazards and reverb.
+- [ ] Entity timers, automatic expiry and trigger enter/stay/exit events, all counted in fixed ticks.
+- [ ] `Sage2.Gameplay`: a typed state machine with waits (`WaitSeconds`, `WaitMoveTo` and others), generated by SourceGen, without reflection and without allocation per tick.
+
+**Exit:** CTests cover stairs, slopes, ledges, a moving and turning lift, a blocked mover, and swimming to shore, with the same results at the origin and 10 km away. Timers, trigger edges and state changes are identical in CoreCLR and Native AOT, and a reload in the middle of a state neither leaks nor calls old code. A player walks the M8 world with this controller.
+
+#### Gate M10.3 — animation, Motion Matching and active ragdoll
+
+**Entry:** M10.2.
+
+- [ ] GPU skeletal skinning emitting per-vertex skinned motion vectors for M7 TAA/RT.
+- [ ] Compressed clips, additive/layered blend spaces, skeletal retargeting and facial morph targets.
+- [ ] Uneven-terrain foot/full-body IK and **Motion Matching** locomotion search driven by the M10.2 controller.
+- [ ] Jolt PD-motor active ragdolls, with a clean handover from and back to the controller.
+
+**Exit:** a Motion-Matched character crosses stairs, slopes and shoreline, falls into a ragdoll and recovers. No ghosting from missing motion vectors with TAA, RT off and on; skinning and search times are recorded.
+
+#### Gate M10.4 — spatial audio and acoustics (includes P4)
+
+**Entry:** M10.2 (occlusion rays and reverb volumes).
+
+- [ ] `sage2_audio_abi.h` and a silent, clock-driven `NullAudio` device first, so tests and headless hosts need no sound hardware.
+- [ ] Streaming QOA/Opus/WAV banks with no allocation in the audio callback, voice priorities and loop points.
+- [ ] 3D spatialization/Doppler, Jolt raycast occlusion, biome/interior Hadamard FDN reverb zones and authorable DSP buses.
+- [ ] Adaptive music stems with crossfades and section changes on the beat.
+- [ ] Physical-material footsteps/impacts driven by M9 surface state.
+- [ ] Speech analysis that drives the M10.3 face shapes.
+- [ ] Decide on tracker music (`libopenmpt`): vendor it as an optional build feature or drop it, and record why.
+
+**Exit:** headless `NullAudio` tests prove voice stealing, loop wrap, crossfade curves and repeatable speech analysis, with a hooked allocator showing no allocation in the callback. A recorded walk from forest to interior shows occlusion and reverb changing.
+
+#### Gate M10.5 — GPU VFX, render-to-texture and HDR output (includes P10, P11)
+
+**Entry:** M9 exit gate and M10.2.
+
+- [ ] Data-driven GPU emitter/ribbon/mesh particle system reading M9's Velocity Field & SWE/Terrain heightfields: fire embers, rain splashes, falling rain and snow, battlefield smoke/sparks, lit by M7 clustered/RT lighting.
+- [ ] Camera-facing sprites with flipbooks, and light coronas hidden by depth.
+- [ ] Render-to-texture: a second camera or an overlay page drawn onto a material at its own refresh rate.
+- [ ] Budgeted compute-generated textures (fire, ripples, noise).
+- [ ] HDR10 and linear scRGB output where the display offers it, with paper-white and peak-brightness settings. The swapchain accepts only 8-bit sRGB today.
+
+**Exit:** one live scene shows a camera monitor, a text terminal on a mesh, occluded lantern coronas and weather particles with 0 validation errors. HDR transfer functions match reference values, and a display without HDR falls back to SDR.
+
+#### Gate M10.6 — navigation, perception and tiered crowds (includes P14)
+
+**Entry:** M10.2 and M10.3.
+
+- [ ] Choose the navmesh base: the pinned but unused `vendor/recastnavigation` submodule or our own builder. Record the decision.
+- [ ] Tiled dynamic navmesh + **3D volumetric navigation** for vertical cities and floating islands, through `sage2_nav_abi.h`.
+- [ ] Typed links for doors, ladders, lifts and jumps, with agent abilities and changing costs.
+- [ ] Perception: sight cones with several rays spread over ticks, hearing fed by gameplay noise events, and faction hostility.
+- [ ] Utility/behavior trees and **tiered ECS Crowd LOD** (1,000+ background agents promoted seamlessly to full Jolt/skinned/AI characters near focus points).
+
+**Exit:** agents take the cheapest route over links that open, close and change cost. Sight, hearing and faction rules hold with 1,000+ agents within the recorded budget. Hearing works with `NullAudio`.
+
+**M10 exit:** Populated vertical city + battlefield skirmish slice running 1,000+ tiered agents, responsive Motion-Matched player traversal, occluded/reverberant biome audio, and GPU VFX within the 16.67 ms desktop budget, with all six gates passed.
+
+### M11 — Production Authoring Scale, DDC, Prefabs, Saves, In-Game UI, DCC Interchange & Shipping Export
 
 **Goal:** Close the studio-grade authoring, iteration, and shipping loop in SAGE·Lab and the standalone Native AOT player.
 
-1. **Derived Data Cache (DDC) & Incremental Cooking:**
-   - Content-addressed derived data cache keyed by source hash, cooker version, settings, and target profile (local + shared filesystem cache, corruption recovery) feeding M6 Cluster-DAG, virtual texture, and biome cooks.
-2. **Prefabs, One-File-Per-Actor (OFPA) & Atomic Persistence:**
-   - Nested prefabs/variants with stable property overrides over persistent 128-bit GUIDs; **One-File-Per-Actor** world partitioning in SAGE·Lab for conflict-free editing; versioned, atomic save-game & persistent unloaded-world state serialization with corruption recovery.
-3. **Host-Only DCC Interchange:**
-   - Separate host tools/bridges (keeping heavy/GPL/proprietary SDKs out of core runtime) for **OpenUSD** scene layout import, **Alembic** baked caches, and a local-socket **Blender Live-Link** bridge into SAGE·Lab.
-4. **Zero-Stutter Shipping Export:**
-   - Offline **PSO Precompilation Manifests** covering cooked material × pass permutations, signed release manifests, SBOM/license notices, and a standalone **Native AOT** packaged build of a vertical-slice *Meiro* region booting cold with zero frame-thread shader compilation hitches.
+**Order:** M11.6 and M11.7 need little of the rest and may start as soon as M11.1 passes, so that small and 2D projects can ship before the *Meiro* release of M11.8.
 
-**Exit:** An author edits a multi-biome *Meiro* slice in SAGE·Lab (prefabs, biome PCG overrides, materials, scripts), cooks incrementally via DDC, and exports a standalone Native AOT player with zero SQLite/Qt/CoreCLR linkage and zero cold-traversal shader stutter.
+#### Gate M11.1 — derived data cache and command line (includes P15)
+
+**Entry:** LAB.5, which creates `sage2_cli` with its `new` command.
+
+- [ ] Content-addressed derived data cache keyed by source hash, cooker version, settings, and target profile (local + shared filesystem cache, corruption recovery) feeding M6 Cluster-DAG, virtual texture, and biome cooks.
+- [ ] `sage2_cli` commands `cook`, `export`, `validate-scene`, `nav-bake` and `collision-probe`: no prompts, fixed exit codes, JSON messages.
+
+**Exit:** a second cook does no work, one changed asset recooks only what depends on it, and a damaged cache entry is rebuilt. Cached and clean cooks are identical to the byte.
+
+#### Gate M11.2 — prefabs, one file per actor, saves and travel (includes P9)
+
+**Entry:** M11.1.
+
+- [ ] Nested prefabs/variants with stable property overrides over persistent 128-bit GUIDs.
+- [ ] **One-File-Per-Actor** world partitioning in SAGE·Lab for conflict-free editing.
+- [ ] Versioned, atomic saves and persistent unloaded-world state through `sage2_persistence_abi.h`: write a temporary file, check it, rename it, keep the previous slot.
+- [ ] Travel between worlds by address (`world#spawn?option=value`), carrying entities marked as persistent.
+- [ ] Optional C# package `Sage2.Narrative` for story flags and dialogue, stored in the same saves.
+
+**Exit:** a save cut off at any point leaves the previous one readable. Player and inventory survive travel, no process-local handle is ever written, and a save from the previous version still loads. Two authors edit different actors in one area without a merge conflict.
+
+#### Gate M11.3 — in-game UI, localization and camera rails (P12, P8)
+
+**Entry:** textured quads and sprite atlases from LAB.6; the input map from M10.1.
+
+- [ ] Overlay additions: nine-slice images, text spans and nested clipping; text input events through the C11 ABI.
+- [ ] `Sage2.UI` in C#: layouts, buttons, sliders, lists, text input and dialogs, with keyboard and gamepad focus.
+- [ ] UTF-8 text tables with fallback languages and live switching.
+- [ ] Camera rails on M4 splines: pose, field of view, time scale, fades and event cues, edited in SAGE·Lab with gizmos and undo.
+
+**Exit:** a settings and pause menu works by mouse, keyboard and gamepad in the Native AOT player, switches language live and allocates nothing per frame once open. A camera rail repeats exactly and resets TAA history on cuts.
+
+#### Gate M11.4 — live inspection and layout views (P3, P15)
+
+**Entry:** M10.1; the orthographic camera from LAB.6.
+
+- [ ] Find entities by pattern, watch and change their properties, and trace events, in CoreCLR and Native AOT, from generated metadata.
+- [ ] Development builds pause on a script error, select the entity in SAGE·Lab and show its recent events.
+- [ ] One view or four (top, front, side, perspective) with wireframe in SAGE·Lab.
+
+**Exit:** CTests cover search, watch and edit over the C11 ABI, and show that tracing allocates nothing when off. A capture shows four live views with 0 validation errors.
+
+#### Gate M11.5 — host-only DCC interchange
+
+**Entry:** M11.2. The [Blender asset bridge](DCC_IMPORT.md) already exists.
+
+- [ ] Separate host tools/bridges (keeping heavy/GPL/proprietary SDKs out of core runtime) for **OpenUSD** scene layout import and **Alembic** baked caches.
+- [ ] A local-socket **Blender Live-Link** bridge into SAGE·Lab.
+
+**Exit:** a USD layout and an Alembic cache import with GUIDs that survive re-import. A move in Blender appears in SAGE·Lab, and losing the connection loses no work.
+
+#### Gate M11.6 — project export (includes P15)
+
+**Entry:** M11.1 (and through it LAB.5).
+
+**Today:** the player only runs built-in modes and MarbleCourse, takes its game library and manifest as arguments, and looks for effects and the Vulkan library at paths fixed when it was built. It cannot be copied to another computer.
+
+- [ ] A general player that starts any project from a small settings file beside its files. No path from the build machine remains in any shipped file.
+- [ ] `.sage2pak`: one read-only file of aligned, hashed blocks holding the manifests and 64 KiB pages, with overlays for add-ons, and `sage2_cli pack`.
+- [ ] **Export** in SAGE·Lab and `sage2_cli export`, with the same result. Profiles in `sage2.project.json` hold name, version, icon, identifier, publisher, platforms, content to include, and development or release build.
+- [ ] A complete application folder for each platform, holding only what the project uses:
+
+| Platform | Result | Files beside the executable |
+| --- | --- | --- |
+| macOS | `<Name>.app` | Engine and game libraries, MoltenVK and Vulkan loader, packs, icon, notices |
+| Windows | `<Name>.exe` with icon and version details | Engine and game libraries, Microsoft C++ runtime if needed, packs, notices |
+| Linux | `<name>` with desktop entry and icon | Engine and game libraries, packs, notices |
+
+- [ ] Settings, saves and logs go to the user's own folders, never into the application folder.
+- [ ] At start, check for Vulkan 1.3 and the required features and explain in plain words what is missing.
+- [ ] Generate the license notices and SBOM from what was really included. Debug symbols go to a separate archive.
+- [ ] Optional signing, with certificates kept in the system's own store and never in the project. Unsigned exports are labelled as such.
+
+Native AOT cannot build for another operating system, so each platform is exported on its own host. Exporting for a platform the host cannot build says so instead of producing something incomplete.
+
+**Exit:** a 3D and a 2D project are exported, moved to a folder with spaces and non-English letters in its path, and run on an account or machine without the SDK, .NET, Qt or this repository. A scan finds no build path, SQLite, Qt or CoreCLR. Editor and command line exports hold the same files. A damaged pack is refused. Each platform counts only once this has run on it.
+
+#### Gate M11.7 — installers
+
+**Entry:** M11.6.
+
+One description of the installation in `sage2.project.json`, turned into the package each platform expects. The packages are built by existing tools, not by an installer of our own.
+
+- [ ] Start from CPack, which comes with CMake and is BSD-licensed. SAGE·Lab and `sage2_cli package` write its settings, so authors never edit CMake.
+
+| Platform | Default | Also offered |
+| --- | --- | --- |
+| macOS | Disk image (`.dmg`) | `.pkg`, when something must be installed outside the application |
+| Windows | Setup program through NSIS | `.zip`; MSI through WiX |
+| Linux | AppImage | `.deb`, `.rpm`, `.tar.gz` |
+
+- [ ] The author chooses what the project needs; anything not chosen is left out of the installer:
+  - for this user or for the whole computer, start menu and desktop entries, file types and link addresses;
+  - optional parts such as extra languages, high-resolution textures or add-ons;
+  - required components, minimum system version, graphics support and free space, checked before anything is copied;
+  - license page, languages, images, and installation without questions for managed computers.
+- [ ] Updating replaces the older version in place. Removing it deletes only what was installed and asks before touching saves.
+- [ ] A cancelled or failed installation leaves the computer, or the previous version, as it was.
+- [ ] Signing and, on macOS, notarization. Both need the project owner's own certificates and accounts, which SAGE2 cannot supply.
+- [ ] Check the license of every installer tool before it becomes a default, because part of it ships with each game. Already known: Qt Installer Framework is GPLv3 and is not used; [WiX 6 and later](https://docs.firegiant.com/wix/osmf/) charge a maintenance fee for revenue-making use; [Inno Setup](https://jrsoftware.org/isorder.php) asks commercial users to buy a license.
+
+Delta patches, automatic updates and store uploads are not part of this gate.
+
+**Exit:** for each platform, on a clean system: install, play, update from an older version, and remove. Saves survive the update and the removal, nothing else is left behind, and a cancelled installation and a full disk are both undone. A small 2D project and a project with optional parts and file types are built from the same framework. Signed and unsigned results are reported separately, and a platform that has not been run is recorded as not verified.
+
+#### Gate M11.8 — zero-stutter release
+
+**Entry:** M11.1 to M11.3 and M11.7.
+
+- [ ] Offline **PSO Precompilation Manifests** covering cooked material × pass permutations.
+- [ ] Signed release manifests that cover every shipped file.
+- [ ] A **Native AOT** release of a vertical-slice *Meiro* region, exported and installed through M11.6 and M11.7.
+
+**Exit:** the installed region boots cold with zero frame-thread shader compilation hitches, and an altered file is refused.
+
+**M11 exit:** An author edits a multi-biome *Meiro* slice in SAGE·Lab (prefabs, biome PCG overrides, materials, scripts), cooks incrementally via DDC, exports a standalone Native AOT player with zero SQLite/Qt/CoreCLR linkage and zero cold-traversal shader stutter, and installs it from its own installer, with all eight gates passed.
+
+## LAB — SAGE·Lab workbench track
+
+**Goal:** an author creates a project outside this repository, writes and debugs C# in SAGE·Lab or in an editor of their choice, and keeps it under version control.
+
+This track merges the [C# language server and templates proposal](CSHARP_LSP_AND_TEMPLATES_ROADMAP.md) (gates L0–L5) and the [project and IDE proposal](SAGELAB_PROJECT_IDE_PROPOSAL.md) (gates W0–W6), which overlap. It runs beside M9–M11. Only three engine gates wait directly for it: M11.1 (LAB.5), M11.3 and M11.4 (LAB.6). If time is short, M9–M11 go first.
+
+**Rules for every LAB gate:** the evidence rules above apply. Nothing from this track enters `engine/` or the shipped player, except the small engine additions named in LAB.6. External tools run as separate processes, are pinned by hash when we supply them, and may crash without losing editor work. Git is never bundled. No secret is written to disk. External editors keep working on the same project files.
+
+| Gate | Result | Needs | From |
+| --- | --- | --- | --- |
+| LAB.1 | Standalone project format | — | L0 |
+| LAB.2 | Metadata bridge, analyzers, quick fixes | LAB.1 | L1 |
+| LAB.3 | Shared JSON-RPC transport and language server client | LAB.2 | W0, L2 |
+| LAB.4 | Code editor and save–build–reload | LAB.3 | W1, L3 |
+| LAB.5 | Project wizard, first templates, `sage2_cli new` | LAB.3 | L4, W2 |
+| LAB.6 | 2D support and remaining templates | LAB.5, M10.2 | L5 |
+| LAB.7 | Git and Jujutsu | LAB.4 | W3 |
+| LAB.8 | Radicle | LAB.7 | W3 |
+| LAB.9 | C# debugging | LAB.4 | W4 |
+| LAB.10 | C++ and mixed debugging | LAB.9 | W5 |
+| LAB.11 | Tubular and Oski media tools | A released Oski tool | W6 |
+
+### Gate LAB.1 — standalone project format
+
+- [ ] `sage2.project.json` with a versioned schema, including room for the export and installer settings of M11.6 and M11.7, and a parser and validator shared by SAGE·Lab and command-line tools.
+- [ ] Package `Sage2.Bindings` and `Sage2.SourceGen` into a local, repeatable package feed, so projects need no path into this repository.
+- [ ] **Open Project** and **Recent Projects** in SAGE·Lab load the start scene and the project's own scripts.
+- [ ] Generated projects keep the AOT and trim analyzers, warnings as errors and locked restores.
+
+**Exit:** a CTest creates a project outside the source tree, builds it offline for CoreCLR and Native AOT, and runs 60 ticks in each. The AOT output links neither SQLite nor CoreCLR.
+
+### Gate LAB.2 — metadata bridge, analyzers and quick fixes
+
+- [ ] SAGE·Lab writes `.sage2/project.meta.json` atomically whenever assets, scenes, input actions or biomes change.
+- [ ] `Sage2.SourceGen` turns it into constants (`Sage2Assets`, `Sage2Scenes`, `Sage2Inputs`, `Sage2Biomes`).
+- [ ] New diagnostics: `SAGE2004` unknown asset or scene, `SAGE2005` reflection or code unfit for AOT, `SAGE2006` direct input polling in `fixed_update`.
+- [ ] Quick fixes in a **separate assembly**. They need Roslyn's Workspaces library, which the generator must not reference and which is not among the compiler files the generator builds against now. Pin that package for offline use.
+
+**Exit:** tests cover every diagnostic and fix, identical output from identical input, and no regeneration after an unrelated edit. A renamed asset becomes a compile error at each use.
+
+### Gate LAB.3 — JSON-RPC transport and language server client
+
+- [ ] One `JsonRpcStdioTransport` over `QProcess`, used by the language server here and the debuggers in LAB.9: framing, partial reads, timeouts, cancellation and restart after a crash.
+- [ ] Choose the server by test: run `csharp-ls` and `Microsoft.CodeAnalysis.LanguageServer` through the exit checks below. Pin the winner by SHA-512 in `sdk/lsp-tool.json` and keep the command configurable.
+- [ ] `LspClient`: document sync, diagnostics, completion, hover, signature help, definition, references, rename and code actions.
+
+**Exit:** a headless CTest opens a LAB.1 project; sees `SAGE2001` appear and clear; completes both SDK and generated `Sage2Assets` names; jumps into generated code; and shuts down leaving no process behind. Killing the server restarts it.
+
+### Gate LAB.4 — code editor and save–build–reload
+
+This gate goes straight to Scintilla. The simpler `QPlainTextEdit` editor of proposal gate L3 is not built.
+
+- [ ] Vendor Scintilla and Lexilla (HPND license) as pinned snapshots. **QScintilla is GPLv3 and must never be used:** configuration fails if its headers or library are found in the build, and the dependency audit checks the linked result.
+- [ ] Qt widget: first check the one in Scintilla's own source tree (`qt/ScintillaEditBase`, unrelated to QScintilla). Use it only if every file carries Scintilla's permissive license and it builds with shared Qt6 Core/Gui/Widgets alone. Otherwise write our own adapter (the proposal estimates 1,500–2,000 lines).
+- [ ] C#, C++, Slang, JSON and diff highlighting; folding, error underlines, completion, hover, go to definition, rename and quick fixes.
+- [ ] A Problems page that merges language server and build messages.
+- [ ] Save builds in the background and hot-reloads. A failed build keeps the last good scripts running.
+- [ ] **Open in external editor**, with reload when files change on disk.
+
+**Exit:** a live capture shows an inspector range broken, underlined, fixed by quick fix, saved and reloaded, with the inspector updated and no surviving old assembly. The license and Qt linkage audits pass, including a test that a planted QScintilla header is refused.
+
+### Gate LAB.5 — project wizard, first templates and `sage2_cli new`
+
+- [ ] One template format under `templates/`, usable by the wizard, `sage2_cli new` and `dotnet new`.
+- [ ] Wizard steps: template, name and folder, technical choices, optional version control (`git init` or `jj git init` only; remotes come with LAB.7), and a review of the files to be written. Cancelling or failing leaves nothing behind.
+- [ ] `sage2_cli` with `new`, giving the same result as the wizard.
+- [ ] Five templates that use only what the engine already has: `core-blank`, `3d-third-person`, `3d-open-world`, `3d-vehicle-spline` and `2d-vector-arcade`. The proposal's sixth, `25d-side-scroller`, needs the plane constraint and moves to LAB.6.
+
+**Exit:** every template is created in a temporary folder, builds for CoreCLR and Native AOT without warnings, runs 60 ticks, survives a reload and opens with no diagnostics. Wizard and command line write identical files.
+
+### Gate LAB.6 — 2D support and the remaining templates
+
+[SAGE v1 is upstream for 2D](#2d-development-sage-v1-is-upstream).
+
+- [ ] Review the v1 sources listed there and record what is ported. New general 2D features found missing go to v1 first.
+
+Engine additions, each through the C11 ABI with C# layout checks:
+
+- [ ] Orthographic camera with Reverse-Z depth, including picking, gizmos and culling.
+- [ ] Plane constraint on `Sage2PhysicsBodyDesc`, using Jolt's `EAllowedDOFs::Plane2D`.
+- [ ] Textured quads and sprite atlases in `Sage2OverlayApi`, with v1's pixel-exact sampling, frames and flipping.
+- [ ] Tile maps with layers, and v1's tile collision with sliding. Jolt handles free-moving bodies.
+- [ ] Import of Aseprite sheets with their JSON, the format v1's sprites already use.
+
+Templates:
+
+- [ ] `25d-side-scroller`, `25d-topdown-tactics`, `2d-sprite-platformer` and `3d-first-person` (on the M10.2 controller).
+
+**Exit:** all nine templates pass the LAB.5 checks. Captures show correct orthographic depth order, and a test shows that constrained bodies never leave their plane. Tile collision and sprite frames match results recorded from v1.
+
+### Gate LAB.7 — Git and Jujutsu
+
+- [ ] One interface over the `git` and `jj` command-line tools: status, diff, commit, branches or bookmarks, fetch, pull and push.
+- [ ] History as a searchable graph loaded in the background, with changed files and diffs in the LAB.4 editor, and change marks in its margin.
+- [ ] Credentials stay with Git's helpers and the SSH agent. Host key checks are never turned off.
+- [ ] Push only on an explicit action that shows remote, branch and commits. Forced pushes need a second confirmation and use `--force-with-lease`.
+
+**Exit:** CTests on temporary repositories cover commit, search, diff and push to a local remote with Git and with `jj` beside Git. A scan finds no secret in project files or settings. A 100,000-commit history shows its first page in under 100 ms.
+
+### Gate LAB.8 — Radicle
+
+- [ ] Detect `rad` and `radicle-node`; show identity, node state and peers; start and stop the node on request.
+- [ ] Create, sync and seed a repository. Publishing publicly needs explicit confirmation, because peers keep copies.
+- [ ] List, read, comment on and check out patches; list and edit issues, including offline.
+
+**Exit:** a CTest with two local nodes and no public network creates a private repository, syncs it, and opens and merges a patch.
+
+### Gate LAB.9 — C# debugging
+
+- [ ] **First, a trial of `netcoredbg` with our reload.** Its [issue 141](https://github.com/Samsung/netcoredbg/issues/141) (open when checked on 2026-12-25) reports breakpoints lost after an assembly is unloaded and loaded again, which is how SAGE2 reloads scripts. Its README also calls the macOS arm64 build community supported. If the trial fails, a reload during debugging restarts the game process instead. Record the result before building the views.
+- [ ] Run the game in its own process for debugging. Play mode runs inside SAGE·Lab today, and a debugger attached to the editor would freeze it, so attaching to the editor's own process is refused.
+- [ ] `DapClient` on the LAB.3 transport, with breakpoints, call stack, variables, watches, console and module views.
+- [ ] Step into generated code.
+
+**Exit:** a headless CTest stops at a breakpoint in `MarbleController.cs`, reads variables, steps, and stops there again after a script reload or the chosen restart. Killing the debugger leaves SAGE·Lab and unsaved text intact.
+
+### Gate LAB.10 — C++ and mixed debugging
+
+- [ ] `lldb-dap` for the player, tests and the separate game process, with symbol and source path mapping.
+- [ ] Readable display of handles, entities, asset pools and `std::expected`.
+- [ ] C# and C++ sessions side by side on one process. Two debuggers on one process may conflict, so test this first; if it fails, ship them as separate modes and say so.
+
+**Exit:** a headless CTest refuses the editor's own process, stops in engine code, shows a decoded `Sage2AssetHandle` and survives a debugger crash. The mixed mode result is recorded either way.
+
+### Gate LAB.11 — Tubular suite and Oski media
+
+**Blocked** until there is an Oski tool to run. A stand-in worker can test the protocol but cannot pass this gate.
+
+- [ ] Generalize `ProcessPlugin`, now specific to Blender, into a manifest-driven runner with a job queue, progress, cancel and atomic results.
+- [ ] Media inspection and import that keeps GUIDs and colour information.
+- [ ] Export of captures and image sequences to H.264, H.265, AV1, VP9 and lossless formats, all encoded by Oski.
+
+**Exit:** a real capture goes through Oski to each supported format with correct colour tags, cancelling leaves no partial files, and neither engine nor editor links a codec.
+
+## OPT — optional modules
+
+Not scheduled, and no other gate waits for them. Each starts only when a scene or project needs it, and costs nothing when unused.
+
+### OPT.1 — portals, mirrors and 3D skyboxes (P6)
+
+**Entry:** M10.2 and M10.5.
+
+- [ ] Bounded recursive views in the render graph with oblique near planes under Reverse-Z.
+- [ ] Portal-aware rays and movement that keep speed and camera steady; 3D skybox scenes.
+
+**Exit:** a room with a mirror, a portal corridor two or three levels deep and a 3D skybox render with 0 validation errors, and a ray and a thrown object pass through correctly.
+
+### OPT.2 — video playback (P13)
+
+**Entry:** M10.4 (audio clock) and M10.5 (render-to-texture).
+
+- [ ] AV1 or VP9 in WebM through a permissively licensed decoder (`dav1d` or `libvpx`), off by default in the build. No FFmpeg.
+- [ ] Streamed decoding on the job system into a texture usable full-screen or in the world.
+
+**Exit:** a test clip plays with less than one frame of audio drift and bounded memory, and passes all three sanitizers.
+
+## Adopted proposals
+
+Adopted on 2026-12-25. This roadmap decides scope, order and exit checks; the proposals hold the design detail. Where they differ, the roadmap wins.
+
+| Proposal | Items | Gate |
+| --- | --- | --- |
+| [SurrealEngine parity](SURREAL_ENGINE_PARITY_PROPOSAL.md) | P1 crash reporter, P2 console and input | M10.1 |
+| | P5 character controller, P7 timers and states | M10.2 |
+| | P4 audio additions | M10.4 |
+| | P10 render-to-texture and sprites, P11 HDR output | M10.5 |
+| | P14 perception and links; its narrative package | M10.6; M11.2 |
+| | P15 command line; quad view; pack files | LAB.5 and M11.1; M11.4; M11.6 |
+| | P9 travel and saves | M11.2 |
+| | P8 camera rails, P12 in-game UI | M11.3 |
+| | P3 live inspection | M11.4 |
+| | P6 portals, P13 video | OPT.1, OPT.2 |
+| [C# language server and templates](CSHARP_LSP_AND_TEMPLATES_ROADMAP.md) | L0, L1, L2, L3, L4, L5 | LAB.1, LAB.2, LAB.3, LAB.4, LAB.5, LAB.6 |
+| [Project and IDE](SAGELAB_PROJECT_IDE_PROPOSAL.md) | W0, W1, W2, W3 | LAB.3, LAB.4, LAB.5, LAB.7 and LAB.8 |
+| | W4, W5, W6 | LAB.9, LAB.10, LAB.11 |
+
+SurrealEngine is a reference for behaviour only; no code is copied from it.
 
 ## Host DCC authoring bridge (bounded M11 precursor)
 

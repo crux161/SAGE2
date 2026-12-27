@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fetch the pinned Svet source, build the voxel_dig library and test it from C. Needs cargo and clang or gcc.
+"""Fetch the pinned Svet source, build the voxel_dig library, and run the trial's steps 1 to 3. Needs cargo, clang, cmake and ninja.
 
 Nothing else in SAGE2 runs this. Everything it writes goes to .cache/svet and build/voxel-dig."""
 import argparse
@@ -25,8 +25,10 @@ MAC = platform.system() == 'Darwin'
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--archive', type=Path, help='use this downloaded archive; it must still match the pin')
 parser.add_argument('--cc', default=os.environ.get('CC', 'clang'))
-parser.add_argument('--rust-asan', action='store_true',
-                    help='also check the Rust code itself with AddressSanitizer (needs a nightly toolchain)')
+parser.add_argument('--deep', action='store_true',
+                    help='also run the Rust code (needs a nightly toolchain) and the mesh and collision test under '
+                         'AddressSanitizer, and on an Apple silicon Mac replay the digs as x86-64 code')
+parser.add_argument('--measure', action='store_true', help='step 4, after everything else: speed and memory, about a minute')
 args = parser.parse_args()
 
 
@@ -65,6 +67,39 @@ def fetch():
         if SOURCE.exists():
             SOURCE.rmdir()
         tree.rename(SOURCE)
+
+
+def replays(library, name='repeat', flags=()):
+    # Step 2: one log of 10,000 digs, replayed twice in each of two processes.
+    program, log = BUILD / name, BUILD / f'{name}.log'
+    run(f'compile {name}', [args.cc, '-std=c11', '-Wall', '-Wextra', '-Wpedantic', '-Werror', '-O2', *flags, f'-I{HERE / "include"}',
+                            HERE / 'tests/repeat_test.c', library, f'-Wl,-rpath,{library.parent}', '-o', program])
+    run(name, [program, 'write', log])
+    first, second = (run(name, [program, 'replay', log]) for _ in range(2))
+    if first != second:
+        raise SystemExit(f'Two processes replayed the same digs differently:\n{first}{second}')
+    return f'{name}: {first.strip()}'
+
+
+def x86_64():
+    built = cargo('x86_64', (), [f'-Clink-arg=-Wl,-install_name,@rpath/{name}'], triple='x86_64-apple-darwin')
+    return replays(built / name, 'repeat-x86-64', ['-arch', 'x86_64'])
+
+
+def wire_size():
+    env = dict(os.environ, CARGO_TARGET_DIR=str(BUILD / 'wire'))
+    out = run('wire size', ['cargo', 'test', '--release', '--offline', '--locked', '--test', 'wire', '--', '--nocapture'], cwd=HERE, env=env)
+    return next(line for line in out.splitlines() if 'bytes per dig' in line)
+
+
+def scene(library, folder, sanitize=False):
+    # Step 3: the chunks as SAGE2 triangles and Jolt colliders, with the engine's own sources.
+    build = BUILD / folder
+    run(f'configure {folder}', ['cmake', '-S', HERE / 'scene', '-B', build, '-G', 'Ninja', '-DCMAKE_BUILD_TYPE=Release', f'-DCMAKE_C_COMPILER={args.cc}',
+                                f'-DCMAKE_CXX_COMPILER={args.cc.replace("gcc", "g++") if "gcc" in args.cc else args.cc + "++"}',
+                                f'-DVOXEL_DIG_LIBRARY={library}', f'-DDIG_SANITIZE={"ON" if sanitize else "OFF"}'])
+    run(f'build {folder}', ['cmake', '--build', build])
+    return f'{folder}:\n' + run(folder, [build / 'show_test', build / 'block.tri']).rstrip()
 
 
 def cargo(target, features=(), flags=(), toolchain=(), triple=None):
@@ -128,13 +163,22 @@ with ThreadPoolExecutor() as pool:
     shipped, tested = shipped.result() / name, tested.result() / name
     jobs = [pool.submit(exports, shipped), pool.submit(header_as_cpp),
             pool.submit(lambda: c_test('sanitized', tested, ['-fsanitize=address,undefined', '-fno-sanitize-recover=all'])[0]),
-            pool.submit(lambda: c_test('plain', tested))]
-    if args.rust_asan:
+            pool.submit(lambda: c_test('plain', tested)), pool.submit(replays, shipped), pool.submit(wire_size)]
+    if args.deep:
         jobs.append(pool.submit(rust_asan))
+        if MAC and platform.machine() == 'arm64':
+            jobs.append(pool.submit(x86_64))
     for job in jobs:
         result = job.result()
         print(result if isinstance(result, str) else result[1] + result[0])
 if MAC:
     print(leaks())
+# Each of these compiles Jolt on every core, so one after the other.
+print(scene(shipped, 'scene'))
+if args.deep:
+    print(scene(shipped, 'scene-asan', sanitize=True))
+print(run('make_glb', [sys.executable, HERE / 'scene/make_glb.py', BUILD / 'scene/block.tri', BUILD / 'block.glb']).rstrip())
 print(f'OK {shipped.relative_to(ROOT)} ({shipped.stat().st_size / 1024:.0f} KB)')
-sys.exit(0)
+if args.measure:
+    sys.stdout.flush()
+    sys.exit(subprocess.run([str(BUILD / 'scene/measure')]).returncode)  # alone, or the times mean nothing

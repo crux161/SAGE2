@@ -2,7 +2,7 @@
 
 **Direction:** [SEED.md](../SEED.md), [ADR 0001](decisions/0001-sage2-architecture.md), [ADR 0002](decisions/0002-hybrid-gpu-driven-architecture.md), and [notes/thoughts.md](../notes/thoughts.md). **Ratified:** 2026-12-22.
 **Current delivery:** Milestones 0 to 7 complete on macOS arm64, and the M8 exit gate passed with follow-ups open (bootstrap, M0.1 C++23 core/C11 ABI, M0.2 dual-mode C# host, M0.3 Vulkan 1.3+ player & redesigned SAGE·Lab Qt6 shell, M1 Laura-inspired Vulkan 1.3+ compute path tracer + Look-Dev showcase, M2 Gameplay & Authoring Loop with Roslyn SourceGen/SQLite AssetDB/Jolt/MarbleCourse, M3 Viewport Ray-Picking, 3D Gizmo, Selection Outlines & Playable Native AOT SDL3 Runtime, M4 Physical Atmosphere LUTs, RMF Spline Geometry & GPU Vector HUD, and M5 Work-Stealing JobSystem, Parallel EnTT Phases, Production Vulkan 1.3+ Render Graph, Hardware GPU Profiler & C11 Telemetry ABI — 50/50 `m03` CTests + 13/13 ASan/UBSan + 13/13 ThreadSanitizer passing; Linux/Windows native host execution pending). M6, M7 and M8 are summarised in the table below.
-**Next task:** **M9 — Unified World Field Bus, Reactive Fog, Water & XPBD Cloth/Hair**. The field bus works ([evidence](evidence/M9-FIELD-BUS-2026-12-25.md)); reactive fog is next. LAB.1 and LAB.2 have passed ([evidence](evidence/LAB.2-2026-12-25.md)). LAB.3 and the crash reporter of M10.1 touch none of M9's code and may run beside it. Linux and Windows qualification waits for the RTX 2080 Ti test machine. See [M8 acceptance evidence](evidence/M8-2026-12-23.md).
+**Next task:** **M9 — Unified World Field Bus, Reactive Fog, Water & XPBD Cloth/Hair**. The field bus works ([evidence](evidence/M9-FIELD-BUS-2026-12-25.md)); reactive fog is next. LAB.1 and LAB.2 have passed ([evidence](evidence/LAB.2-2026-12-25.md)). Other work whose entry conditions are met is listed under [work that can run beside M9](#work-that-can-run-beside-m9). Linux and Windows qualification waits for the RTX 2080 Ti test machine. See [M8 acceptance evidence](evidence/M8-2026-12-23.md).
 
 SAGE v1 remains a frozen C99 reference baseline. SAGE2 is a C++23 engine with
 C#/.NET 10 gameplay, a pure C11 ABI, exclusive Vulkan 1.3+, and the Qt6 Widgets
@@ -39,6 +39,20 @@ evidence rather than unchecked feature breadth.
 | OPT — optional modules | Not scheduled; OPT.1–OPT.2 | Portals, mirrors and 3D skyboxes; royalty-free video playback |
 
 **Independent game.** [NOISE COMPLAINT](../projects/NoiseComplaint/ROADMAP.md) owns its own release sequence and acceptance evidence. Its offline road and driving work can start immediately. Its network milestones consume the library gates below. No engine milestone depends on shipping the game.
+
+### Work that can run beside M9
+
+M9 reactive fog stays first. The items below have met their entry conditions and touch none of its code. The three probes are small on purpose: each decides whether the rest of its track is worth building.
+
+| Item | Kind | What it settles |
+| --- | --- | --- |
+| [LAB.3](#gate-lab3--json-rpc-transport-and-language-server-client) | Next LAB gate | Language server and the transport that debugging reuses |
+| [M10.1](#gate-m101--crash-reporter-console-and-input-map-p1-p2) crash reporter | Early part of an M10 gate | Usable reports from every later test run |
+| [CPU.0](#cpu-render-workers) | Probe, needs a Linux host | Whether VROOOM can draw one correct SAGE2 frame. No queue is built before this passes |
+| [LAB.12](#gate-lab12--user-project-build-providers) step B0 | Probe | One build plan shared by SAGE·Lab and `sage2_cli`, with today's .NET builds unchanged |
+| [LAB.13](#gate-lab13--virtual-device-manager) step D0 | Probe | Whether a disposable guest starts, stops and recovers reliably |
+| [Geometry report trial](#reference-experiments-with-adoption-criteria) | Host tool trial | Whether the report catches real asset defects before M11.1 depends on it |
+| [NET.2](#net2--local-play-and-discovery) | Tubular work | Live LAN play on top of the simulated link |
 
 Keep all prior CTest and sanitizer gates green as M5–M11 advance. The
 bootstrap's `bootstrap.*` tests only check repository provenance and source
@@ -516,10 +530,11 @@ to the massive, vertical, multi-biome open-world architecture required by
 - [ ] Console variables and commands in `engine/src/core/console.*`, exposed through `sage2_console_abi.h`: typed values, flags, completion, commands chained with `|`.
 - [ ] `[Sage2Exec("name")]` in `Sage2.SourceGen` registers C# commands without reflection.
 - [ ] Input map from keys, gamepad and aliases to `Sage2InputState` command frames. User settings are saved as a difference from the shipped defaults. A project's own actions go into `.sage2/project.meta.json`, which so far lists the engine's three buttons, and from there into `Sage2Inputs`.
-- [ ] Record tick-indexed commands independently of render pacing. Replay the same log at 30, 60 and 144 Hz and compare authoritative checkpoints. Keep substitution of lost commands and peer identity outside the input map.
+- [ ] Run fixed ticks from a clock that is independent of rendering, in both hosts. Today the player's Play loop (`runtime/player/window.cpp`) takes one 1/60 s step per drawn frame and SAGE·Lab one per 16 ms timer tick, so game speed follows the display and timer rate. Interpolate poses between ticks and limit how many ticks one frame may catch up.
+- [ ] Record tick-indexed commands independently of render pacing. Replay the same MarbleCourse log at 30, 60 and 144 Hz and compare authoritative checkpoints. Keep substitution of lost commands and peer identity outside the input map.
 - [ ] Drop-down console and live statistics in the player through `Sage2OverlayApi`; command entry in SAGE·Lab's existing Console page.
 
-**Exit:** a CTest crashes a child process on purpose and finds a complete, valid bundle without a hang. Variables, chained commands and `[Sage2Exec]` work in CoreCLR, after a hot reload, and in Native AOT. A rebound key survives a restart and leaves the shipped file untouched. Crash capture counts only for hosts where it has run.
+**Exit:** a CTest crashes a child process on purpose and finds a complete, valid bundle without a hang. Variables, chained commands and `[Sage2Exec]` work in CoreCLR, after a hot reload, and in Native AOT. A rebound key survives a restart and leaves the shipped file untouched. At 30, 60 and 144 Hz, MarbleCourse runs at the same speed and reaches the same checkpoints on the same ticks. Crash capture counts only for hosts where it has run.
 
 #### Gate M10.2 — character controller, volumes, spatial queries and script timing (P5, P7)
 
@@ -597,7 +612,7 @@ to the massive, vertical, multi-biome open-world architecture required by
 **Entry:** LAB.1, which created `sage2_cli` with `new`, `check` and `build`, and LAB.5, which adds templates.
 
 - [ ] Content-addressed derived data cache keyed by source hash, cooker version, settings, and target profile (local + shared filesystem cache, corruption recovery) feeding M6 Cluster-DAG, virtual texture, and biome cooks.
-- [ ] Make the [geometry quality report](REFERENCE_PROJECTS_PROPOSAL.md) an opt-in derived artifact. Start with Kaidō and Mori. Repeat the numeric report, compare matched camera plates and catch a shifted LOD pivot, missing material and zero-area face without rejecting deliberate foliage cards.
+- [ ] Make the [geometry quality report](REFERENCE_PROJECTS_PROPOSAL.md) an opt-in derived artifact, once its [trial](#reference-experiments-with-adoption-criteria) has passed on two asset collections. The trial can run before this gate. If it fails, drop this item and record why.
 - [ ] More `sage2_cli` commands: `cook`, `export`, `validate-scene`, `nav-bake` and `collision-probe`: no prompts, fixed exit codes, JSON messages.
 
 **Exit:** a second cook does no work, one changed asset recooks only what depends on it, and a damaged cache entry is rebuilt. Cached and clean cooks are identical to the byte.
@@ -857,8 +872,10 @@ Templates:
 
 **Entry:** LAB.1 and LAB.2. Independent of LAB.11. See [build and device contracts](LAB_BUILD_AND_DEVICE_PROPOSAL.md).
 
-- [ ] **B0.** Extract the common build plan, diagnostics, cancellation and artifact manifest from Lab and `sage2_cli`. Preserve schema v1, locked .NET packages, metadata generation, CoreCLR reload, Native AOT and the last successful build. An untrusted project starts no process.
+- [ ] **B0.** Extract the common build plan, diagnostics, cancellation and artifact manifest from Lab and `sage2_cli`. Preserve schema v1, locked .NET packages, metadata generation, CoreCLR reload, Native AOT and the last successful build. An untrusted project starts no process, and a changed provider or executable asks for trust again.
 - [ ] **B1.** Allow each user project to opt into a CMake preset/target or a Bazel label/profile. Collect declared outputs through the CMake File API or Bazel Build Event Protocol. Validate product kind, OS/ISA, RID, ABI, files, runfiles and digests before atomic staging. Keep provider choice separate from execution target. SAGE2 itself continues to use CMake.
+- [ ] Declare these targets in an optional, versioned `Build/targets.json`. Without that file, projects behave exactly as today. Tool paths, images and credentials stay in the user's local settings. Until M11.6 exists, the project supplies its own bundle recipe.
+- [ ] Add no further provider until a real project supplies a fixture for it. The wizard keeps .NET as the default and does not suggest Bazel for a small C# game.
 
 **Exit:** Lab and CLI agree on the existing blank project. Both native providers build equivalent fixtures that run from clean staging directories without source access. Test cancellation, spaces in paths, a stale build and a missing runfile. A .NET-only project still works without Bazel or CMake installed. Feed validated bundles into M11.6 when available.
 
@@ -866,9 +883,11 @@ Templates:
 
 **Entry:** D0 can use a prepared image and test bundle after LAB.1. D1 needs one working application bundle producer. Neither Oski nor Bazel is required.
 
-- [ ] **D0.** Create a disposable ARM64 Linux device with direct QEMU, a read-only base, per-run overlay, serial diagnostics and QMP lifecycle control. Probe HVF or TCG on macOS. Exercise ten boots, cancellation, timeout and host restart with no leaked instances or overlays. The [local paused-machine probe](LAB_BUILD_AND_DEVICE_PROPOSAL.md#local-feasibility-check) verified QMP only.
-- [ ] **D1.** Separate guest readiness from VM state. A versioned guest runner validates the staged bundle, starts the target and reports stdout, stderr, exit reason and output files. Run a headless target twice from clean state. Reject wrong architecture and preserve application failure status.
-- [ ] **D2.** On Linux compare libvirt-managed QEMU/KVM against a crosvm profile using the same guest protocol. Qualify a second provider and report cold boot, ready time, memory and transfer latency. Reserve Icicle for a future board-specific workload.
+- [ ] **Native runner first.** Run a staged bundle as a process on the developer's own machine through the same checks and result reporting that guests will use. This settles the contract without a virtual machine.
+- [ ] **D0.** Create a disposable ARM64 Linux device with direct QEMU, a read-only base, per-run overlay, serial diagnostics and QMP lifecycle control. Probe HVF or TCG on macOS. Exercise ten boots, cancellation, timeout and host restart with no leaked instances or overlays. The [local paused-machine probe](LAB_BUILD_AND_DEVICE_PROPOSAL.md#local-feasibility-check) verified QMP only; no guest has booted yet.
+- [ ] **Isolation, from D0 on.** No guest network by default, no project folder or host credentials mounted, and the application runs under an unprivileged guest account. Use an image that may be redistributed or that the developer supplies, and record its digest, firmware and accelerator with every result.
+- [ ] **D1.** Separate guest readiness from VM state. A versioned guest runner validates the staged bundle, starts the target and reports stdout, stderr, exit reason and output files. Run a headless target twice from clean state. Reject wrong architecture and preserve application failure status. Report a game crash, a lost guest agent, a cancelled run and a hypervisor failure as different results.
+- [ ] **D2.** On Linux compare libvirt-managed QEMU/KVM against a crosvm profile using the same guest protocol. Qualify a second provider and report cold boot, ready time, memory and transfer latency. Adopt crosvm for a profile only if it measurably improves start-up or resource use. Reserve Icicle for a future board-specific workload.
 
 **Exit:** select, launch, inspect and reset a device from Lab and the CLI. Report headless and graphical capabilities independently. Graphical qualification requires an actual SAGE2 window, guest Vulkan feature checks, input and captured output. A host-side render worker cannot supply that evidence.
 
@@ -876,12 +895,16 @@ Templates:
 
 **Host tools track · entry M4 and M7 · [design and test fixtures](HEADLESS_RENDER_WORKERS_PROPOSAL.md).** Render scenes and replay shots on multicore Linux servers without a physical GPU. VROOOM supplies the Vulkan CPU implementation inside a worker. A coordinator distributes jobs across workers. This track is independent of LAB.11 video encoding and simulation servers.
 
-- [ ] **CPU.0 · compatibility.** Pin the software ICD per worker process. Exercise the existing graphics ABI with a headless surface, nonzero extent and readback. Capture a 640 × 360 chart and textured occluder without a display server. Check device identity, orientation, depth, chart patches within two channel values and zero validation errors or warnings. Stop and diagnose missing features before scaling.
-- [ ] **CPU.1 · useful batch.** Render eight Mori views and a second asset with immutable scene, camera, shader and seed inputs. Compare with hardware reference images. Reset history across independent cameras. Preserve shot order for temporal processing. Record the RGBA8 transfer function.
-- [ ] **CPU.2 · multicore.** Measure cold and warm runs at 1, 2, 4, 8 and 12 driver threads and compare worker counts under the same CPU and memory allocation. Target ≥2× throughput at eight threads over one. Publish p50/p95, peak RSS, image error and cost per accepted frame.
-- [ ] **CPU.3 · recovery.** Queue from Lab or CLI, lease work, cancel, retry and publish atomically. Kill a worker during a 100-frame two-worker batch. Accept exactly 100 complete frames, reject stale results and reproduce a restarted 30-frame temporal shot.
+- [ ] **CPU.0 · compatibility.** Pin the software ICD per worker process. Exercise the existing graphics ABI with a headless surface, nonzero extent and readback. Capture a 640 × 360 chart and textured occluder without a display server. Run VROOOM's own compute test first. Check device identity, orientation, depth, chart patches within two channel values and zero validation errors or warnings. Publish failed feature probes too.
+- [ ] **Decision after CPU.0.** Compare time and cost per accepted frame with a GPU worker, then record whether to continue. If only presentation blocks a working renderer, propose a separate, versioned offscreen image target in the C11 ABI. A shader or descriptor failure needs a driver fix or another software driver, not an engine workaround.
+- [ ] **Modes, in order.** Raster preview, then hybrid lighting with RT off, then the reference path tracer. Each worker publishes the modes it has passed and declines other jobs with the missing capability.
+- [ ] **CPU.1 · useful batch.** Render eight Mori views and a second asset with immutable scene, camera, shader and seed inputs. Compare with hardware reference images. Reset history across independent cameras. Preserve shot order for temporal processing. Reordering independent jobs must not change their images. Record the RGBA8 transfer function.
+- [ ] **CPU.2 · multicore.** Measure cold and warm runs at 1, 2, 4, 8 and 12 driver threads and compare worker counts under the same CPU and memory allocation, with at least 30 warm frames for each. Target ≥2× throughput at eight threads over one. Publish p50/p95, peak RSS, image error and cost per accepted frame.
+- [ ] **CPU.3 · recovery.** Queue from Lab or CLI, lease work, cancel, retry at most twice and publish atomically. Jobs are versioned data: a worker never runs shell commands or project scripts from a job. A temporal shot stays on one worker from start to end. Kill a worker during a 100-frame two-worker batch. Accept exactly 100 complete frames, reject stale results and reproduce a restarted 30-frame temporal shot.
 
 **Exit:** all four gates pass on a recorded CPU host. Keep software results separate from native GPU, hardware RT and cross-platform qualification.
+
+Not included: HDR or EXR output, which needs a floating-point readback before tone mapping, and splitting one image between workers, which leaves seams in screen-space effects.
 
 ## NET — shared multiplayer
 
@@ -895,6 +918,13 @@ Templates:
 | Connection | Simulated link, local unicast, direct Internet peer, budgeted relay, client-to-server | A relay forwards bytes. Projects may forbid paid fallback, cap it or require relay-only for privacy. |
 | Authority | Player-hosted referee with a local seat, or the same rules in a headless dedicated process | P2P can retain one authority. Host departure ends the session initially. Defer live migration and peer lockstep until a title proves the need and recovery model. |
 | Delivery and encoding | Reliable control, ticked input, sequenced snapshots and bounded bulk transfers. Raw payloads by default. | Optional Crunch profiles can change bytes on the wire without changing discovery, authority, game state or replay. |
+
+**Not assigned to a gate:** bulk transfers, live host migration and peer lockstep. Each waits for a game that needs it. The API already defines a bulk channel that is off by default; when used, it has its own quota and never shares the control queue.
+
+**Qualification.** NET.0 and NET.1 have run on macOS arm64 only.
+
+- [ ] Repeat both on Linux x86-64 and Windows x64 when the test machine arrives, and compare the transcript digest `3604dc0168853c8c`.
+- [ ] For every later profile, record versions, topology, seed, CPU time, allocations, join time, late inputs and transferred bytes. State which profiles were qualified and which were not.
 
 ### NET.0 — upstream agreement and portable API
 
@@ -916,7 +946,9 @@ Templates:
 
 **Entry:** NET.1. Deliver direct addressing first, then optional discovery.
 
-- [ ] Run loopback and two-machine LAN sessions using explicit endpoints. Provide a low-cost listen host. Advertise and browse compatible games through local DNS-SD/mDNS with expiry, duplicate-name handling and interface selection. Keep manual join available when multicast is blocked.
+- [ ] Provide the session wrapper over the C99 API with the first two presets, offline test and LAN host. Join returns a pending operation with a deadline and cancellation. Show the resolved settings and cost policy before connecting.
+- [ ] Agree on protocol, game build, content identity, tick rate and message limits before the simulation starts. A refused peer gets a reason the player can act on.
+- [ ] Run loopback and two-machine LAN sessions using explicit endpoints. Provide a low-cost listen host. Advertise and browse compatible games through local DNS-SD/mDNS with expiry, duplicate-name handling and interface selection. Advertise only once the host is listening, and never publish player identity or tickets. Keep manual join available when multicast is blocked.
 
 **Exit:** complete five two-machine sessions without Internet connectivity using the SDK sample. Join both ways, remove stale listings, reject incompatible peers, reconnect with fresh state and verify clean host loss. The same application runs with discovery removed. Controlled UDP fixtures confer no public Internet qualification.
 
@@ -925,7 +957,7 @@ Templates:
 **Entry:** NET.2 and a reviewed provider for authenticated, encrypted public connections.
 
 - [ ] Provide a private invite and rendezvous adapter, direct connectivity checks and optional relay service. Evaluate a maintained WebRTC data channel provider with ICE, STUN and TURN. Support direct-only, explicit bounded fallback and relay-only. Expose resolved route, failure reason and service usage.
-- [ ] Document host trust, congestion control, rate and queue limits, admission, address privacy and operational costs. Apply service-side quotas. No embedded credentials or implicit paid service.
+- [ ] Document host trust, congestion control, rate and queue limits, admission, address privacy and operational costs. Apply service-side quotas. No embedded credentials, implicit paid service or cryptography of our own. Public play also needs a reviewed policy for abuse and for each platform's rules.
 
 **Exit:** across two networks demonstrate direct play, forced relay, relay disabled, quota exhaustion, invalid invite, interruption and clean shutdown. Record setup latency, direct success rate, relayed bytes and session cost. Verify direct-only spends zero relay bytes and relay-only never attempts a direct player route.
 
@@ -933,7 +965,7 @@ Templates:
 
 **Entry:** NET.1 and a qualified connection provider. Use NET.2 unicast for the local dedicated test. Public operation requires the NET.3 security and service checks.
 
-- [ ] Run the same authority code in a listen host and a dedicated process with no local seat. Expose ready, accepting, draining and stopped states. Allow direct join without a fleet service. Add an allocator only for deployments that request one.
+- [ ] Run the same authority code in a listen host and a dedicated process with no local seat. Expose ready, accepting, draining and stopped states. A draining host refuses new games and lets active ones finish within a deadline. Allow direct join without a fleet service. Add an allocator only for deployments that request one.
 - [ ] Package optional providers independently with source examples and a compatibility matrix. Verify the SAGE and SAGE2 adapters consume the same protocol without sharing engine internals.
 
 **Exit:** replay the same accepted command log in both hosting profiles with identical authoritative outcomes. Verify a second game-independent workload, headless startup, capacity rejection, draining and failure reporting. Publish CPU, bandwidth, memory and latency per peer. Keep game rules outside Tubular and transient engine handles out of the wire format.
@@ -970,7 +1002,7 @@ Not scheduled, and no other gate waits for them. Each starts only when a scene o
 
 ## Adopted proposals
 
-The first three proposals were adopted on 2026-12-25. This roadmap decides SAGE2 scope, sequencing and exit checks. The design documents supply implementation detail. External projects decide their own scope and release dates.
+The first three proposals were adopted on 2026-12-25. The other four were added on 2026-12-26 and compared with the gates again on 2026-12-27. This roadmap decides SAGE2 scope, sequencing and exit checks. The design documents supply implementation detail. External projects decide their own scope and release dates.
 
 | Proposal | Items | Gate |
 | --- | --- | --- |
@@ -987,10 +1019,10 @@ The first three proposals were adopted on 2026-12-25. This roadmap decides SAGE2
 | [C# language server and templates](CSHARP_LSP_AND_TEMPLATES_ROADMAP.md) | L0, L1, L2, L3, L4, L5 | LAB.1, LAB.2, LAB.3, LAB.4, LAB.5, LAB.6 |
 | [Project and IDE](SAGELAB_PROJECT_IDE_PROPOSAL.md) | W0, W1, W2, W3 | LAB.3, LAB.4, LAB.5, LAB.7 and LAB.8 |
 | | W4, W5, W6 | LAB.9, LAB.10, LAB.11 |
-| [Reference projects](REFERENCE_PROJECTS_PROPOSAL.md) | Volume accuracy, rig compatibility, mesh reports and optional comparison tools | M9, M10.3, M11.1, experiments below |
-| [Project builds and devices](LAB_BUILD_AND_DEVICE_PROPOSAL.md) | B0–B1 and D0–D2 | LAB.12, LAB.13 and the M11.6 artifact manifest |
+| [Reference projects](REFERENCE_PROJECTS_PROPOSAL.md) | Volume accuracy; fixed clock and command replay; rig compatibility; mesh reports; optional comparison tools | M9; M10.1; M10.3; M11.1; experiments below |
+| [Project builds and devices](LAB_BUILD_AND_DEVICE_PROPOSAL.md) | B0–B1, native runner and D0–D2 | LAB.12, LAB.13 and the M11.6 artifact manifest |
 | [Headless render workers](HEADLESS_RENDER_WORKERS_PROPOSAL.md) | VROOOM compatibility, batch rendering, CPU scaling, recovery | CPU.0–CPU.3 |
-| [Shared multiplayer](SHARED_NETCODE_PROPOSAL.md) | Tubular Net API, planned adapters, session profiles and optional Crunch | NET.0–NET.5 |
+| [Shared multiplayer](SHARED_NETCODE_PROPOSAL.md) | Tubular Net API, adapters, session presets and optional Crunch | NET.0–NET.5 |
 
 SurrealEngine is a reference for behaviour only; no code is copied from it.
 
@@ -1000,6 +1032,7 @@ Use the [reference survey](REFERENCE_PROJECTS_PROPOSAL.md) for fixture definitio
 
 | Where | Experiment and decision |
 | --- | --- |
+| Now, before M11.1 | Trial the geometry report on one Kaidō hard-surface item, one Mori tree with foliage cards and a deliberately damaged LOD. A clean rerun repeats the numbers exactly. A 5 cm pivot shift, a missing material and a zero-area face each name the part at fault, and deliberate card edges pass. Review the matched front, side and three-quarter views separately. Pass on both collections before M11.1 adopts it. |
 | M7 regression tests and M11.5 import | Compare 10,000 identical rays with Embree, opaque silhouettes with OSPRay and linear HDR denoising with OIDN. Separate proxy approximation, materials and temporal artifacts. Retain offline comparisons only if they catch a discrepancy missed by existing tests. |
 | M9 surfaces and M10.5 effects | Replay one authored wheel pass with cosmetic tracks enabled and disabled. Require identical driving results. Try decals and particles first. Defer a bounded granular patch until a visual defect warrants it. |
 | After LAB.3 | Trial a read-only MCP stdio adapter for existing project metadata and reports. Restrict it to an approved project. Retain it only if it serves a workflow beyond CLI JSON. No builds, runtime listener or project code execution. |

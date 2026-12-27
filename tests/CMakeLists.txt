@@ -26,6 +26,8 @@ endforeach()
 if(NOT MSVC)
     target_compile_options(abi_c_test PRIVATE -pedantic-errors)
 endif()
+# The clock that both hosts use for Play; needs no engine.
+sage2_test(fixed_step_test fixed_step_test.cpp)
 # Keep the DLL beside its consumers on Windows; no PATH changes are needed.
 if(WIN32)
     foreach(target abi_c_test abi_cpp_test)
@@ -240,6 +242,10 @@ if(SAGE2_BUILD_GRAPHICS AND SAGE2_BUILD_SCRIPTING AND SAGE2_BUILD_EDITOR)
             --source "${PROJECT_SOURCE_DIR}"
             --output "${PROJECT_BINARY_DIR}/captures/m3-sdl")
     set_tests_properties(m3.player-playable PROPERTIES LABELS m3 ENVIRONMENT "${SAGE2_WINDOW_ENV}" TIMEOUT 120 RUN_SERIAL TRUE)
+    # MarbleCourse at three frame rates: Play must keep to real time at each.
+    add_test(NAME m3.player-play-speed COMMAND sage2_player --play-clock-test
+        --aot-lib "${SAGE2_MANAGED_DIR}/aot/${SAGE2_AOT_FILENAME}")
+    set_tests_properties(m3.player-play-speed PROPERTIES LABELS m3 ENVIRONMENT "${SAGE2_WINDOW_ENV}" TIMEOUT 60 RUN_SERIAL TRUE)
 endif()
 
 # M4 Live GPU Atmosphere, RMF Spline Geometry & GPU Vector HUD Showcase tests

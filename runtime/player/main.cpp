@@ -378,7 +378,7 @@ int main(int argc, char** argv) {
             return run_world_tour(argc, argv);
         if (argc > 1 && std::string{argv[1]} == "--fx-self-test") return run_fx_self_test(argc, argv);
         if (argc == 1 || std::string{argv[1]} == "--window" || std::string{argv[1]} == "--fx" || std::string{argv[1]} == "--play" ||
-            std::string{argv[1]} == "--play-self-test" || std::string{argv[1]} == "--m5-self-test" ||
+            std::string{argv[1]} == "--play-self-test" || std::string{argv[1]} == "--play-clock-test" || std::string{argv[1]} == "--m5-self-test" ||
             std::string{argv[1]} == "--m6-self-test" || std::string{argv[1]} == "--m7-self-test" ||
             std::string{argv[1]} == "--m4-self-test") return run_window(argc, argv);
 #endif

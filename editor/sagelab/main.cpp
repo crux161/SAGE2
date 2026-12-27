@@ -3,6 +3,7 @@
 // engine/graphics ABI; panels see copied editor-side views (model.hpp).
 #include "../../runtime/common/mac_restore.hpp"
 #include "../../runtime/common/window_support.hpp"
+#include "../../runtime/common/fixed_step.hpp"
 #include "../assetdb/asset_db.hpp"
 #ifdef SAGE2_WITH_SCRIPTING
 #include "../../runtime/player/script_host.hpp"
@@ -2518,6 +2519,7 @@ private:
             scriptHost_ = std::make_unique<sage2::player::CoreClrHost>(
                 std::filesystem::path{SAGE2_DOTNET_ROOT}, std::filesystem::path{SAGE2_MANAGED_DIR} / "host/Sage2.Host.dll");
         }
+        playClock_.restart();
         if (scriptHost_->load(library) == SAGE2_OK &&
             scriptHost_->initialize(session_->core, session_->engine, &session_->gameplay) == SAGE2_OK) return true;
         std::uint32_t cycles{};
@@ -2798,6 +2800,7 @@ private:
             return;
         }
         playing_ = true;
+        playClock_.restart();
         playRevision_ = revision;
         gameplayPanel_->setPlaying(true, revision);
         refreshScriptInspector();
@@ -2850,6 +2853,7 @@ private:
             return;
         }
         playRevision_ = nextRev;
+        playClock_.restart();
         ++scriptReloadCount_;
         gameplayPanel_->setPlaying(true, nextRev);
         refreshScriptInspector();
@@ -3215,6 +3219,7 @@ private:
                     Sage2GraphicsFrame frame{};
                     session_->check(session_->graphics.draw(session_->engine, 0, 0, 0, &frame), "Qt hidden suspension");
                     ++suspended_;
+                    playClock_.restart(); // Play pauses while nothing can be drawn
                 }
                 if (test_ && ticks_ > 400) throw std::runtime_error("Qt window failed to expose");
                 return;
@@ -3573,10 +3578,12 @@ private:
             }
 #ifdef SAGE2_WITH_SCRIPTING
             if (playing_ && scriptHost_ && scriptHost_->is_initialized()) {
-                constexpr float dt = 1.0f / 60.0f;
-                (void)session_->core.advance_time(session_->engine, dt);
-                (void)scriptHost_->game().update(&session_->gameplay, dt);
-                (void)scriptHost_->game().fixed_update(&session_->gameplay, dt);
+                constexpr float dt = sage2::runtime::FixedStep::dt;
+                for (int steps = playClock_.advance(sage2::runtime::FixedStep::Clock::now()); steps > 0; --steps) {
+                    (void)session_->core.advance_time(session_->engine, dt);
+                    (void)scriptHost_->game().update(&session_->gameplay, dt);
+                    (void)scriptHost_->game().fixed_update(&session_->gameplay, dt);
+                }
                 if (ticks_ % 4 == 0) snapshots();
             }
 #endif
@@ -3845,6 +3852,7 @@ private:
 #ifdef SAGE2_WITH_SCRIPTING
     std::unique_ptr<sage2::player::CoreClrHost> scriptHost_;
 #endif
+    sage2::runtime::FixedStep playClock_;
     std::vector<std::pair<Sage2Entity, Pose>> prePlaySnapshot_;
     QLibrary loader_;
     QVulkanInstance instance_;

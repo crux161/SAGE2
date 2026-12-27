@@ -2,6 +2,7 @@
 #include "../common/mac_restore.hpp"
 #include "../common/window_support.hpp"
 #include "../common/fx_support.hpp"
+#include "../common/fixed_step.hpp"
 #ifdef SAGE2_WITH_SCRIPTING
 #include "script_host.hpp"
 #endif
@@ -9,13 +10,14 @@
 #include <SDL3/SDL_vulkan.h>
 #include <vulkan/vulkan.h>
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <thread>
 using sage2::window::Session;
 
 int run_window(int argc, char** argv) {
-    bool test = false, lookdevTest = false, showcase = false, playMode = false, playSelfTest = false, m4SelfTest = false, m5SelfTest = false, m6SelfTest = false, m7SelfTest = false;
+    bool test = false, lookdevTest = false, showcase = false, playMode = false, playSelfTest = false, playClockTest = false, m4SelfTest = false, m5SelfTest = false, m6SelfTest = false, m7SelfTest = false;
     std::filesystem::path captures = "captures/sdl";
     std::string gltfPath, hdrPath, aotLibPath, manifestPath, fontPath, fxList;
     for (int i = 1; i < argc; ++i) {
@@ -25,6 +27,7 @@ int run_window(int argc, char** argv) {
         else if (arg == "--showcase") showcase = true;
         else if (arg == "--play") { playMode = true; showcase = true; }
         else if (arg == "--play-self-test") { playMode = true; playSelfTest = true; showcase = true; }
+        else if (arg == "--play-clock-test") { playMode = true; playClockTest = true; showcase = true; }
         else if (arg == "--m4-self-test") { m4SelfTest = true; showcase = true; }
         else if (arg == "--m5-self-test") { m5SelfTest = true; showcase = true; }
         else if (arg == "--m6-self-test") { m6SelfTest = true; }
@@ -309,6 +312,12 @@ int run_window(int argc, char** argv) {
             bool running = true;
             unsigned tick = 0, suspended = 0;
             std::vector<float> frameTimes;
+            sage2::runtime::FixedStep playClock;
+            std::uint32_t tappedButtons = 0; // pressed since the last game tick
+            // --play-clock-test: the same game at three frame rates.
+            struct ClockPhase { int extraMs; sage2::runtime::FixedStep::Clock::time_point begin{}, last{}; unsigned frames{}, ticks{}; double longestMs{}; };
+            std::array<ClockPhase, 3> clockPhases{{{0}, {17}, {50}}};
+            std::size_t clockPhase = 0;
             while (running) {
                 SDL_Event event{};
                 while (SDL_PollEvent(&event)) {
@@ -358,10 +367,43 @@ int run_window(int argc, char** argv) {
                         if (keys[SDL_SCANCODE_SPACE]) inp.buttons |= SAGE2_INPUT_BTN_JUMP;
                         if (keys[SDL_SCANCODE_R]) inp.buttons |= SAGE2_INPUT_BTN_RESET;
                     }
+                    // A frame may run no tick, so a short tap waits for the next one.
+                    tappedButtons |= inp.buttons;
+                    inp.buttons = tappedButtons;
                     (void)session.gameplay.input_set(session.engine, &inp);
-                    constexpr float dt = 1.0f / 60.0f;
-                    // Step 2 fixed physics ticks per frame in self-test so marble traverses the full course in ~75 frames.
-                    const int substeps = playSelfTest ? 2 : 1;
+                    constexpr float dt = sage2::runtime::FixedStep::dt;
+                    const auto now = sage2::runtime::FixedStep::Clock::now();
+                    // The self-test steps 2 ticks per frame, so its captures repeat and the marble crosses the course in ~75 frames.
+                    const int substeps = playSelfTest ? 2 : playClock.advance(now);
+                    if (substeps > 0) tappedButtons = 0;
+                    if (playClockTest && clockPhase < clockPhases.size()) {
+                        auto& phase = clockPhases[clockPhase];
+                        if (!phase.frames++) phase.begin = now; // ticks of this first frame belong to the time before it
+                        else phase.ticks += static_cast<unsigned>(substeps);
+                        if (phase.frames > 1) {
+                            const double ms = std::chrono::duration<double, std::milli>(now - phase.last).count();
+                            phase.longestMs = std::max(phase.longestMs, ms);
+                            // Such a stall, as while pipelines compile, drops time on purpose: measure again.
+                            if (ms >= 1000.0 * sage2::runtime::FixedStep::max_ticks / sage2::runtime::FixedStep::rate) {
+                                std::printf("play clock: %.0f ms stall, measuring again\n", ms);
+                                phase = {.extraMs = phase.extraMs, .begin = now, .frames = 1};
+                            }
+                        }
+                        phase.last = now;
+                        const double seconds = std::chrono::duration<double>(now - phase.begin).count();
+                        if (seconds >= 2.0) {
+                            const double expected = seconds * static_cast<double>(sage2::runtime::FixedStep::rate);
+                            std::printf("play clock: %.1f fps, %u ticks in %.3f s, expected %.1f, longest frame %.0f ms\n",
+                                (phase.frames - 1) / seconds, phase.ticks, seconds, expected, phase.longestMs);
+                            if (std::abs(phase.ticks - expected) > 1.5) throw std::runtime_error("Play speed depends on the frame rate");
+                            if (++clockPhase == clockPhases.size()) {
+                                const auto ginfo = session.info();
+                                if (ginfo.validation_errors || ginfo.validation_warnings) throw std::runtime_error("Play clock validation errors/warnings");
+                                std::puts("PASS SDL3 Play speed is independent of the frame rate");
+                                running = false;
+                            }
+                        }
+                    }
                     for (int sub = 0; sub < substeps; ++sub) {
                         session.check(session.core.advance_time(session.engine, dt), "play advance_time");
                         session.check(game.update(&session.gameplay, dt), "play update");
@@ -829,6 +871,8 @@ int run_window(int argc, char** argv) {
                     running = false;
                 }
                 std::this_thread::sleep_for(std::chrono::milliseconds(16));
+                if (playClockTest && clockPhase < clockPhases.size())
+                    std::this_thread::sleep_for(std::chrono::milliseconds(clockPhases[clockPhase].extraMs));
             }
             if (gameRunning) { game.shutdown(&session.gameplay); gameRunning = false; }
             detach();

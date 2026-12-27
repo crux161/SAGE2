@@ -530,7 +530,8 @@ to the massive, vertical, multi-biome open-world architecture required by
 - [ ] Console variables and commands in `engine/src/core/console.*`, exposed through `sage2_console_abi.h`: typed values, flags, completion, commands chained with `|`.
 - [ ] `[Sage2Exec("name")]` in `Sage2.SourceGen` registers C# commands without reflection.
 - [ ] Input map from keys, gamepad and aliases to `Sage2InputState` command frames. User settings are saved as a difference from the shipped defaults. A project's own actions go into `.sage2/project.meta.json`, which so far lists the engine's three buttons, and from there into `Sage2Inputs`.
-- [ ] Run fixed ticks from a clock that is independent of rendering, in both hosts. Today the player's Play loop (`runtime/player/window.cpp`) takes one 1/60 s step per drawn frame and SAGE·Lab one per 16 ms timer tick, so game speed follows the display and timer rate. Interpolate poses between ticks and limit how many ticks one frame may catch up.
+- [x] Run fixed ticks from a clock that is independent of rendering, in the player and in SAGE·Lab (`runtime/common/fixed_step.hpp`). A stalled frame catches up by at most 15 ticks. [Report](evidence/M10.1-PLAY-CLOCK-2026-12-27.md).
+- [ ] Interpolate poses between ticks, so that motion is also smooth when the display runs faster than 60 Hz. The player still sleeps 16 ms after every frame; remove that from Play at the same time.
 - [ ] Record tick-indexed commands independently of render pacing. Replay the same MarbleCourse log at 30, 60 and 144 Hz and compare authoritative checkpoints. Keep substitution of lost commands and peer identity outside the input map.
 - [ ] Drop-down console and live statistics in the player through `Sage2OverlayApi`; command entry in SAGE·Lab's existing Console page.
 

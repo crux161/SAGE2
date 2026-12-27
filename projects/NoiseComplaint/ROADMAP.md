@@ -1,4 +1,4 @@
-# Switchback roadmap · a two-driver hill sprint
+# NOISE COMPLAINT roadmap · a two-driver hill sprint
 
 **Standalone subproject · design stage · next gate R0**
 
@@ -19,7 +19,7 @@ Two players join the same start line, see the same countdown, drive a wet cedar 
 
 [RallyBench's race notes](https://github.com/matthewthedude/rallybench/blob/1c97e5ceb38945f9bf8508d483ff9243247f8154/docs/race.md) and [implementation](https://github.com/matthewthedude/rallybench/blob/1c97e5ceb38945f9bf8508d483ff9243247f8154/src/game/race.ts) show how much can be learned from one stage. The working model here is an original short hill sprint. All code, car shapes, route, signage and presentation are new. Study the following behaviors in the pinned checkout.
 
-| RallyBench evidence | Switchback choice | Reason |
+| RallyBench evidence | NOISE COMPLAINT choice | Reason |
 | --- | --- | --- |
 | [Track data](https://github.com/matthewthedude/rallybench/blob/1c97e5ceb38945f9bf8508d483ff9243247f8154/src/world/track.ts), [handling](https://github.com/matthewthedude/rallybench/blob/1c97e5ceb38945f9bf8508d483ff9243247f8154/docs/physics.md) and [480 Hz parameters](https://github.com/matthewthedude/rallybench/blob/1c97e5ceb38945f9bf8508d483ff9243247f8154/src/physics/params.ts) | Cook one SAGE2 spline into a compact road table. Use a 60 Hz arcade model. | A repeatable braking test and a readable line through one hairpin matter more here than tyre temperature, drivetrain or suspension fidelity. |
 | [Player-owned cars](https://github.com/matthewthedude/rallybench/blob/1c97e5ceb38945f9bf8508d483ff9243247f8154/src/game/rival.ts), [room relay](https://github.com/matthewthedude/rallybench/blob/1c97e5ceb38945f9bf8508d483ff9243247f8154/tools/rooms.ts) and optional contact | A third process owns both cars. Clients send controls, predict their own car and interpolate the rival. | One clock decides false starts, resets and the finish. Without contact a delayed opponent cannot change the local trajectory. |
@@ -28,9 +28,20 @@ Two players join the same start line, see the same countdown, drive a wet cedar 
 
 Keep the upstream [code notice](https://github.com/matthewthedude/rallybench/blob/1c97e5ceb38945f9bf8508d483ff9243247f8154/LICENSE) and [asset credits](https://github.com/matthewthedude/rallybench/blob/1c97e5ceb38945f9bf8508d483ff9243247f8154/CREDITS.md) in the reference review. The [README](https://github.com/matthewthedude/rallybench/blob/1c97e5ceb38945f9bf8508d483ff9243247f8154/README.md) distinguishes MIT code from CC BY 4.0 media and third-party sources. This plan imports none of them. Start with primitive cars and original road materials. Select any existing Kaidō and Mori assets individually after visual and provenance review.
 
+## CARLA and SummerEngine design review
+
+Use these as behavioral references. Keep the existing 60 Hz model, one stage and two seats. Neither simulator, engine, source code nor media ships with the game.
+
+| Reference behavior | Application and regression test |
+| --- | --- |
+| CARLA separates synchronous stepping, fixed delta and rendering in [episode settings](https://github.com/carla-simulator/carla/blob/8bc8bde3b344d993d2bf5d811716fb9ee3fbd057/LibCarla/source/carla/rpc/EpisodeSettings.h). Its [automatic driver](https://github.com/carla-simulator/carla/blob/8bc8bde3b344d993d2bf5d811716fb9ee3fbd057/PythonAPI/examples/automatic_control.py) steps the agent and applies controls. | **R1** Run the accepted input log without rendering as well as at three presentation rates. Compare state at every simulated second. Record the first differing tick. Keep the referee clock independent of frame callbacks. |
+| CARLA exposes [nearest-road queries](https://github.com/carla-simulator/carla/blob/8bc8bde3b344d993d2bf5d811716fb9ee3fbd057/LibCarla/source/carla/road/Map.h). SummerEngine's [track generator](https://github.com/SummerEngine/template-3d-racing-game/blob/b6232d77c6ec17de9aaf8b00a3fdb16d55816027/scripts/track/track_generator.gd) exposes distance samples, lane poses and grid transforms. | **R0** Derive spawns and checkpoints from the same cooked table as the road. Probe the two arms of the hairpin where they pass closest. A reset must keep the last accepted gate and lane even when the other arm is closer in world space. |
+| CARLA's [controller](https://github.com/carla-simulator/carla/blob/8bc8bde3b344d993d2bf5d811716fb9ee3fbd057/PythonAPI/carla/agents/navigation/controller.py) limits steering change relative to the last command. SummerEngine's [NPC driver](https://github.com/SummerEngine/template-3d-racing-game/blob/b6232d77c6ec17de9aaf8b00a3fdb16d55816027/scripts/vehicles/npc_driver.gd) samples a lane ahead and reduces target speed with turn angle. | **R2** Feed bots through the human input encoder. Cap steering change per tick and brake for the hairpin. Record one deliberately late braking run. Replaying accepted commands with the bot disabled must reproduce the shoulder excursion and finish. Bots never write poses or supply progress. |
+| SummerEngine's [race manager](https://github.com/SummerEngine/template-3d-racing-game/blob/b6232d77c6ec17de9aaf8b00a3fdb16d55816027/scripts/race/race_manager.gd) exposes countdown, participant order, results and a UI snapshot. | **R2** Build a read-only HUD view from referee events. Replay a duplicate result while rebuilding the HUD. Assert one finish, unchanged split order and no second rematch transition. Calculate countdown from the scheduled tick. |
+
 ## Project boundary
 
-Use a sibling checkout such as `../Switchback/` from the [LAB.1 project format](../../docs/PROJECTS.md). Keep its build, changes and release decisions separate. The [co-op design](../../docs/decisions/0002-hybrid-gpu-driven-architecture.md) separates authoritative state and local effects. The [roadmap](../../docs/ROADMAP.md) defers an engine network stack through M11. This experiment needs no change to that commitment.
+Use **NOISE COMPLAINT** as the display title and `NoiseComplaint` as the project identifier. Create a sibling checkout such as `../NoiseComplaint/` from the [LAB.1 project format](../../docs/PROJECTS.md). Keep its build, changes and release decisions separate. The [co-op design](../../docs/decisions/0002-hybrid-gpu-driven-architecture.md) separates authoritative state and local effects. The [roadmap](../../docs/ROADMAP.md) defers an engine network stack through M11. This experiment needs no change to that commitment.
 
 | Proposed project path | Responsibility |
 | --- | --- |
@@ -46,9 +57,9 @@ Use a sibling checkout such as `../Switchback/` from the [LAB.1 project format](
 **Bootstrap for R0.** After the SAGE2 `m03` SDK build, run these existing CLI commands from the SAGE2 root. They produce and check a blank project. The launcher, race and referee are future work.
 
 ```sh
-build/m03/editor/project/sage2_cli new ../Switchback --name Switchback --sdk build/m03/sdk
-build/m03/editor/project/sage2_cli check ../Switchback
-build/m03/editor/project/sage2_cli build ../Switchback --dotnet .cache/dotnet/dotnet --aot osx-arm64
+build/m03/editor/project/sage2_cli new ../NoiseComplaint --name NoiseComplaint --sdk build/m03/sdk
+build/m03/editor/project/sage2_cli check ../NoiseComplaint
+build/m03/editor/project/sage2_cli build ../NoiseComplaint --dotnet .cache/dotnet/dotnet --aot osx-arm64
 ```
 
 **First integration risk.** The [blank entry point](../../templates/core-blank/Scripts/EntryPoint.cs) receives the engine and gameplay tables. The [current player](../../runtime/player/window.cpp) has a sample-specific Play loop. Prove launching the new AOT game and showing two moving entities before committing to content production. Start with a game-owned launcher using the public C11 tables. Keep the existing `sage2_game_get_api` contract. For launcher-only options and HUD values, use a small versioned, application-local C interface with copied plain data. Keep it out of the engine ABI and the network format. No private engine headers, Qt, SQLite, reflection or live script reload during a race. On exit, close the session and dispose socket buffers before unloading gameplay.
@@ -64,7 +75,7 @@ build/m03/editor/project/sage2_cli build ../Switchback --dotnet .cache/dotnet/do
 
 **Dependencies.** R0 and R1 are offline. R2 consumes the simulated provider from [NET.1](../../docs/ROADMAP.md#net--shared-multiplayer). R3 uses the NET.2 local unicast provider. Raw here means uncompressed. Save a packet-size histogram for the optional Crunch trial. R2 and R3 do not require TC3, mDNS, matchmaking, relay accounts or a VM. If the SDK is unavailable, continue offline work and record the missing provider instead of shipping a private network stack.
 
-**R2–R3 use a small referee on a controlled test network.** Start with a simulated datagram link, then select the Tubular UDP test provider for loopback and explicitly selected LAN addresses. No public exposure, credentials or sensitive player data. The first protocol assumes cooperative participants and provides no authentication or confidentiality. An Internet deployment requires its own transport and service review.
+**R2–R3 use a small referee on a controlled test network.** [NET.0](../../docs/evidence/NET.0-2026-12-26.md) covers the portable API only. R2 requires the NET.1 simulated link and managed binding. R3 requires the NET.2 local unicast provider for loopback and explicitly selected LAN addresses. No public exposure, credentials or sensitive player data. The first protocol assumes cooperative participants and provides no authentication or confidentiality. An Internet deployment requires its own transport and service review.
 
 ### Race lifecycle
 
@@ -93,12 +104,12 @@ Tubular owns the session envelope, channel, length and sequence. RaceNet encodes
 
 ## Milestones and exit tests
 
-All numbers below are **proposed targets**, with no test passes claimed. Stop at the first failed gate. Preserve the command log and link seed when a race diverges.
+The [reference regression tests](#carla-and-summerengine-design-review) are part of their respective gates. All numbers below are **proposed targets**, with no test passes claimed. Stop at the first failed gate. Preserve the command log and link seed when a race diverges.
 
 | Gate | Deliverable | Pass condition |
 | --- | --- | --- |
 | R0 · a runnable road | Blank sibling project, independent launcher, course cooker, two colored car bodies, chase camera and HUD. | From a clean project build, open the scene in Lab and run the AOT client without Lab. Rebuild the table twice with identical bytes. Compare 100 sampled render positions to the road within 2 cm. Capture start, hairpin and finish with zero Vulkan validation errors or warnings. |
-| R1 · the driving test | One human can finish, reset and chase a saved ghost. A scripted driver supplies repeatable input. | Replay the same 60 Hz log with presentation at 30, 60 and 144 Hz. Require identical per-second simulation checks and final milliseconds on the same build. Test a missed gate, reverse crossing, reset duplication, swapped lanes, tie and timeout. Reject an incompatible recording. |
+| R1 · the driving test | One human can finish, reset and chase a saved ghost. A scripted driver supplies repeatable input. | Replay the same 60 Hz log headlessly and with presentation at 30, 60 and 144 Hz. Require identical per-second simulation checks and final milliseconds on the same build. Test a missed gate, reverse crossing, reset duplication, swapped lanes, tie and timeout. Reject an incompatible recording. |
 | R2 · two drivers in a test | Headless referee and two bot clients on simulated links with independent clocks. | Run 20 seeds per link profile below, swap lanes and include a deliberate tie. Match both clients' result records to the referee and replay every accepted log. Reject third join, stale heat, mismatched course, malformed packet and duplicate reset. |
 | R3 · first multiplayer | Replace the simulated link with the LAN provider. Run three processes on loopback, then one client on each of two LAN machines. | Complete five consecutive heats per setup including a rematch. Both humans can steer independently and see their rival. Capture both windows and referee logs. Verify one unplugged driver becomes DNF, a lost referee returns to menu, and a fresh heat rejects old packets. Also terminate the referee during countdown. A bot-only or single-machine run cannot close R3. |
 | R4 · playable release candidate | Short art and handling pass, build instructions, compatibility report and reproduction bundle. | Two new players finish without coaching and start a rematch. On the recorded macOS arm64 baseline at 1280 × 720 target p95 frame time ≤16.67 ms over a full heat, with no validation messages. Disabling cosmetic effects leaves the accepted replay unchanged. Report hardware, settings and raw timings. |
@@ -125,4 +136,4 @@ Inject the delay in each direction with independent seeded draws. Jitter is a un
 
 **Optional Lab integration.** Use the referee as the first headless Linux guest application in the [virtual device proposal](../../docs/LAB_BUILD_AND_DEVICE_PROPOSAL.md). Start with a scripted self-test and exit report. A separate opt-in isolated network profile is needed for guest LAN play. A VM test does not replace the two-machine R3 gate. A [CPU render worker](../../docs/HEADLESS_RENDER_WORKERS_PROPOSAL.md) may later produce offline replay shots from baked poses without loading server code.
 
-**First work item.** Run R0 with two colored bodies before building a lobby or sourcing a car. If the launcher cannot present that scene using public tables, document the smallest missing call with a reproducer. Report generic delivery, clock and diagnostics issues to Tubular. Keep car simulation, race messages and scoring in Switchback. Any engine networking milestone would need a separate roadmap decision.
+**First work item.** Run R0 with two colored bodies before building a lobby or sourcing a car. If the launcher cannot present that scene using public tables, document the smallest missing call with a reproducer. Report generic delivery, clock and diagnostics issues to Tubular. Keep car simulation, race messages and scoring in NOISE COMPLAINT. Any engine networking milestone would need a separate roadmap decision.

@@ -2,7 +2,7 @@
 
 **[Roadmap LAB.12 and LAB.13](ROADMAP.md#adopted-proposals) · user projects only · editor and CLI shared services**
 
-A developer selects **Switchback → Linux ARM64 → Test device → Run**. Lab builds the selected target, starts a disposable machine, deploys the exact build, streams the application log and displays its exit status. Changing the device to a native runner reuses a compatible artifact. Changing from CMake to Bazel leaves the device profile alone.
+A developer selects **NOISE COMPLAINT → Linux ARM64 → Test device → Run**. Lab builds the selected target, starts a disposable machine, deploys the exact build, streams the application log and displays its exit status. Changing the device to a native runner reuses a compatible artifact. Changing from CMake to Bazel leaves the device profile alone.
 
 Keep three decisions independent. The **build provider** turns a target into a runnable bundle. The **device provider** manages a machine. The **guest runner** installs and starts one application inside that machine. Put orchestration in a host tool shared by Lab and `sage2_cli`. Keep Qt widgets, VM controls and build tools out of game runtimes. SAGE2's own CMake build stays as it is.
 
@@ -81,7 +81,7 @@ Start with one approved, redistributable or developer-supplied Linux ARM64 image
 4. **Run.** Launch as an unprivileged guest account. Stream stdout, stderr, structured events and exit status. Preserve the difference between a game crash, lost agent, cancelled run and hypervisor failure. Map source paths for later LAB.9/10 debugging. A display console or remote desktop is independent of logs and process control.
 5. **Reset.** Request application shutdown, then guest shutdown. On timeout terminate only the owned instance. Save requested diagnostics, release channels and remove its disposable overlay. Enable snapshots only after guest identity, open sockets and clocks can be reset safely.
 
-**Graphics is an independent gate.** A virtual framebuffer or a working desktop does not establish Vulkan 1.3 feature support. Begin with a headless application such as the [Switchback referee](../projects/Switchback/ROADMAP.md). Next probe a guest software ICD or qualified accelerated device using the actual SAGE2 feature list. Capture a SAGE2 frame and exercise input and presentation. A separate [server render worker](HEADLESS_RENDER_WORKERS_PROPOSAL.md) cannot certify guest graphics or interactive latency.
+**Graphics is an independent gate.** A virtual framebuffer or a working desktop does not establish Vulkan 1.3 feature support. Begin with a headless application such as the [NOISE COMPLAINT referee](../projects/NoiseComplaint/ROADMAP.md). Next probe a guest software ICD or qualified accelerated device using the actual SAGE2 feature list. Capture a SAGE2 frame and exercise input and presentation. A separate [server render worker](HEADLESS_RENDER_WORKERS_PROPOSAL.md) cannot certify guest graphics or interactive latency.
 
 ### Local feasibility check
 

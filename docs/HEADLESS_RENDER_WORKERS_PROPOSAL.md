@@ -4,7 +4,7 @@
 
 Use a pool of machines without discrete GPUs to render SAGE2 scenes. Give an artist a way to queue studio plates, asset turntables and replay shots from SAGE·Lab, close the editor and return to completed images. The same queue should serve the CLI. The first useful result is a gallery of the same Mori tree from eight cameras on a server with no display.
 
-Keep the existing Vulkan renderer and shaders. Select [VROOOM](https://github.com/google/vrooom/blob/2ef10a0ffc3b4b6911dc14eec3b244b2014365b4/README.md) as the worker's software Vulkan driver. The driver schedules CPU work within a frame. A small coordinator distributes independent frames or complete temporal sequences between worker processes. The Switchback referee is a simulation process and never needs to render a frame.
+Keep the existing Vulkan renderer and shaders. Select [VROOOM](https://github.com/google/vrooom/blob/2ef10a0ffc3b4b6911dc14eec3b244b2014365b4/README.md) as the worker's software Vulkan driver. The driver schedules CPU work within a frame. A small coordinator distributes independent frames or complete temporal sequences between worker processes. The NOISE COMPLAINT referee is a simulation process and never needs to render a frame.
 
 ## What can work without an engine change
 

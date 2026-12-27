@@ -1,22 +1,27 @@
 # Tubular Net · reusable multiplayer for SAGE and SAGE2
 
-[NET roadmap and gates](ROADMAP.md#net--shared-multiplayer) · [Switchback pilot](../projects/Switchback/ROADMAP.md)
+[NET roadmap and gates](ROADMAP.md#net--shared-multiplayer) · [NOISE COMPLAINT pilot](../projects/NoiseComplaint/ROADMAP.md)
 
-**Decision for SAGE2 planning.** Propose a new opt-in C99 module, `tubular::net`, in Tubular. Give game developers one session API for a local test, a LAN game, an Internet game hosted by a player and a dedicated server. Keep network providers independently replaceable. Crunch can reduce payload sizes. Developers still need discovery, connection management, delivery, clocks and recovery when compression saves zero bytes.
+**NET.0 delivered locally.** Tubular supplies the opt-in C99 module `tubular::net`. The following profiles describe the longer-term design. Give game developers one session API for a local test, a LAN game, an Internet game hosted by a player and a dedicated server. Keep network providers independently replaceable. Crunch can reduce payload sizes. Developers still need discovery, connection management, delivery, clocks and recovery when compression saves zero bytes.
 
 ## Upstream boundary
 
-Reviewed the sibling `../tubular` checkout at `f3b29c0075f081f1e7f955d44a5fff0bde89da8f`. These are source findings from that revision.
+Reviewed the sibling `../tubular` checkout at `509d110a8c463191ddf4ab109bd3c42dc1f9ae52`. These are source findings from that revision.
 
 | Source | Consequence |
 | --- | --- |
-| [README](https://github.com/crux161/tubular/blob/f3b29c0075f081f1e7f955d44a5fff0bde89da8f/README.md) and [Core header](https://github.com/crux161/tubular/blob/f3b29c0075f081f1e7f955d44a5fff0bde89da8f/modules/tubular_core/include/tubular/core.h) | T0 supplies C99 allocation, IO, jobs, logging and ABI conventions. T1 supplies Forge manifests and CMake generation. The checkout has no implemented Crunch encoder or decoder to bind today. |
-| [SAGE adapter](https://github.com/crux161/tubular/blob/f3b29c0075f081f1e7f955d44a5fff0bde89da8f/adapters/sage/tubular_sage.h) | The adapter includes `sage/sage_platform.h` and accepts `SageAllocator`, `SageVfs` and `SageJobPool`. Those are v1 types. Keep that adapter intact and use caller-owned scratch space and plain byte buffers in the new integration. |
-| [Roadmap §8, TC1–TC4 and scope exclusions](https://github.com/crux161/tubular/blob/f3b29c0075f081f1e7f955d44a5fff0bde89da8f/ROADMAP.md) | TC3 plans LZ4 and dictionary Zstd datagrams with a Sankaku pilot. TC2 targets structured compression and TC4 targets SAGEPAK2. Neither is a prerequisite for live play. Tubular explicitly leaves sockets and transport with consumers. |
+| [README](https://github.com/crux161/tubular/blob/509d110a8c463191ddf4ab109bd3c42dc1f9ae52/README.md) and [Core header](https://github.com/crux161/tubular/blob/509d110a8c463191ddf4ab109bd3c42dc1f9ae52/modules/tubular_core/include/tubular/core.h) | T0 supplies C99 allocation, IO, jobs, logging and ABI conventions. T1 supplies Forge manifests and CMake generation. The checkout has no implemented Crunch encoder or decoder to bind today. |
+| [SAGE adapter](https://github.com/crux161/tubular/blob/509d110a8c463191ddf4ab109bd3c42dc1f9ae52/adapters/sage/tubular_sage.h) | The adapter includes `sage/sage_platform.h` and accepts `SageAllocator`, `SageVfs` and `SageJobPool`. Those are v1 types. Keep that adapter intact and use caller-owned scratch space and plain byte buffers in the new integration. |
+| [Roadmap §8, TC1–TC4 and scope exclusions](https://github.com/crux161/tubular/blob/509d110a8c463191ddf4ab109bd3c42dc1f9ae52/ROADMAP.md) | TC3 plans LZ4 and dictionary Zstd datagrams with a Sankaku pilot. TC2 targets structured compression and TC4 targets SAGEPAK2. Neither is a prerequisite for live play. D11 allows separately linked connection providers. Platform sockets stay outside runtime modules. |
 
-**First prerequisite.** Tubular §17 currently excludes a transport stack. Record an upstream design decision before adding a module. Propose a portable session library and optional adapters to established transports. Keep sockets out of Crunch and Core, preserve the existing Sankaku pilot and avoid an in-house Internet transport. Agree explicitly on which adapters Tubular will ship and support. This is a proposed upstream change. No module, release number or acceptance by Tubular is implied here.
+**NET.0 scope.** [D11](https://github.com/crux161/tubular/blob/509d110a8c463191ddf4ab109bd3c42dc1f9ae52/docs/decisions/D11-net-providers.md) amends §17. [`tubular/net.h`](https://github.com/crux161/tubular/blob/509d110a8c463191ddf4ab109bd3c42dc1f9ae52/modules/tubular_net/include/tubular/net.h) defines the actual API. See [local evidence](evidence/NET.0-2026-12-26.md) and the [upstream track](https://github.com/crux161/tubular/blob/509d110a8c463191ddf4ab109bd3c42dc1f9ae52/ROADMAP.md#8a-net--reusable-multiplayer).
 
-## The developer experience
+1. Choose client, listen host or dedicated role and a nonzero game protocol ID with `tubular_net_config`. Default to direct only, one peer, 1,024 application bytes and control/input/snapshot channels.
+2. Call `tubular_net_open` with a Core allocator, provider table and opaque endpoint bytes. Open checks local capabilities. The provider validates remote compatibility before reporting a connected peer.
+3. Call `tubular_net_poll` once per event with nondecreasing microseconds and a caller buffer. Bound work per tick. Use the returned slot and generation in `tubular_net_send`. Handle BUSY without blocking. The provider controls delivery and queue limits.
+4. Read local application-byte, pressure and invalid-event counters via `tubular_net_stats`. Call `tubular_net_close` before releasing callback state.
+
+## The developer experience planned for NET.1–NET.4
 
 Choose a preset, supply the game's message schema and tick rate, then open or join a session. Expose the resolved configuration and cost policy before connecting. Keep synchronous game code on the tick thread. No game owns a socket loop, retransmission timer, discovery cache or separate protocol for each hosting model.
 
@@ -31,7 +36,7 @@ Choose a preset, supply the game's message schema and tick rate, then open or jo
 
 **Discovery, connection and authority are independent.** A dedicated server can advertise on the LAN. Peer-to-peer describes how packets travel and permits a single authoritative player. A relay forwards traffic and cannot decide a result. A listen host runs the referee and a local participant through the same command checks as remote players. Host loss initially ends the match with a typed reason. Never elect a new authority on a transient timeout. Authority migration needs a separate checkpoint and ownership protocol.
 
-Illustrative shape of the API, with names subject to the upstream review:
+Proposed high-level wrapper over the C99 API
 
 ```text
 profile = Friends(host = Player, relay = Disabled)
@@ -57,7 +62,7 @@ The host can advertise only after the listener is ready. Browse returns expiring
 | Optional simulation helpers | Ring buffers for ticked commands, redundant recent input, snapshot baselines and interpolation, prediction history and reconciliation callbacks. Require acknowledged baselines and periodic complete state for deltas. A game may use full snapshots or its own replication. |
 | Optional codec | Raw by default. A future TC3 adapter operates on one bounded payload at a time. Choose the profile before decoding and reset per connection. No mandatory native codec load. |
 | Consumers | SAGE v1 uses a thin C adapter. SAGE2 games consume the C table through a separate .NET 10 package and generated `LibraryImport` declarations. The headless server consumes the same package. Neither engine depends on the other. |
-| Game | Owns message meaning, allowed commands, validation, simulation, persistence and scoring. Switchback owns its road, referee and car model. No race-specific code enters Tubular. |
+| Game | Owns message meaning, allowed commands, validation, simulation, persistence and scoring. NOISE COMPLAINT owns its road, referee and car model. No race-specific code enters Tubular. |
 
 Use explicit API version and struct sizes, caller-provided buffers, fixed-width values, clear ownership and stable error codes. Keep v1 types in its adapter. Avoid managed pinning across calls. Do not serialize pointers, structs by memory layout, engine handles or EnTT IDs. Map compact connection-scoped object IDs to game identity at the boundary. Hold authoritative gameplay separate from effects per [ADR 0002](decisions/0002-hybrid-gpu-driven-architecture.md). Close peers and join provider work before unloading scripts. Offline projects must build, open and play with the module absent.
 

@@ -35,10 +35,10 @@ evidence rather than unchecked feature breadth.
 | M11 — production authoring scale, DDC, prefabs, saves, in-game UI, DCC & packaging | Planned; gates M11.1–M11.8 | Content-addressed DDC and `sage2_cli`, nested prefabs/variants + One-File-Per-Actor world layering in SAGE·Lab, versioned atomic saves and travel, in-game UI and localization, OpenUSD/Alembic/Blender live-link, project export to a finished application, installers for each platform, offline PSO precompile manifests & zero-stutter Native AOT release |
 | LAB — SAGE·Lab workbench (runs beside M9–M11) | In progress; LAB.1 ([report](evidence/LAB.1-2026-12-25.md)) and LAB.2 ([report](evidence/LAB.2-2026-12-25.md)) passed on macOS arm64, 2026-12-25 | Gates LAB.1–LAB.13: standalone project format, C# metadata bridge, language server, code editor, project wizard and templates, 2D support, version control, Radicle, C# and C++ debugging, media tools, user-project build providers and virtual devices |
 | [CPU render workers](#cpu-render-workers) | Planned, CPU.0–CPU.3 | Headless Vulkan rendering with VROOOM, multicore scheduling, image checks and restartable jobs |
-| [Shared multiplayer](#net--shared-multiplayer) | Planned, NET.0–NET.5. Upstream approval pending | Optional Tubular module, SAGE and SAGE2 bindings, local discovery, peer and dedicated play. Crunch is conditional. |
+| [Shared multiplayer](#net--shared-multiplayer) | NET.0 passed locally on macOS arm64. NET.1–NET.5 planned | Optional Tubular module, SAGE and SAGE2 bindings, local discovery, peer and dedicated play. Crunch is conditional. |
 | OPT — optional modules | Not scheduled; OPT.1–OPT.2 | Portals, mirrors and 3D skyboxes; royalty-free video playback |
 
-**Independent game.** [Switchback](../projects/Switchback/ROADMAP.md) owns its own release sequence and acceptance evidence. Its offline road and driving work can start immediately. Its network milestones consume the library gates below. No engine milestone depends on shipping the game.
+**Independent game.** [NOISE COMPLAINT](../projects/NoiseComplaint/ROADMAP.md) owns its own release sequence and acceptance evidence. Its offline road and driving work can start immediately. Its network milestones consume the library gates below. No engine milestone depends on shipping the game.
 
 Keep all prior CTest and sanitizer gates green as M5–M11 advance. The
 bootstrap's `bootstrap.*` tests only check repository provenance and source
@@ -785,7 +785,7 @@ This gate goes straight to Scintilla. The simpler `QPlainTextEdit` editor of pro
 - [ ] `sage2_cli new` chooses among the templates and gives the same result as the wizard.
 - [ ] Four more templates that use only what the engine already has: `3d-third-person`, `3d-open-world`, `3d-vehicle-spline` and `2d-vector-arcade`. The proposal's sixth, `25d-side-scroller`, needs the plane constraint and moves to LAB.6.
 
-The vehicle spline template stays offline and reusable. [Switchback](../projects/Switchback/ROADMAP.md) has separate game content and tests. When NET providers qualify, expose opt-in profile examples separately so the template still builds without a network package.
+The vehicle spline template stays offline and reusable. [NOISE COMPLAINT](../projects/NoiseComplaint/ROADMAP.md) has separate game content and tests. When NET providers qualify, expose opt-in profile examples separately so the template still builds without a network package.
 
 **Exit:** every template is created in a temporary folder, builds for CoreCLR and Native AOT without warnings, runs 60 ticks, survives a reload and opens with no diagnostics. Wizard and command line write identical files.
 
@@ -885,9 +885,9 @@ Templates:
 
 ## NET — shared multiplayer
 
-**Library and SDK track · [Tubular Net design](SHARED_NETCODE_PROPOSAL.md) · [Switchback game roadmap](../projects/Switchback/ROADMAP.md).** Plan one optional networking module for games using SAGE or SAGE2. Tubular owns the proposed reusable library and provider contracts. Game projects choose their providers and own rules and authority decisions. SAGE2 owns integration tests for its SDK. No new engine transport or replication requirement enters M5–M11. Review first-class engine replication separately after M11 under [ADR 0002 §6](decisions/0002-hybrid-gpu-driven-architecture.md).
+**Library and SDK track · [Tubular Net design](SHARED_NETCODE_PROPOSAL.md) · [NOISE COMPLAINT game roadmap](../projects/NoiseComplaint/ROADMAP.md).** Tubular owns the optional C99 session library and provider contracts for games using SAGE or SAGE2. Game projects choose their providers and own rules and authority decisions. SAGE2 owns integration tests for its SDK. No new engine transport or replication requirement enters M5–M11. Review first-class engine replication separately after M11 under [ADR 0002 §6](decisions/0002-hybrid-gpu-driven-architecture.md).
 
-**Developer contract.** A game supplies its schema, fixed tick, limits and callbacks, chooses a profile and calls host, browse or join. It polls bounded events and submits commands and snapshots. Keep four choices independent so selecting an inexpensive peer route, a LAN browser or a dedicated referee does not fork the gameplay code.
+**Target developer experience across NET.1–NET.4.** A game supplies its schema, fixed tick, limits and callbacks, chooses a profile and calls host, browse or join. It polls bounded events and submits commands and snapshots. Keep four choices independent so selecting an inexpensive peer route, a LAN browser or a dedicated referee does not fork the gameplay code.
 
 | Choice | First supported options | Boundary |
 | --- | --- | --- |
@@ -898,10 +898,10 @@ Templates:
 
 ### NET.0 — upstream agreement and portable API
 
-- [ ] Resolve Tubular's current §17 transport exclusion upstream. Propose `tubular::net` as an opt-in C99 session module using Core, with replaceable adapters to established connection providers. Core and Crunch stay free of sockets. No dependency on TC3, LAB.11, game assemblies or either engine in the session module.
-- [ ] Define versioned handles, caller-owned buffers, typed errors and events, lifecycle, capability negotiation, injected clocks, queue limits, telemetry and the provider conformance suite. Spell out who owns transports, service credentials and release support.
+- [x] Resolve Tubular §17 through [D11](https://github.com/crux161/tubular/blob/509d110a8c463191ddf4ab109bd3c42dc1f9ae52/docs/decisions/D11-net-providers.md). The optional `tubular::net` target depends only on Core. Host networking lives in separately selected adapters. Crunch retains its independent TC3 pilot.
+- [x] Publish the [C99 session API](https://github.com/crux161/tubular/blob/509d110a8c463191ddf4ab109bd3c42dc1f9ae52/modules/tubular_net/include/tubular/net.h) and test C and C++ consumers. Cover version checks, peer generations, caller buffers, provider capabilities, injected time, local counters, bounded memory and typed errors. Net queues no messages in this revision. Providers own queue limits and signal backpressure.
 
-**Exit:** an upstream decision names the module, owners and scope. Compile a minimal C consumer and a C++ consumer against the agreed interface. Confirm an offline build pulls in no networking libraries, listeners or discovery traffic. A proposal in this repository alone cannot pass NET.0.
+**Passed locally on macOS arm64** at Tubular `509d110`. The [NET.0 report](evidence/NET.0-2026-12-26.md) records the standalone consumers, disabled builds and scope. Callback fixtures exercise the ABI. Simulated delivery, live providers and SAGE bindings remain separate gates.
 
 ### NET.1 — reusable session and simulation tests
 
@@ -910,7 +910,7 @@ Templates:
 - [ ] Implement the deterministic test link, time synchronization, peer generations, sequence wrap, reliable control, redundant commands, snapshot history, interpolation and reconciliation hooks. Games validate commands and choose missing-input policy. Provide examples that require no custom socket or retry loop.
 - [ ] Supply separate SAGE v1 C and SAGE2 .NET 10 bindings. Keep v1 platform types in its adapter. Verify C layout and lifetime across CoreCLR reload and Native AOT. Use the same package in a headless consumer without Qt, SQLite or graphics.
 
-**Exit:** a small independent sample and two scripted peers exchange identical recorded messages across bindings. Exercise loss, duplication, reorder, saturation, cancellation and stale reconnect traffic. Validate bounded queues, no unbounded allocation or blocked tick, and report p50/p95/p99 time and memory. Use the [repeatable workload](SHARED_NETCODE_PROPOSAL.md#performance-and-failure-tests) to bound per-tick cost. Switchback can now run its R2 simulated races.
+**Exit:** a small independent sample and two scripted peers exchange identical recorded messages across bindings. Exercise loss, duplication, reorder, saturation, cancellation and stale reconnect traffic. Validate bounded queues, no unbounded allocation or blocked tick, and report p50/p95/p99 time and memory. Use the [repeatable workload](SHARED_NETCODE_PROPOSAL.md#performance-and-failure-tests) to bound per-tick cost. NOISE COMPLAINT can now run its R2 simulated races.
 
 ### NET.2 — local play and discovery
 
@@ -990,7 +990,7 @@ The first three proposals were adopted on 2026-12-25. This roadmap decides SAGE2
 | [Reference projects](REFERENCE_PROJECTS_PROPOSAL.md) | Volume accuracy, rig compatibility, mesh reports and optional comparison tools | M9, M10.3, M11.1, experiments below |
 | [Project builds and devices](LAB_BUILD_AND_DEVICE_PROPOSAL.md) | B0–B1 and D0–D2 | LAB.12, LAB.13 and the M11.6 artifact manifest |
 | [Headless render workers](HEADLESS_RENDER_WORKERS_PROPOSAL.md) | VROOOM compatibility, batch rendering, CPU scaling, recovery | CPU.0–CPU.3 |
-| [Shared multiplayer](SHARED_NETCODE_PROPOSAL.md) | Proposed Tubular Net module, adapters, session profiles and optional Crunch | NET.0–NET.5 |
+| [Shared multiplayer](SHARED_NETCODE_PROPOSAL.md) | Tubular Net API, planned adapters, session profiles and optional Crunch | NET.0–NET.5 |
 
 SurrealEngine is a reference for behaviour only; no code is copied from it.
 
@@ -1021,6 +1021,7 @@ OS, GPU/driver, required features, content hash, test totals, timings, peak
 memory, and known gaps. Do not report absent, skipped, fallback or inherited
 v1 tests as passed. Sanitizer results and performance captures are separate runs.
 
+- [NET.0 report](evidence/NET.0-2026-12-26.md) covers the optional Tubular session ABI and standalone consumers.
 - [bootstrap report](BOOTSTRAP.md): initial import observations.
 - [M0.1 report](evidence/M0.1-2026-12-15.md): native C++23 core & C11 ABI.
 - [M0.2 report](evidence/M0.2-2026-12-15.md): dual-mode C#/.NET 10 hosting & reload proof.

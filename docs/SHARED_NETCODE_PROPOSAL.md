@@ -1,10 +1,10 @@
-# Shared multiplayer library and Tubular Crunch
+# Tubular Net · reusable multiplayer for SAGE and SAGE2
 
-**Proposal · first consumer [Switchback](SWITCHBACK_RACING_PROPOSAL.md) · no SAGE2 runtime dependency**
+[NET roadmap and gates](ROADMAP.md#net--shared-multiplayer) · [Switchback pilot](../projects/Switchback/ROADMAP.md)
 
-Build one small networking package shared by the .NET referee, Native AOT player and simulated clients. Give the package an optional datagram codec interface for Tubular Crunch. Run the first two-player race with raw packets. Small steering inputs may always be cheaper to send uncompressed.
+**Decision for SAGE2 planning.** Propose a new opt-in C99 module, `tubular::net`, in Tubular. Give game developers one session API for a local test, a LAN game, an Internet game hosted by a player and a dedicated server. Keep network providers independently replaceable. Crunch can reduce payload sizes. Developers still need discovery, connection management, delivery, clocks and recovery when compression saves zero bytes.
 
-## What exists in Tubular
+## Upstream boundary
 
 Reviewed the sibling `../tubular` checkout at `f3b29c0075f081f1e7f955d44a5fff0bde89da8f`. These are source findings from that revision.
 
@@ -14,41 +14,92 @@ Reviewed the sibling `../tubular` checkout at `f3b29c0075f081f1e7f955d44a5fff0bd
 | [SAGE adapter](https://github.com/crux161/tubular/blob/f3b29c0075f081f1e7f955d44a5fff0bde89da8f/adapters/sage/tubular_sage.h) | The adapter includes `sage/sage_platform.h` and accepts `SageAllocator`, `SageVfs` and `SageJobPool`. Those are v1 types. Keep that adapter intact and use caller-owned scratch space and plain byte buffers in the new integration. |
 | [Roadmap §8, TC1–TC4 and scope exclusions](https://github.com/crux161/tubular/blob/f3b29c0075f081f1e7f955d44a5fff0bde89da8f/ROADMAP.md) | TC3 plans LZ4 and dictionary Zstd datagrams with a Sankaku pilot. TC2 targets structured compression and TC4 targets SAGEPAK2. Neither is a prerequisite for live play. Tubular explicitly leaves sockets and transport with consumers. |
 
-**Recommended upstream contribution.** Offer TC3 a second corpus and an interop fixture alongside Sankaku. Keep its existing envelope and pilot intact. Switchback should not inherit a frame transport's 23-byte header by accident. An extra 23 bytes on a 64-byte command would cost about 36% before compression. Provide size-class results before requesting changes in Tubular.
+**First prerequisite.** Tubular §17 currently excludes a transport stack. Record an upstream design decision before adding a module. Propose a portable session library and optional adapters to established transports. Keep sockets out of Crunch and Core, preserve the existing Sankaku pilot and avoid an in-house Internet transport. Agree explicitly on which adapters Tubular will ship and support. This is a proposed upstream change. No module, release number or acceptance by Tubular is implied here.
 
-## Ownership
+## The developer experience
 
-| Layer | Owns | Excludes |
-| --- | --- | --- |
-| `SessionNet` (working package name) | Monotonic timestamps, packet envelope, sequencing, duplicate window, control acknowledgments, retry and timeout policy, clock samples, bounded queues, latency counters, injected links and optional payload codec | Car state, engine entities, scene loading, matchmaking, persistence |
-| `SessionNet.Udp` | Nonblocking datagrams and explicit bind addresses using .NET sockets. Expose the same send, receive, time and close contract as the simulated link. | Game messages, referee decisions, editor APIs |
-| Switchback `RaceNet` | Versioned race messages, slot and heat semantics, input lead, join compatibility, prediction, correction and rival interpolation | Socket ownership, generic retry code, compression implementation |
-| Switchback `RaceSim` | Authoritative fixed step, steering and checkpoint rules, accepted-command replay and scoring | Transport and compressed bytes |
-| Optional Crunch adapter | One independent payload at a time, profile and dictionary identity, exact output length and typed failure | Connections, sequencing, reassembly and mutable cross-packet history |
+Choose a preset, supply the game's message schema and tick rate, then open or join a session. Expose the resolved configuration and cost policy before connecting. Keep synchronous game code on the tick thread. No game owns a socket loop, retransmission timer, discovery cache or separate protocol for each hosting model.
 
-Start as separately buildable `.NET 10` class libraries under Switchback with no references to SAGE2 or game assemblies. Produce a local versioned package for the client, referee and test harness. Use spans and preallocated buffers on the hot path. An independent ping and sample-state consumer should compile against the package without any game types. Extract a sibling repository when a second project actually adopts it. Keep [engine networking deferred](ROADMAP.md) through M11. Any native consumer beyond the codec boundary deserves a separate API review.
+| Preset | Find a game | Route | Who simulates and decides | Cost and failure policy |
+| --- | --- | --- | --- | --- |
+| Offline test | Injected peers | In-memory simulated link | Same host rules as online | No network access. Reproduce loss from a seed. |
+| LAN host | Opt-in DNS-SD over mDNS, or direct address | Local unicast | Player host with a local client | No Internet service. Offer manual join if multicast fails. |
+| Friends | Private invite through a configured rendezvous service | Direct peer connection preferred | Player host by default | No dedicated simulation fleet. Signaling and traversal still have costs. If relay is disabled, explain an unreachable peer and stop. |
+| Friends with relay | Same invite | Direct if possible, otherwise authorized relay | Same player host | Meter relay bytes and enforce a budget. Relay-only policy is available when exposing a peer address is unacceptable. |
+| Dedicated | Direct address, directory or allocation ticket | Each client connects to a server | Headless referee | Budget compute, bandwidth and allocation lifetime. No player owns the result. |
+| Peer simulation, later | Invite or LAN | Small peer mesh | Game supplies deterministic lockstep or rollback rules | Explicit opt-in. Require reproducible simulation, bounded history and a divergence policy before offering this preset. |
 
-### Data path
+**Discovery, connection and authority are independent.** A dedicated server can advertise on the LAN. Peer-to-peer describes how packets travel and permits a single authoritative player. A relay forwards traffic and cannot decide a result. A listen host runs the referee and a local participant through the same command checks as remote players. Host loss initially ends the match with a typed reason. Never elect a new authority on a transient timeout. Authority migration needs a separate checkpoint and ownership protocol.
 
-1. The game advances on its own tick and polls the library. A simulated clock can substitute for the monotonic clock in tests. Separate reliable control transitions from disposable inputs and snapshots. Bound per-peer queues by message count and bytes. Replace superseded snapshots first. Report control saturation to the game. Never silently discard a result.
-2. Serialize the game message once. Enforce the game size limit before compression. Account for the entire datagram, including the library header and optional codec metadata, against the 1,200-byte application ceiling. Keep commands and negotiation raw. Retain the original bytes for diagnostics and simulation replay.
-3. At join exchange supported profile IDs and dictionary digests. Always support raw. Select a common optional profile only for a measured payload class. Include encoding, profile and decoded length in the compressed form. Use raw for that packet whenever total encoded size would grow. No dependency on the previous packet's dictionary state.
-4. Reject unknown versions, invalid sizes and unnegotiated profiles before decoding. Decode into a bounded caller-owned buffer and require the exact declared output length. Reject corrupt data. Never reinterpret failed compressed input as raw. A profile change requires a new agreement. Codec negotiation solves compatibility only. Keep the first transport on cooperative test networks.
-5. Deliver the validated bytes and receive tick to the game. Record accepted-command logs independently of link traces. One answers “why did I lose the race?” and the other answers “what happened to this packet?”
+Illustrative shape of the API, with names subject to the upstream review:
 
-### Native boundary once TC3 exists
+```text
+profile = Friends(host = Player, relay = Disabled)
+session = open(profile, schema, limits, providers)
+session.host()                         # joining clients call join(invite)
+for each fixed tick:
+    session.poll(monotonicTime, eventBudget)
+    consume peer events, accepted inputs and snapshots
+    if session.isAuthority: validate commands and step game rules
+    submit local input or authoritative snapshot for this tick
+    session.flush(byteBudget)
+session.close(reason)
+```
 
-Prefer a small versioned C interface over a new engine API. Request explicit context creation and destruction, scratch size, encode and decode into caller buffers, statuses and written lengths. Keep ownership on the allocating side. Use generated `LibraryImport` signatures and a fixed-layout ABI probe for CoreCLR and Native AOT. Pin managed spans only for the duration of a synchronous call. Load vetted local dictionaries by ID. No borrowed pointers may outlive the call. No v1 VFS, job pool or Qt dependency.
+The host can advertise only after the listener is ready. Browse returns expiring descriptors. Join returns a pending operation. Events report connected, rejected, route changed, degraded, resynchronizing and closed with stable reasons. Expose cancellation, deadlines, negotiated limits and route statistics. One explicit pump drives the session. Background providers post bounded events and never call game code directly.
 
-Start with the codec in an **offline benchmark tool**. [LAB.11](ROADMAP.md) concerns process-isolated media tools. It does not authorize a linked runtime codec. A successful benchmark may justify an explicit opt-in dependency for the standalone game, with independent packaging, notices and an ABI test. The default game, SAGE2 player and editor stay free of Tubular. Avoid a helper-process round trip on every packet.
+## Modules and dependency direction
 
-## Gates
-
-| Gate | Test and decision |
+| Proposed component | Contract |
 | --- | --- |
-| N0 · common library | Run identical envelopes through simulated and loopback links. Cover wraparound, duplicates, reorder, timeout, queue saturation and cancellation. Assert bounded memory and no game or engine imports in the package. Use raw mode to pass Switchback R2 and R3. |
-| N1 · useful corpus | Capture synthetic, versioned fixtures for ≤64 B inputs, ≤256 B full snapshots, control transitions and near-1,200 B stress packets. Measure actual message frequency. Keep larger replay files separate. Split training and evaluation by whole race. Remove endpoints, names and user content. |
-| N2 · codec trial | When TC3 ships, compare raw, LZ4 and trained Zstd with all framing charged. Report payload and wire bytes, p50/p95/p99 latency, CPU, scratch and allocations per packet. Check bit-exact round trips, unrecognized dictionary fallback at join, truncation and dropped packets. Run the same trace under CoreCLR and Native AOT. |
-| N3 · adoption | Reproduce Tubular's proposed p99 budget of 20 µs encode and 10 µs decode at about 1.2 KB on documented hardware. Additionally require ≥15% traffic reduction on the eligible real workload, no regression in R2 correction or completion targets, and identical accepted results for identical inputs. If a class loses, keep it raw. If nothing wins, keep the library without a codec dependency. |
+| `tubular::net` | Versioned C99 session handles, peer IDs and generations, capabilities, connection state, tick and sequence arithmetic, channel policy, event queues, monotonic clock injection and statistics. Use Core allocation/logging conventions. No engine, socket, cloud, codec or UI dependency in this target. |
+| Provider interfaces | Discovery publishes and browses. Rendezvous exchanges connection data. A connection provider opens paths, reports delivery guarantees, sends, receives and closes. Identity verifies who may join. A server allocator is optional. Select only the providers required by a profile. Missing capabilities fail at configuration time. |
+| Optional simulation helpers | Ring buffers for ticked commands, redundant recent input, snapshot baselines and interpolation, prediction history and reconciliation callbacks. Require acknowledged baselines and periodic complete state for deltas. A game may use full snapshots or its own replication. |
+| Optional codec | Raw by default. A future TC3 adapter operates on one bounded payload at a time. Choose the profile before decoding and reset per connection. No mandatory native codec load. |
+| Consumers | SAGE v1 uses a thin C adapter. SAGE2 games consume the C table through a separate .NET 10 package and generated `LibraryImport` declarations. The headless server consumes the same package. Neither engine depends on the other. |
+| Game | Owns message meaning, allowed commands, validation, simulation, persistence and scoring. Switchback owns its road, referee and car model. No race-specific code enters Tubular. |
 
-The first concrete deliverable is N0 plus the packet-size histogram. This can proceed before TC3, before a new engine milestone and independently of the render worker and guest runner.
+Use explicit API version and struct sizes, caller-provided buffers, fixed-width values, clear ownership and stable error codes. Keep v1 types in its adapter. Avoid managed pinning across calls. Do not serialize pointers, structs by memory layout, engine handles or EnTT IDs. Map compact connection-scoped object IDs to game identity at the boundary. Hold authoritative gameplay separate from effects per [ADR 0002](decisions/0002-hybrid-gpu-driven-architecture.md). Close peers and join provider work before unloading scripts. Offline projects must build, open and play with the module absent.
+
+## Provider contracts
+
+**Local discovery.** Use an OS service browser where possible. Advertise a short game-specific service type, instance, target port, compatible protocol major and open slots. Use PTR, SRV, TXT and address records according to [DNS-SD](https://www.rfc-editor.org/rfc/rfc6763.html) on the [mDNS local link](https://www.rfc-editor.org/rfc/rfc6762.html). Scope records to the selected interface, expire stale results, handle duplicate names and withdraw on close. Do not publish player identity, secrets or tickets. A discovered service is an untrusted hint. Perform compatibility and admission checks on the actual connection.
+
+**Internet peers.** Start with one maintained provider offering [WebRTC data channels](https://www.rfc-editor.org/rfc/rfc8831.html) and the [WebRTC security architecture](https://www.rfc-editor.org/rfc/rfc8827.html). Allow platform networking alternatives behind the same capability contract. Use a separate signaling adapter to exchange authenticated invitations and connection descriptions. [ICE](https://www.rfc-editor.org/rfc/rfc8445.html) checks candidate connectivity. STUN can help discover addresses. [TURN](https://www.rfc-editor.org/rfc/rfc8656.html) offers a relayed route. Each project specifies direct-only, direct with bounded relay fallback or relay-only. Require explicit authorization for paid routes. Enforce quotas at the service too. No silent paid fallback, hidden telemetry or embedded service credentials.
+
+**Dedicated host.** Run the authoritative game loop without graphics, editor or local player. Accept a configured endpoint or allocation ticket. Reuse the same handshake, player limits, command validation and event stream as the listen host. Support ready, accepting, draining and stopped states. A draining host refuses new games and allows active games to finish within a deadline. Switching hosting profiles between matches does not imply migrating a live match.
+
+**Deployment boundary.** Controlled test fixtures may use simple UDP on explicitly selected interfaces. Before public play require a maintained authenticated and encrypted connection provider, authenticated signaling where used, admission and rate limits, address privacy policy, abuse handling and a platform review. Derive connection identity from the selected provider. Avoid custom cryptography. Bound queues and apply congestion feedback and pacing consistent with [UDP usage guidance](https://www.rfc-editor.org/rfc/rfc8085.html). An invite code, LAN advertisement or accessible socket alone grants no player authority.
+
+## Delivery and recovery
+
+| Traffic | Default | Under pressure |
+| --- | --- | --- |
+| Join, ready, ownership and results | Reliable ordered control with transition IDs and idempotent application acknowledgments | Reserve capacity, bound retries and return explicit failure on timeout. Keep independent of bulk transfers. |
+| Input | Ticked, sequenced, recent frames repeated within budget | Ignore duplicates and old generations. Game decides what to substitute when a tick is missing. |
+| State | Latest useful snapshot, sequenced, replaceable | Drop superseded state. Request full state when a delta base or history is missing. |
+| Bulk / replay | Optional reliable channel with a separate quota | Pause first or use an external file service. Keep it off the control queue. |
+
+Map guarantees to provider capabilities once. Avoid a second reliability loop over reliable streams. Keep application acknowledgment of a result distinct from delivery of bytes. Negotiate protocol, game build, content identity, tick rate, message limits, optional codecs and channel capabilities before joining simulation. Reject incompatible peers with actionable reasons.
+
+A session tracks time, RTT, jitter, loss, queue age and pressure. A reconnect establishes a fresh generation and requires a current snapshot before input resumes. Discard late traffic from the previous generation. A title may disable reconnect for a competitive heat. Record application decisions separately from link traces so a replay can distinguish a game disagreement from delivery delay.
+
+## Optional Crunch trial
+
+Supply TC3 with a permitted, anonymized corpus of commands up to 64 B, snapshots up to 256 B, control packets and stress payloads near 1,200 B. Split training and evaluation by race. Measure real packet frequencies and include every byte of framing. Do not inherit Sankaku's envelope or send replay files through the live command channel.
+
+Negotiate a codec profile and local dictionary digest. Use raw negotiation and inputs. Only compress eligible packets if smaller after metadata. Keep each packet independently decodable. Reject unknown encodings, lengths over negotiated limits and output size mismatches before delivery. Match failure at negotiation selects raw. Corrupt compressed packets never become raw input. Compare raw, LZ4 and trained Zstd in an offline tool before game packaging.
+
+Reproduce TC3's 1.2 KB targets of p99 encode ≤20 µs and decode ≤10 µs on recorded hardware. Require ≥15% total traffic reduction on the eligible held-out workload, bit-exact decoding under reorder and loss, unchanged replay outcomes and no correction regression. Keep any losing message class raw. A failed codec trial leaves the session library usable.
+
+## Performance and failure tests
+
+Use a game-independent fixture with two endpoints at 60 ticks/s, one 64-byte input per tick and a 256-byte snapshot every third tick. Repeat with eight peers and a deliberately slow receiver. Publish the exact build, CPU, provider and queue budgets. These are proposed targets for NET.1, measured after warm-up on a named reference machine.
+
+- Run 36,000 ticks with a fixed seed. Target p99 ≤0.5 ms per endpoint for session polling and flushing in the two-endpoint simulated fixture, excluding gameplay and any simulated network wait. Require no steady-state per-tick allocation in the core pump or managed binding. Measure provider threads separately.
+- Inject 80 ms RTT, ±15 ms one-way jitter, 2% independent loss and 1% duplicates. Repeat with a 500 ms interruption. Require exactly one application transition per accepted control ID, recovery to a full snapshot within one second of restoring delivery, and zero acceptance of a prior generation's commands.
+- Saturate a single peer's outbound queue. Enforce configured byte and message limits, surface backpressure and preserve the other peers' control traffic. Drop stale state before retrying a newer update. Run the same conformance cases through the C and managed adapters. Save the seed and first divergent tick on failure.
+
+## Evidence to retain
+
+Use [NET.0–NET.5](ROADMAP.md#net--shared-multiplayer) as the adoption gates. For each profile record module, provider and game versions, host, peers, topology, seed, CPU time, allocations, high-water bytes, p50/p95/p99 pump latency, late inputs, correction distance, join time, direct success rate, relay minutes and transferred bytes. Show both player-host and dedicated runs from the same accepted command log. The first release can support a subset of profiles. Report exactly which ones were qualified.

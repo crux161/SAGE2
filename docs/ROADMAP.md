@@ -33,8 +33,12 @@ evidence rather than unchecked feature breadth.
 | M9 — unified world field bus, reactive fog, 3-tier water & XPBD cloth/hair | In progress; first slice done on macOS arm64, 2026-12-25 | Shared 3D Wind/Velocity & Surface Wetness/Snow clipmaps, Temporal Froxel fog + local GPU Eulerian velocity advection + volumetric clouds, 3-tier water (FFT Ocean + GPU SWE shoreline + proximity-activated GPU FLIP bubble), GPU XPBD cloth & strand hair + Marschner/sheen shading. Field bus: 114/114 CTests, 28/28 ASan/UBSan, 28/28 TSan; [report](evidence/M9-FIELD-BUS-2026-12-25.md) |
 | M10 — gameplay foundation, characters, animation, spatial audio, GPU VFX & 3D crowd AI | Planned; gates M10.1–M10.6 | Crash reporter, console and input map; character controller, volumes and spatial queries; GPU skeletal skinning + IK + Motion Matching + Jolt active ragdoll; spatial 3D audio + occlusion + FDN reverb + stems; modular GPU compute VFX, render-to-texture and HDR output; tiled + 3D volumetric navmesh, perception & tiered crowd/battlefield LOD |
 | M11 — production authoring scale, DDC, prefabs, saves, in-game UI, DCC & packaging | Planned; gates M11.1–M11.8 | Content-addressed DDC and `sage2_cli`, nested prefabs/variants + One-File-Per-Actor world layering in SAGE·Lab, versioned atomic saves and travel, in-game UI and localization, OpenUSD/Alembic/Blender live-link, project export to a finished application, installers for each platform, offline PSO precompile manifests & zero-stutter Native AOT release |
-| LAB — SAGE·Lab workbench (runs beside M9–M11) | In progress; LAB.1 ([report](evidence/LAB.1-2026-12-25.md)) and LAB.2 ([report](evidence/LAB.2-2026-12-25.md)) passed on macOS arm64, 2026-12-25 | Gates LAB.1–LAB.11: standalone project format, C# metadata bridge, language server, code editor, project wizard and templates, 2D support, version control, Radicle, C# and C++ debugging, media tools |
+| LAB — SAGE·Lab workbench (runs beside M9–M11) | In progress; LAB.1 ([report](evidence/LAB.1-2026-12-25.md)) and LAB.2 ([report](evidence/LAB.2-2026-12-25.md)) passed on macOS arm64, 2026-12-25 | Gates LAB.1–LAB.13: standalone project format, C# metadata bridge, language server, code editor, project wizard and templates, 2D support, version control, Radicle, C# and C++ debugging, media tools, user-project build providers and virtual devices |
+| [CPU render workers](#cpu-render-workers) | Planned, CPU.0–CPU.3 | Headless Vulkan rendering with VROOOM, multicore scheduling, image checks and restartable jobs |
+| [Shared multiplayer](#net--shared-multiplayer) | Planned, NET.0–NET.5. Upstream approval pending | Optional Tubular module, SAGE and SAGE2 bindings, local discovery, peer and dedicated play. Crunch is conditional. |
 | OPT — optional modules | Not scheduled; OPT.1–OPT.2 | Portals, mirrors and 3D skyboxes; royalty-free video playback |
+
+**Independent game.** [Switchback](../projects/Switchback/ROADMAP.md) owns its own release sequence and acceptance evidence. Its offline road and driving work can start immediately. Its network milestones consume the library gates below. No engine milestone depends on shipping the game.
 
 Keep all prior CTest and sanitizer gates green as M5–M11 advance. The
 bootstrap's `bootstrap.*` tests only check repository provenance and source
@@ -83,7 +87,7 @@ M0/M1/M2 are a separate sequence.
 | v1 M31 diagnostics/qualification | Retain honest evidence, sanitization, and hardware-scoped qualification; add CPU/GPU timestamp profiler, VMA/residency telemetry and frame-pacing regression gates | Every gate; **M5** full profiler & cross-platform CI |
 | v1 M33 graph and GPU lifetime contracts | Evolve M1's 3-pass `Sync2Scheduler` into a full Vulkan 1.3+ Render Graph with transient VMA aliasing, indirect args, cross-frame Hi-Z/history tracking and async compute/transfer | **M5** Render Graph |
 | v1 M35 scenes/saves; S3/S4 identities/hierarchy/reflection | Persistent 128-bit GUIDs, nested prefabs/variants, One-File-Per-Actor world layering, versioned atomic saves, and explicit authority metadata tags | M2 baseline; **M8** persistent world IDs; **M11** prefabs, OFPA & atomic saves |
-| v1 M38–M39/M58 networking/services | Multiplayer development deferred out of M5–M11, **while preserving clean architectural seams** for future online co-op (authoritative vs cosmetic sim split, multi-source streaming foci, GUID authority tags, command-frame input) | Seams maintained across **M5–M11**; network transport/replication in a future post-M11 track |
+| v1 M38–M39/M58 networking/services | Preserve authoritative and cosmetic separation, streaming foci, GUID authority tags and command frames. Games can opt into the [separate Tubular track](#net--shared-multiplayer). | No engine networking stack in M5–M11. Review engine replication after M11 against measured game needs. |
 | v1 M51 UI/localization, M52 cinematics/capture; D/C-tracks | Extend M4 GPU vector text/SDF as needed; add host-only OpenUSD/Alembic/Blender live-link interchange and offline PSO precompile manifests | **M11.3** in-game UI, localization and camera rails; **M11.5** DCC interchange; **M11.8** PSO manifests |
 | v1 S0–S7, old Lab/Mochibu E0–E9, M53 authoring | Replaced by Qt6 Widgets SAGE·Lab strictly behind the C11 ABI; grow into world partition, biome PCG, prefab, look-dev and profiler tools | M0.3/M1–M4 shipped; **M5–M11** companion SAGE·Lab views; **LAB** track for projects, code, version control and debugging |
 | v1 M54/M59 platform/console and KUMO/RK3588/128 MiB profile | Active M5–M11 design center is desktop Vulkan 1.3+ (Linux/Windows discrete GPUs + Apple Silicon dev parity). **KUMO lies dormant for now:** v1's 128 MiB cap was solely a first-light constraint for KUMO's immature GPU/framebuffer stack and is not baked into SAGE2's desktop architecture; KUMO will be revived later against a mature spec as a scaled quality/residency profile | **M5** Linux/Windows desktop qualification; future KUMO revival track when driver/FB stack matures |
@@ -138,7 +142,7 @@ architecture contracts.
 | Rendering | Vulkan 1.3+ exclusively; volk/VMA; Dynamic Rendering + Sync2 + Bindless + BDA; Reverse-Z near=1/far=0, clear=0, `GREATER_OR_EQUAL`. Primary runtime shifts in M6–M7 to GPU-Driven Visibility Buffer + Toggleable Hybrid Lighting (`RT_OFF` / `RT_ON`); M1 compute path tracer retained as `REFERENCE_PT` Look-Dev Oracle |
 | Geometry & Displacement | Offline `meshoptimizer` Cluster-DAG 64 KiB pages, Two-Pass GPU Hi-Z culling, HW + Compute micro-triangle Visibility Buffer, GPU residency feedback & VRAM page eviction, adaptive compute micro-displacement (no fixed-function `TCS`/`TES` tessellation in core pipeline) |
 | Unified World Sim | Shared GPU 3D Wind/Velocity & Surface Wetness/Snow clipmaps coupling temporal froxel fog + local fluid advection, 3-tier proximity-activated water, GPU XPBD cloth/hair, reactive foliage, and PBR/physics/audio responses (M9) |
-| Co-Op Readiness | Authoritative gameplay simulation strictly separated from cosmetic client-local GPU simulation; multi-source streaming foci; persistent GUID authority tags; no networking stack built in M5–M11 |
+| Co-Op Readiness | Authoritative gameplay simulation strictly separated from cosmetic client-local GPU simulation; multi-source streaming foci; persistent GUID authority tags; no engine networking stack built in M5–M11. Optional game-side providers use the NET track |
 | Target Hardware | Active M5–M11 design center: Desktop Vulkan 1.3+ (Linux/Windows discrete GPUs + Apple Silicon MoltenVK dev parity). KUMO lies dormant until its GPU/framebuffer stack matures beyond v1's 128 MiB bring-up cap |
 | Shader tools | Slang (`slangc` + `spirv-val --target-env vulkan1.3`) as primary compilation & hot-reload path; offline PSO precompile manifests in M11 |
 | Editor | MPL-2.0, dynamically linked Qt6 Core/Gui/Widgets only; engine access strictly through C11; adopted `QVulkanInstance`/`surfaceForWindow()`. Language servers, debuggers, version control and media tools run as separate processes and are never linked. QScintilla (GPLv3) is banned |
@@ -484,6 +488,7 @@ to the massive, vertical, multi-biome open-world architecture required by
 2. **Reactive Volumetric Atmosphere & Clouds:**
    - Upgrade M4's 32³ Aerial LUT into a **Camera-Frustum Temporal Froxel Volumetric Fog** volume (`160×90×128+`) coupled to VSM/CSM shadows, dynamic fire/local lights, and Hillaire multi-scattering sky gradients.
    - Inject a bounded **Player-Centered GPU 3D Eulerian Velocity/Density Grid** so character movement, weapons, and fire physically swirl and part the fog; add temporal quarter-res volumetric clouds with ground shadows.
+   - [ ] Compare empty space, a homogeneous slab and a moving thin fog bank with the [volume fixtures](REFERENCE_PROJECTS_PROPOSAL.md). Check transmission against the analytic result. Trial interval skipping only if the sparse case saves ≥25% of samples with ≤0.01 absolute error and no missed occupied interval.
 3. **3-Tier Proximity-Activated Volumetric Water:**
    - **Far-field:** GPU Compute **FFT Spectral Ocean Cascades** with shoreline SDF wave refraction/damping and Jolt buoyancy sampling.
    - **Mid-field:** Player-centered GPU Compute **Conservative 2.5D Shallow Water Equations (SWE)** clipmap reacting to terrain bathymetry, shore run-up, rivers, and Jolt bodies.
@@ -511,6 +516,7 @@ to the massive, vertical, multi-biome open-world architecture required by
 - [ ] Console variables and commands in `engine/src/core/console.*`, exposed through `sage2_console_abi.h`: typed values, flags, completion, commands chained with `|`.
 - [ ] `[Sage2Exec("name")]` in `Sage2.SourceGen` registers C# commands without reflection.
 - [ ] Input map from keys, gamepad and aliases to `Sage2InputState` command frames. User settings are saved as a difference from the shipped defaults. A project's own actions go into `.sage2/project.meta.json`, which so far lists the engine's three buttons, and from there into `Sage2Inputs`.
+- [ ] Record tick-indexed commands independently of render pacing. Replay the same log at 30, 60 and 144 Hz and compare authoritative checkpoints. Keep substitution of lost commands and peer identity outside the input map.
 - [ ] Drop-down console and live statistics in the player through `Sage2OverlayApi`; command entry in SAGE·Lab's existing Console page.
 
 **Exit:** a CTest crashes a child process on purpose and finds a complete, valid bundle without a hang. Variables, chained commands and `[Sage2Exec]` work in CoreCLR, after a hot reload, and in Native AOT. A rebound key survives a restart and leaves the shipped file untouched. Crash capture counts only for hosts where it has run.
@@ -532,6 +538,7 @@ to the massive, vertical, multi-biome open-world architecture required by
 
 **Entry:** M10.2.
 
+- [ ] Validate a [character compatibility fixture](REFERENCE_PROJECTS_PROPOSAL.md) before cooking. Check rest transforms, skeleton, vertex mapping and garment fit across LODs. A mismatched part is named before export. Review seated and bent-elbow poses.
 - [ ] GPU skeletal skinning emitting per-vertex skinned motion vectors for M7 TAA/RT.
 - [ ] Compressed clips, additive/layered blend spaces, skeletal retargeting and facial morph targets.
 - [ ] Uneven-terrain foot/full-body IK and **Motion Matching** locomotion search driven by the M10.2 controller.
@@ -590,6 +597,7 @@ to the massive, vertical, multi-biome open-world architecture required by
 **Entry:** LAB.1, which created `sage2_cli` with `new`, `check` and `build`, and LAB.5, which adds templates.
 
 - [ ] Content-addressed derived data cache keyed by source hash, cooker version, settings, and target profile (local + shared filesystem cache, corruption recovery) feeding M6 Cluster-DAG, virtual texture, and biome cooks.
+- [ ] Make the [geometry quality report](REFERENCE_PROJECTS_PROPOSAL.md) an opt-in derived artifact. Start with Kaidō and Mori. Repeat the numeric report, compare matched camera plates and catch a shifted LOD pivot, missing material and zero-area face without rejecting deliberate foliage cards.
 - [ ] More `sage2_cli` commands: `cook`, `export`, `validate-scene`, `nav-bake` and `collision-probe`: no prompts, fixed exit codes, JSON messages.
 
 **Exit:** a second cook does no work, one changed asset recooks only what depends on it, and a damaged cache entry is rebuilt. Cached and clean cooks are identical to the byte.
@@ -645,6 +653,7 @@ to the massive, vertical, multi-biome open-world architecture required by
 - [ ] A general player that starts any project from a small settings file beside its files. No path from the build machine remains in any shipped file.
 - [ ] `.sage2pak`: one read-only file of aligned, hashed blocks holding the manifests and 64 KiB pages, with overlays for add-ons, and `sage2_cli pack`.
 - [ ] **Export** in SAGE·Lab and `sage2_cli export`, with the same result. Profiles in `sage2.project.json` hold name, version, icon, identifier, publisher, platforms, content to include, and development or release build.
+- [ ] Use a staged artifact manifest compatible with LAB.12 and LAB.13. Include declared game providers, versions, runtime dependencies and notices only for enabled profiles. Test an offline export with neither Tubular nor virtual device tooling installed. M11.6 must work with the default .NET producer alone.
 - [ ] A complete application folder for each platform, holding only what the project uses:
 
 | Platform | Result | Files beside the executable |
@@ -704,7 +713,7 @@ Delta patches, automatic updates and store uploads are not part of this gate.
 
 ## LAB — SAGE·Lab workbench track
 
-**Goal:** an author creates a project outside this repository, writes and debugs C# in SAGE·Lab or in an editor of their choice, and keeps it under version control.
+**Goal:** an author creates a project outside this repository, writes and debugs C# in SAGE·Lab or in an editor of their choice, keeps it under version control, and can build and launch it on a selected native or virtual device.
 
 This track merges the [C# language server and templates proposal](CSHARP_LSP_AND_TEMPLATES_ROADMAP.md) (gates L0–L5) and the [project and IDE proposal](SAGELAB_PROJECT_IDE_PROPOSAL.md) (gates W0–W6), which overlap. It runs beside M9–M11. Only three engine gates wait directly for it: M11.1 (LAB.5), M11.3 and M11.4 (LAB.6). If time is short, M9–M11 go first.
 
@@ -723,6 +732,8 @@ This track merges the [C# language server and templates proposal](CSHARP_LSP_AND
 | LAB.9 | C# debugging | LAB.4 | W4 |
 | LAB.10 | C++ and mixed debugging | LAB.9 | W5 |
 | LAB.11 | Tubular and Oski media tools | A released Oski tool | W6 |
+| LAB.12 | User-project .NET, CMake and Bazel providers | LAB.1, LAB.2 | Build B0–B1 |
+| LAB.13 | Device profiles, guest deployment and execution | LAB.1, compatible bundle for D1 | Devices D0–D2 |
 
 ### Gate LAB.1 — standalone project format
 
@@ -773,6 +784,8 @@ This gate goes straight to Scintilla. The simpler `QPlainTextEdit` editor of pro
 - [ ] Wizard steps: template, name and folder, technical choices, optional version control (`git init` or `jj git init` only; remotes come with LAB.7), and a review of the files to be written. Cancelling or failing leaves nothing behind.
 - [ ] `sage2_cli new` chooses among the templates and gives the same result as the wizard.
 - [ ] Four more templates that use only what the engine already has: `3d-third-person`, `3d-open-world`, `3d-vehicle-spline` and `2d-vector-arcade`. The proposal's sixth, `25d-side-scroller`, needs the plane constraint and moves to LAB.6.
+
+The vehicle spline template stays offline and reusable. [Switchback](../projects/Switchback/ROADMAP.md) has separate game content and tests. When NET providers qualify, expose opt-in profile examples separately so the template still builds without a network package.
 
 **Exit:** every template is created in a temporary folder, builds for CoreCLR and Native AOT without warnings, runs 60 ticks, survives a reload and opens with no diagnostics. Wizard and command line write identical files.
 
@@ -840,6 +853,99 @@ Templates:
 
 **Exit:** a real capture goes through Oski to each supported format with correct colour tags, cancelling leaves no partial files, and neither engine nor editor links a codec.
 
+### Gate LAB.12 — user-project build providers
+
+**Entry:** LAB.1 and LAB.2. Independent of LAB.11. See [build and device contracts](LAB_BUILD_AND_DEVICE_PROPOSAL.md).
+
+- [ ] **B0.** Extract the common build plan, diagnostics, cancellation and artifact manifest from Lab and `sage2_cli`. Preserve schema v1, locked .NET packages, metadata generation, CoreCLR reload, Native AOT and the last successful build. An untrusted project starts no process.
+- [ ] **B1.** Allow each user project to opt into a CMake preset/target or a Bazel label/profile. Collect declared outputs through the CMake File API or Bazel Build Event Protocol. Validate product kind, OS/ISA, RID, ABI, files, runfiles and digests before atomic staging. Keep provider choice separate from execution target. SAGE2 itself continues to use CMake.
+
+**Exit:** Lab and CLI agree on the existing blank project. Both native providers build equivalent fixtures that run from clean staging directories without source access. Test cancellation, spaces in paths, a stale build and a missing runfile. A .NET-only project still works without Bazel or CMake installed. Feed validated bundles into M11.6 when available.
+
+### Gate LAB.13 — virtual device manager
+
+**Entry:** D0 can use a prepared image and test bundle after LAB.1. D1 needs one working application bundle producer. Neither Oski nor Bazel is required.
+
+- [ ] **D0.** Create a disposable ARM64 Linux device with direct QEMU, a read-only base, per-run overlay, serial diagnostics and QMP lifecycle control. Probe HVF or TCG on macOS. Exercise ten boots, cancellation, timeout and host restart with no leaked instances or overlays. The [local paused-machine probe](LAB_BUILD_AND_DEVICE_PROPOSAL.md#local-feasibility-check) verified QMP only.
+- [ ] **D1.** Separate guest readiness from VM state. A versioned guest runner validates the staged bundle, starts the target and reports stdout, stderr, exit reason and output files. Run a headless target twice from clean state. Reject wrong architecture and preserve application failure status.
+- [ ] **D2.** On Linux compare libvirt-managed QEMU/KVM against a crosvm profile using the same guest protocol. Qualify a second provider and report cold boot, ready time, memory and transfer latency. Reserve Icicle for a future board-specific workload.
+
+**Exit:** select, launch, inspect and reset a device from Lab and the CLI. Report headless and graphical capabilities independently. Graphical qualification requires an actual SAGE2 window, guest Vulkan feature checks, input and captured output. A host-side render worker cannot supply that evidence.
+
+## CPU render workers
+
+**Host tools track · entry M4 and M7 · [design and test fixtures](HEADLESS_RENDER_WORKERS_PROPOSAL.md).** Render scenes and replay shots on multicore Linux servers without a physical GPU. VROOOM supplies the Vulkan CPU implementation inside a worker. A coordinator distributes jobs across workers. This track is independent of LAB.11 video encoding and simulation servers.
+
+- [ ] **CPU.0 · compatibility.** Pin the software ICD per worker process. Exercise the existing graphics ABI with a headless surface, nonzero extent and readback. Capture a 640 × 360 chart and textured occluder without a display server. Check device identity, orientation, depth, chart patches within two channel values and zero validation errors or warnings. Stop and diagnose missing features before scaling.
+- [ ] **CPU.1 · useful batch.** Render eight Mori views and a second asset with immutable scene, camera, shader and seed inputs. Compare with hardware reference images. Reset history across independent cameras. Preserve shot order for temporal processing. Record the RGBA8 transfer function.
+- [ ] **CPU.2 · multicore.** Measure cold and warm runs at 1, 2, 4, 8 and 12 driver threads and compare worker counts under the same CPU and memory allocation. Target ≥2× throughput at eight threads over one. Publish p50/p95, peak RSS, image error and cost per accepted frame.
+- [ ] **CPU.3 · recovery.** Queue from Lab or CLI, lease work, cancel, retry and publish atomically. Kill a worker during a 100-frame two-worker batch. Accept exactly 100 complete frames, reject stale results and reproduce a restarted 30-frame temporal shot.
+
+**Exit:** all four gates pass on a recorded CPU host. Keep software results separate from native GPU, hardware RT and cross-platform qualification.
+
+## NET — shared multiplayer
+
+**Library and SDK track · [Tubular Net design](SHARED_NETCODE_PROPOSAL.md) · [Switchback game roadmap](../projects/Switchback/ROADMAP.md).** Plan one optional networking module for games using SAGE or SAGE2. Tubular owns the proposed reusable library and provider contracts. Game projects choose their providers and own rules and authority decisions. SAGE2 owns integration tests for its SDK. No new engine transport or replication requirement enters M5–M11. Review first-class engine replication separately after M11 under [ADR 0002 §6](decisions/0002-hybrid-gpu-driven-architecture.md).
+
+**Developer contract.** A game supplies its schema, fixed tick, limits and callbacks, chooses a profile and calls host, browse or join. It polls bounded events and submits commands and snapshots. Keep four choices independent so selecting an inexpensive peer route, a LAN browser or a dedicated referee does not fork the gameplay code.
+
+| Choice | First supported options | Boundary |
+| --- | --- | --- |
+| Discovery | Manual address, opt-in LAN DNS-SD over mDNS, private invite or server directory | Finding a service gives no authority or admission rights. |
+| Connection | Simulated link, local unicast, direct Internet peer, budgeted relay, client-to-server | A relay forwards bytes. Projects may forbid paid fallback, cap it or require relay-only for privacy. |
+| Authority | Player-hosted referee with a local seat, or the same rules in a headless dedicated process | P2P can retain one authority. Host departure ends the session initially. Defer live migration and peer lockstep until a title proves the need and recovery model. |
+| Delivery and encoding | Reliable control, ticked input, sequenced snapshots and bounded bulk transfers. Raw payloads by default. | Optional Crunch profiles can change bytes on the wire without changing discovery, authority, game state or replay. |
+
+### NET.0 — upstream agreement and portable API
+
+- [ ] Resolve Tubular's current §17 transport exclusion upstream. Propose `tubular::net` as an opt-in C99 session module using Core, with replaceable adapters to established connection providers. Core and Crunch stay free of sockets. No dependency on TC3, LAB.11, game assemblies or either engine in the session module.
+- [ ] Define versioned handles, caller-owned buffers, typed errors and events, lifecycle, capability negotiation, injected clocks, queue limits, telemetry and the provider conformance suite. Spell out who owns transports, service credentials and release support.
+
+**Exit:** an upstream decision names the module, owners and scope. Compile a minimal C consumer and a C++ consumer against the agreed interface. Confirm an offline build pulls in no networking libraries, listeners or discovery traffic. A proposal in this repository alone cannot pass NET.0.
+
+### NET.1 — reusable session and simulation tests
+
+**Entry:** NET.0.
+
+- [ ] Implement the deterministic test link, time synchronization, peer generations, sequence wrap, reliable control, redundant commands, snapshot history, interpolation and reconciliation hooks. Games validate commands and choose missing-input policy. Provide examples that require no custom socket or retry loop.
+- [ ] Supply separate SAGE v1 C and SAGE2 .NET 10 bindings. Keep v1 platform types in its adapter. Verify C layout and lifetime across CoreCLR reload and Native AOT. Use the same package in a headless consumer without Qt, SQLite or graphics.
+
+**Exit:** a small independent sample and two scripted peers exchange identical recorded messages across bindings. Exercise loss, duplication, reorder, saturation, cancellation and stale reconnect traffic. Validate bounded queues, no unbounded allocation or blocked tick, and report p50/p95/p99 time and memory. Use the [repeatable workload](SHARED_NETCODE_PROPOSAL.md#performance-and-failure-tests) to bound per-tick cost. Switchback can now run its R2 simulated races.
+
+### NET.2 — local play and discovery
+
+**Entry:** NET.1. Deliver direct addressing first, then optional discovery.
+
+- [ ] Run loopback and two-machine LAN sessions using explicit endpoints. Provide a low-cost listen host. Advertise and browse compatible games through local DNS-SD/mDNS with expiry, duplicate-name handling and interface selection. Keep manual join available when multicast is blocked.
+
+**Exit:** complete five two-machine sessions without Internet connectivity using the SDK sample. Join both ways, remove stale listings, reject incompatible peers, reconnect with fresh state and verify clean host loss. The same application runs with discovery removed. Controlled UDP fixtures confer no public Internet qualification.
+
+### NET.3 — online peers and relay policy
+
+**Entry:** NET.2 and a reviewed provider for authenticated, encrypted public connections.
+
+- [ ] Provide a private invite and rendezvous adapter, direct connectivity checks and optional relay service. Evaluate a maintained WebRTC data channel provider with ICE, STUN and TURN. Support direct-only, explicit bounded fallback and relay-only. Expose resolved route, failure reason and service usage.
+- [ ] Document host trust, congestion control, rate and queue limits, admission, address privacy and operational costs. Apply service-side quotas. No embedded credentials or implicit paid service.
+
+**Exit:** across two networks demonstrate direct play, forced relay, relay disabled, quota exhaustion, invalid invite, interruption and clean shutdown. Record setup latency, direct success rate, relayed bytes and session cost. Verify direct-only spends zero relay bytes and relay-only never attempts a direct player route.
+
+### NET.4 — dedicated hosting and reuse
+
+**Entry:** NET.1 and a qualified connection provider. Use NET.2 unicast for the local dedicated test. Public operation requires the NET.3 security and service checks.
+
+- [ ] Run the same authority code in a listen host and a dedicated process with no local seat. Expose ready, accepting, draining and stopped states. Allow direct join without a fleet service. Add an allocator only for deployments that request one.
+- [ ] Package optional providers independently with source examples and a compatibility matrix. Verify the SAGE and SAGE2 adapters consume the same protocol without sharing engine internals.
+
+**Exit:** replay the same accepted command log in both hosting profiles with identical authoritative outcomes. Verify a second game-independent workload, headless startup, capacity rejection, draining and failure reporting. Publish CPU, bandwidth, memory and latency per peer. Keep game rules outside Tubular and transient engine handles out of the wire format.
+
+### NET.5 — conditional Crunch adoption
+
+**Entry:** representative NET.2 traffic and a real Tubular TC3 codec. No other gate waits for NET.5.
+
+- [ ] Compare raw, LZ4 and dictionary Zstd including framing, held-out data and packet loss. Negotiate profiles and dictionary identity. Keep bounded, independently decodable packets and raw fallback. Never reinterpret damaged compressed input as raw.
+
+**Exit:** retain a codec only for classes saving ≥15% of measured traffic with bit-exact results, unchanged gameplay outcomes and p99 encode/decode ≤20/10 µs near 1.2 KB on documented hardware. Publish negative results and keep raw delivery if the trial loses.
+
 ## OPT — optional modules
 
 Not scheduled, and no other gate waits for them. Each starts only when a scene or project needs it, and costs nothing when unused.
@@ -864,7 +970,7 @@ Not scheduled, and no other gate waits for them. Each starts only when a scene o
 
 ## Adopted proposals
 
-Adopted on 2026-12-25. This roadmap decides scope, order and exit checks; the proposals hold the design detail. Where they differ, the roadmap wins.
+The first three proposals were adopted on 2026-12-25. This roadmap decides SAGE2 scope, sequencing and exit checks. The design documents supply implementation detail. External projects decide their own scope and release dates.
 
 | Proposal | Items | Gate |
 | --- | --- | --- |
@@ -881,8 +987,22 @@ Adopted on 2026-12-25. This roadmap decides scope, order and exit checks; the pr
 | [C# language server and templates](CSHARP_LSP_AND_TEMPLATES_ROADMAP.md) | L0, L1, L2, L3, L4, L5 | LAB.1, LAB.2, LAB.3, LAB.4, LAB.5, LAB.6 |
 | [Project and IDE](SAGELAB_PROJECT_IDE_PROPOSAL.md) | W0, W1, W2, W3 | LAB.3, LAB.4, LAB.5, LAB.7 and LAB.8 |
 | | W4, W5, W6 | LAB.9, LAB.10, LAB.11 |
+| [Reference projects](REFERENCE_PROJECTS_PROPOSAL.md) | Volume accuracy, rig compatibility, mesh reports and optional comparison tools | M9, M10.3, M11.1, experiments below |
+| [Project builds and devices](LAB_BUILD_AND_DEVICE_PROPOSAL.md) | B0–B1 and D0–D2 | LAB.12, LAB.13 and the M11.6 artifact manifest |
+| [Headless render workers](HEADLESS_RENDER_WORKERS_PROPOSAL.md) | VROOOM compatibility, batch rendering, CPU scaling, recovery | CPU.0–CPU.3 |
+| [Shared multiplayer](SHARED_NETCODE_PROPOSAL.md) | Proposed Tubular Net module, adapters, session profiles and optional Crunch | NET.0–NET.5 |
 
 SurrealEngine is a reference for behaviour only; no code is copied from it.
+
+### Reference experiments with adoption criteria
+
+Use the [reference survey](REFERENCE_PROJECTS_PROPOSAL.md) for fixture definitions, source revisions and thresholds. These experiments can inform a gate without reopening M7 or requiring another runtime library.
+
+| Where | Experiment and decision |
+| --- | --- |
+| M7 regression tests and M11.5 import | Compare 10,000 identical rays with Embree, opaque silhouettes with OSPRay and linear HDR denoising with OIDN. Separate proxy approximation, materials and temporal artifacts. Retain offline comparisons only if they catch a discrepancy missed by existing tests. |
+| M9 surfaces and M10.5 effects | Replay one authored wheel pass with cosmetic tracks enabled and disabled. Require identical driving results. Try decals and particles first. Defer a bounded granular patch until a visual defect warrants it. |
+| After LAB.3 | Trial a read-only MCP stdio adapter for existing project metadata and reports. Restrict it to an approved project. Retain it only if it serves a workflow beyond CLI JSON. No builds, runtime listener or project code execution. |
 
 ## Host DCC authoring bridge (bounded M11 precursor)
 

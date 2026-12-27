@@ -1,6 +1,6 @@
 # Headless multicore rendering with VROOOM
 
-**Proposal · Linux CPU workers · no new graphics API**
+**[Roadmap CPU.0–CPU.3](ROADMAP.md#cpu-render-workers) · Linux CPU workers · no new graphics API**
 
 Use a pool of machines without discrete GPUs to render SAGE2 scenes. Give an artist a way to queue studio plates, asset turntables and replay shots from SAGE·Lab, close the editor and return to completed images. The same queue should serve the CLI. The first useful result is a gallery of the same Mori tree from eight cameras on a server with no display.
 
@@ -37,9 +37,9 @@ At VROOOM revision `2ef10a0`, the [instance extension list](https://github.com/g
 
 | Gate | Required evidence |
 | --- | --- |
-| W0 · compatibility | On a Linux node without X11, Wayland or a hardware GPU, run the [compute test](https://github.com/google/vrooom/blob/2ef10a0ffc3b4b6911dc14eec3b244b2014365b4/tests/compute_smoke.c), then a SAGE2 640 × 360 color chart and textured object. Verify known chart patches within two 8-bit values per channel, orientation, a visible depth occlusion and zero validation errors or warnings. Publish failed feature probes too. |
-| W1 · useful batch | Render eight independent views of a [Mori asset](../assets/world/mori/README.md) and a second asset with different materials. Match a hardware reference at fixed camera and exposure. Review silhouettes, normals, alpha edges and textures. Reordering jobs must preserve results within the approved per-fixture tolerance. |
-| W2 · multicore | On the same host compare 1, 2, 4, 8 and 12 threads and the process layouts above over at least 30 warm frames each. Record p50/p95 frame time, peak RSS, CPU utilization, throughput and image error. Target ≥2× throughput at eight threads versus one on the textured fixture. Profile before scaling out if it misses. |
-| W3 · recovery | Two workers complete a 100-frame batch while one is killed and restarted, one lease expires and an unrelated job is cancelled. Require exactly 100 accepted outputs, no stale overwrite and no published partials. A separate 30-frame temporal shot must match its uninterrupted replay after restart. |
+| CPU.0 · compatibility | On a Linux node without X11, Wayland or a hardware GPU, run the [compute test](https://github.com/google/vrooom/blob/2ef10a0ffc3b4b6911dc14eec3b244b2014365b4/tests/compute_smoke.c), then a SAGE2 640 × 360 color chart and textured object. Verify known chart patches within two 8-bit values per channel, orientation, a visible depth occlusion and zero validation errors or warnings. Publish failed feature probes too. |
+| CPU.1 · useful batch | Render eight independent views of a [Mori asset](../assets/world/mori/README.md) and a second asset with different materials. Match a hardware reference at fixed camera and exposure. Review silhouettes, normals, alpha edges and textures. Reordering jobs must preserve results within the approved per-fixture tolerance. |
+| CPU.2 · multicore | On the same host compare 1, 2, 4, 8 and 12 threads and the process layouts above over at least 30 warm frames each. Record p50/p95 frame time, peak RSS, CPU utilization, throughput and image error. Target ≥2× throughput at eight threads versus one on the textured fixture. Profile before scaling out if it misses. |
+| CPU.3 · recovery | Two workers complete a 100-frame batch while one is killed and restarted, one lease expires and an unrelated job is cancelled. Require exactly 100 accepted outputs, no stale overwrite and no published partials. A separate 30-frame temporal shot must match its uninterrupted replay after restart. |
 
-Only W0 needs to run before deciding whether a worker service is worthwhile. Compare actual elapsed time and cost per accepted frame with a GPU worker before provisioning a fleet. Software rendering cannot close the roadmap's native GPU qualification gates.
+Only CPU.0 needs to run before deciding whether a worker service is worthwhile. Compare actual elapsed time and cost per accepted frame with a GPU worker before provisioning a fleet. Software rendering cannot close the roadmap's native GPU qualification gates.

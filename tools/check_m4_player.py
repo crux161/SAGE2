@@ -16,15 +16,16 @@ args.output.mkdir(parents=True, exist_ok=True)
 for old in args.output.glob('*.ppm'):
     old.unlink()
 
-font = args.source / 'reference/Text-Rendering/Assets/Fonts/OpenSans/OpenSans-Regular.ttf'
+font = args.source / 'vendor/Inter/docs/font-files/InterVariable.ttf'
+if not font.is_file():
+    raise SystemExit(f'Missing font {font}; restore it with: python3 tools/vendor.py sync inter')
 cmd = [
     str(args.player),
     '--window',
     '--m4-self-test',
     '--capture-dir', str(args.output),
 ]
-if font.is_file():
-    cmd += ['--font', str(font)]
+cmd += ['--font', str(font)]
 
 proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=90)
 (args.output / 'run.log').write_text(proc.stdout)

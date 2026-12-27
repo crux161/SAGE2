@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Collections.Immutable;
-using System.Composition;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CodeActions;
 using Microsoft.CodeAnalysis.CodeFixes;
@@ -10,7 +9,9 @@ using Sage2.SourceGen;
 
 namespace Sage2.CodeFixes;
 
-[ExportCodeFixProvider(LanguageNames.CSharp, Name = nameof(ScriptCodeFixes)), Shared]
+// Without the usual [Shared]: it would tie this file to the SDK's own version of System.Composition, and an
+// editor with an older one then drops every fix without a word. Roslyn creates fixes from packages itself.
+[ExportCodeFixProvider(LanguageNames.CSharp, Name = nameof(ScriptCodeFixes))]
 public sealed class ScriptCodeFixes : CodeFixProvider
 {
     // CS0117: a type has no such member. That is what a renamed asset looks like: Sage2Assets.OldName.

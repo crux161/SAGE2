@@ -2,7 +2,7 @@
 
 **Direction:** [SEED.md](../SEED.md), [ADR 0001](decisions/0001-sage2-architecture.md), [ADR 0002](decisions/0002-hybrid-gpu-driven-architecture.md), and [notes/thoughts.md](../notes/thoughts.md). **Ratified:** 2026-12-22.
 **Current delivery:** Milestones 0 to 7 complete on macOS arm64, and the M8 exit gate passed with follow-ups open (bootstrap, M0.1 C++23 core/C11 ABI, M0.2 dual-mode C# host, M0.3 Vulkan 1.3+ player & redesigned SAGE·Lab Qt6 shell, M1 Laura-inspired Vulkan 1.3+ compute path tracer + Look-Dev showcase, M2 Gameplay & Authoring Loop with Roslyn SourceGen/SQLite AssetDB/Jolt/MarbleCourse, M3 Viewport Ray-Picking, 3D Gizmo, Selection Outlines & Playable Native AOT SDL3 Runtime, M4 Physical Atmosphere LUTs, RMF Spline Geometry & GPU Vector HUD, and M5 Work-Stealing JobSystem, Parallel EnTT Phases, Production Vulkan 1.3+ Render Graph, Hardware GPU Profiler & C11 Telemetry ABI — 50/50 `m03` CTests + 13/13 ASan/UBSan + 13/13 ThreadSanitizer passing; Linux/Windows native host execution pending). M6, M7 and M8 are summarised in the table below.
-**Next task:** **M9 — Unified World Field Bus, Reactive Fog, Water & XPBD Cloth/Hair**. The field bus works ([evidence](evidence/M9-FIELD-BUS-2026-12-25.md)); reactive fog is next. LAB.1 and LAB.2 have passed ([evidence](evidence/LAB.2-2026-12-25.md)). Other work whose entry conditions are met is listed under [work that can run beside M9](#work-that-can-run-beside-m9). Linux and Windows qualification waits for the RTX 2080 Ti test machine. See [M8 acceptance evidence](evidence/M8-2026-12-23.md).
+**Next task:** **M9 — Unified World Field Bus, Reactive Fog, Water & XPBD Cloth/Hair**. The field bus works ([evidence](evidence/M9-FIELD-BUS-2026-12-25.md)); reactive fog is next. LAB.1 to LAB.3 have passed ([evidence](evidence/LAB.3-2026-12-27.md)). Other work whose entry conditions are met is listed under [work that can run beside M9](#work-that-can-run-beside-m9). Linux and Windows qualification waits for the RTX 2080 Ti test machine. See [M8 acceptance evidence](evidence/M8-2026-12-23.md).
 
 SAGE v1 remains a frozen C99 reference baseline. SAGE2 is a C++23 engine with
 C#/.NET 10 gameplay, a pure C11 ABI, exclusive Vulkan 1.3+, and the Qt6 Widgets
@@ -33,7 +33,7 @@ evidence rather than unchecked feature breadth.
 | M9 — unified world field bus, reactive fog, 3-tier water & XPBD cloth/hair | In progress; first slice done on macOS arm64, 2026-12-25 | Shared 3D Wind/Velocity & Surface Wetness/Snow clipmaps, Temporal Froxel fog + local GPU Eulerian velocity advection + volumetric clouds, 3-tier water (FFT Ocean + GPU SWE shoreline + proximity-activated GPU FLIP bubble), GPU XPBD cloth & strand hair + Marschner/sheen shading. Field bus: 114/114 CTests, 28/28 ASan/UBSan, 28/28 TSan; [report](evidence/M9-FIELD-BUS-2026-12-25.md) |
 | M10 — gameplay foundation, characters, animation, spatial audio, GPU VFX & 3D crowd AI | Planned; gates M10.1–M10.6 | Crash reporter, console and input map; character controller, volumes and spatial queries; GPU skeletal skinning + IK + Motion Matching + Jolt active ragdoll; spatial 3D audio + occlusion + FDN reverb + stems; modular GPU compute VFX, render-to-texture and HDR output; tiled + 3D volumetric navmesh, perception & tiered crowd/battlefield LOD |
 | M11 — production authoring scale, DDC, prefabs, saves, in-game UI, DCC & packaging | Planned; gates M11.1–M11.8 | Content-addressed DDC and `sage2_cli`, nested prefabs/variants + One-File-Per-Actor world layering in SAGE·Lab, versioned atomic saves and travel, in-game UI and localization, OpenUSD/Alembic/Blender live-link, project export to a finished application, installers for each platform, offline PSO precompile manifests & zero-stutter Native AOT release |
-| LAB — SAGE·Lab workbench (runs beside M9–M11) | In progress; LAB.1 ([report](evidence/LAB.1-2026-12-25.md)) and LAB.2 ([report](evidence/LAB.2-2026-12-25.md)) passed on macOS arm64, 2026-12-25 | Gates LAB.1–LAB.13: standalone project format, C# metadata bridge, language server, code editor, project wizard and templates, 2D support, version control, Radicle, C# and C++ debugging, media tools, user-project build providers and virtual devices |
+| LAB — SAGE·Lab workbench (runs beside M9–M11) | In progress; LAB.1 ([report](evidence/LAB.1-2026-12-25.md)), LAB.2 ([report](evidence/LAB.2-2026-12-25.md)) and LAB.3 ([report](evidence/LAB.3-2026-12-27.md)) passed on macOS arm64, 2026-12-27 | Gates LAB.1–LAB.13: standalone project format, C# metadata bridge, language server, code editor, project wizard and templates, 2D support, version control, Radicle, C# and C++ debugging, media tools, user-project build providers and virtual devices |
 | [CPU render workers](#cpu-render-workers) | Planned, CPU.0–CPU.3 | Headless Vulkan rendering with VROOOM, multicore scheduling, image checks and restartable jobs |
 | [Shared multiplayer](#net--shared-multiplayer) | NET.0 and NET.1 passed locally on macOS arm64. NET.2–NET.5 planned | Optional Tubular module, deterministic simulated link, SAGE and SAGE2 bindings, local discovery, peer and dedicated play. Crunch is conditional. |
 | OPT — optional modules | Not scheduled; OPT.1–OPT.2 | Portals, mirrors and 3D skyboxes; royalty-free video playback |
@@ -46,7 +46,7 @@ M9 reactive fog stays first. The items below have met their entry conditions and
 
 | Item | Kind | What it settles |
 | --- | --- | --- |
-| [LAB.3](#gate-lab3--json-rpc-transport-and-language-server-client) | Next LAB gate | Language server and the transport that debugging reuses |
+| [LAB.4](#gate-lab4--code-editor-and-savebuildreload) | Next LAB gate | Code editor on the LAB.3 language server client |
 | [M10.1](#gate-m101--crash-reporter-console-and-input-map-p1-p2) crash reporter | Early part of an M10 gate | Usable reports from every later test run |
 | [CPU.0](#cpu-render-workers) | Probe, needs a Linux host | Whether VROOOM can draw one correct SAGE2 frame. No queue is built before this passes |
 | [LAB.12](#gate-lab12--user-project-build-providers) step B0 | Probe | One build plan shared by SAGE·Lab and `sage2_cli`, with today's .NET builds unchanged |
@@ -775,9 +775,11 @@ This track merges the [C# language server and templates proposal](CSHARP_LSP_AND
 
 ### Gate LAB.3 — JSON-RPC transport and language server client
 
-- [ ] One `JsonRpcStdioTransport` over `QProcess`, used by the language server here and the debuggers in LAB.9: framing, partial reads, timeouts, cancellation and restart after a crash.
-- [ ] Choose the server by test: run `csharp-ls` and `Microsoft.CodeAnalysis.LanguageServer` through the exit checks below. Pin the winner by SHA-512 in `sdk/lsp-tool.json` and keep the command configurable.
-- [ ] `LspClient`: document sync, diagnostics, completion, hover, signature help, definition, references, rename and code actions.
+**Passed on macOS arm64, 2026-12-27:** [report](evidence/LAB.3-2026-12-27.md), [guide](LANGUAGE_SERVER.md). Linux and Windows have not run.
+
+- [x] One `JsonRpcStdioTransport` over `QProcess`, used by the language server here and the debuggers in LAB.9: framing, partial reads, timeouts, cancellation and restart after a crash.
+- [x] Choose the server by test: run `csharp-ls` and `Microsoft.CodeAnalysis.LanguageServer` through the exit checks below. Pin the winner by SHA-512 in `sdk/lsp-tool.json` and keep the command configurable. `Microsoft.CodeAnalysis.LanguageServer` won; it is published as `roslyn-language-server`.
+- [x] `LspClient`: document sync, diagnostics, completion, hover, signature help, definition, references, rename and code actions.
 
 **Exit:** a headless CTest opens a LAB.1 project; sees `SAGE2001` appear and clear; completes both SDK and generated `Sage2Assets` names; jumps into generated code; and shuts down leaving no process behind. Killing the server restarts it.
 
@@ -787,10 +789,22 @@ This gate goes straight to Scintilla. The simpler `QPlainTextEdit` editor of pro
 
 - [ ] Vendor Scintilla and Lexilla (HPND license) as pinned snapshots. **QScintilla is GPLv3 and must never be used:** configuration fails if its headers or library are found in the build, and the dependency audit checks the linked result.
 - [ ] Qt widget: first check the one in Scintilla's own source tree (`qt/ScintillaEditBase`, unrelated to QScintilla). Use it only if every file carries Scintilla's permissive license and it builds with shared Qt6 Core/Gui/Widgets alone. Otherwise write our own adapter (the proposal estimates 1,500–2,000 lines).
+- [ ] Start the language server for trusted projects only, with its state, log and a restart command visible. Put it in a Windows job object, so that a crash of SAGE·Lab leaves no process there either.
 - [ ] C#, C++, Slang, JSON and diff highlighting; folding, error underlines, completion, hover, go to definition, rename and quick fixes.
 - [ ] A Problems page that merges language server and build messages.
 - [ ] Save builds in the background and hot-reloads. A failed build keeps the last good scripts running.
 - [ ] **Open in external editor**, with reload when files change on disk.
+- [ ] Fonts and icons, chosen 2026-12-27. Each is a pinned snapshot with its license, and the about box names them all:
+
+  | Where | Font | To settle |
+  | --- | --- | --- |
+  | Menus and panels | Inter (in `vendor/Inter`, already used for on-screen text), with Noto Sans CJK behind it | One Noto file with all glyphs is about 36 MB; the Japanese subset is 10 MB. Decide which languages ship and which are an optional download |
+  | Code | Maple Mono, with ligatures and distinct look-alikes | Check that the editor widget draws ligatures. M PLUS Rounded 1c is not monospaced; its relative M PLUS 1 Code is, and covers Japanese |
+  | Markdown and documentation | Newsreader or IBM Plex Serif | Pick one by looking at both |
+  | Splash screen | Gruppo | |
+  | Icons | Lucide, Codicons or Material Symbols | Pick one, as an icon font: SVG files need the Qt SVG module, and SAGE·Lab links only Core, Gui and Widgets. Codicons (CC BY 4.0) requires credit |
+
+  HarmonyOS Sans is possible after all. Its [license](https://github.com/openharmony/resources/blob/master/LICENSE_Fonts) is Huawei's own, not the GPL: it allows bundling unmodified copies with software if a prominent notice says so. It is also revocable, which the Open Font License is not, so it should not be the only interface font.
 
 **Exit:** a live capture shows an inspector range broken, underlined, fixed by quick fix, saved and reloaded, with the inspector updated and no surviving old assembly. The license and Qt linkage audits pass, including a test that a planted QScintilla header is refused.
 
@@ -1037,6 +1051,23 @@ Use the [reference survey](REFERENCE_PROJECTS_PROPOSAL.md) for fixture definitio
 | M7 regression tests and M11.5 import | Compare 10,000 identical rays with Embree, opaque silhouettes with OSPRay and linear HDR denoising with OIDN. Separate proxy approximation, materials and temporal artifacts. Retain offline comparisons only if they catch a discrepancy missed by existing tests. |
 | M9 surfaces and M10.5 effects | Replay one authored wheel pass with cosmetic tracks enabled and disabled. Require identical driving results. Try decals and particles first. Defer a bounded granular patch until a visual defect warrants it. |
 | After LAB.3 | Trial a read-only MCP stdio adapter for existing project metadata and reports. Restrict it to an approved project. Retain it only if it serves a workflow beyond CLI JSON. No builds, runtime listener or project code execution. |
+
+### Diggable terrain trial (Svet)
+
+**Closed 2026-12-27: not adopted.** No planned game needs digging, and two steps were left unfinished. The notes stay and the code is deleted; it remains in Git at `330eb01`. Unticked steps below are not pending work. [Decision](decisions/0004-svet-not-adopted.md).
+
+[Svet](https://github.com/IgorKonovalov/Svet) is a Rust voxel engine, MIT or Apache-2.0. Only its world crate, `svet-world`, is of interest: it has no dependencies and no graphics code, and it applies edits deterministically. Its renderer, physics, audio and networking overlap SAGE2's own and stay out. The review on 2026-12-27 read its code and documents but ran nothing, so every speed it states is still to be measured.
+
+The trial lived in its own folder with its own build script. The engine, SAGE·Lab and the default build gain no Rust and no new dependency. Stop at the first step that fails, and record why.
+
+- [x] **Wrap.** Pin `v0.101.0` (`c72c9f0ee73e`) and write a small C11 interface: create, dig a sphere, read a chunk, list changed chunks, save, load, destroy. No Rust panic or Rust-owned memory crosses it. A C program uses it under ASan. Passed on macOS arm64, 2026-12-27: [evidence](evidence/SVET-WRAP-2026-12-27.md).
+- [x] **Repeat.** Replaying one log of 10,000 digs gives the same world hash twice on macOS arm64, and again on x86-64 once that machine exists. Record the bytes per dig. Passed on macOS, 2026-12-27: 16 bytes per dig, and the same hash from an x86-64 build under Rosetta. A real x86-64 machine is still to come. [Evidence for steps 2 to 4](evidence/SVET-STEPS-2-4-2026-12-27.md).
+- [x] **Show.** Turn one dug chunk into a SAGE2 mesh with matching Jolt collision. A body dropped into the hole lands on its floor. Passed 2026-12-27.
+- [ ] **Measure** in a release build on macOS: 100 digs of 1 m radius take under 2 ms of CPU time, and one dig reaches the new mesh and collision within 50 ms off the frame thread, without a frame over budget. Record memory for a 256 m square area. The CPU side passed 2026-12-27: 0.84 ms per 100 digs (slowest batch 1.49 ms), 37 ms at worst from dig to swapped-in mesh and collider with four workers, 95 MB of voxels. **Still open:** the cost of uploading and drawing, because SAGE2 cannot yet replace a mesh in a running scene.
+- [ ] **Look.** Compare the dug surface beside ordinary SAGE2 terrain. Its voxels are 5–10 cm cubes, so decide whether smoothing them looks right. If not, compare `vendor/godot_voxel`, which stores smooth surfaces but is tied to Godot. Compared 2026-12-27: cubes clash with the terrain at 10 and 5 cm. Smoothed voxels fit it, if the terrain keeps its own surface and voxels draw only what was dug, so `godot_voxel` need not be compared. **Still open:** agreement on the pictures. Speed and collision of the smoothed surface are not measured. [Evidence](evidence/SVET-LOOK-2026-12-27.md).
+- [x] **Decide.** Adopt only if every step passes and a planned game needs digging. It would then become an optional module under OPT, behind the C11 interface so another store can replace it, with edits sent through the Tubular session as commands. Otherwise keep the notes and delete the code. Decided 2026-12-27: not adopted, code deleted.
+
+Known risks: one maintainer, an API that may break in any minor release, and a C interface the project itself has declined, so SAGE2 would maintain the wrapper.
 
 ## Host DCC authoring bridge (bounded M11 precursor)
 

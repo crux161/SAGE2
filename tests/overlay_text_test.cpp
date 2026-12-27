@@ -56,13 +56,39 @@ int main() {
         CHECK(cov_out < 0.05f);
     }
 
-    // 2. Real TrueType font parsing (OpenSans, JetBrainsMono, RobotoSlab) if present in workspace.
-    const std::filesystem::path font_root{SAGE2_SOURCE_DIR "/reference/Text-Rendering/Assets/Fonts"};
-    const std::filesystem::path opensans = font_root / "OpenSans/OpenSans-Regular.ttf";
-    const std::filesystem::path roboto = font_root / "RobotoSlab/RobotoSlab-Regular.ttf";
+    // 2. Compound glyphs that refer to themselves or to each other end, and keep what is good in them.
+    {
+        std::vector<std::uint8_t> glyf;
+        std::vector<std::uint32_t> loca{0u};
+        const auto put = [&](std::initializer_list<int> values) {
+            for (const int v : values) {
+                glyf.push_back(static_cast<std::uint8_t>((v >> 8) & 0xff));
+                glyf.push_back(static_cast<std::uint8_t>(v & 0xff));
+            }
+        };
+        const auto end_glyph = [&] { loca.push_back(static_cast<std::uint32_t>(glyf.size())); };
+        constexpr int kWordsXY = 0x0003, kMore = 0x0020;
+        // 0: a triangle, three points on the curve.
+        put({1, 0, 0, 100, 100, 2, 0});
+        glyf.insert(glyf.end(), {0x01, 0x01, 0x01});
+        put({0, 100, -50, 0, 0, 100});
+        end_glyph();
+        put({-1, 0, 0, 100, 100, kWordsXY | kMore, 1, 0, 0, kWordsXY, 0, 10, 20}); end_glyph(); // 1: itself, then the triangle
+        put({-1, 0, 0, 100, 100, kWordsXY, 3, 0, 0}); end_glyph();                               // 2 and 3: each other
+        put({-1, 0, 0, 100, 100, kWordsXY, 2, 0, 0}); end_glyph();
 
-    if (std::filesystem::is_regular_file(opensans)) {
-        auto parsed = parse_truetype_file(opensans.string());
+        ttf_detail::RawGlyph own{}, ring{};
+        CHECK(ttf_detail::read_glyph_recursive(glyf, 0u, loca, 1u, own));
+        CHECK(own.points.size() == 3u && own.contour_ends.size() == 1u);
+        CHECK(own.points[1].x == 110.0f && own.points[2].x == 60.0f && own.points[2].y == 120.0f);
+        (void)ttf_detail::read_glyph_recursive(glyf, 0u, loca, 2u, ring);
+        CHECK(ring.points.empty());
+    }
+
+    // 3. The vendored font, which must be there: without it this test would check nothing real.
+    {
+        const std::filesystem::path font_path{SAGE2_SOURCE_DIR "/vendor/Inter/docs/font-files/InterVariable.ttf"};
+        auto parsed = parse_truetype_file(font_path.string());
         CHECK(parsed.has_value());
         const auto& font = *parsed;
         CHECK(font.units_per_em > 0u);
@@ -101,13 +127,7 @@ int main() {
         }
         CHECK(max_left > 0.9f && max_right > 0.9f);
 
-        // Verify RobotoSlab (known compound/self-reference font) loads cleanly without crash or infinite recursion
-        if (std::filesystem::is_regular_file(roboto)) {
-            auto rfont = parse_truetype_file(roboto.string());
-            CHECK(rfont.has_value() && rfont->glyphs.size() > 100u);
-        }
-
-        // 3. C11 Sage2OverlayApi end-to-end test via Engine handle
+        // 4. C11 Sage2OverlayApi end-to-end test via Engine handle
         Sage2EngineApi eng_api{};
         CHECK(sage2_get_engine_api(SAGE2_ABI_VERSION, sizeof(eng_api), &eng_api) == SAGE2_OK);
         Sage2OverlayApi ov_api{};
@@ -118,7 +138,7 @@ int main() {
         Sage2Engine eng = SAGE2_INVALID_ENGINE;
         CHECK(eng_api.create(&cfg, &eng) == SAGE2_OK);
 
-        const std::string path_s = opensans.string();
+        const std::string path_s = font_path.string();
         const Sage2StringView path_sv{path_s.data(), static_cast<std::uint32_t>(path_s.size()), 0u};
         Sage2FontId fid = SAGE2_INVALID_FONT;
         CHECK(ov_api.load_font_file(eng, path_sv, &fid) == SAGE2_OK);

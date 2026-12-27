@@ -1036,8 +1036,7 @@ private:
         if (hudFont_ != SAGE2_INVALID_FONT || !session_) return;
         std::vector<std::filesystem::path> candidates;
         if (!fontPath_.empty()) candidates.push_back(fontPath_);
-        candidates.push_back(std::filesystem::path{SAGE2_SOURCE_DIR} / "reference/Text-Rendering/Assets/Fonts/OpenSans/OpenSans-Regular.ttf");
-        candidates.push_back(std::filesystem::path{SAGE2_SOURCE_DIR} / "reference/Text-Rendering/Assets/Fonts/JetBrains-Mono/JetBrainsMonoNL-Regular.ttf");
+        candidates.push_back(std::filesystem::path{SAGE2_SOURCE_DIR} / "vendor/Inter/docs/font-files/InterVariable.ttf");
         for (const auto& p : candidates) {
             if (std::filesystem::is_regular_file(p)) {
                 const std::string s = p.string();

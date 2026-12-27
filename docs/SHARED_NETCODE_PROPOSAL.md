@@ -2,11 +2,11 @@
 
 [NET roadmap and gates](ROADMAP.md#net--shared-multiplayer) · [NOISE COMPLAINT pilot](../projects/NoiseComplaint/ROADMAP.md)
 
-**NET.0 delivered locally.** Tubular supplies the opt-in C99 module `tubular::net`. The following profiles describe the longer-term design. Give game developers one session API for a local test, a LAN game, an Internet game hosted by a player and a dedicated server. Keep network providers independently replaceable. Crunch can reduce payload sizes. Developers still need discovery, connection management, delivery, clocks and recovery when compression saves zero bytes.
+**NET.0 and NET.1 delivered locally.** Tubular supplies the opt-in C99 module `tubular::net` (with simulation helpers in `net_sync.h`), the separately linked deterministic simulated link provider (`providers/sim_link`), and separate SAGE v1 C and SAGE2 .NET 10 bindings. The following profiles describe the longer-term design. Give game developers one session API for a local test, a LAN game, an Internet game hosted by a player and a dedicated server. Keep network providers independently replaceable. Crunch can reduce payload sizes. Developers still need discovery, connection management, delivery, clocks and recovery when compression saves zero bytes.
 
 ## Upstream boundary
 
-Reviewed the sibling `../tubular` checkout at `509d110a8c463191ddf4ab109bd3c42dc1f9ae52`. These are source findings from that revision.
+Reviewed the sibling `../tubular` checkout at `00c3859bd70ae36624e451a1f1c5fe8d2e1f74dc`. These are source findings from that revision.
 
 | Source | Consequence |
 | --- | --- |
@@ -14,7 +14,7 @@ Reviewed the sibling `../tubular` checkout at `509d110a8c463191ddf4ab109bd3c42dc
 | [SAGE adapter](https://github.com/crux161/tubular/blob/509d110a8c463191ddf4ab109bd3c42dc1f9ae52/adapters/sage/tubular_sage.h) | The adapter includes `sage/sage_platform.h` and accepts `SageAllocator`, `SageVfs` and `SageJobPool`. Those are v1 types. Keep that adapter intact and use caller-owned scratch space and plain byte buffers in the new integration. |
 | [Roadmap §8, TC1–TC4 and scope exclusions](https://github.com/crux161/tubular/blob/509d110a8c463191ddf4ab109bd3c42dc1f9ae52/ROADMAP.md) | TC3 plans LZ4 and dictionary Zstd datagrams with a Sankaku pilot. TC2 targets structured compression and TC4 targets SAGEPAK2. Neither is a prerequisite for live play. D11 allows separately linked connection providers. Platform sockets stay outside runtime modules. |
 
-**NET.0 scope.** [D11](https://github.com/crux161/tubular/blob/509d110a8c463191ddf4ab109bd3c42dc1f9ae52/docs/decisions/D11-net-providers.md) amends §17. [`tubular/net.h`](https://github.com/crux161/tubular/blob/509d110a8c463191ddf4ab109bd3c42dc1f9ae52/modules/tubular_net/include/tubular/net.h) defines the actual API. See [local evidence](evidence/NET.0-2026-12-26.md) and the [upstream track](https://github.com/crux161/tubular/blob/509d110a8c463191ddf4ab109bd3c42dc1f9ae52/ROADMAP.md#8a-net--reusable-multiplayer).
+**NET.0 and NET.1 scope.** [D11](https://github.com/crux161/tubular/blob/00c3859bd70ae36624e451a1f1c5fe8d2e1f74dc/docs/decisions/D11-net-providers.md) amends §17. [`tubular/net.h`](https://github.com/crux161/tubular/blob/00c3859bd70ae36624e451a1f1c5fe8d2e1f74dc/modules/tubular_net/include/tubular/net.h) and [`tubular/net_sync.h`](https://github.com/crux161/tubular/blob/00c3859bd70ae36624e451a1f1c5fe8d2e1f74dc/modules/tubular_net/include/tubular/net_sync.h) define the portable C99 session and simulation helpers; [`providers/sim_link`](https://github.com/crux161/tubular/blob/00c3859bd70ae36624e451a1f1c5fe8d2e1f74dc/providers/sim_link/include/tubular/net_sim_link.h) supplies the deterministic in-memory provider; `adapters/sage` and `adapters/sage2` supply the SAGE v1 C and SAGE2 .NET 10 bindings. See [NET.0 evidence](evidence/NET.0-2026-12-26.md), [NET.1 evidence](evidence/NET.1-2026-12-26.md) and the [upstream track](https://github.com/crux161/tubular/blob/00c3859bd70ae36624e451a1f1c5fe8d2e1f74dc/ROADMAP.md#8a-net--reusable-multiplayer).
 
 1. Choose client, listen host or dedicated role and a nonzero game protocol ID with `tubular_net_config`. Default to direct only, one peer, 1,024 application bytes and control/input/snapshot channels.
 2. Call `tubular_net_open` with a Core allocator, provider table and opaque endpoint bytes. Open checks local capabilities. The provider validates remote compatibility before reporting a connected peer.

@@ -75,7 +75,7 @@ build/m03/editor/project/sage2_cli build ../NoiseComplaint --dotnet .cache/dotne
 
 **Dependencies.** R0 and R1 are offline. R2 consumes the simulated provider from [NET.1](../../docs/ROADMAP.md#net--shared-multiplayer). R3 uses the NET.2 local unicast provider. Raw here means uncompressed. Save a packet-size histogram for the optional Crunch trial. R2 and R3 do not require TC3, mDNS, matchmaking, relay accounts or a VM. If the SDK is unavailable, continue offline work and record the missing provider instead of shipping a private network stack.
 
-**R2–R3 use a small referee on a controlled test network.** [NET.0](../../docs/evidence/NET.0-2026-12-26.md) covers the portable API only. R2 requires the NET.1 simulated link and managed binding. R3 requires the NET.2 local unicast provider for loopback and explicitly selected LAN addresses. No public exposure, credentials or sensitive player data. The first protocol assumes cooperative participants and provides no authentication or confidentiality. An Internet deployment requires its own transport and service review.
+**R2–R3 use a small referee on a controlled test network.** [NET.0](../../docs/evidence/NET.0-2026-12-26.md) and [NET.1](../../docs/evidence/NET.1-2026-12-26.md) are locally qualified on macOS arm64, providing the deterministic simulated link and .NET 10 binding required by R2. R3 requires the NET.2 local unicast provider for loopback and explicitly selected LAN addresses. No public exposure, credentials or sensitive player data. The first protocol assumes cooperative participants and provides no authentication or confidentiality. An Internet deployment requires its own transport and service review.
 
 ### Race lifecycle
 

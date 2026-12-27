@@ -35,7 +35,7 @@ evidence rather than unchecked feature breadth.
 | M11 — production authoring scale, DDC, prefabs, saves, in-game UI, DCC & packaging | Planned; gates M11.1–M11.8 | Content-addressed DDC and `sage2_cli`, nested prefabs/variants + One-File-Per-Actor world layering in SAGE·Lab, versioned atomic saves and travel, in-game UI and localization, OpenUSD/Alembic/Blender live-link, project export to a finished application, installers for each platform, offline PSO precompile manifests & zero-stutter Native AOT release |
 | LAB — SAGE·Lab workbench (runs beside M9–M11) | In progress; LAB.1 ([report](evidence/LAB.1-2026-12-25.md)) and LAB.2 ([report](evidence/LAB.2-2026-12-25.md)) passed on macOS arm64, 2026-12-25 | Gates LAB.1–LAB.13: standalone project format, C# metadata bridge, language server, code editor, project wizard and templates, 2D support, version control, Radicle, C# and C++ debugging, media tools, user-project build providers and virtual devices |
 | [CPU render workers](#cpu-render-workers) | Planned, CPU.0–CPU.3 | Headless Vulkan rendering with VROOOM, multicore scheduling, image checks and restartable jobs |
-| [Shared multiplayer](#net--shared-multiplayer) | NET.0 passed locally on macOS arm64. NET.1–NET.5 planned | Optional Tubular module, SAGE and SAGE2 bindings, local discovery, peer and dedicated play. Crunch is conditional. |
+| [Shared multiplayer](#net--shared-multiplayer) | NET.0 and NET.1 passed locally on macOS arm64. NET.2–NET.5 planned | Optional Tubular module, deterministic simulated link, SAGE and SAGE2 bindings, local discovery, peer and dedicated play. Crunch is conditional. |
 | OPT — optional modules | Not scheduled; OPT.1–OPT.2 | Portals, mirrors and 3D skyboxes; royalty-free video playback |
 
 **Independent game.** [NOISE COMPLAINT](../projects/NoiseComplaint/ROADMAP.md) owns its own release sequence and acceptance evidence. Its offline road and driving work can start immediately. Its network milestones consume the library gates below. No engine milestone depends on shipping the game.
@@ -907,10 +907,10 @@ Templates:
 
 **Entry:** NET.0.
 
-- [ ] Implement the deterministic test link, time synchronization, peer generations, sequence wrap, reliable control, redundant commands, snapshot history, interpolation and reconciliation hooks. Games validate commands and choose missing-input policy. Provide examples that require no custom socket or retry loop.
-- [ ] Supply separate SAGE v1 C and SAGE2 .NET 10 bindings. Keep v1 platform types in its adapter. Verify C layout and lifetime across CoreCLR reload and Native AOT. Use the same package in a headless consumer without Qt, SQLite or graphics.
+- [x] Implement the deterministic test link (`providers/sim_link`), time synchronization, peer generations, sequence wrap, reliable control, redundant commands, snapshot history, interpolation and reconciliation hooks (`modules/tubular_net/include/tubular/net_sync.h`). Games validate commands and choose missing-input policy. Provide examples (`samples/net`) that require no custom socket or retry loop.
+- [x] Supply separate SAGE v1 C (`adapters/sage/tubular_sage_net.*`) and SAGE2 .NET 10 (`adapters/sage2/`) bindings. Keep v1 platform types in its adapter. Verify C layout and lifetime across CoreCLR reload and Native AOT. Use the same package in a headless consumer without Qt, SQLite or graphics.
 
-**Exit:** a small independent sample and two scripted peers exchange identical recorded messages across bindings. Exercise loss, duplication, reorder, saturation, cancellation and stale reconnect traffic. Validate bounded queues, no unbounded allocation or blocked tick, and report p50/p95/p99 time and memory. Use the [repeatable workload](SHARED_NETCODE_PROPOSAL.md#performance-and-failure-tests) to bound per-tick cost. NOISE COMPLAINT can now run its R2 simulated races.
+**Passed locally on macOS arm64** at Tubular `00c3859`. The [NET.1 report](evidence/NET.1-2026-12-26.md) records the clean-archive verification, 183/183 C99/JIT/AOT ABI parity checks, 3-cycle collectible ALC reload, matching transcript digest (`3604dc0168853c8c`) across C99, SAGE v1 C and SAGE2 .NET 10 (JIT, reload and Native AOT), zero steady-state allocations, 3-tick (50 ms) outage recovery, p99 0.104–0.188 µs/endpoint/tick on the 36,000-tick 2-peer impaired workload, and 8-peer slow-reader saturation with 100% healthy control preservation. Linux, Windows, KUMO runtime and live sockets (NET.2+) remain separate gates. NOISE COMPLAINT can now run its R2 simulated races.
 
 ### NET.2 — local play and discovery
 
@@ -1022,6 +1022,7 @@ memory, and known gaps. Do not report absent, skipped, fallback or inherited
 v1 tests as passed. Sanitizer results and performance captures are separate runs.
 
 - [NET.0 report](evidence/NET.0-2026-12-26.md) covers the optional Tubular session ABI and standalone consumers.
+- [NET.1 report](evidence/NET.1-2026-12-26.md) covers the deterministic simulated link, impaired network conformance suite, and SAGE/SAGE2 bindings.
 - [bootstrap report](BOOTSTRAP.md): initial import observations.
 - [M0.1 report](evidence/M0.1-2026-12-15.md): native C++23 core & C11 ABI.
 - [M0.2 report](evidence/M0.2-2026-12-15.md): dual-mode C#/.NET 10 hosting & reload proof.

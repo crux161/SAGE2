@@ -4,7 +4,7 @@
 
 Two players join the same start line, see the same countdown, drive a wet cedar pass and compare split times. They can race again immediately with sides swapped. The proof is a completed heat across **two independently rendered SAGE2 processes and a headless referee**, first on loopback, then on two computers. A recording of yesterday's drive is useful for practice but cannot pass the multiplayer gate.
 
-[Reference survey](REFERENCE_PROJECTS_PROPOSAL.md) · [SAGE2 roadmap](ROADMAP.md) · [Standalone project format](PROJECTS.md)
+[Reference survey](REFERENCE_PROJECTS_PROPOSAL.md) · [Shared netcode](SHARED_NETCODE_PROPOSAL.md) · [SAGE2 roadmap](ROADMAP.md) · [Standalone project format](PROJECTS.md)
 
 ## The game
 
@@ -34,7 +34,8 @@ Create a sibling checkout such as `../Switchback/` from the [LAB.1 project forma
 | --- | --- |
 | `sage2.project.json`, `Scenes/Pass.sage2scene`, `Assets/`, `Packages/` | Set `entryScene` to `Scenes/Pass.sage2scene` and `renderMode` to `HYBRID_RT_OFF` for the first driving build. Commit the local SDK package locks and generated project metadata. Keep the authored scene, course inputs and asset notices together. |
 | `RaceSim/` | Pure .NET 10 library. Course reader, car step, checkpoint rules, bot, command log and result calculation. No SDL, engine handles, wall clock, sockets or graphics. |
-| `RaceNet/` | Bounded packet codec, clock estimate, session state, UDP adapter and deterministic simulated link. Shared by clients and referee. No engine calls. |
+| `SessionNet/` | [Independent package](SHARED_NETCODE_PROPOSAL.md) shared by both clients and referee. Owns envelopes, timing samples, control delivery, UDP and the deterministic simulated link. No engine or game references. |
+| `RaceNet/` | Defines race messages, slot and heat state, input lead, prediction and reconciliation on top of SessionNet. |
 | `Referee/` | .NET console process. Own the monotonic tick, two slots, both cars and result history. Run on the first driver's computer for LAN play. Require neither Vulkan nor a display. |
 | `Scripts/` | Reference RaceSim and RaceNet. Use the generated C# entry point, client prediction and reconciliation. Drive two scene entities with the public transform API. In SAGE·Lab default to offline practice. |
 | `Player/` | Small project-owned SDL3/Vulkan launcher. Load the Native AOT game, collect input, run a fixed-step accumulator and present camera and HUD through SAGE2. |
@@ -58,6 +59,8 @@ build/m03/editor/project/sage2_cli build ../Switchback --dotnet .cache/dotnet/do
 4. **Present locally.** Map the two poses through the sampled road frames using [engine transforms](../include/sage2/sage2_abi.h). Use [camera controls](../include/sage2/sage2_lookdev_abi.h), [M4 overlays](../include/sage2/sage2_overlay_abi.h), physical atmosphere and M7 hybrid lighting. Read a fixed wet-road grip curve from the course table. Client [weather and impulses](../include/sage2/sage2_fields_abi.h) may affect foliage and appearance only. First polish pass adds road-edge posts, mist layers where available and a clear horizon. Gate audio, spray and richer rain on the relevant M10 capabilities. Never wait for those features to test the race.
 
 ## Netcode v1
+
+**First dependency.** Use SessionNet in raw mode. Capture packet sizes during R2 for a later [Tubular Crunch trial](SHARED_NETCODE_PROPOSAL.md). Its planned TC3 codec is optional. The game owns the rules and the referee owns the result. SAGE2 owns neither sockets nor packet formats.
 
 **Use a small referee on a controlled test network.** Start with a simulated datagram link, then use .NET UDP sockets over loopback and explicitly selected LAN addresses. No public exposure, credentials or sensitive player data. The first protocol assumes cooperative participants and provides no authentication or confidentiality. An Internet deployment requires its own transport and service review.
 
@@ -107,5 +110,7 @@ Inject the delay in each direction with independent seeded draws. Jitter is a un
 | Local | 0 ms / 0 ms / 0% | No unexpected correction over 1 cm. Both drivers start on the scheduled tick. |
 | Ordinary | 80 ms / ±15 ms / 2%, plus 1% duplicate delivery | Start skew ≤2 ticks, p95 local correction ≤0.5 m, zero unplanned hard snaps and average application payload ≤16 KiB/s each way per client. |
 | Stressed | 180 ms / ±35 ms / 5%, plus a 500 ms blackout mid-stage | No duplicate results, permanent freeze or divergent finish order. Recover a current snapshot within 1 s of link restoration. Report corrections separately from the ordinary target. |
+
+**Optional Lab integration.** Use the referee as the first headless Linux guest application in the [virtual device proposal](LAB_BUILD_AND_DEVICE_PROPOSAL.md). Start with a scripted self-test and exit report. A separate opt-in isolated network profile is needed for guest LAN play. A VM test does not replace the two-machine R3 gate. A [CPU render worker](HEADLESS_RENDER_WORKERS_PROPOSAL.md) may later produce offline replay shots from baked poses without loading server code.
 
 **First work item if approved.** Run R0 with two colored bodies before building a lobby or sourcing a car. If the launcher cannot present that scene using public tables, document the smallest missing call with a reproducer. At R3, review whether a second game needs the clock, replay reader or diagnostics. Keep the protocol and rules in Switchback until reuse is demonstrated. Any engine networking milestone would need a separate roadmap decision.

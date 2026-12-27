@@ -2,7 +2,7 @@
 
 **Proposal for review · SAGE2 revision `22227da` · no gate changes**
 
-Prioritize a reproducible two-driver test in the [standalone racing project](SWITCHBACK_RACING_PROPOSAL.md) and a geometry check that catches broken assets before import. Both produce useful evidence without changing the next engine task, M9 reactive fog. Defer new runtime dependencies.
+Three experiments establish the next useful boundaries. Run a [two-driver race](SWITCHBACK_RACING_PROPOSAL.md) over a [shared network library](SHARED_NETCODE_PROPOSAL.md), render a real SAGE2 asset on a [multicore CPU worker](HEADLESS_RENDER_WORKERS_PROPOSAL.md), and deploy a user-built application to a [Lab virtual device](LAB_BUILD_AND_DEVICE_PROPOSAL.md). These experiments leave M9 reactive fog as the next engine task.
 
 ## Scope and constraints
 
@@ -20,7 +20,7 @@ I compared all eleven local checkouts against the [roadmap](ROADMAP.md), public 
 
 SAGE2 can [skip cosmetic systems](../engine/src/core/parallel_ecs.hpp), [stream for extra foci](../include/sage2/sage2_world_abi.h) and [sample a spline by distance](../include/sage2/sage2_spline_abi.h). Those solve different problems from agreeing on a race tick, owning a car, recovering a missed input and agreeing on results. The [windowed player](../runtime/player/window.cpp) currently advances one 1/60 step per ordinary rendered Play frame. The [gameplay table](../include/sage2/sage2_gameplay_abi.h) exposes a single input state and primitive bodies. There is no supported vehicle or two-driver session in that table.
 
-**Decision.** Prove a fixed clock, portable command recording and two independent clients first. Use one referee and two non-contact cars. Keep prediction, transport and race rules in the game. Consider a reusable clock and input recorder at M10.1 only after a second consumer such as MarbleCourse reproduces a run at different frame rates. Leave car constraints and general replication for separate decisions.
+**Decision.** Prove a fixed clock, portable command recording and two independent clients first. Use one referee and two non-contact cars. Put generic transport, sequencing and test links in a separately buildable package shared by the referee and clients. Keep prediction and race rules in the game. Consider a reusable clock and input recorder at M10.1 only after a second consumer such as MarbleCourse reproduces a run at different frame rates. Leave car constraints and general replication for separate decisions.
 
 ### 2. Repeatable authoring and validation
 
@@ -45,18 +45,23 @@ SAGE2 already has [M7 image comparisons](../tools/check_m7_player.py) between li
 
 **[Granularity solver](https://github.com/msa206/Granularity/blob/52ef775b8e83c69233c7df4cfff3482051e7c4fd/src/sim.cu) and [checkpoints](https://github.com/msa206/Granularity/blob/52ef775b8e83c69233c7df4cfff3482051e7c4fd/src/checkpoint.cuh) · defer runtime grains.** It separates immutable scene setup from changing particle state and has material-specific regressions such as the [mud fixture](https://github.com/msa206/Granularity/blob/52ef775b8e83c69233c7df4cfff3482051e7c4fd/src/mud_test.cpp). M9 wetness and planned XPBD cover different scales from deforming gravel, snow or sand. Start with an authored wheel pass over a small patch. Save surface class, slip, load and contact path. Rebuild cosmetic tracks from those inputs and compare a clean run against a resumed run. Require identical car timing with effects off. Only request a bounded GPU patch if decal and particle tests fail visual review. The source [declares GPL-3.0-only](https://github.com/msa206/Granularity/blob/52ef775b8e83c69233c7df4cfff3482051e7c4fd/LICENSING.md) and uses CUDA. Keep the study behavioral and write any SAGE2 implementation independently.
 
-### 4. Qualification and reproducibility
+### 4. Render workers, virtual devices and shared tools
 
-- **[VROOOM](https://github.com/google/vrooom/blob/2ef10a0ffc3b4b6911dc14eec3b244b2014365b4/README.md)** is a software Vulkan driver, despite its name. Its [compute smoke test](https://github.com/google/vrooom/blob/2ef10a0ffc3b4b6911dc14eec3b244b2014365b4/tests/compute_smoke.c) suggests a cheap Linux lane for small dispatches, readbacks and pipeline setup. SAGE2 currently needs a working ICD for live Vulkan checks. First enumerate required features and formats in a separate test process. If supported, compare a known compute buffer byte-for-byte and save the driver ID. Report missing features explicitly. Never change the developer's default ICD or count software execution as the outstanding native GPU, RT or timing qualification.
-- **[Icicle](https://github.com/icicle-emu/icicle/blob/4f553f272bd9bd03879d00d415c5cd28b605ffdb/README.md)** is a firmware emulation research project. Its [pinned experiment layout](https://github.com/icicle-emu/icicle/blob/4f553f272bd9bd03879d00d415c5cd28b605ffdb/.gitmodules) and separation of inputs, runs and crash analysis are transferable. SAGE2's individual checks could use one convention for reproducing a failing import or race. Save fixture version, seed, bounded input, build, expected result, first divergent tick and a local rerun command. Test that a truncated replay and an invalid bundle produce stable diagnostic IDs. Keep this as a test-data convention. No emulator dependency.
+| Source | Missing capability and recommended owner |
+| --- | --- |
+| [VROOOM](https://github.com/google/vrooom/blob/2ef10a0ffc3b4b6911dc14eec3b244b2014365b4/README.md) | A [headless CPU render pipeline](HEADLESS_RENDER_WORKERS_PROPOSAL.md) for studio images, turntables and replay shots. Its Vulkan driver can schedule CPU work inside a frame. A coordinator should distribute independent shots, preserve temporal history and recover unfinished jobs. Test a real SAGE2 readback before building the queue. |
+| [Icicle](https://github.com/icicle-emu/icicle/blob/4f553f272bd9bd03879d00d415c5cd28b605ffdb/README.md) | A [device manager in Lab](LAB_BUILD_AND_DEVICE_PROPOSAL.md) should boot a guest OS and run the user's actual application. Use QEMU first, compare libvirt and crosvm on Linux, and retain Icicle for small device and firmware research. A running machine and a successfully launched game require separate checks. |
+| Sibling Tubular checkout | [Shared multiplayer library](SHARED_NETCODE_PROPOSAL.md) with an optional TC3 datagram codec. Tubular currently supplies Core and Forge. Its existing SAGE adapter uses v1 types. Capture Switchback data and measure before introducing any native dependency. |
+| User projects | [Build providers](LAB_BUILD_AND_DEVICE_PROPOSAL.md) separate the selected build tool from the deployment target. Keep direct .NET builds, support project-owned CMake presets and Bazel labels, and feed the resulting bundle to native or guest runners. SAGE2 keeps its own CMake build. |
 
 ## Proposed order and ownership
 
 | Priority | Owner and deliverable | Evidence needed to continue |
 | --- | --- | --- |
 | 1 · parallel | Switchback team, command replay and impaired two-client race. Asset tools, geometry report. | [Race gates R0–R3](SWITCHBACK_RACING_PROPOSAL.md) and the two-collection trial above. Both run with the reference directories absent. |
-| 2 · alongside existing work | Rendering, M9 slab test first. QA, common reproducer. | One repeatable fog error or measurable saving, and one failed fixture replayed from its report. If no discrepancy appears, retain the cheap analytical test. |
+| 1 · feasibility | Worker W0, Lab B0 and D0. | One verified headless SAGE2 image, unchanged .NET project builds and repeatable guest lifecycle logs. A QMP handshake alone cannot pass D0. |
+| 2 · after probes | Rendering, M9 slab test and worker batch. Lab, build adapters and guest deployment. | Measure sparse fog error, useful CPU throughput and the same application launching from a staged bundle. |
 | 3 · when a consumer exists | M10.3 rig validation, M11.1 asset reports, optional offline renderer comparisons. | A failing fixture the existing suite misses, owner, build cost and maintenance budget before adopting any new dependency. |
-| 4 · optional | LAB tooling adapter, Linux software ICD probe, cosmetic granular patch. | Separate opt-in experiments. Retire each if it duplicates current tools, misses required features or exceeds the frame budget. |
+| 4 · optional | MCP adapter, optional Crunch trial after TC3, cosmetic granular patch. | Separate opt-in experiments. Retire each if it duplicates current tools, misses required features or exceeds the frame budget. |
 
 Do not import a checkout wholesale. [Humanoit's component inventory](https://github.com/azakhary/humanoit/blob/36021fae83065b0112b2a4b4ccc165bb79826857/LICENSES.md) separates code from models and data. Check every asset and optional tool independently. Any future vendoring follows the [repository procedure](../vendor/README.md). Promotion requires a roadmap decision and evidence under the existing [change-control rules](ROADMAP.md#evidence-and-change-control).

@@ -511,11 +511,20 @@ to the massive, vertical, multi-biome open-world architecture required by
    - **Mid-field:** Player-centered GPU Compute **Conservative 2.5D Shallow Water Equations (SWE)** clipmap reacting to terrain bathymetry, shore run-up, rivers, and Jolt bodies.
    - **Near-field:** **Proximity-Activated GPU Narrow-Band FLIP / PBF** volumetric liquid bubble that spawns/activates only around active focus radii via mass-conserving SWE ↔ particle exchange and hibernates cleanly (zero idle GPU cost) when out of range.
    - Volumetric Beer-Lambert depth extinction, subsurface wave scattering, caustics, and RT-OFF/RT-ON reflections.
+   - [ ] Planar reflection for the one calm water level in view, with ray tracing off: the mirrored view is drawn at reduced resolution, clipped at the water and disturbed by its waves. Only runs when such water is visible; elsewhere screen-space reflections stay. Mirrors in rooms remain [OPT.1](#opt1--portals-mirrors-and-3d-skyboxes-p6).
 4. **GPU XPBD Cloth, Strand Hair & Interactive Foliage:**
    - Unified **Vulkan Compute XPBD Solver** for garments, capes, banners, ropes, and hair guide-strands with Jolt capsule collision, aerodynamic wind drag, and automatic distance LOD/sleep.
    - **Marschner/Chiang Dual-Scattering Hair BSDF** (close-range strands → mid/far cards), **Charlie Sheen woven fabric BSDF**, and **Interactive Foliage** (pivot-baked hierarchical wind + player-contact bend-away with damped spring recovery).
+5. **Surface and Picture Finish** (checked against the code on 2026-12-27):
+   - Already in the streamed world: tiling procedural noise for ground, rock, wood, gusts and mist; GTAO; ACES filmic tone mapping, selectable beside the default AgX.
+   - [ ] Emissive bloom in the streamed world. Today bloom runs only in the look-dev path tracer; the world has it only through the optional ReShade effect `SAGE_Bloom`. Multi-level, energy-conserving, before tone mapping, with SAGE·Lab's existing Bloom Gain and Bloom Knee.
+   - [ ] Relief on rocks and cliffs. Their strata, joints and grain change only the colour, and the computed height is not used, so light falls on them as if they were smooth. Perturb the normal from that height on all three axes, fading with distance.
+   - [ ] Tangent-space normal, occlusion and roughness maps from glTF materials in the visibility-buffer renderer. Today only the path tracer reads normal maps.
+   - [ ] Sun shadows whose edges widen with distance from the object that casts them (blocker search in the cascades). Today the edge is soft but about equally wide everywhere.
+   - [ ] Subsurface scattering for wax, paper lanterns, jade, snow and skin: wrapped and back light by thickness for all, screen-space diffusion for skin before [M10.3](#gate-m103--animation-motion-matching-and-active-ragdoll). Today only leaves let light through.
+   - [ ] Reference stills for each of these with the feature on and off, and its measured GPU cost.
 
-**Exit:** Single showcase traversing rocky shoreline → misty lantern-lit street → windy tower bridge proving: shoreline waves interact with terrain, near-player volumetric FLIP splashes activate and hibernate cleanly on proximity, fog visibly swirls around movement and firelight, and cloth/hair/foliage respond coherently to the same wind and contact impulses within desktop frame budgets.
+**Exit:** Single showcase traversing rocky shoreline → misty lantern-lit street → windy tower bridge proving: shoreline waves interact with terrain, near-player volumetric FLIP splashes activate and hibernate cleanly on proximity, fog visibly swirls around movement and firelight, cloth/hair/foliage respond coherently to the same wind and contact impulses, and lanterns bloom, rocks show relief and still water mirrors the scene, within desktop frame budgets.
 
 ### M10 — Gameplay Foundation, Characters, Animation, Spatial Audio, GPU VFX & 3D Crowd AI
 

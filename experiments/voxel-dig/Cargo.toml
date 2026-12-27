@@ -1,0 +1,24 @@
+[package]
+name = "voxel-dig"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+description = "Trial: Svet's voxel store behind a C11 interface"
+
+[lib]
+name = "voxel_dig"
+crate-type = ["cdylib", "staticlib"]
+
+[features]
+# Exports vx_test_panic, so the C test can see that a panic stays inside the library.
+test-panic = []
+
+[dependencies]
+# Unpacked by build.py from the archive pinned in pin.json.
+svet-world = { path = "../../.cache/svet/crates/svet-world" }
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[workspace]

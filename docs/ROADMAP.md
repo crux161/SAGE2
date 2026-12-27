@@ -1059,7 +1059,7 @@ Use the [reference survey](REFERENCE_PROJECTS_PROPOSAL.md) for fixture definitio
 
 The trial lives in its own folder with its own build script. The engine, SAGE·Lab and the default build gain no Rust and no new dependency. Stop at the first step that fails, and record why.
 
-- [ ] **Wrap.** Pin `v0.101.0` (`c72c9f0ee73e`) and write a small C11 interface: create, dig a sphere, read a chunk, list changed chunks, save, load, destroy. No Rust panic or Rust-owned memory crosses it. A C program uses it under ASan.
+- [x] **Wrap.** Pin `v0.101.0` (`c72c9f0ee73e`) and write a small C11 interface: create, dig a sphere, read a chunk, list changed chunks, save, load, destroy. No Rust panic or Rust-owned memory crosses it. A C program uses it under ASan. Passed on macOS arm64, 2026-12-27: [evidence](evidence/SVET-WRAP-2026-12-27.md), [code](../experiments/voxel-dig/README.md).
 - [ ] **Repeat.** Replaying one log of 10,000 digs gives the same world hash twice on macOS arm64, and again on x86-64 once that machine exists. Record the bytes per dig.
 - [ ] **Show.** Turn one dug chunk into a SAGE2 mesh with matching Jolt collision. A body dropped into the hole lands on its floor.
 - [ ] **Measure** in a release build on macOS: 100 digs of 1 m radius take under 2 ms of CPU time, and one dig reaches the new mesh and collision within 50 ms off the frame thread, without a frame over budget. Record memory for a 256 m square area.

@@ -1,0 +1,9 @@
+{
+  "name": "Svet",
+  "repository": "IgorKonovalov/Svet",
+  "revision": "v0.101.0",
+  "commit": "c72c9f0ee73e7fc81ace276d84f46e4c96f6d08a",
+  "archive_sha256": "901cc3f5b48e2a800d8dd5427be25f57b466604a0ef5113d438bd550cb1f277a",
+  "archive_bytes": 21465786,
+  "license": "MIT OR Apache-2.0"
+}

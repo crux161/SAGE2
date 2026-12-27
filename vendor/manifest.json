@@ -302,6 +302,26 @@
       ],
       "purpose": "M1: fastgltf production transitive dependency, matching upstream 9.3.3",
       "patches": []
+    },
+    {
+      "name": "inter",
+      "path": "vendor/Inter",
+      "repository": "rsms/inter",
+      "revision": "v4.1",
+      "commit": "e3a3d4c57d5ecc01453a575621882a384c1995a3",
+      "archive_sha256": "57e167f8e56829618a96f61080f05ae843d9881f11a32cfcf78cca7aa5845520",
+      "tree_sha256": "72314b89421be2475b2f49131f20a55faf1d005430eb15a8812297cae72dc2c5",
+      "file_count": 2,
+      "include_paths": [
+        "docs/font-files/InterVariable.ttf",
+        "LICENSE.txt"
+      ],
+      "license": "OFL-1.1",
+      "license_files": [
+        "LICENSE.txt"
+      ],
+      "purpose": "M4: font of the on-screen text and its tests; a data file, linked by nothing",
+      "patches": []
     }
   ],
   "external_dependencies": [

@@ -794,6 +794,17 @@ This gate goes straight to Scintilla. The simpler `QPlainTextEdit` editor of pro
 - [ ] A Problems page that merges language server and build messages.
 - [ ] Save builds in the background and hot-reloads. A failed build keeps the last good scripts running.
 - [ ] **Open in external editor**, with reload when files change on disk.
+- [ ] Fonts and icons, chosen 2026-12-27. Each is a pinned snapshot with its license, and the about box names them all:
+
+  | Where | Font | To settle |
+  | --- | --- | --- |
+  | Menus and panels | Inter (in `vendor/Inter`, already used for on-screen text), with Noto Sans CJK behind it | One Noto file with all glyphs is about 36 MB; the Japanese subset is 10 MB. Decide which languages ship and which are an optional download |
+  | Code | Maple Mono, with ligatures and distinct look-alikes | Check that the editor widget draws ligatures. M PLUS Rounded 1c is not monospaced; its relative M PLUS 1 Code is, and covers Japanese |
+  | Markdown and documentation | Newsreader or IBM Plex Serif | Pick one by looking at both |
+  | Splash screen | Gruppo | |
+  | Icons | Lucide, Codicons or Material Symbols | Pick one, as an icon font: SVG files need the Qt SVG module, and SAGE·Lab links only Core, Gui and Widgets. Codicons (CC BY 4.0) requires credit |
+
+  HarmonyOS Sans is possible after all. Its [license](https://github.com/openharmony/resources/blob/master/LICENSE_Fonts) is Huawei's own, not the GPL: it allows bundling unmodified copies with software if a prominent notice says so. It is also revocable, which the Open Font License is not, so it should not be the only interface font.
 
 **Exit:** a live capture shows an inspector range broken, underlined, fixed by quick fix, saved and reloaded, with the inspector updated and no surviving old assembly. The license and Qt linkage audits pass, including a test that a planted QScintilla header is refused.
 

@@ -60,7 +60,7 @@ Six faults were planted, one at a time: helper processes not ended, answers for 
 | ThreadSanitizer | 29 of 30, no data race |
 
 - `bootstrap.legacy-provenance` fails in each, because the worktree used for this work has no copy of `legacy/sage`. The same check passes in the main checkout.
-- `m4.player-showcase` and `m4.editor-showcase` fail in `m03` because their font is gone: they read it from `reference/Text-Rendering`, which is outside Git and no longer in the main checkout. With a system font in its place both pass.
+- `m4.player-showcase` and `m4.editor-showcase` fail in `m03` because their font is gone: they read it from `reference/Text-Rendering`, which is outside Git and no longer in the main checkout. With a system font in its place both pass. **Fixed later the same day:** the font is now Inter, kept in `vendor/Inter`, and both pass without `reference/`.
 - The sanitizer presets contain no editor. `lab.json-rpc` and `lab.lsp-client` were therefore built and run separately with ASan/UBSan and with ThreadSanitizer: no report.
 - After these runs the client was changed once more, so that a start right after a failure is not lost. The three new tests and the sanitizer runs of the client were repeated with the final code.
 

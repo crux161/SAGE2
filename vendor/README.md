@@ -1,6 +1,6 @@
 # Vendored source inventory
 
-All twelve dependencies below are **real source snapshots**, selected from exact
+All thirteen dependencies below are **real source snapshots**, selected from exact
 upstream commits. They are committed here without nested Git repositories or
 local patches. The retained source paths, full 40-character commits, archive
 SHA256, file-tree SHA256, file count and license files are recorded in
@@ -22,6 +22,7 @@ linked by the compiler-free bootstrap build.
 | `stb/` | [nothings/stb](https://github.com/nothings/stb) | `master` | `21866938dc82` | MIT OR Unlicense | M1 |
 | `simdjson/` | [simdjson/simdjson](https://github.com/simdjson/simdjson) | `v5.3.0` | `34f8a72e512a` | Apache-2.0 OR MIT | M1 |
 | `simdutf/` | [simdutf/simdutf](https://github.com/simdutf/simdutf) | `v9.3.3` | `59589cd3df68` | Apache-2.0 OR MIT | M1 |
+| `Inter/` | [rsms/inter](https://github.com/rsms/inter) | `v4.1` | `e3a3d4c57d5e` | OFL-1.1 | M4 |
 
 ## Git submodules
 
@@ -54,6 +55,9 @@ without `--recurse-submodules` still builds; features that need one are left out
 - `stb/` retains only `stb_image.h`, README and license. `master` is the
   discovery label; the **exact commit** is frozen. Nothing follows that branch
   during configure or restore. KTX2 is deferred until selected content needs it.
+- `Inter/` is a font, not code: `InterVariable.ttf` and its license. The engine
+  reads its default style (regular). The Open Font License allows bundling with
+  software if the license goes along; it forbids selling the font by itself.
 - Selected upstream source/build/license paths are retained unmodified. Large
   samples, test assets, CI and developer instruction files are generally omitted;
   consult `include_paths` for the exact boundary. Optional upstream developer

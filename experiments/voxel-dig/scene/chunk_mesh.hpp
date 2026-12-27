@@ -32,6 +32,8 @@ public:
     explicit Snapshot(VxWorld world) : world_{world} {}
     // Reads the chunk and its six neighbours. False if the chunk is not in the world.
     [[nodiscard]] bool load(const Coord& chunk);
+    // Puts voxels from elsewhere in the place of a chunk of the world.
+    void put(const Coord& chunk, std::unique_ptr<Voxels> voxels) { chunks_[chunk] = std::move(voxels); }
     [[nodiscard]] const Voxels* find(const Coord& chunk) const;
     [[nodiscard]] std::size_t chunks_read() const { return chunks_.size(); }
 private:

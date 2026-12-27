@@ -22,11 +22,15 @@ in `pin.json` (21 MB) into `.cache/svet`, checks its hash, builds the library an
 - `tests/repeat_test.c`: step 2, one log of 10,000 digs.
 - `scene/`: steps 3 and 4. A separate CMake project that compiles the engine's own physics, job, BVH and
   cluster sources next to a mesher. It changes nothing in the engine.
+- `look/`: step 5. `look.py` copies the engine into `build/`, adds `engine.patch` to the copy, and has its
+  player draw dug voxel ground inside the streamed world, beside the ordinary terrain. macOS only; needs
+  `build.py` first, slangc, the pinned MoltenVK and ImageMagick.
 
 Things to know before building on it:
 
 - Voxels are z-up; SAGE2 is y-up. `scene/chunk_mesh.hpp` converts.
 - A dig can uncover faces in the chunk next door, so rebuild what `chunks_to_rebuild` names.
+- Let the terrain keep its own surface and draw only the dug part from voxels, smoothed. Cubes clash with it.
 - Build chunks on several workers. One thread alone misses the 50 ms limit on dug-up ground.
 - Svet's public interface cannot insert a saved chunk. Loading generates the ground again and puts the
   dug chunks in place of the generated ones.

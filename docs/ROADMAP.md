@@ -52,6 +52,7 @@ M9 reactive fog stays first. The items below have met their entry conditions and
 | [LAB.12](#gate-lab12--user-project-build-providers) step B0 | Probe | One build plan shared by SAGE·Lab and `sage2_cli`, with today's .NET builds unchanged |
 | [LAB.13](#gate-lab13--virtual-device-manager) step D0 | Probe | Whether a disposable guest starts, stops and recovers reliably |
 | [Geometry report trial](#reference-experiments-with-adoption-criteria) | Host tool trial | Whether the report catches real asset defects before M11.1 depends on it |
+| [Diggable terrain trial](#diggable-terrain-trial-svet) | Trial outside the engine build | Whether Svet's voxel store is worth offering as an optional module |
 | [NET.2](#net2--local-play-and-discovery) | Tubular work | Live LAN play on top of the simulated link |
 
 Keep all prior CTest and sanitizer gates green as M5–M11 advance. The
@@ -1051,6 +1052,21 @@ Use the [reference survey](REFERENCE_PROJECTS_PROPOSAL.md) for fixture definitio
 | M7 regression tests and M11.5 import | Compare 10,000 identical rays with Embree, opaque silhouettes with OSPRay and linear HDR denoising with OIDN. Separate proxy approximation, materials and temporal artifacts. Retain offline comparisons only if they catch a discrepancy missed by existing tests. |
 | M9 surfaces and M10.5 effects | Replay one authored wheel pass with cosmetic tracks enabled and disabled. Require identical driving results. Try decals and particles first. Defer a bounded granular patch until a visual defect warrants it. |
 | After LAB.3 | Trial a read-only MCP stdio adapter for existing project metadata and reports. Restrict it to an approved project. Retain it only if it serves a workflow beyond CLI JSON. No builds, runtime listener or project code execution. |
+
+### Diggable terrain trial (Svet)
+
+[Svet](https://github.com/IgorKonovalov/Svet) is a Rust voxel engine, MIT or Apache-2.0. Only its world crate, `svet-world`, is of interest: it has no dependencies and no graphics code, and it applies edits deterministically. Its renderer, physics, audio and networking overlap SAGE2's own and stay out. The review on 2026-12-27 read its code and documents but ran nothing, so every speed it states is still to be measured.
+
+The trial lives in its own folder with its own build script. The engine, SAGE·Lab and the default build gain no Rust and no new dependency. Stop at the first step that fails, and record why.
+
+- [ ] **Wrap.** Pin `v0.101.0` (`c72c9f0ee73e`) and write a small C11 interface: create, dig a sphere, read a chunk, list changed chunks, save, load, destroy. No Rust panic or Rust-owned memory crosses it. A C program uses it under ASan.
+- [ ] **Repeat.** Replaying one log of 10,000 digs gives the same world hash twice on macOS arm64, and again on x86-64 once that machine exists. Record the bytes per dig.
+- [ ] **Show.** Turn one dug chunk into a SAGE2 mesh with matching Jolt collision. A body dropped into the hole lands on its floor.
+- [ ] **Measure** in a release build on macOS: 100 digs of 1 m radius take under 2 ms of CPU time, and one dig reaches the new mesh and collision within 50 ms off the frame thread, without a frame over budget. Record memory for a 256 m square area.
+- [ ] **Look.** Compare the dug surface beside ordinary SAGE2 terrain. Its voxels are 5–10 cm cubes, so decide whether smoothing them looks right. If not, compare `vendor/godot_voxel`, which stores smooth surfaces but is tied to Godot.
+- [ ] **Decide.** Adopt only if every step passes and a planned game needs digging. It would then become an optional module under OPT, behind the C11 interface so another store can replace it, with edits sent through the Tubular session as commands. Otherwise keep the notes and delete the code.
+
+Known risks: one maintainer, an API that may break in any minor release, and a C interface the project itself has declined, so SAGE2 would maintain the wrapper.
 
 ## Host DCC authoring bridge (bounded M11 precursor)
 

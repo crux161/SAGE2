@@ -52,7 +52,6 @@ M9 reactive fog stays first. The items below have met their entry conditions and
 | [LAB.12](#gate-lab12--user-project-build-providers) step B0 | Probe | One build plan shared by SAGE·Lab and `sage2_cli`, with today's .NET builds unchanged |
 | [LAB.13](#gate-lab13--virtual-device-manager) step D0 | Probe | Whether a disposable guest starts, stops and recovers reliably |
 | [Geometry report trial](#reference-experiments-with-adoption-criteria) | Host tool trial | Whether the report catches real asset defects before M11.1 depends on it |
-| [Diggable terrain trial](#diggable-terrain-trial-svet) | Trial outside the engine build | Whether Svet's voxel store is worth offering as an optional module |
 | [NET.2](#net2--local-play-and-discovery) | Tubular work | Live LAN play on top of the simulated link |
 
 Keep all prior CTest and sanitizer gates green as M5–M11 advance. The
@@ -1055,16 +1054,18 @@ Use the [reference survey](REFERENCE_PROJECTS_PROPOSAL.md) for fixture definitio
 
 ### Diggable terrain trial (Svet)
 
+**Closed 2026-12-27: not adopted.** No planned game needs digging, and two steps were left unfinished. The notes stay and the code is deleted; it remains in Git at `330eb01`. Unticked steps below are not pending work. [Decision](decisions/0004-svet-not-adopted.md).
+
 [Svet](https://github.com/IgorKonovalov/Svet) is a Rust voxel engine, MIT or Apache-2.0. Only its world crate, `svet-world`, is of interest: it has no dependencies and no graphics code, and it applies edits deterministically. Its renderer, physics, audio and networking overlap SAGE2's own and stay out. The review on 2026-12-27 read its code and documents but ran nothing, so every speed it states is still to be measured.
 
-The trial lives in its own folder with its own build script. The engine, SAGE·Lab and the default build gain no Rust and no new dependency. Stop at the first step that fails, and record why.
+The trial lived in its own folder with its own build script. The engine, SAGE·Lab and the default build gain no Rust and no new dependency. Stop at the first step that fails, and record why.
 
-- [x] **Wrap.** Pin `v0.101.0` (`c72c9f0ee73e`) and write a small C11 interface: create, dig a sphere, read a chunk, list changed chunks, save, load, destroy. No Rust panic or Rust-owned memory crosses it. A C program uses it under ASan. Passed on macOS arm64, 2026-12-27: [evidence](evidence/SVET-WRAP-2026-12-27.md), [code](../experiments/voxel-dig/README.md).
+- [x] **Wrap.** Pin `v0.101.0` (`c72c9f0ee73e`) and write a small C11 interface: create, dig a sphere, read a chunk, list changed chunks, save, load, destroy. No Rust panic or Rust-owned memory crosses it. A C program uses it under ASan. Passed on macOS arm64, 2026-12-27: [evidence](evidence/SVET-WRAP-2026-12-27.md).
 - [x] **Repeat.** Replaying one log of 10,000 digs gives the same world hash twice on macOS arm64, and again on x86-64 once that machine exists. Record the bytes per dig. Passed on macOS, 2026-12-27: 16 bytes per dig, and the same hash from an x86-64 build under Rosetta. A real x86-64 machine is still to come. [Evidence for steps 2 to 4](evidence/SVET-STEPS-2-4-2026-12-27.md).
 - [x] **Show.** Turn one dug chunk into a SAGE2 mesh with matching Jolt collision. A body dropped into the hole lands on its floor. Passed 2026-12-27.
 - [ ] **Measure** in a release build on macOS: 100 digs of 1 m radius take under 2 ms of CPU time, and one dig reaches the new mesh and collision within 50 ms off the frame thread, without a frame over budget. Record memory for a 256 m square area. The CPU side passed 2026-12-27: 0.84 ms per 100 digs (slowest batch 1.49 ms), 37 ms at worst from dig to swapped-in mesh and collider with four workers, 95 MB of voxels. **Still open:** the cost of uploading and drawing, because SAGE2 cannot yet replace a mesh in a running scene.
 - [ ] **Look.** Compare the dug surface beside ordinary SAGE2 terrain. Its voxels are 5–10 cm cubes, so decide whether smoothing them looks right. If not, compare `vendor/godot_voxel`, which stores smooth surfaces but is tied to Godot. Compared 2026-12-27: cubes clash with the terrain at 10 and 5 cm. Smoothed voxels fit it, if the terrain keeps its own surface and voxels draw only what was dug, so `godot_voxel` need not be compared. **Still open:** agreement on the pictures. Speed and collision of the smoothed surface are not measured. [Evidence](evidence/SVET-LOOK-2026-12-27.md).
-- [ ] **Decide.** Adopt only if every step passes and a planned game needs digging. It would then become an optional module under OPT, behind the C11 interface so another store can replace it, with edits sent through the Tubular session as commands. Otherwise keep the notes and delete the code.
+- [x] **Decide.** Adopt only if every step passes and a planned game needs digging. It would then become an optional module under OPT, behind the C11 interface so another store can replace it, with edits sent through the Tubular session as commands. Otherwise keep the notes and delete the code. Decided 2026-12-27: not adopted, code deleted.
 
 Known risks: one maintainer, an API that may break in any minor release, and a C interface the project itself has declined, so SAGE2 would maintain the wrapper.
 

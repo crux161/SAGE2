@@ -25,7 +25,7 @@ typedef struct Sage2WeatherTarget {
     float rain;                /* 0 .. 1; it falls as snow below 1 degree */
     float temperature_c;       /* -60 .. 60 */
     float transition_s;        /* 0 .. 86400, time to get there; 0 = at the next tick */
-    uint32_t reserved;
+    float mist;                /* 0 .. 1, ground mist: 0 = none, 1 = some 40 m of sight */
 } Sage2WeatherTarget;
 
 typedef struct Sage2WeatherState {
@@ -38,7 +38,7 @@ typedef struct Sage2WeatherState {
     float snow_depth_m;
     float ice;                 /* 0 .. 1 */
     float transition_left_s;
-    uint32_t reserved;
+    float mist;
     Sage2WeatherTarget target;
 } Sage2WeatherState;
 
@@ -64,7 +64,7 @@ typedef struct Sage2FieldImpulse {
 
 typedef struct Sage2FieldSettings {
     uint32_t cosmetic_fields;  /* 1 = GPU clipmaps drive the picture, 0 = mean wind and weather only */
-    uint32_t reserved;
+    uint32_t plain_haze;       /* 0 = the lit fog volume, 1 = distance haze alone: cheaper, without mist, shafts or glow */
 } Sage2FieldSettings;
 
 typedef struct Sage2FieldStats {

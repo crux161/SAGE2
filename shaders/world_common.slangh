@@ -6,6 +6,7 @@
 #ifndef SAGE2_WORLD_COMMON
 #define SAGE2_WORLD_COMMON
 #include "world_fields.slangh"
+#include "world_fog.slangh"
 
 struct WorldUniforms {
     float4 delta_aerial;   // xyz = this origin - previous origin, w = aerial range (m)
@@ -19,6 +20,7 @@ struct WorldUniforms {
     float4 fog;            // height fog: density (1/m), 1 / falloff height, base height (y)
     int4   ground[9];      // per ground page level: xy = this origin's page modulo 32, zw = the camera's page from this origin
     float4 ground_info;    // x = level bias, y = frame, z = 1 to use the pages
+    float4 fog_volume;     // depth where its layers begin to grow, where it ends, log(end / begin), 1 = use it
 };
 
 struct WorldCard {
@@ -127,6 +129,7 @@ float3 foliage_albedo(uint species, float tint, float shade, float height, bool 
 [[vk::binding(12, 1)]] ConstantBuffer<FieldUniforms> fields; // M9 field bus
 [[vk::binding(13, 1)]] Texture2DArray<float4> field_marks_map;
 [[vk::binding(14, 1)]] SamplerState field_marks_sampler;
+[[vk::binding(15, 1)]] Texture3D<float4> fog_sums; // M9 fog volume, see world_fog.slangh
 
 static const float kSurfTexel[3] = { 1.0, 4.0, 16.0 };
 

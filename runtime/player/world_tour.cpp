@@ -3,6 +3,7 @@
 //   --world            fly the world (WASD, mouse, Q/E, Shift; R = ray tracing, 1-5 = biomes)
 //   --m8-self-test     measured 10 km traversal, captures in every biome, RT toggle, multi-focus
 //   --m9-self-test     weather and field bus (field_tour.inl)
+//   --mist 0..1        ground mist; --plain-haze turns the fog volume off; --sun DEGREES sets the hour
 //   --world-shots FILE "name x y z yaw pitch [rt]" per line; a y of "+h" is metres above the ground
 #include "../common/mac_restore.hpp"
 #include "../common/window_support.hpp"
@@ -215,7 +216,7 @@ void run_shots(Tour& tour, const std::string& list, const std::filesystem::path&
                     frames, since(t), w.drawn_nodes, w.resident_pages, w.foliage_meshes_drawn, w.impostors_drawn, w.grass_drawn, w.ground_pages_resident, w.ground_pages_waiting,
                     static_cast<unsigned long long>(tour.session.info().validation_errors));
         float total = 0;
-        for (const auto& [name, ms] : tour.passes) { const float p = percentile(ms, 0.5); total += p; if (p > 0.3f) std::printf("  %s %.2f", name.c_str(), static_cast<double>(p)); }
+        for (const auto& [name, ms] : tour.passes) { const float p = percentile(ms, 0.5); total += p; if (p > 0.3f || name.find("Fog") != std::string::npos) std::printf("  %s %.2f", name.c_str(), static_cast<double>(p)); }
         std::printf("  GPU %.2f ms\n", static_cast<double>(total));
     }
 }
@@ -604,6 +605,8 @@ int run_world_tour(int argc, char** argv) {
     int width = 1280, height = 720;
     double speed = 120.0;
     std::string shots, fx;
+    double mist = 0.0, sun = 1000.0;
+    bool plain_haze = false;
     std::filesystem::path captures = "captures/m8", file, biomes;
     bool direct_ground = false; // no virtual texture: every pixel works out the ground
     for (int i = 1; i < argc; ++i) {
@@ -618,6 +621,9 @@ int run_world_tour(int argc, char** argv) {
         else if (arg == "--world-shots" && more) shots = argv[++i];
         else if (arg == "--direct-ground") direct_ground = true;
         else if (arg == "--fx" && more) fx = argv[++i];
+        else if (arg == "--mist" && more) mist = std::clamp(std::strtod(argv[++i], nullptr), 0.0, 1.0);
+        else if (arg == "--plain-haze") plain_haze = true;
+        else if (arg == "--sun" && more) sun = std::clamp(std::strtod(argv[++i], nullptr), -20.0, 90.0);
         else if (arg == "--world-file" && more) file = argv[++i];
         else if (arg == "--capture-dir" && more) captures = argv[++i];
         else if (arg == "--speed" && more) speed = std::clamp(std::strtod(argv[++i], nullptr), 5.0, 400.0);
@@ -649,6 +655,20 @@ int run_world_tour(int argc, char** argv) {
             tour.session.check(tour.session.world.settings_set(tour.session.engine, &look), "world settings");
         }
         if (!fx.empty()) sage2::window::enable_fx(tour.session, fx);
+        if (mist > 0.0) FieldTour{tour, tour.session, captures}.target(4.0f, 0.0f, 14.0f, static_cast<float>(mist));
+        if (mist > 0.0) FieldTour{tour, tour.session, captures}.advance(0.1f);
+        if (plain_haze) { const Sage2FieldSettings f{1u, 1u}; tour.session.check(tour.session.fields.settings_set(tour.session.engine, &f), "field settings"); }
+        if (sun <= 90.0) { // an hour of our own instead of the one that each biome keeps
+            const auto& s = tour.session;
+            Sage2WorldSettings look{};
+            s.check(s.world.settings_get(s.engine, &look), "world settings");
+            look.biome_atmosphere = 0u;
+            s.check(s.world.settings_set(s.engine, &look), "world settings");
+            Sage2AtmosphereSettings sky{};
+            s.check(s.atmosphere.settings_get(s.engine, &sky), "atmosphere");
+            sky.sun_elevation_deg = static_cast<float>(sun);
+            s.check(s.atmosphere.settings_set(s.engine, &sky), "atmosphere");
+        }
         if (test) self_test(tour, captures, cooked, speed);
         else if (field_test) field_self_test(tour, captures);
         else if (!shots.empty()) run_shots(tour, shots, captures);

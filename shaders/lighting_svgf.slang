@@ -171,13 +171,22 @@ float fog_depth(float height, float dir_y, float distance) { // height_fog_depth
     return ws.fog.x * distance * mean;
 }
 // Haze takes the colour of the sky at the horizon behind it, so distance and sky meet without a seam.
-float3 apply_height_fog(float3 color, float3 dir, float distance) {
-    if (ws.fog.x <= 0.0) return color;
+float3 apply_height_fog(float3 color, float3 dir, float from, float distance) {
+    if (ws.fog.x <= 0.0 || distance <= from) return color;
     float3 behind = sample_sky_a(normalize(float3(dir.x, max(dir.y, 0.0) + 0.03, dir.z)));
     float toward = saturate(dot(dir, normalize(ubo.sun_dir_intensity.xyz)));
     float3 lit = min(behind, 6.0) + ws.sun_color.rgb * 0.02 * pow(toward, 8.0);
-    float t = exp(-fog_depth(ubo.cam_pos_time.y, dir.y, distance));
+    float t = exp(-fog_depth(ubo.cam_pos_time.y + dir.y * from, dir.y, distance - from));
     return color * t + lit * (1.0 - t);
+}
+// The volume near the camera, plain haze from its far end on.
+float3 apply_fog(float3 color, float3 dir, float2 uv, float distance) {
+    if (ws.fog_volume.w < 0.5) return apply_height_fog(color, dir, 0.0, distance);
+    float along = max(dot(dir, -ubo.view_r[2].xyz), 0.05);
+    color = apply_height_fog(color, dir, ws.fog_volume.y / along, distance);
+    FogDepth d; d.begin = ws.fog_volume.x; d.end = ws.fog_volume.y; d.ratio = ws.fog_volume.z;
+    float4 between = fog_between(fog_sums, a_sampler, d, uv, distance * along);
+    return color * (1.0 - between.a) + between.rgb;
 }
 #endif
 
@@ -262,7 +271,7 @@ void svgf_atrous_main(uint3 tid : SV_DispatchThreadID) {
         if (sun_cos > 0.9994) sky += float3(1.0, 0.78, 0.45) * 16.0;
 #endif
 #ifdef SAGE2_WORLD
-        sky = apply_height_fog(sky, ray_d, kFogReach);
+        sky = apply_fog(sky, ray_d, uv, kFogReach);
 #endif
         if (dbg == 5u) sky = float3(0.05, 0.05, 0.08);
         a_out_lit[tid.xy] = float4(sky, 0.0);
@@ -280,7 +289,7 @@ void svgf_atrous_main(uint3 tid : SV_DispatchThreadID) {
         aerial = lerp(float4(0.0, 0.0, 0.0, 1.0), aerial, saturate(range_t * 64.0)); // froxel 0 is not zero distance
         out_col = out_col * aerial.a + aerial.rgb;
         float3 to_surface = c_wld.xyz - ubo.cam_pos_time.xyz;
-        out_col = apply_height_fog(out_col, normalize(to_surface), length(to_surface));
+        out_col = apply_fog(out_col, normalize(to_surface), uv, length(to_surface));
 #else
         float slice_z = saturate(c_wld.w / 96.0);
         float4 aerial = a_atmo_aerial.SampleLevel(a_sampler, float3(uv, slice_z), 0.0);

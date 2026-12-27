@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify the M9 world field bus in the SDL3 player: one meadow through calm, a blast, storm, rain and snow."""
+"""Verify the M9 world field bus in the SDL3 player: one meadow through calm, a blast, mist, storm, rain and snow."""
 import argparse
 import json
 from pathlib import Path
@@ -19,7 +19,7 @@ def expect(ok: bool, message: str) -> None:
 
 
 args.output.mkdir(parents=True, exist_ok=True)
-names = [f"m9_{n}.ppm" for n in ("calm", "fields_off", "blast", "scorched", "storm", "rain", "snow", "trail")]
+names = [f"m9_{n}.ppm" for n in ("calm", "fields_off", "blast", "scorched", "mist", "mist_parted", "mist_closed", "storm", "rain", "snow", "trail")]
 result_json = args.output / "m9_player_result.json"
 for stale in [result_json, *(args.output / n for n in names)]:
     stale.unlink(missing_ok=True)  # evidence must come from this run
@@ -44,7 +44,7 @@ for name in names:
 
 data = json.loads(result_json.read_text())
 steps = data["steps"]
-wind, cost, blast, storm, rain, snow = (steps[k] for k in ("probe_against_sample", "cost", "blast", "storm", "rain", "snow"))
+wind, cost, blast, mist, storm, rain, snow = (steps[k] for k in ("probe_against_sample", "cost", "blast", "mist", "storm", "rain", "snow"))
 expect(data["settle_timeouts"] == 0, f"{data['settle_timeouts']} times streaming did not go idle within its limit")
 expect(data["validation_enabled"], "validation layers were not active, so 0 messages prove nothing")
 expect(data["validation_errors"] == 0 and data["validation_warnings"] == 0, f"validation errors/warnings {data['validation_errors']}/{data['validation_warnings']}")
@@ -65,6 +65,14 @@ expect(blast["push_after_10s_mps"] < 0.5, f"{blast['push_after_10s_mps']:.2f} m/
 expect(blast["scorch_rmse"] > 0.01, "the blast left no mark")
 expect(blast["weather_unchanged"], "a cosmetic impulse reached the authoritative weather")
 
+fog = {p: mist["passes"][p]["p50"] for p in ("WorldFogScatter", "WorldFogIntegrate") if p in mist["passes"]}
+fog_ms = sum(fog.values())
+expect(len(fog) == 2 and 0.0 < fog_ms < 2.0, f"the fog passes take {fog_ms:.3f} ms")
+expect(mist["plain_haze_again_rmse"] < 0.004, f"two pictures of the same haze differ by {mist['plain_haze_again_rmse']:.4f}, so the next line means nothing")
+expect(mist["volume_against_plain_haze_rmse"] < 0.02, f"without mist the volume does not look like plain haze: {mist['volume_against_plain_haze_rmse']:.4f}")
+expect(mist["veil_rmse"] > 0.05, "mist does not show")
+expect(mist["parted_rmse"] > 0.03 and mist["closed_rmse"] < 0.5 * mist["parted_rmse"], f"the blast did not part the mist for a while: {mist['parted_rmse']:.4f}, then {mist['closed_rmse']:.4f}")
+
 expect(storm["storm_psnr_db"] < storm["calm_again_psnr_db"] - 1.0, "a storm looks like a calm day")
 expect(rain["wetness"] > 0.95 and rain["standing_water"] > 0.5 and rain["friction"] < 0.75, f"three minutes of rain: {rain}")
 expect(abs(rain["probe_wetness"] - rain["wetness"]) < 0.05, f"the ground marks do not follow the rain: {rain['probe_wetness']:.2f}")
@@ -77,5 +85,5 @@ if failures:
     raise SystemExit("m9.player-fields failed:\n  " + "\n  ".join(failures))
 print(f"OK m9.player-fields: device={data['device']} build={data['build_type']} wind_gap={wind['mean_gap_mps']:.2f}/{wind['worst_gap_mps']:.2f}m/s "
       f"of {wind['mean_speed_mps']:.1f} fields={field_ms:.3f}ms gpu={cost['gpu_ms_on']:.2f}/{cost['gpu_ms_off']:.2f}ms on/off "
-      f"push={blast['probe_push_mps']:.1f}m/s storm={storm['storm_psnr_db']:.1f}dB (calm {storm['calm_again_psnr_db']:.1f}) wet={rain['probe_wetness']:.2f} "
+      f"fog={fog_ms:.3f}ms parted={mist['parted_rmse']:.3f}/{mist['closed_rmse']:.3f} haze={mist['volume_against_plain_haze_rmse']:.4f} push={blast['probe_push_mps']:.1f}m/s storm={storm['storm_psnr_db']:.1f}dB (calm {storm['calm_again_psnr_db']:.1f}) wet={rain['probe_wetness']:.2f} "
       f"snow={snow['probe_snow_m']:.2f}m trail={snow['trail_rmse']:.4f} validation=0/0")

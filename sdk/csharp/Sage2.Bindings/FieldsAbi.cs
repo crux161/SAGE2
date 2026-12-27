@@ -19,7 +19,7 @@ public struct Sage2WeatherTarget
     public float rain;
     public float temperature_c;
     public float transition_s;
-    public uint reserved;
+    public float mist;
 }
 
 [StructLayout(LayoutKind.Sequential)]
@@ -39,7 +39,7 @@ public struct Sage2WeatherState
     public float snow_depth_m;
     public float ice;
     public float transition_left_s;
-    public uint reserved;
+    public float mist;
     public Sage2WeatherTarget target;
 }
 
@@ -72,7 +72,7 @@ public struct Sage2FieldImpulse
 public struct Sage2FieldSettings
 {
     public uint cosmetic_fields;
-    public uint reserved;
+    public uint plain_haze;
 }
 
 [StructLayout(LayoutKind.Sequential)]

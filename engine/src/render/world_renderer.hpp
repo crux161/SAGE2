@@ -12,6 +12,7 @@
 #include "ground_pages.hpp"
 #include "hybrid_lighting.hpp"
 #include "visbuf_pipeline.hpp"
+#include "volume_fog.hpp"
 #include <atomic>
 #include <map>
 #include <memory>
@@ -20,7 +21,7 @@
 namespace sage2::render {
 
 struct WorldShadersSpv {
-    std::span<const std::uint32_t> reset_cs, expand_cs, args_cs, shadow_cull_cs, ground_page_cs, field_wind_cs, field_marks_cs;
+    std::span<const std::uint32_t> reset_cs, expand_cs, args_cs, shadow_cull_cs, ground_page_cs, field_wind_cs, field_marks_cs, fog_scatter_cs, fog_integrate_cs;
     std::span<const std::uint32_t> shadow_vs, card_vs, card_fs, card_shadow_vs, card_shadow_fs;
     VisBufShadersSpv visbuf;
     LightingShadersSpv lighting;
@@ -125,6 +126,9 @@ private:
     [[nodiscard]] bool make_ground(std::span<const std::uint32_t> spv);
     void plan_ground(world::WorldPos eye, world::WorldPos origin);
     [[nodiscard]] bool make_fields(const WorldShadersSpv& spv);
+    bool make_fog(const WorldShadersSpv& spv);
+    void plan_fog(const Frame& frame, world::WorldPos eye, world::WorldPos origin, world::WorldPos moved, math::Vec3 sun);
+    void record_fog(RenderGraph& rg, GraphResourceId csm, GraphResourceId sky);
     void plan_fields(const Frame& frame, world::WorldPos eye, world::WorldPos origin);
     void record_fields(RenderGraph& rg);
     [[nodiscard]] bool cook_meshes();
@@ -177,7 +181,19 @@ private:
     std::uint32_t field_flip_{};
     bool field_history_{}, field_history_was_{}, field_images_ready_{}, field_images_were_ready_{}, field_run_{}, field_was_run_{};
     world::WorldPos field_eye_{};
-    GraphResourceId rg_field_air_{}, rg_field_marks_{};
+    GraphResourceId rg_field_air_{}, rg_field_marks_{}, rg_field_push_{};
+
+    // M9 fog volume. The cells of two frames take turns; a set is chosen by whose turn it is here and in field_push_.
+    Image fog_cells_[2], fog_sums_;
+    Buf fog_ubo_;
+    VkDescriptorSetLayout fog_layout_{};
+    VkPipelineLayout fog_pl_{};
+    VkDescriptorSet fog_set_[2][2]{};
+    VkPipeline fog_scatter_pipe_{}, fog_integrate_pipe_{};
+    VkImageView fog_sky_{}; // the sky the sets point at
+    std::uint32_t fog_flip_{}, fog_settled_{};
+    bool fog_run_{}, fog_images_ready_{}, fog_images_were_ready_{};
+    FogView fog_view_was_{};
 
     VkDescriptorSetLayout set_layout_{}, light_layout_{};
     VkDescriptorPool pool_desc_{};

@@ -85,12 +85,12 @@ WindParams wind_params(const Sage2WeatherState& s, double drift_x, double drift_
 
 bool valid(const Sage2WeatherTarget& t) noexcept {
     return within(t.wind_speed_mps, 0, 60) && within(t.wind_heading_deg, -720, 720) && within(t.gustiness, 0, 1) && within(t.turbulence, 0, 1) &&
-           within(t.rain, 0, 1) && within(t.temperature_c, -60, 60) && within(t.transition_s, 0, 86400) && t.reserved == 0u;
+           within(t.rain, 0, 1) && within(t.temperature_c, -60, 60) && within(t.transition_s, 0, 86400) && within(t.mist, 0, 1);
 }
 bool valid(const Sage2WeatherState& s) noexcept {
     return s.time_s >= 0.0 && s.time_s < 1e12 && std::abs(s.drift_x) < 1e14 && std::abs(s.drift_z) < 1e14 && within(s.wind_x, -60, 60) && within(s.wind_z, -60, 60) &&
            within(s.gustiness, 0, 1) && within(s.turbulence, 0, 1) && within(s.rain, 0, 1) && within(s.temperature_c, -60, 60) && within(s.wetness, 0, 1) &&
-           within(s.standing_water, 0, 1) && within(s.snow_depth_m, 0, 10) && within(s.ice, 0, 1) && within(s.transition_left_s, 0, 86400) && s.reserved == 0u && valid(s.target);
+           within(s.standing_water, 0, 1) && within(s.snow_depth_m, 0, 10) && within(s.ice, 0, 1) && within(s.transition_left_s, 0, 86400) && within(s.mist, 0, 1) && valid(s.target);
 }
 bool valid(const Sage2FieldImpulse& i) noexcept {
     const auto near = [](double v) { return std::abs(v) < 1e9; }; // false for NaN
@@ -112,7 +112,7 @@ void tick(Sage2WeatherState& s, float dt) noexcept {
     const auto to_wind = heading_vector(t.wind_heading_deg);
     const auto ease = [k](float& v, float to) { v = k >= 1.0f ? to : v + (to - v) * k; };
     ease(s.wind_x, to_wind[0] * t.wind_speed_mps); ease(s.wind_z, to_wind[1] * t.wind_speed_mps);
-    ease(s.gustiness, t.gustiness); ease(s.turbulence, t.turbulence); ease(s.rain, t.rain); ease(s.temperature_c, t.temperature_c);
+    ease(s.gustiness, t.gustiness); ease(s.turbulence, t.turbulence); ease(s.rain, t.rain); ease(s.temperature_c, t.temperature_c); ease(s.mist, t.mist);
     s.transition_left_s = std::max(s.transition_left_s - dt, 0.0f);
     s.time_s += double{dt};
     s.drift_x += double{s.wind_x} * double{dt}; s.drift_z += double{s.wind_z} * double{dt};
@@ -133,7 +133,7 @@ void tick(Sage2WeatherState& s, float dt) noexcept {
 }
 
 FieldBus::FieldBus() noexcept {
-    set_target({4.0f, 30.0f, 0.55f, 0.4f, 0.0f, 14.0f, 0.0f, 0u}); // a light breeze on a dry day, what M8 looked like
+    set_target({4.0f, 30.0f, 0.55f, 0.4f, 0.0f, 14.0f, 0.0f, 0.0f}); // a light breeze on a dry day, what M8 looked like
     tick(state_, 0.0f); // takes the target over at once; no time passes
 }
 void FieldBus::set_target(const Sage2WeatherTarget& t) noexcept { state_.target = t; state_.transition_left_s = t.transition_s; }

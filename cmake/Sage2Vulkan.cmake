@@ -152,6 +152,11 @@ if(SAGE2_SLANGC)
         "world_field_wind|world_fields|field_wind_main|compute|"
         "world_field_marks|world_fields|field_marks_main|compute|"
         "world_field_parity|world_fields|field_parity_main|compute|-DFIELD_PARITY"
+        "world_fog_scatter|world_fog|fog_scatter_main|compute|"
+        "world_fog_integrate|world_fog|fog_integrate_main|compute|"
+        "fog_test_scatter|world_fog|fog_scatter_main|compute|-DFOG_FIXTURE"
+        "fog_test_integrate|world_fog|fog_integrate_main|compute|-DFOG_FIXTURE"
+        "fog_test_ask|world_fog|fog_ask_main|compute|-DFOG_FIXTURE"
         "world_ground_page|ground_page|ground_page_main|compute|"
         "fx_depth|fx_depth|fx_depth_main|compute|")
     set(SAGE2_WORLD_EMBEDS)
@@ -169,7 +174,7 @@ if(SAGE2_SLANGC)
             COMMAND "${SAGE2_SLANGC}" "${PROJECT_SOURCE_DIR}/shaders/${source}.slang" ${defines} -target spirv -profile spirv_1_5
                 -entry ${entry} -stage ${stage} -fvk-use-entrypoint-name -o "${spv}"
             COMMAND "${SAGE2_SPIRV_VAL}" --target-env vulkan1.3 "${spv}"
-            DEPENDS "${PROJECT_SOURCE_DIR}/shaders/${source}.slang" "${PROJECT_SOURCE_DIR}/shaders/world_common.slangh" "${PROJECT_SOURCE_DIR}/shaders/world_fields.slangh"
+            DEPENDS "${PROJECT_SOURCE_DIR}/shaders/${source}.slang" "${PROJECT_SOURCE_DIR}/shaders/world_common.slangh" "${PROJECT_SOURCE_DIR}/shaders/world_fields.slangh" "${PROJECT_SOURCE_DIR}/shaders/world_fog.slangh"
                 "${PROJECT_SOURCE_DIR}/shaders/terrain_material.slangh" VERBATIM)
         list(APPEND SAGE2_WORLD_EMBEDS --extra "${name}_${stage}=${spv}")
         list(APPEND SAGE2_WORLD_SPV "${spv}")

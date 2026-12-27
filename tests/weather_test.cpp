@@ -12,7 +12,7 @@ using sage2::math::Vec3;
 
 namespace {
 bool same(const Sage2WeatherState& a, const Sage2WeatherState& b) { return std::memcmp(&a, &b, sizeof a) == 0; }
-Sage2WeatherTarget target(float speed, float rain, float celsius, float seconds) { return {speed, 30.0f, 0.5f, 0.5f, rain, celsius, seconds, 0u}; }
+Sage2WeatherTarget target(float speed, float rain, float celsius, float seconds) { return {speed, 30.0f, 0.5f, 0.5f, rain, celsius, seconds, 0.0f}; }
 constexpr float kDt = 1.0f / 60.0f;
 
 void weather() {
@@ -57,7 +57,7 @@ void weather() {
     std::uniform_real_distribution<float> u{0.0f, 1.0f};
     FieldBus a, b;
     for (int round = 0; round < 60; ++round) {
-        const Sage2WeatherTarget t{u(random) * 60.0f, u(random) * 1440.0f - 720.0f, u(random), u(random), u(random) < 0.5f ? 0.0f : u(random), u(random) * 60.0f - 25.0f, u(random) * 40.0f, 0u};
+        const Sage2WeatherTarget t{u(random) * 60.0f, u(random) * 1440.0f - 720.0f, u(random), u(random), u(random) < 0.5f ? 0.0f : u(random), u(random) * 60.0f - 25.0f, u(random) * 40.0f, u(random)};
         CHECK(valid(t));
         a.set_target(t);
         for (int i = 0; i < 400; ++i) a.step(kDt);
@@ -68,6 +68,7 @@ void weather() {
         CHECK(f >= 0.1f && f <= 1.0f);
     }
     auto bad = target(4, 0, 14, 0); bad.rain = NAN; CHECK(!valid(bad));
+    bad = target(4, 0, 14, 0); bad.mist = 1.1f; CHECK(!valid(bad));
     auto state = a.weather(); state.wetness = 1.5f; CHECK(!valid(state));
     state = a.weather(); state.drift_x = NAN; CHECK(!valid(state));
 }

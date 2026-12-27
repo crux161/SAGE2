@@ -1,0 +1,45 @@
+// SPDX-License-Identifier: Apache-2.0
+// M9 fog volume: a box of cells shaped like the camera's view, 160 x 90 across the picture and 128 deep,
+// thin near the eye and thicker with distance. Every reader and writer takes the cell layout from here.
+#ifndef SAGE2_WORLD_FOG
+#define SAGE2_WORLD_FOG
+
+static const uint3 kFogCells = uint3(160u, 90u, 128u);
+
+struct FogUniforms { // FogUniforms in engine/src/render/volume_fog.hpp
+    float4 eye;         // w = depth where the layers begin to grow (m)
+    float4 forward;     // w = depth where the volume ends (m)
+    float4 across;      // from the middle to the right edge at depth 1, w = log(end / begin)
+    float4 down;        // from the middle to the lower edge at depth 1, w = share of the new frame in the picture
+    float4 eye_was;     // last frame, in this frame's origin; w = 1 if there is one
+    float4 forward_was;
+    float4 across_was;  // dot(point - eye_was, this) / depth = place across the picture, -1 .. 1
+    float4 down_was;
+    float4 jitter;      // xyz = place of the sample inside its cell, w = 1 to look up sun shadows
+    float4 sun;         // direction towards the sun, w = number of local lights
+    float4 cluster;     // light grid: near, far, layers / log(far / near), log(near)
+    float4 mist;        // extinction at the ground (1/m), 1 / height, sea level (y), 1 = air pushes part it
+    float4 fixture;     // tests only
+    float4 csm_vp_r[3][4];
+};
+
+struct FogDepth { float begin, end, ratio; };
+FogDepth fog_depths(FogUniforms f) { FogDepth d; d.begin = f.eye.w; d.end = f.forward.w; d.ratio = f.across.w; return d; }
+
+// Layer k reaches from fog_edge(k) to fog_edge(k + 1); the first one starts at the eye.
+float fog_edge(FogDepth d, uint k) { return k == 0u ? 0.0 : d.begin * exp(d.ratio * float(k) / float(kFogCells.z)); }
+float fog_layer(FogDepth d, float depth) { return max(log(max(depth, 1e-4) / d.begin) * float(kFogCells.z) / d.ratio, 0.0); }
+
+// Light gained (rgb) and light lost (a, 0 = clear) between the eye and `depth`. Texel k holds the sum up to the
+// far edge of layer k. The loss is kept instead of the optical depth because it blends across the edge of a bank
+// like the light does; a blended optical depth would leave a dark rim there.
+float4 fog_between(Texture3D<float4> volume, SamplerState clamped, FogDepth d, float2 uv, float depth) {
+    depth = clamp(depth, 0.0, d.end);
+    uint k = min(uint(fog_layer(d, depth)), kFogCells.z - 1u);
+    float lo = fog_edge(d, k), part = saturate((depth - lo) / (fog_edge(d, k + 1u) - lo));
+    float4 v = volume.SampleLevel(clamped, float3(uv, (max(float(k) + part, 1.0) - 0.5) / float(kFogCells.z)), 0.0);
+    if (k > 0u) return v;
+    // The first layer starts from nothing and is the thickest for its place: follow the curve inside it.
+    return v * (v.a > 1e-3 ? (1.0 - pow(max(1.0 - v.a, 1e-6), part)) / v.a : part);
+}
+#endif

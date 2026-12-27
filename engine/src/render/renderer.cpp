@@ -1996,7 +1996,7 @@ Result<void> Renderer::ensure_world_renderer() {
     s.drop_world_renderer();
     if (!s.device_features_first_instance) return s.fail("The streamed world needs drawIndirectFirstInstance", VK_ERROR_FEATURE_NOT_PRESENT, SAGE2_GRAPHICS_UNSUPPORTED);
     const render::WorldShadersSpv spv{
-        world_reset_compute, world_expand_compute, world_args_compute, world_shadow_cull_compute, world_ground_page_compute, world_field_wind_compute, world_field_marks_compute,
+        world_reset_compute, world_expand_compute, world_args_compute, world_shadow_cull_compute, world_ground_page_compute, world_field_wind_compute, world_field_marks_compute, world_fog_scatter_compute, world_fog_integrate_compute,
         world_shadow_vertex, world_card_vertex, world_card_fragment, world_card_shadow_vertex, world_card_shadow_fragment,
         {visbuf_clear_compute, world_visbuf_cull_pass1_compute, visbuf_prep_pass2_compute, world_visbuf_cull_pass2_compute,
          visbuf_hw_vertex, visbuf_hw_fragment, visbuf_sw_raster_compute, visbuf_hiz_compute, visbuf_shade_compute},

@@ -81,7 +81,8 @@ ctest --preset m03
 cmake --build --preset m03 --target run-lab
 ```
 
-The last line starts SAGE·Lab. To make a project of your own, read
+The last line starts SAGE·Lab. `python3 tools/install_lsp.py` adds the pinned C#
+language server and its test; see [LANGUAGE_SERVER.md](docs/LANGUAGE_SERVER.md). To make a project of your own, read
 [PROJECTS.md](docs/PROJECTS.md).
 
 ## Sources

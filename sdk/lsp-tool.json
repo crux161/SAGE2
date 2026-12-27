@@ -1,0 +1,47 @@
+{
+  "name": "Roslyn language server",
+  "version": "5.13.0-1.26514.10",
+  "source": "https://github.com/dotnet/roslyn",
+  "license": "MIT",
+  "recorded_date": "2026-12-27",
+  "server": {
+    "language": "csharp",
+    "command": ["{dotnet}", "{here}/package/tools/net10.0/{rid}/Microsoft.CodeAnalysis.LanguageServer.dll", "--stdio", "--telemetryLevel", "off", "--logLevel", "Warning", "--extensionLogDirectory", "{logs}"],
+    "environment": {"DOTNET_gcServer": "0"},
+    "configuration": {"projects.dotnet_enable_automatic_restore": false},
+    "open": {"method": "solution/open", "params": {"solution": "{solutionUri}"}},
+    "ready": "workspace/projectInitializationComplete"
+  },
+  "archives": {
+    "linux-arm64": {
+      "url": "https://api.nuget.org/v3-flatcontainer/roslyn-language-server.linux-arm64/5.13.0-1.26514.10/roslyn-language-server.linux-arm64.5.13.0-1.26514.10.nupkg",
+      "size": 63250046,
+      "sha512": "923f3b5e5ebf72d68bef498cfaaed7dc51ee2787e3acad25af51fdbac6b6100c45fdab0cf12c9adc6997888704c4213f8aa84d91c3af60a2615dcea085dbed37"
+    },
+    "linux-x64": {
+      "url": "https://api.nuget.org/v3-flatcontainer/roslyn-language-server.linux-x64/5.13.0-1.26514.10/roslyn-language-server.linux-x64.5.13.0-1.26514.10.nupkg",
+      "size": 66639284,
+      "sha512": "8621029398f0b4aaa7f11bc296fdf9e6a24bff00a24f9cf50a35b36bff7dc202898f4a19fddae5283f0b55843bcca33780f542e2d1576c0f927d0ecfcd09733f"
+    },
+    "osx-arm64": {
+      "url": "https://api.nuget.org/v3-flatcontainer/roslyn-language-server.osx-arm64/5.13.0-1.26514.10/roslyn-language-server.osx-arm64.5.13.0-1.26514.10.nupkg",
+      "size": 63391176,
+      "sha512": "d896f52bfcc40fffd53d5ad940c93d4dd6312803d5a5815d416c91e6ab819309437ce4df9a6bce254a6fca49d29f9804bce843c54682f09bf0da606197648eb3"
+    },
+    "osx-x64": {
+      "url": "https://api.nuget.org/v3-flatcontainer/roslyn-language-server.osx-x64/5.13.0-1.26514.10/roslyn-language-server.osx-x64.5.13.0-1.26514.10.nupkg",
+      "size": 66880259,
+      "sha512": "2adb19a6fbeaeedf0a53497ec8565a0e15f1dcc1270028d36a7ec8e1efd0c42e07235eb9b2988054fdd33b5741fc46fbadf6133d0f3dadb0e73a23b4f13032c8"
+    },
+    "win-arm64": {
+      "url": "https://api.nuget.org/v3-flatcontainer/roslyn-language-server.win-arm64/5.13.0-1.26514.10/roslyn-language-server.win-arm64.5.13.0-1.26514.10.nupkg",
+      "size": 64246274,
+      "sha512": "cd977e2a563edd34bcc5777d54d599d03466bad0ff2da17210e0e01eb881a3bccb5849e2c9054252a16a0a624fa000f32a480b0f1137acbc9645a1bad0caaa9f"
+    },
+    "win-x64": {
+      "url": "https://api.nuget.org/v3-flatcontainer/roslyn-language-server.win-x64/5.13.0-1.26514.10/roslyn-language-server.win-x64.5.13.0-1.26514.10.nupkg",
+      "size": 66766070,
+      "sha512": "f9b13d802b6eb27951d1256515d7dcd2b7a6ba906f90d7fccb634a369ec2ac20c47db64c8027ee70433243f739e81c71995cbc9ca0f19d8a4be4a9f388b5a8d5"
+    }
+  }
+}

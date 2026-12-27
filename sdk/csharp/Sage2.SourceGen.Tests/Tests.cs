@@ -126,6 +126,9 @@ internal static class Tests
 
     public static int Run(string template)
     {
+        // An editor brings its own copies of everything but the runtime. It refuses a request for a newer version.
+        var needs = typeof(ScriptCodeFixes).Assembly.GetReferencedAssemblies().Select(static a => a.Name!);
+        Check(!needs.Any(static n => n.StartsWith("System.Composition", StringComparison.Ordinal)), "quick fixes need nothing that editors have in another version");
         Constants();
         Incremental();
         Script2001To2003();

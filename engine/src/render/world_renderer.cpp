@@ -960,6 +960,7 @@ bool WorldRenderer::initialize(VkDevice device, const VolkDeviceTable* d, VmaAll
         s.d_->vkCmdPushConstants(cmd, s.layout_, VK_SHADER_STAGE_COMPUTE_BIT | VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof push, push);
         s.d_->vkCmdDrawIndirect(cmd, s.args_.buffer, 16, 1, 16);
     };
+    if (!bloom_.initialize(device, d, allocator, cache, spv.bloom)) { destroy(); return false; }
     light_inputs_ = {};
     light_inputs_.set = light_set_; light_inputs_.cascades = cascades_;
     visbuf_.use_external_geometry(&geometry_);
@@ -973,6 +974,7 @@ void WorldRenderer::destroy() noexcept {
     if (proxy_build_ && proxy_build_->submitted) while (!proxy_build_->done.load(std::memory_order_acquire)) std::this_thread::yield();
     proxy_build_.reset();
     if (!device_) return;
+    bloom_.destroy();
     lighting_.destroy_gpu();
     visbuf_.destroy_gpu();
     for (Buf* b : {&ubo_, &uniforms_, &pool_, &clusters_, &page_table_, &meshes_, &props_, &foliage_, &batches_, &chunks_, &cpu_instances_, &instances_,
@@ -1479,7 +1481,7 @@ Sage2Result WorldRenderer::record(RenderGraph& rg, const Frame& frame) {
         const double size = world::kSurfaceTexel[tile.level] * world::kSurfaceTileTexels;
         ground_.surface_changed(tile.level, tile.x * size, tile.z * size, size);
     }
-    if (settings.terrain_direct) ground_count_ = 0;
+    if (settings.terrain_direct & 1u) ground_count_ = 0;
     else plan_ground(eye, origin);
     world.set_ground_counters(ground_.composed(), ground_.resident(), ground_.waiting());
     const std::uint32_t instances = build_instances(world, frame);
@@ -1559,7 +1561,7 @@ Sage2Result WorldRenderer::record(RenderGraph& rg, const Frame& frame) {
         const std::int32_t at[2] = {static_cast<std::int32_t>(std::floor(origin.x / GroundPages::page_size(l))), static_cast<std::int32_t>(std::floor(origin.z / GroundPages::page_size(l)))};
         for (std::size_t i = 0; i < 2; ++i) { u.ground[l][i] = at[i] & 31; u.ground[l][2 + i] = centre[i] - at[i]; }
     }
-    u.ground_info[0] = ground_.bias(); u.ground_info[1] = static_cast<float>(frame_ & 63u); u.ground_info[2] = settings.terrain_direct ? 0.0f : 1.0f;
+    u.ground_info[0] = ground_.bias(); u.ground_info[1] = static_cast<float>(frame_ & 63u); u.ground_info[2] = settings.terrain_direct & 1u ? 0.0f : 1.0f; u.ground_info[3] = settings.terrain_direct & 2u ? 0.0f : 1.0f;
     plan_fog(frame, eye, origin, delta, sun);
     u.fog_volume[0] = kFogBegin; u.fog_volume[1] = kFogEnd; u.fog_volume[2] = std::log(kFogEnd / kFogBegin); u.fog_volume[3] = fog_run_ ? 1.0f : 0.0f;
     std::memcpy(uniforms_.mapped, &u, sizeof u);
@@ -1728,8 +1730,9 @@ Sage2Result WorldRenderer::record(RenderGraph& rg, const Frame& frame) {
     geometry_.jitter_px[0] = jitter[0]; geometry_.jitter_px[1] = jitter[1];
     light_inputs_.rg_csm = rg_csm; light_inputs_.rg_cards = rg_cards_; light_inputs_.rg_instances = rg_instances_;
     std::uint32_t draws = 0;
-    const Sage2Result r = visbuf_.record_frame(rg, *frame.staging, frame.serial, frame.width, frame.height, cam, atmo, frame.post, frame.sky, frame.aerial,
+    Sage2Result r = visbuf_.record_frame(rg, *frame.staging, frame.serial, frame.width, frame.height, cam, atmo, frame.post, frame.sky, frame.aerial,
                                                frame.post_view, frame.sky_view, frame.aerial_view, frame.sampler, draws, &lighting_, frame.exposure_ev);
+    if (r == SAGE2_OK && light.debug_mode == 0u) r = bloom_.record(rg, frame.post, frame.post_view, frame.width, frame.height, frame.exposure_ev, frame.bloom_gain, frame.bloom_knee);
     (void)rg.export_resource(rg_csm, GraphAccess::DepthSampledComputeRead);
     (void)rg.export_resource(light_inputs_.rg_fog, GraphAccess::ComputeSampledRead);
     (void)rg.export_resource(rg_ground_color, GraphAccess::ComputeSampledRead);

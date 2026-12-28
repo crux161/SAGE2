@@ -19,7 +19,7 @@ def expect(ok: bool, message: str) -> None:
 
 
 args.output.mkdir(parents=True, exist_ok=True)
-names = [f"m9_{n}.ppm" for n in ("calm", "fields_off", "blast", "scorched", "mist", "mist_parted", "mist_closed", "mist_alone", "mist_again", "mist_wake", "storm", "rain", "snow", "trail")]
+names = [f"m9_{n}.ppm" for n in ("cliff", "cliff_off", "lantern", "lantern_off", "calm", "fields_off", "blast", "scorched", "mist", "mist_parted", "mist_closed", "mist_alone", "mist_again", "mist_wake", "storm", "rain", "snow", "trail")]
 result_json = args.output / "m9_player_result.json"
 for stale in [result_json, *(args.output / n for n in names)]:
     stale.unlink(missing_ok=True)  # evidence must come from this run
@@ -48,6 +48,14 @@ wind, cost, blast, mist, storm, rain, snow = (steps[k] for k in ("probe_against_
 expect(data["settle_timeouts"] == 0, f"{data['settle_timeouts']} times streaming did not go idle within its limit")
 expect(data["validation_enabled"], "validation layers were not active, so 0 messages prove nothing")
 expect(data["validation_errors"] == 0 and data["validation_warnings"] == 0, f"validation errors/warnings {data['validation_errors']}/{data['validation_warnings']}")
+
+relief, bloom = steps["relief"], steps["bloom"]
+relief_ms = relief["ms_with"] - relief["ms_without"]
+expect(relief["rmse"] > 0.008 and relief["rmse"] > 4.0 * relief["again_rmse"], f"the relief of the rocks does not show: {relief}")
+expect(0.0 < relief["ms_with"] and relief_ms < 0.5, f"the relief takes {relief_ms:.3f} ms")
+expect(bloom["shining"] > 200, f"the lantern's paper does not shine: {bloom}")
+expect(bloom["rmse"] > 4.0 * bloom["again_rmse"] and bloom["lighter"] > 2000, f"the lantern does not bloom: {bloom}")
+expect(0.0 < bloom["ms_with"] < 1.0 and bloom["ms_without"] == 0.0, f"bloom takes {bloom['ms_with']:.3f} ms, and {bloom['ms_without']:.3f} when it is off")
 
 # Plants see the wind through metre cells, gameplay evaluates the function: the difference is what the cells smooth away.
 expect(wind["points"] >= 100 and wind["mean_speed_mps"] > 5.0, "the wind was not compared")
@@ -89,7 +97,7 @@ expect(snow["dropped"] == 0, f"{snow['dropped']} impulses were dropped")
 
 if failures:
     raise SystemExit("m9.player-fields failed:\n  " + "\n  ".join(failures))
-print(f"OK m9.player-fields: device={data['device']} build={data['build_type']} wind_gap={wind['mean_gap_mps']:.2f}/{wind['worst_gap_mps']:.2f}m/s "
+print(f"OK m9.player-fields: relief={relief['rmse']:.4f}/{relief['again_rmse']:.4f} {relief_ms:+.3f}ms bloom={bloom['rmse']:.4f}/{bloom['again_rmse']:.4f} {bloom['ms_with']:.3f}ms device={data['device']} build={data['build_type']} wind_gap={wind['mean_gap_mps']:.2f}/{wind['worst_gap_mps']:.2f}m/s "
       f"of {wind['mean_speed_mps']:.1f} fields={field_ms:.3f}ms gpu={cost['gpu_ms_on']:.2f}/{cost['gpu_ms_off']:.2f}ms on/off "
       f"fog={fog_ms:.3f}ms air={air_ms:.3f}ms wake={mist['wake_rmse']:.4f} parted={mist['parted_rmse']:.3f}/{mist['closed_rmse']:.3f} haze={mist['volume_against_plain_haze_rmse']:.4f} push={blast['probe_push_mps']:.1f}m/s storm={storm['storm_psnr_db']:.1f}dB (calm {storm['calm_again_psnr_db']:.1f}) wet={rain['probe_wetness']:.2f} "
       f"snow={snow['probe_snow_m']:.2f}m trail={snow['trail_rmse']:.4f} validation=0/0")

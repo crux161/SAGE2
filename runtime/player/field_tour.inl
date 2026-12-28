@@ -37,15 +37,62 @@ struct FieldTour {
 };
 double wind_gap(const Sage2Vec3& a, const Sage2Vec3& b) { return std::hypot(static_cast<double>(a.x - b.x), static_cast<double>(a.y - b.y), static_cast<double>(a.z - b.z)); }
 
+// How cliffs catch the light, and what a lantern does to the dark around it: each with the feature, without, and with it again.
+void surface_finish(const FieldTour& f, Json& j) {
+    auto& tour = f.tour;
+    const auto three = [&](const char* name, auto set, const char* pass, double seconds, Json& out) {
+        std::vector<std::uint8_t> seen[3];
+        std::string passes[2];
+        for (int i = 0; i < 3; ++i) {
+            set(i != 1);
+            f.draw(48);
+            tour.passes.clear();
+            for (int k = 0; k < 40; ++k) { (void)tour.draw(); (void)tour.sample_passes(); }
+            if (i < 2) { const auto& ms = tour.passes[pass]; out.num(i ? "ms_without" : "ms_with", ms.empty() ? 0.0f : percentile(ms, 0.5)); (void)f.shot((std::string{name} + (i ? "_off" : "")).c_str()); }
+            seen[i] = tour.mean(seconds);
+        }
+        float changed{}, again{};
+        (void)tour.psnr(seen[0], seen[1], &changed); (void)tour.psnr(seen[0], seen[2], &again);
+        out.num("rmse", changed); out.num("again_rmse", again);
+        return std::pair{std::move(seen[0]), std::move(seen[1])};
+    };
+    tour.place({"bay", 480.0, 4.0, 170.0, 80.0f, 4.0f});
+    (void)tour.settle(25.0, 40);
+    Json rock;
+    (void)three("cliff", [&](bool on) { tour.rock_relief(on); }, "M7GBufferMotion", 0.0, rock);
+    j.raw("relief", rock.done());
+
+    Sage2WorldSettings look{}; Sage2AtmosphereSettings sky{};
+    const auto& s = tour.session;
+    s.check(s.world.settings_get(s.engine, &look), "world settings"); s.check(s.atmosphere.settings_get(s.engine, &sky), "atmosphere");
+    Sage2WorldSettings bare = look; // plants sway against the sky, which alone would pass for a difference
+    bare.foliage_density = 0.0f;
+    s.check(s.world.settings_set(s.engine, &bare), "world settings");
+    tour.hour(-2.0f);
+    tour.place({"lantern", 294.3, 22.7, 74.9, 122.0f, 2.0f, false});
+    (void)tour.settle(25.0, 40);
+    Json lamp;
+    const float gain = tour.bloom(0.0f);
+    const auto [with, without] = three("lantern", [&](bool on) { (void)tour.bloom(on ? gain : 0.0f); }, "WorldBloom", 3.0, lamp);
+    std::uint64_t white = 0, lighter = 0, darker = 0; // paper that shines; pixels around that the glow lifts, and that it dims
+    for (std::size_t i = 0; i < with.size(); i += 3) {
+        white += without[i] > 200; lighter += with[i] >= without[i] + 4; darker += with[i] + 4 <= without[i];
+    }
+    lamp.num("gain", gain); lamp.count("shining", white); lamp.count("lighter", lighter); lamp.count("darker", darker);
+    j.raw("bloom", lamp.done());
+    s.check(s.world.settings_set(s.engine, &look), "world settings"); s.check(s.atmosphere.settings_set(s.engine, &sky), "atmosphere");
+}
+
 void field_self_test(Tour& tour, const std::filesystem::path& dir) {
     FieldTour f{tour, tour.session, dir};
     const auto& s = tour.session;
     std::filesystem::create_directories(dir);
     const auto start = Clock::now();
+    Json j;
+    surface_finish(f, j);
     const Station meadow{"meadow", 900.0, 2.6, -70.0, 30.0f, -9.0f};
     tour.place(meadow);
     (void)tour.settle(25.0, 40);
-    Json j;
 
     // 1. The clipmap at the camera against the authoritative wind, while the camera moves and the weather blows.
     f.target(14.0f, 0.0f, 14.0f);

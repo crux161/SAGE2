@@ -2002,7 +2002,8 @@ Result<void> Renderer::ensure_world_renderer() {
         {visbuf_clear_compute, world_visbuf_cull_pass1_compute, visbuf_prep_pass2_compute, world_visbuf_cull_pass2_compute,
          visbuf_hw_vertex, visbuf_hw_fragment, visbuf_sw_raster_compute, visbuf_hiz_compute, visbuf_shade_compute},
         {world_lighting_gbuffer_compute, world_lighting_eval_compute,
-         world_lighting_svgf_temporal_compute, world_lighting_svgf_atrous_compute, lighting_taa_compute}};
+         world_lighting_svgf_temporal_compute, world_lighting_svgf_atrous_compute, lighting_taa_compute},
+        {bloom_take_compute, bloom_shrink_compute, bloom_grow_compute, bloom_give_compute}};
     auto next = std::make_unique<render::WorldRenderer>();
     if (!next->initialize(s.device, &s.d, s.allocator, s.pipeline_cache, spv, s.world->jobs(), budget))
         return s.fail("initialize M8 world renderer");
@@ -3004,6 +3005,7 @@ Result<void> Renderer::draw_visbuf(Assets& assets, Scene& scene, std::uint32_t i
         render::WorldRenderer::Frame wf{};
         wf.world = s.world; wf.fields = s.fields; wf.lights = s.lighting.lights(); wf.camera = &cam; wf.look = &s.world_look; wf.lighting = &light; wf.scene = world_meshes;
         wf.staging = &s.staging_ring; wf.serial = s.submission_serial + 1u; wf.width = rw; wf.height = rh; wf.exposure_ev = exposure;
+        wf.bloom_gain = s.post_settings.bloom_intensity; wf.bloom_knee = s.post_settings.bloom_threshold;
         wf.post = post_id; wf.sky = atmo_sky_id; wf.aerial = atmo_aerial_id;
         wf.post_view = s.post_view; wf.sky_view = s.atmo_sky_view; wf.aerial_view = s.atmo_aerial_view; wf.sampler = s.atmo_clamp_sampler;
         vbr = s.world_renderer->record(rg, wf);

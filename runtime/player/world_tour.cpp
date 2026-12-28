@@ -5,6 +5,7 @@
 //   --m9-self-test     weather and field bus (field_tour.inl)
 //   --mist 0..1        ground mist; --plain-haze turns the fog volume off; --sun DEGREES sets the hour
 //   --runner           someone runs across every shot, 7 m ahead; --bare leaves the plants out
+//   --plain-rock       rock faces without relief; --no-bloom without bloom (to compare)
 //   --world-shots FILE "name x y z yaw pitch [rt]" per line; a y of "+h" is metres above the ground
 #include "../common/mac_restore.hpp"
 #include "../common/window_support.hpp"
@@ -87,6 +88,30 @@ struct Tour {
         return s;
     }
     void rt(bool on) { session.check(session.lighting.set_rt_enabled(session.engine, on ? 1u : 0u), "RT toggle"); }
+    void rock_relief(bool on) const {
+        Sage2WorldSettings w{};
+        session.check(session.world.settings_get(session.engine, &w), "world settings");
+        w.terrain_direct = on ? w.terrain_direct & ~2u : w.terrain_direct | 2u;
+        session.check(session.world.settings_set(session.engine, &w), "world settings");
+    }
+    float bloom(float gain) const { // returns the gain that was set before
+        Sage2PostSettings p{};
+        session.check(session.lookdev.post_get(session.engine, &p), "post settings");
+        const float before = p.bloom_intensity;
+        p.bloom_intensity = gain;
+        session.check(session.lookdev.post_set(session.engine, &p), "post settings");
+        return before;
+    }
+    void hour(float sun_elevation_deg) const { // an hour of our own instead of the one that each biome keeps
+        Sage2WorldSettings w{};
+        session.check(session.world.settings_get(session.engine, &w), "world settings");
+        w.biome_atmosphere = 0u;
+        session.check(session.world.settings_set(session.engine, &w), "world settings");
+        Sage2AtmosphereSettings sky{};
+        session.check(session.atmosphere.settings_get(session.engine, &sky), "atmosphere");
+        sky.sun_elevation_deg = sun_elevation_deg;
+        session.check(session.atmosphere.settings_set(session.engine, &sky), "atmosphere");
+    }
     void place(const Station& s) {
         eye = {s.x, s.above ? sample(s.x, 5000.0, s.z).height + s.height : s.height, s.z};
         yaw = s.yaw; pitch = s.pitch;
@@ -144,11 +169,13 @@ struct Tour {
         return rgb;
     }
     // Mean of whole TAA jitter periods: every sub-pixel phase weighs the same whenever it starts.
-    std::vector<std::uint8_t> mean() {
-        constexpr std::uint32_t frames = kJitterPeriod;
+    // seconds: go on for so many periods as it takes, so that flames that flicker weigh the same too.
+    std::vector<std::uint8_t> mean(double seconds = 0.0) {
+        const auto t = Clock::now();
+        std::uint32_t frames = 0;
         std::vector<std::uint32_t> sum;
         std::vector<std::uint8_t> out;
-        for (std::uint32_t f = 0; f < frames; ++f) {
+        for (; frames < kJitterPeriod || frames % kJitterPeriod || since(t) < seconds; ++frames) {
             out = shoot({});
             sum.resize(out.size());
             for (std::size_t i = 0; i < out.size(); ++i) sum[i] += out[i];
@@ -604,7 +631,7 @@ void run_shots(Tour& tour, const std::string& list, const std::filesystem::path&
                     frames, since(t), w.drawn_nodes, w.resident_pages, w.foliage_meshes_drawn, w.impostors_drawn, w.grass_drawn, w.ground_pages_resident, w.ground_pages_waiting,
                     static_cast<unsigned long long>(tour.session.info().validation_errors));
         float total = 0;
-        for (const auto& [name, ms] : tour.passes) { const float p = percentile(ms, 0.5); total += p; if (p > 0.3f || name.find("Fog") != std::string::npos || name.find("Air") != std::string::npos) std::printf("  %s %.2f", name.c_str(), static_cast<double>(p)); }
+        for (const auto& [name, ms] : tour.passes) { const float p = percentile(ms, 0.5); total += p; if (p > 0.3f || name.find("Fog") != std::string::npos || name.find("Air") != std::string::npos || name.find("Bloom") != std::string::npos) std::printf("  %s %.2f", name.c_str(), static_cast<double>(p)); }
         std::printf("  GPU %.2f ms\n", static_cast<double>(total));
     }
 }
@@ -616,7 +643,7 @@ int run_world_tour(int argc, char** argv) {
     double speed = 120.0;
     std::string shots, fx;
     double mist = 0.0, sun = 1000.0;
-    bool plain_haze = false, runner = false, bare = false;
+    bool plain_haze = false, runner = false, bare = false, plain_rock = false, no_bloom = false;
     std::filesystem::path captures = "captures/m8", file, biomes;
     bool direct_ground = false; // no virtual texture: every pixel works out the ground
     for (int i = 1; i < argc; ++i) {
@@ -635,6 +662,8 @@ int run_world_tour(int argc, char** argv) {
         else if (arg == "--plain-haze") plain_haze = true;
         else if (arg == "--runner") runner = true;
         else if (arg == "--bare") bare = true;
+        else if (arg == "--plain-rock") plain_rock = true;
+        else if (arg == "--no-bloom") no_bloom = true;
         else if (arg == "--sun" && more) sun = std::clamp(std::strtod(argv[++i], nullptr), -20.0, 90.0);
         else if (arg == "--world-file" && more) file = argv[++i];
         else if (arg == "--capture-dir" && more) captures = argv[++i];
@@ -670,18 +699,10 @@ int run_world_tour(int argc, char** argv) {
         if (!fx.empty()) sage2::window::enable_fx(tour.session, fx);
         if (mist > 0.0) FieldTour{tour, tour.session, captures}.target(4.0f, 0.0f, 14.0f, static_cast<float>(mist));
         if (mist > 0.0) FieldTour{tour, tour.session, captures}.advance(0.1f);
+        if (plain_rock) tour.rock_relief(false);
+        if (no_bloom) (void)tour.bloom(0.0f);
         if (plain_haze) { const Sage2FieldSettings f{1u, 1u}; tour.session.check(tour.session.fields.settings_set(tour.session.engine, &f), "field settings"); }
-        if (sun <= 90.0) { // an hour of our own instead of the one that each biome keeps
-            const auto& s = tour.session;
-            Sage2WorldSettings look{};
-            s.check(s.world.settings_get(s.engine, &look), "world settings");
-            look.biome_atmosphere = 0u;
-            s.check(s.world.settings_set(s.engine, &look), "world settings");
-            Sage2AtmosphereSettings sky{};
-            s.check(s.atmosphere.settings_get(s.engine, &sky), "atmosphere");
-            sky.sun_elevation_deg = static_cast<float>(sun);
-            s.check(s.atmosphere.settings_set(s.engine, &sky), "atmosphere");
-        }
+        if (sun <= 90.0) tour.hour(static_cast<float>(sun));
         if (test) self_test(tour, captures, cooked, speed);
         else if (field_test) field_self_test(tour, captures);
         else if (!shots.empty()) run_shots(tour, shots, captures, runner);

@@ -119,7 +119,7 @@ static const uint kPageWords = 16384u;
 [[vk::binding(15, 0)]] RWTexture2D<float4> out_gbuf_albedo; // rgb=albedo, a=metallic
 [[vk::binding(16, 0)]] RWTexture2D<float4> out_gbuf_normal; // xyz=world_normal, w=roughness
 [[vk::binding(17, 0)]] RWTexture2D<float4> out_gbuf_world;  // xyz=world_pos, w=view_z (0 = sky)
-[[vk::binding(18, 0)]] RWTexture2D<float4> out_gbuf_motion; // xy=prev_uv - cur_uv, z=win_z, w=puddle_wetness
+[[vk::binding(18, 0)]] RWTexture2D<float4> out_gbuf_motion; // xy=prev_uv - cur_uv, z=win_z, w=puddle_wetness; below 0: shines by itself
 
 float4 mul_rows(float4 r[4], float4 v) {
     return float4(dot(r[0], v), dot(r[1], v), dot(r[2], v), dot(r[3], v));
@@ -274,6 +274,7 @@ float detail_fade(float view_z, float feature_m) { // 1 while a feature spans mo
     float px = view_z * 2.0 / (vubo.cam_pos_fov.w * vubo.screen_params.y);
     return saturate(feature_m / max(px * 2.0, 1e-4) - 0.5);
 }
+#define ROCK_RELIEF ws.ground_info.w
 #include "terrain_material.slangh"
 
 // The ground from its virtual texture (ground_pages.hpp). Pages hold what the material works out where the ground
@@ -486,6 +487,7 @@ void bark_material(uint species, float3 p, float3 wn, float3 ln, float view_z, f
     float moss = smoothstep(0.25, 0.70, damp) * smoothstep(3.2, 0.2, p.y + 2.5 * lerp(0.5, fbm2(float2(p.x + p.z, p.y) * 1.7), near));
     s.albedo = lerp(s.albedo, kMossColor, moss * 0.8);
 }
+static const uint kMeshLantern = 4u, kMeshJoyato = 18u; // PropMesh in engine/src/world/generator.hpp
 Surface prop_material(GpuVisInstance inst, float3 wp, float3 wn, float3 lp, float3 ln, float2 uv, float view_z, Splat splat) {
     uint style = uint(inst.mat_extra.z);
     Surface s; s.metal = 0.0; s.puddle = 0.0; s.n = wn;
@@ -500,16 +502,17 @@ Surface prop_material(GpuVisInstance inst, float3 wp, float3 wn, float3 lp, floa
     }
     if (style == 12u) return facade_material(inst, lp, wn, ln);
     if (style == 9u) {
-        float h;
-        s.albedo = rock_color(wp, wn, view_z, inst.base_color.rgb * 0.92, h);
+        s.albedo = rock_color(wp, view_z, inst.base_color.rgb * 0.92, ROCK_RELIEF, s.n);
         // Moss where things grow, more of it on wet ground; snow settles on what faces the sky.
         float4 a = splat.a, b = splat.b;
         float patch = wfbm(wp.xz, 200), damp = saturate(0.6 * (a.y + a.z) + b.w + splat.c.y) * (1.0 - b.x);
         float moss = smoothstep(0.55, 0.85, wn.y) * smoothstep(0.46 - 0.10 * saturate(b.w + splat.c.y), 0.64, patch) * damp;
         s.albedo = lerp(s.albedo, float3(0.070, 0.095, 0.030), moss * 0.7);
+        s.n = normalize(lerp(s.n, wn, moss * 0.6));
         s.rough = 0.90;
         float snow = smoothstep(0.55, 0.80, wn.y + (patch - 0.5) * 0.5) * smoothstep(0.25, 0.60, b.x);
         s.albedo = lerp(s.albedo, kSplatColor[4], snow); s.rough = lerp(s.rough, 0.62, snow);
+        s.n = normalize(lerp(s.n, wn, snow * 0.8));
         return s;
     }
     // Carved props use object space: the pattern belongs to the object, not to the origin.
@@ -517,7 +520,16 @@ Surface prop_material(GpuVisInstance inst, float3 wp, float3 wn, float3 lp, floa
                           length(float3(inst.model_r0.y, inst.model_r1.y, inst.model_r2.y)),
                           length(float3(inst.model_r0.z, inst.model_r1.z, inst.model_r2.z)));
     float3 op = lp * scale + float3(inst.mat_extra.w * 0.173, 0.0, inst.mat_extra.w * 0.091);
-    if (style == 10u) return sculpted_material(inst, op, wn, ln, uv, view_z);
+    if (style == 10u) {
+        Surface s = sculpted_material(inst, op, wn, ln, uv, view_z);
+        uint id = uint(uv.x + 0.5), mesh = uint(inst.mat_extra.y + 0.5) - 2u;
+        if (id == 4u && (mesh == kMeshLantern || mesh == kMeshJoyato)) { // strongest where the flame stands, 1.48 m up
+            float3 off = lp - float3(0.0, 1.48, 0.0);
+            float ph = float(uint(inst.mat_extra.w) % 97u) + lubo.cam_pos_time.w * 4.2; // in step with its light, see hybrid_lighting.cpp
+            s.puddle = -lerp(9.0, 34.0, exp(-14.0 * max(dot(off, off) - 0.054, 0.0))) * (0.90 + 0.07 * sin(ph) + 0.04 * sin(ph * 2.37 + 1.1));
+        } else if (id == 29u) s.puddle = -12.0;
+        return s;
+    }
     if (style == 5u && wn.y > 0.9) { // bridge decks carry the road's paving
         s.albedo = paving_color(wp.xz, view_z, lerp(0.5, wfbm(wp.xz, 1536), detail_fade(view_z, 0.10)));
         s.rough = 0.80;
@@ -544,7 +556,7 @@ void world_rain(float3 wp, float rain, float gloss, float standing, inout Surfac
     s.albedo *= lerp(1.0, 0.55, rain * lerp(0.45, 1.0, up));
     s.rough = lerp(lerp(s.rough, max(0.08, s.rough * 0.40), gloss * lerp(0.45, 1.0, up)), 0.045, pool);
     s.n = normalize(lerp(s.n, float3(0.0, 1.0, 0.0), pool * 0.9));
-    s.puddle = max(pool, gloss * 0.35 * up);
+    if (s.puddle >= 0.0) s.puddle = max(pool, gloss * 0.35 * up);
 }
 // M9: what the weather and the impulses have left on the ground. Dry, bare ground comes out untouched.
 void world_marks(float3 wp, float user_rain, inout Surface s) {
@@ -698,7 +710,7 @@ void gbuffer_main(uint3 tid : SV_DispatchThreadID) {
     } else if (hit) {
         // A dark swash band ties the beach to the water.
         float wet = smoothstep(2.4, 0.4, wp.y - ws.sea.x) * step(ws.sea.x - 0.5, wp.y);
-        s.albedo *= 1.0 - 0.42 * wet; s.rough = lerp(s.rough, 0.34, wet);
+        s.albedo *= 1.0 - 0.42 * wet; s.rough = lerp(s.rough, lerp(0.65, 0.34, smoothstep(0.45, 0.80, s.n.y)), wet); // steep rock sheds the water
         world_marks(wp, lubo.params0.x, s);
     }
     float4 cur = mul_rows(lubo.vp_r, float4(wp, 1.0)), prev = mul_rows(lubo.prev_vp_r, float4(wp, 1.0));

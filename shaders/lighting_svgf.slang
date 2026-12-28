@@ -282,6 +282,9 @@ void svgf_atrous_main(uint3 tid : SV_DispatchThreadID) {
     if (dbg == 0u) {
         // Re-modulate denoised diffuse irradiance by crisp full-res G-Buffer albedo + add denoised specular!
         out_col = f_diff * c_alb.rgb + f_spec;
+#ifdef SAGE2_WORLD
+        out_col += c_alb.rgb * kFlame * (max(-c_mot.w, 0.0) * ubo.params0.y); // with the strength of all fire
+#endif
         // Apply M4 Hillaire 3D Aerial Perspective!
 #ifdef SAGE2_WORLD
         float range_t = length(c_wld.xyz - ubo.cam_pos_time.xyz) / ws.delta_aerial.w;

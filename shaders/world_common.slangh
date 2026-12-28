@@ -19,7 +19,7 @@ struct WorldUniforms {
     float4 biome;          // coast, forest, mountain, city at the camera
     float4 fog;            // height fog: density (1/m), 1 / falloff height, base height (y)
     int4   ground[9];      // per ground page level: xy = this origin's page modulo 32, zw = the camera's page from this origin
-    float4 ground_info;    // x = level bias, y = frame, z = 1 to use the pages
+    float4 ground_info;    // x = level bias, y = frame, z = 1 to use the pages, w = relief of rock faces
     float4 fog_volume;     // depth where its layers begin to grow, where it ends, log(end / begin), 1 = use it
 };
 
@@ -54,6 +54,23 @@ float wnoise(float2 p, int cells_per_256) {
 float wfbm(float2 p, int cells) {
     return wnoise(p, cells) * 0.5 + wnoise(p + 37.0, cells * 2) * 0.27 + wnoise(p + 91.0, cells * 4) * 0.15 + wnoise(p + 13.0, cells * 8) * 0.08;
 }
+// The same noise with its change per metre along x and y: (value, d/dx, d/dy).
+float3 wnoise_sloped(float2 p, int cells_per_256) {
+    float scale = float(cells_per_256) * (1.0 / 256.0);
+    p *= scale;
+    float2 i = floor(p), f = p - i, u = f * f * (3.0 - 2.0 * f), du = 6.0 * f * (1.0 - f) * scale;
+    int2 c = int2(i);
+    float a = wfrac_hash(c, cells_per_256), b = wfrac_hash(c + int2(1, 0), cells_per_256);
+    float d = wfrac_hash(c + int2(0, 1), cells_per_256), e = wfrac_hash(c + int2(1, 1), cells_per_256);
+    return float3(lerp(lerp(a, b, u.x), lerp(d, e, u.x), u.y), lerp(b - a, e - d, u.y) * du.x, lerp(d - a, e - b, u.x) * du.y);
+}
+float3 wfbm_sloped(float2 p, int cells) {
+    return wnoise_sloped(p, cells) * 0.5 + wnoise_sloped(p + 37.0, cells * 2) * 0.27 + wnoise_sloped(p + 91.0, cells * 4) * 0.15 + wnoise_sloped(p + 13.0, cells * 8) * 0.08;
+}
+
+// Paper with a flame behind it shines by itself. The G-buffer has the strength in place of the puddle, below zero;
+// the colour is the paper's own times this.
+static const float3 kFlame = float3(1.28, 0.80, 0.42);
 
 // Cards turn about the vertical axis; two baked elevations cover ground and air.
 void card_basis(float3 to_eye, out float3 right, out float3 up, out float3 facing, out uint row) {

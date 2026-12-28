@@ -10,6 +10,7 @@
 #include "../world/world.hpp"
 #include "air_grid.hpp"
 #include "atmosphere.hpp"
+#include "bloom.hpp"
 #include "ground_pages.hpp"
 #include "hybrid_lighting.hpp"
 #include "visbuf_pipeline.hpp"
@@ -26,6 +27,7 @@ struct WorldShadersSpv {
     std::span<const std::uint32_t> shadow_vs, card_vs, card_fs, card_shadow_vs, card_shadow_fs;
     VisBufShadersSpv visbuf;
     LightingShadersSpv lighting;
+    BloomShadersSpv bloom;
 };
 
 // A scene entity drawn inside the world. rows are relative to the render origin.
@@ -63,6 +65,7 @@ public:
         std::uint64_t serial{};
         std::uint32_t width{}, height{};
         float exposure_ev{};
+        float bloom_gain{}, bloom_knee{1.6f};
         GraphResourceId post{}, sky{}, aerial{};
         VkImageView post_view{}, sky_view{}, aerial_view{};
         VkSampler sampler{};
@@ -245,6 +248,7 @@ private:
 
     VisBufPipeline visbuf_;
     HybridLightingPipeline lighting_;
+    Bloom bloom_;
     VisBufPipeline::ExternalGeometry geometry_{};
     HybridLightingPipeline::WorldInputs light_inputs_{};
     GraphResourceId rg_pool_{}, rg_instances_{}, rg_args_{}, rg_cards_{};

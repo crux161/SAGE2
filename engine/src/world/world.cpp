@@ -126,7 +126,7 @@ bool valid_world_settings(const Sage2WorldSettings& s) noexcept {
     return in(s.detail, 0.5f, 2.0f) && in(s.commit_budget_ms, 0.1f, 4.0f) && in(s.foliage_density, 0.0f, 1.0f) &&
            in(s.foliage_mesh_distance_m, 0.0f, 400.0f) && in(s.foliage_far_distance_m, 10.0f, 4000.0f) && in(s.grass_distance_m, 0.0f, 200.0f) &&
            s.max_inflight_nodes >= 1 && s.max_inflight_nodes <= 64 && s.vram_page_budget >= 256 && s.vram_page_budget <= 3500 &&
-           s.biome_atmosphere <= 1 && s.terrain_sun_shadows <= 1 && s.terrain_direct <= 1;
+           s.biome_atmosphere <= 1 && s.terrain_sun_shadows <= 1 && s.terrain_direct <= 3;
 }
 bool valid_override(const Sage2WorldOverride& o) noexcept {
     if (!finite({o.center.x, o.center.y, o.center.z}) || !std::isfinite(o.radius_m) || !std::isfinite(o.strength) ||

@@ -3,6 +3,7 @@
 #define SAGE2_WORLD_SET
 #include "world_common.slangh"
 float detail_fade(float texel_m, float feature_m) { return saturate(feature_m / max(texel_m * 2.0, 1e-4) - 0.5); }
+#define ROCK_RELIEF 0.0
 #include "terrain_material.slangh"
 
 struct GroundPage {

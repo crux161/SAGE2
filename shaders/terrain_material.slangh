@@ -2,6 +2,7 @@
 // What the ground looks like at a point. The G-buffer pass runs this per pixel; ground_page.slang runs it per
 // texel of a page. The includer declares world_common's set and
 //   float detail_fade(float view_z, float feature_m) // 1 while a feature spans more than ~2 pixels, 0 below one
+//   ROCK_RELIEF // 0 to 1, how much rock faces stand out
 // view_z is only ever handed to detail_fade, so its unit is the includer's own.
 #ifndef SAGE2_TERRAIN_MATERIAL
 #define SAGE2_TERRAIN_MATERIAL
@@ -15,18 +16,52 @@ float3 bump_normal(float3 n, float2 p, int cells, float amount) {
     return normalize(n + float3(c - ground_bump(p + float2(e, 0.0), cells), 0.0, c - ground_bump(p + float2(0.0, e), cells)) * amount);
 }
 // Rock reads as fractured strata: warped bedding planes, joints and grain on three axes.
-float3 rock_color(float3 wp, float3 n, float view_z, float3 base, out float height) {
-    float3 w = pow(abs(n), 4.0); w /= max(w.x + w.y + w.z, 1e-4);
-    float broad = w.x * wfbm(wp.zy, 48) + w.y * wfbm(wp.xz, 48) + w.z * wfbm(wp.xy, 48);
-    float grain = w.x * wfbm(wp.zy, 640) + w.y * wfbm(wp.xz, 640) + w.z * wfbm(wp.xy, 640);
-    float warp = wfbm(wp.xz, 24) * 9.0 + broad * 2.0;
-    float bed = wnoise(float2(wp.y + warp, 7.0), 192) * 0.65 + wnoise(float2(wp.y * 1.0 + warp, 71.0), 768) * 0.35;
-    float joint = smoothstep(0.0, 0.10, abs(wnoise(wp.xz + float2(warp, 0.0), 128) - 0.5));
-    float f = detail_fade(view_z, 0.4);
-    height = bed * 0.6 + grain * 0.4;
-    float3 c = base * lerp(0.62, 1.34, bed) * lerp(1.0, lerp(0.75, 1.22, grain), f);
-    c = lerp(c, c * float3(1.10, 0.98, 0.84), smoothstep(0.42, 0.72, broad));
-    return c * lerp(1.0, lerp(0.70, 1.0, joint), smoothstep(0.50, 0.25, n.y)); // joints are upright: on slopes they would draw rings
+// Every part carries its own slope, so that light can follow the relief without sampling the noise again.
+struct Sloped { float v; float3 d; }; // value, and its change per metre
+struct Rock { Sloped broad, coarse, thin, joint, grain; };
+Sloped rock_axes(float3 p, float3 w, int cells) { // noise on the planes that the face looks along
+    float3 x = 0.0, y = 0.0, z = 0.0;
+    if (w.x > 0.0) x = w.x * wfbm_sloped(p.zy, cells);
+    if (w.y > 0.0) y = w.y * wfbm_sloped(p.xz, cells);
+    if (w.z > 0.0) z = w.z * wfbm_sloped(p.xy, cells);
+    Sloped s; s.v = x.x + y.x + z.x; s.d = float3(y.y + z.y, x.z + z.z, x.y + y.z);
+    return s;
+}
+float3 rock_weights(float3 n) {
+    float3 w = pow(abs(n), 4.0); w = max(w / max(w.x + w.y + w.z, 1e-4) - 0.02, 0.0);
+    return w / (w.x + w.y + w.z);
+}
+Rock rock_at(float3 wp, float3 w, bool fine) {
+    Rock r;
+    r.broad = rock_axes(wp, w, 48);
+    r.grain.v = 0.5; r.grain.d = 0.0;
+    if (fine) r.grain = rock_axes(wp, w, 640);
+    float3 sway = wfbm_sloped(wp.xz, 24) * 9.0; // beds rise and sink
+    float warp = sway.x + r.broad.v * 2.0;
+    float3 warp_d = float3(sway.y, 0.0, sway.z) + r.broad.d * 2.0, across = float3(0.0, 1.0, 0.0) + warp_d;
+    float3 c = wnoise_sloped(float2(wp.y + warp, 7.0), 192), t = wnoise_sloped(float2(wp.y + warp, 71.0), 768), j = wnoise_sloped(wp.xz + float2(warp, 0.0), 128);
+    r.coarse.v = c.x; r.coarse.d = across * c.y;
+    r.thin.v = t.x; r.thin.d = across * t.y;
+    float gap = saturate(abs(j.x - 0.5) * 10.0);
+    r.joint.v = gap * gap * (3.0 - 2.0 * gap);
+    r.joint.d = (float3(1.0, 0.0, 0.0) + warp_d) * j.y + float3(0.0, 0.0, j.z);
+    r.joint.d *= 60.0 * gap * (1.0 - gap) * (j.x < 0.5 ? -1.0 : 1.0);
+    return r;
+}
+// relief: 0 leaves the normal alone, 1 tilts it by how far ledges, beds, joints and grain stand out.
+float3 rock_color(float3 wp, float view_z, float3 base, float relief, inout float3 n) {
+    float f = detail_fade(view_z, 0.4), upright = smoothstep(0.50, 0.25, n.y); // joints are upright: on slopes they would draw rings
+    Rock r = rock_at(wp, rock_weights(n), f > 0.0);
+    float bed = r.coarse.v * 0.65 + r.thin.v * 0.35;
+    float3 c = base * lerp(0.62, 1.34, bed) * lerp(1.0, lerp(0.75, 1.22, r.grain.v), f);
+    c = lerp(c, c * float3(1.10, 0.98, 0.84), smoothstep(0.42, 0.72, r.broad.v));
+    c *= lerp(1.0, lerp(0.70, 1.0, r.joint.v), upright);
+    // Heights in metres. Each part goes once a pixel no longer resolves it.
+    float3 up = r.broad.d * 1.50 * detail_fade(view_z, 3.0) + r.coarse.d * 0.38 * detail_fade(view_z, 0.9)
+              + (r.thin.d * 0.075 + r.joint.d * 0.13 * upright) * f + r.grain.d * 0.11 * detail_fade(view_z, 0.2);
+    up -= n * dot(up, n);
+    n = normalize(n - up * (relief / max(1.0, length(up) * 0.7))); // no face turns by more than some 55 degrees
+    return c;
 }
 // Coursed paving, 0.5 x 1 m slabs. 512 columns and 256 rows make up one 256 m lattice cell.
 float slab_hash(float2 q, int salt) { return wfrac_hash(int2(int(floor(q.x)) & 511, (int(floor(q.y)) & 255) + salt * 256), 1024); } // salt 0 to 3
@@ -123,12 +158,13 @@ Surface terrain_material(float3 wp, float3 n, float view_z, uint first, bool isl
     for (uint i = 0u; i < 7u; ++i) if (w[i] > 0.004) top = max(top, w[i] + h[i] * 0.45);
     for (uint j = 0u; j < 7u; ++j) { w[j] = w[j] > 0.004 ? max(w[j] + h[j] * 0.45 - top + 0.22, 0.0) : 0.0; sum += w[j]; }
 
-    float rock_h;
+    // Pages hold ground that is nearly level and take their normal from the bumps below; relief starts where they end.
+    float3 rock_n = n;
     float3 c[7];
     c[0] = kSplatColor[0] * lerp(0.80, 1.15, meso) * lerp(0.86, 1.12, fine);
     c[1] = lerp(kSplatColor[1] * float3(0.72, 0.86, 0.80), float3(0.175, 0.160, 0.058), smoothstep(0.38, 0.72, macro * 0.6 + meso * 0.4)) * lerp(0.62, 1.30, fine);
     c[2] = lerp(kSplatColor[2], kNeedleColor, saturate(over.x * 1.2 - 0.1)) * lerp(0.80, 1.12, meso) * lerp(0.50, 1.45, fine); // broad litter or needles
-    c[3] = w[3] > 0.0 ? rock_color(wp, n, view_z, kSplatColor[3] * lerp(0.80, 1.18, macro), rock_h) : kSplatColor[3];
+    c[3] = w[3] > 0.0 ? rock_color(wp, view_z, kSplatColor[3] * lerp(0.80, 1.18, macro), ROCK_RELIEF * smoothstep(0.90, 0.80, n.y), rock_n) : kSplatColor[3];
     c[4] = kSplatColor[4] * lerp(0.93, 1.03, meso);
     c[6] = kSplatColor[6] * lerp(0.72, 1.20, meso) * lerp(0.72, 1.25, fine);
     c[5] = paving_color(wp.xz, view_z, fine) * lerp(1.0, 0.76, wear);
@@ -154,7 +190,9 @@ Surface terrain_material(float3 wp, float3 n, float view_z, uint first, bool isl
     s.albedo = lerp(s.albedo, kMossColor * lerp(0.62, 1.30, fine) * lerp(0.80, 1.20, meso), moss * 0.88); s.rough = lerp(s.rough, 0.95, moss);
     float mud = smoothstep(0.28, 0.55, over.z + (0.5 - meso) * 0.7);
     s.albedo = lerp(s.albedo, kMudColor * lerp(0.80, 1.15, meso), mud * 0.9); s.rough = lerp(s.rough, 0.72, mud); soft = max(soft, mud * 0.5);
-    s.n = n;
+    float bare = w[3] / max(sum, 1e-4) * (1.0 - stones) * (1.0 - moss * 0.6) * (1.0 - mud);
+    s.n = normalize(lerp(n, rock_n, bare));
+    f1 *= 1.0 - bare * smoothstep(0.85, 0.65, n.y); f2 *= 1.0 - bare * smoothstep(0.85, 0.65, n.y); // these are seen from above and smear on a face
     if (stones > 0.0) s.n = bump_normal(s.n, wp.xz, 1100, 0.9 * stones * detail_fade(view_z, 0.3));
     if (f1 > 0.0) s.n = bump_normal(s.n, wp.xz, 512, lerp(0.75, 0.22, soft) * f1);
     if (f2 > 0.0) s.n = bump_normal(s.n, wp.xz, 4096, lerp(0.42, 0.12, soft) * f2);

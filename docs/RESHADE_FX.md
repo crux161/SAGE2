@@ -24,7 +24,7 @@ A name that is not a file is looked up in `shaders/fx`. Programs use `Sage2FxApi
 | --- | --- |
 | `SAGE_Sharpen` | contrast-adaptive sharpening that fades with distance |
 | `SAGE_Clarity` | local contrast that stops at depth edges |
-| `SAGE_Bloom` | five-level bloom with warm halation |
+| `SAGE_Bloom` | five-level bloom with warm halation; the streamed world blooms by itself, so set its Bloom Gain to 0 there |
 | `SAGE_DepthOfField` | round aperture, autofocus |
 | `SAGE_Grade` | white balance, lift/gamma/gain, contrast, split toning, vibrance |
 | `SAGE_FilmGrain` | grain and vignette |

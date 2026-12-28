@@ -481,7 +481,7 @@ void shade_world(uint2 px, float2 uv, float4 w_data, float4 alb_m, float4 nrm_r,
     float view_z = w_data.w;
     bool leaf = alb_m.a < -0.5;
     float3 albedo = alb_m.rgb;
-    float metal = max(alb_m.a, 0.0), rough = clamp(nrm_r.w, 0.04, 0.98), puddle = mot_p.w;
+    float metal = max(alb_m.a, 0.0), rough = clamp(nrm_r.w, 0.04, 0.98), puddle = max(mot_p.w, 0.0);
     float3 N = normalize(nrm_r.xyz), V = normalize(ubo.cam_pos_time.xyz - wp);
     float3 F0 = lerp(0.04, albedo, metal);
     uint rng = pcg_hash(px.x + px.y * 8192u + ubo.counts.w * 16777619u);

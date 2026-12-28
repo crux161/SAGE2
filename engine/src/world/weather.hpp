@@ -10,6 +10,8 @@
 
 namespace sage2::world {
 
+inline constexpr std::size_t kSwimmers = 64;
+inline constexpr double kSwimReach = 72.0;    // metres from the camera
 inline constexpr double kWindPeriod = 4096.0; // metres after which the gust and eddy lattices repeat
 
 // What the wind function needs besides a position. Offsets are in [0, kWindPeriod).
@@ -54,6 +56,11 @@ public:
     [[nodiscard]] std::array<double, 2> visual_drift() const noexcept { return {drift_x_, drift_z_}; } // metres, x and z
     [[nodiscard]] double visual_time() const noexcept { return time_; }
     [[nodiscard]] std::span<const Source> sources() const noexcept { return {sources_.data(), count_}; }
+    // Bodies in the water around the camera: made anew for every frame, and only as many as one frame can take.
+    struct Swimmer { std::uint32_t id{}; WorldPos at{}; float radius{}, sunk{}; math::Vec3 velocity{}; }; // at: middle of its underside; sunk: metres below the surface
+    void clear_swimmers() noexcept { swimmer_count_ = 0; }
+    void add_swimmer(const Swimmer& s) noexcept { if (swimmer_count_ < swimmers_.size()) swimmers_[swimmer_count_++] = s; }
+    [[nodiscard]] std::span<const Swimmer> swimmers() const noexcept { return {swimmers_.data(), swimmer_count_}; }
     [[nodiscard]] const Sage2FieldSettings& settings() const noexcept { return settings_; }
     void set_settings(const Sage2FieldSettings& s) noexcept { settings_ = s; }
     [[nodiscard]] Sage2FieldStats stats() const noexcept { auto s = stats_; s.impulses_alive = count_; return s; }
@@ -66,6 +73,8 @@ private:
     Sage2FieldStats stats_{};
     std::array<Source, SAGE2_FIELDS_MAX_IMPULSES> sources_{};
     std::uint32_t count_{};
+    std::array<Swimmer, kSwimmers> swimmers_{};
+    std::size_t swimmer_count_{};
     double time_{}, drift_x_{}, drift_z_{};
     bool ticked_{}, resync_{};
 };

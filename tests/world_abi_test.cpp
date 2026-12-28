@@ -265,6 +265,36 @@ int main(int argc, char** argv) {
             for (auto& t : things) { ok(gp.physics_body_remove(engine, t.id), "remove thing"); ok(core.entity_destroy(engine, t.id), "destroy thing"); }
         }
         ok(fields.weather_state_set(engine, &calm), "calm again");
+        // Rivers: the water stands above the bed and runs downhill, and carries a crate along; next to the river it is dry.
+        {
+            const Sage2WorldPosition river{2939.0, 0.0, -236.0};
+            ok(fields.water_sample(engine, &river, &water), "water in the river");
+            Sage2WaterSample below{}, bank{};
+            const Sage2WorldPosition lower{2905.0 + 145.0, 0.0, 0.0}, beside{2939.0 + 60.0, 0.0, -236.0};
+            ok(fields.water_sample(engine, &lower, &below), "water further down"); ok(fields.water_sample(engine, &beside, &bank), "beside the river");
+            const double pace = std::hypot(static_cast<double>(water.velocity.x), static_cast<double>(water.velocity.z));
+            std::printf("river: %.2f m deep at %.2f m above the sea, %.2f m/s; 260 m further down %.2f m lower\n", static_cast<double>(water.depth_m), water.height, pace, water.height - below.height);
+            check(water.water == 1 && water.depth_m > 0.4f && water.depth_m < 3.0f && pace > 1.0 && pace < 5.0 && below.water == 1 && below.height < water.height - 1.0, "a river runs downhill");
+            check(bank.water == 0, "the bank is dry");
+            const Sage2WorldPosition over{river.x, water.height + 5.0, river.z};
+            ok(world.camera_set(engine, &over, &lens), "to the river");
+            settle();
+            Sage2Entity crate{};
+            ok(core.entity_create(engine, &crate), "crate");
+            Sage2WorldTransform put{}; put.position = {river.x, water.height + 0.5, river.z}; put.rotation.w = 1.0f; put.scale = {1, 1, 1};
+            ok(world.entity_transform_set(engine, crate, &put), "place crate");
+            Sage2PhysicsBodyDesc b{};
+            b.shape_type = SAGE2_SHAPE_BOX; b.motion_type = SAGE2_MOTION_DYNAMIC; b.half_extents = {0.25f, 0.25f, 0.25f}; b.mass = 50.0f; b.friction = 0.5f;
+            ok(gp.physics_body_add(engine, crate, &b), "crate body");
+            Sage2WorldTransform now{};
+            for (int i = 0; i < 360; ++i) ok(gp.physics_step(engine, 1.0f / 60.0f), "drift");
+            ok(world.entity_transform_get(engine, crate, &now), "crate position");
+            ok(fields.water_sample(engine, &now.position, &water), "water at the crate");
+            const double went = std::hypot(now.position.x - river.x, now.position.z - river.z);
+            std::printf("a crate went %.1f m down the river in 6 s and floats %+.2f m from its surface\n", went, now.position.y - water.height);
+            check(went > 5.0 && water.water == 1 && std::abs(now.position.y - water.height) < 0.4, "the river carries a crate");
+            ok(gp.physics_body_remove(engine, crate), "remove crate"); ok(core.entity_destroy(engine, crate), "destroy crate");
+        }
         ok(world.camera_set(engine, &eye, &lens), "back to the road");
         settle();
     }

@@ -369,7 +369,7 @@ endif()
 
 # M8 large world: codec, deadline I/O, generation, partition, overrides, precision
 add_executable(world_test world_test.cpp
-    "${PROJECT_SOURCE_DIR}/engine/src/world/world.cpp" "${PROJECT_SOURCE_DIR}/engine/src/world/ocean.cpp" "${PROJECT_SOURCE_DIR}/engine/src/world/generator.cpp" "${PROJECT_SOURCE_DIR}/engine/src/world/biome_graph.cpp" "${PROJECT_SOURCE_DIR}/engine/src/world/river.cpp" "${PROJECT_SOURCE_DIR}/engine/src/world/city.cpp" "${PROJECT_SOURCE_DIR}/engine/src/render/color_lut.cpp"
+    "${PROJECT_SOURCE_DIR}/engine/src/world/world.cpp" "${PROJECT_SOURCE_DIR}/engine/src/world/ocean.cpp" "${PROJECT_SOURCE_DIR}/engine/src/world/generator.cpp" "${PROJECT_SOURCE_DIR}/engine/src/world/biome_graph.cpp" "${PROJECT_SOURCE_DIR}/engine/src/world/river.cpp" "${PROJECT_SOURCE_DIR}/engine/src/world/river_flow.cpp" "${PROJECT_SOURCE_DIR}/engine/src/world/city.cpp" "${PROJECT_SOURCE_DIR}/engine/src/render/color_lut.cpp"
     "${PROJECT_SOURCE_DIR}/engine/src/world/terrain_maps.cpp" "${PROJECT_SOURCE_DIR}/engine/src/world/erosion.cpp" "${PROJECT_SOURCE_DIR}/engine/src/world/growth.cpp" "${PROJECT_SOURCE_DIR}/engine/src/world/flora.cpp"
     "${PROJECT_SOURCE_DIR}/engine/src/world/async_io.cpp" "${PROJECT_SOURCE_DIR}/engine/src/world/lz4_block.cpp" "${PROJECT_SOURCE_DIR}/engine/src/world/prop_blob.cpp"
     "${PROJECT_SOURCE_DIR}/engine/src/render/cluster_dag.cpp" "${PROJECT_SOURCE_DIR}/engine/src/core/jobs.cpp")
@@ -389,7 +389,7 @@ add_test(NAME m8.world-streaming COMMAND world_test streaming)
 add_test(NAME m8.world-corruption COMMAND world_test corruption)
 add_test(NAME m8.world-robust COMMAND world_test robust)
 add_executable(biome_graph_test biome_graph_test.cpp
-    "${PROJECT_SOURCE_DIR}/engine/src/world/generator.cpp" "${PROJECT_SOURCE_DIR}/engine/src/world/biome_graph.cpp" "${PROJECT_SOURCE_DIR}/engine/src/world/river.cpp" "${PROJECT_SOURCE_DIR}/engine/src/world/city.cpp" "${PROJECT_SOURCE_DIR}/engine/src/render/color_lut.cpp" "${PROJECT_SOURCE_DIR}/engine/src/world/terrain_maps.cpp"
+    "${PROJECT_SOURCE_DIR}/engine/src/world/generator.cpp" "${PROJECT_SOURCE_DIR}/engine/src/world/biome_graph.cpp" "${PROJECT_SOURCE_DIR}/engine/src/world/river.cpp" "${PROJECT_SOURCE_DIR}/engine/src/world/river_flow.cpp" "${PROJECT_SOURCE_DIR}/engine/src/world/city.cpp" "${PROJECT_SOURCE_DIR}/engine/src/render/color_lut.cpp" "${PROJECT_SOURCE_DIR}/engine/src/world/terrain_maps.cpp"
     "${PROJECT_SOURCE_DIR}/engine/src/world/erosion.cpp" "${PROJECT_SOURCE_DIR}/engine/src/world/growth.cpp" "${PROJECT_SOURCE_DIR}/engine/src/world/flora.cpp"
     "${PROJECT_SOURCE_DIR}/engine/src/world/prop_blob.cpp" "${PROJECT_SOURCE_DIR}/engine/src/render/cluster_dag.cpp" "${PROJECT_SOURCE_DIR}/engine/src/core/jobs.cpp")
 target_include_directories(biome_graph_test PRIVATE "${PROJECT_SOURCE_DIR}/engine/src" "${PROJECT_SOURCE_DIR}/include")
@@ -429,20 +429,23 @@ target_link_libraries(fields_abi_test PRIVATE SAGE2::Engine)
 set(SAGE2_M9_TESTS weather_test fields_abi_test)
 # The sea that bodies feel, with the generator its shore map is read from.
 add_library(sea_world OBJECT "${PROJECT_SOURCE_DIR}/engine/src/world/ocean.cpp"
-    "${PROJECT_SOURCE_DIR}/engine/src/world/generator.cpp" "${PROJECT_SOURCE_DIR}/engine/src/world/biome_graph.cpp" "${PROJECT_SOURCE_DIR}/engine/src/world/river.cpp" "${PROJECT_SOURCE_DIR}/engine/src/world/city.cpp" "${PROJECT_SOURCE_DIR}/engine/src/render/color_lut.cpp" "${PROJECT_SOURCE_DIR}/engine/src/world/terrain_maps.cpp"
+    "${PROJECT_SOURCE_DIR}/engine/src/world/generator.cpp" "${PROJECT_SOURCE_DIR}/engine/src/world/biome_graph.cpp" "${PROJECT_SOURCE_DIR}/engine/src/world/river.cpp" "${PROJECT_SOURCE_DIR}/engine/src/world/river_flow.cpp" "${PROJECT_SOURCE_DIR}/engine/src/world/city.cpp" "${PROJECT_SOURCE_DIR}/engine/src/render/color_lut.cpp" "${PROJECT_SOURCE_DIR}/engine/src/world/terrain_maps.cpp"
     "${PROJECT_SOURCE_DIR}/engine/src/world/erosion.cpp" "${PROJECT_SOURCE_DIR}/engine/src/world/growth.cpp" "${PROJECT_SOURCE_DIR}/engine/src/world/flora.cpp"
     "${PROJECT_SOURCE_DIR}/engine/src/world/prop_blob.cpp" "${PROJECT_SOURCE_DIR}/engine/src/render/cluster_dag.cpp" "${PROJECT_SOURCE_DIR}/engine/src/core/jobs.cpp")
 target_include_directories(sea_world PRIVATE "${PROJECT_SOURCE_DIR}/engine/src" "${PROJECT_SOURCE_DIR}/include")
 sage2_use_world_assets(sea_world)
 add_executable(sea_test sea_test.cpp $<TARGET_OBJECTS:sea_world>)
 target_link_libraries(sea_test PRIVATE Threads::Threads)
-foreach(target sea_world sea_test)
+add_executable(river_flow_test river_flow_test.cpp $<TARGET_OBJECTS:sea_world>)
+target_link_libraries(river_flow_test PRIVATE Threads::Threads)
+foreach(target sea_world sea_test river_flow_test)
     if(NOT MSVC)
         target_compile_options(${target} PRIVATE -O2) # as the engine builds it
     endif()
 endforeach()
-list(APPEND SAGE2_M9_TESTS sea_world sea_test)
+list(APPEND SAGE2_M9_TESTS sea_world sea_test river_flow_test)
 add_test(NAME m9.sea COMMAND sea_test)
+add_test(NAME m9.rivers COMMAND river_flow_test)
 add_test(NAME m9.weather COMMAND weather_test)
 add_test(NAME m9.fields-abi COMMAND fields_abi_test)
 if(SAGE2_BUILD_GRAPHICS AND SAGE2_SLANGC)
@@ -482,7 +485,14 @@ if(SAGE2_BUILD_GRAPHICS AND SAGE2_SLANGC)
     add_test(NAME m9.ocean COMMAND ocean_vk_test "${SAGE2_SHADER_DIR}/sea_test.compute.spv" "${SAGE2_SHADER_DIR}/world_sea_rows.compute.spv" "${SAGE2_SHADER_DIR}/world_sea_columns.compute.spv"
         "${SAGE2_SHADER_DIR}/world_sea_surface.compute.spv" "${SAGE2_SHADER_DIR}/world_sea_slopes.compute.spv" "${SAGE2_SHADER_DIR}/world_sea_texels.compute.spv")
     set_tests_properties(m9.ocean PROPERTIES LABELS m9 ENVIRONMENT "${SAGE2_WINDOW_ENV}" TIMEOUT 60)
-    list(APPEND SAGE2_M9_TESTS volume_fog_vk_test air_grid_vk_test finish_vk_test clouds_vk_test ocean_vk_test)
+    add_executable(near_water_vk_test near_water_vk_test.cpp "${PROJECT_SOURCE_DIR}/engine/src/render/near_water.cpp" "${PROJECT_SOURCE_DIR}/engine/src/render/render_graph.cpp" $<TARGET_OBJECTS:sea_world>)
+    add_dependencies(near_water_vk_test sage2_shaders)
+    target_link_libraries(near_water_vk_test PRIVATE volk::volk GPUOpen::VulkanMemoryAllocator ${CMAKE_DL_LIBS} Threads::Threads)
+    target_compile_definitions(near_water_vk_test PRIVATE SAGE2_WITH_GRAPHICS VMA_STATIC_VULKAN_FUNCTIONS=0 VMA_DYNAMIC_VULKAN_FUNCTIONS=1 SAGE2_VULKAN_LIBRARY="${SAGE2_VULKAN_LIBRARY}")
+    add_test(NAME m9.near-water COMMAND near_water_vk_test "${SAGE2_SHADER_DIR}/near_test_prepare.compute.spv" "${SAGE2_SHADER_DIR}/near_test_push.compute.spv" "${SAGE2_SHADER_DIR}/near_test_flow.compute.spv"
+        "${SAGE2_SHADER_DIR}/near_test_show.compute.spv" "${SAGE2_SHADER_DIR}/near_test_slopes.compute.spv")
+    set_tests_properties(m9.near-water PROPERTIES LABELS m9 ENVIRONMENT "${SAGE2_WINDOW_ENV}" TIMEOUT 60)
+    list(APPEND SAGE2_M9_TESTS near_water_vk_test volume_fog_vk_test air_grid_vk_test finish_vk_test clouds_vk_test ocean_vk_test)
     add_test(NAME m9.air-grid COMMAND air_grid_vk_test "${SAGE2_SHADER_DIR}/air_test_move.compute.spv" "${SAGE2_SHADER_DIR}/world_air_gather.compute.spv"
         "${SAGE2_SHADER_DIR}/world_air_solve.compute.spv" "${SAGE2_SHADER_DIR}/world_air_settle.compute.spv")
     set_tests_properties(m9.air-grid PROPERTIES LABELS m9 ENVIRONMENT "${SAGE2_WINDOW_ENV}" TIMEOUT 60)
@@ -500,10 +510,11 @@ foreach(target IN LISTS SAGE2_M9_TESTS)
 endforeach()
 if(TARGET finish_vk_test AND NOT MSVC) # engine sources and Vulkan structs, after the flags above
     target_compile_options(finish_vk_test PRIVATE -Wno-missing-field-initializers -Wno-unused-parameter -Wno-unused-variable -Wno-unused-private-field)
+    target_compile_options(near_water_vk_test PRIVATE -Wno-missing-field-initializers -Wno-unused-parameter -Wno-unused-variable -Wno-unused-private-field)
     target_compile_options(ocean_vk_test PRIVATE -Wno-missing-field-initializers -Wno-unused-parameter -Wno-unused-variable -Wno-unused-private-field)
     target_compile_options(clouds_vk_test PRIVATE -Wno-missing-field-initializers -Wno-unused-parameter -Wno-unused-variable -Wno-unused-private-field)
 endif()
-set_tests_properties(m9.weather m9.fields-abi m9.sea PROPERTIES LABELS m9 TIMEOUT 120)
+set_tests_properties(m9.weather m9.fields-abi m9.sea m9.rivers PROPERTIES LABELS m9 TIMEOUT 120)
 
 # M7 Toggleable Hybrid Lighting, Shadows, Temporal Pipeline (SVGF + TAA/TAAU) & RT GI tests
 add_executable(hybrid_lighting_test hybrid_lighting_test.cpp "${PROJECT_SOURCE_DIR}/engine/src/render/hybrid_lighting.cpp")

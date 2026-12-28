@@ -133,9 +133,19 @@ float sea_caustic(float2 xz, SeaLocal l, float under, float foot) {
     }
     return clamp(1.0 / max(1.0 + 0.25 * min(under, 6.0) * bend, 0.22), 0.45, 3.2);
 }
+float sea_top(float2 xz, float foot) {
+    float h = sea_height(xz, sea_local(xz), foot);
+#ifdef NEAR_READER
+    h = near_waves(xz, h);
+#endif
+    return h;
+}
 // Where a ray meets the surface before t_max; `under` = it comes from below.
 bool sea_meet(float3 ro, float3 rd, float t_max, float level, float pixel, out float t, out bool under) {
     float reach = sea.shore_size.w != 0u ? sea.shore.w : 0.0;
+#ifdef NEAR_READER
+    if (reach > 0.0 && near_ubo.corner.w > 0.0) reach += kNearSwell;
+#endif
     t = 0.0; under = false;
     float eye = ro.y - level;
     float still = abs(rd.y) > 1e-6 ? -eye / rd.y : -1.0; // where it meets the still water
@@ -152,7 +162,7 @@ bool sea_meet(float3 ro, float3 rd, float t_max, float level, float pixel, out f
     [loop] for (int i = 0; i < 40; ++i) {
         float3 p = ro + rd * t;
         float flatten = 1.0 - smoothstep(sea.draw.y, sea.draw.z, t);
-        float h = flatten > 0.0 ? sea_height(p.xz, sea_local(p.xz), t * pixel) * flatten : 0.0;
+        float h = flatten > 0.0 ? sea_top(p.xz, t * pixel) * flatten : 0.0;
         gap = p.y - level - h;
         if (i == 0) { under = gap < 0.0; if (abs(gap) < 1e-4) return true; }
         else if ((gap < 0.0) != under) { // between the last two points: halve towards it
@@ -160,7 +170,7 @@ bool sea_meet(float3 ro, float3 rd, float t_max, float level, float pixel, out f
             [unroll] for (int k = 0; k < 3; ++k) {
                 float m = clamp(a + (b - a) * ga / (ga - gb), a + (b - a) * 0.05, b - (b - a) * 0.05);
                 float3 q = ro + rd * m;
-                float g = q.y - level - sea_height(q.xz, sea_local(q.xz), m * pixel) * flatten;
+                float g = q.y - level - sea_top(q.xz, m * pixel) * flatten;
                 if ((g < 0.0) != under) { b = m; gb = g; } else { a = m; ga = g; }
             }
             t = a + (b - a) * ga / (ga - gb);

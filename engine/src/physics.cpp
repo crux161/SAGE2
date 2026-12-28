@@ -521,7 +521,24 @@ Result<void> PhysicsWorld::step(Scene& scene, float fixed_dt, GroundReady ground
     return {};
 }
 
-void PhysicsWorld::float_bodies(float dt, double top, WaterAt water, void* user) {
+void PhysicsWorld::moving_near(const PrecisePosition& at, double reach, std::vector<MovingBody>& out) const {
+    out.clear();
+    const auto& locks = impl_->system.GetBodyLockInterfaceNoLock();
+    for (const auto& [ent, bid] : impl_->entity_to_body) {
+        const auto mot = impl_->entity_motion.find(ent);
+        if (mot == impl_->entity_motion.end() || mot->second == SAGE2_MOTION_STATIC) continue;
+        JPH::BodyLockRead lock(locks, bid);
+        if (!lock.Succeeded() || lock.GetBody().IsSensor()) continue;
+        const JPH::Body& body = lock.GetBody();
+        const JPH::AABox box = body.GetWorldSpaceBounds();
+        const JPH::Vec3 a = box.mMin, b = box.mMax;
+        if (double{a.GetX()} > at.x + reach || double{b.GetX()} < at.x - reach || double{a.GetZ()} > at.z + reach || double{b.GetZ()} < at.z - reach) continue;
+        const JPH::Vec3 v = body.GetLinearVelocity();
+        out.push_back({bid.GetIndexAndSequenceNumber(), {a.GetX(), a.GetY(), a.GetZ()}, {b.GetX(), b.GetY(), b.GetZ()}, {v.GetX(), v.GetY(), v.GetZ()}});
+    }
+}
+
+void PhysicsWorld::float_bodies(float dt, WaterTop top, WaterAt water, void* user) {
     if (!std::isfinite(dt) || dt <= 0.0f || dt > 0.25f) return;
     constexpr float kDensity = 1025.0f;
     const auto& locks = impl_->system.GetBodyLockInterfaceNoLock(); // between steps nothing else touches the bodies
@@ -534,7 +551,7 @@ void PhysicsWorld::float_bodies(float dt, double top, WaterAt water, void* user)
         if (!lock.Succeeded()) continue;
         JPH::Body& body = lock.GetBody();
         const JPH::AABox box = body.GetWorldSpaceBounds();
-        if (double{box.mMin.GetY()} >= top || body.IsSensor()) continue;
+        if (body.IsSensor() || double{box.mMin.GetY()} >= top(user, body.GetCenterOfMassPosition().GetX(), body.GetCenterOfMassPosition().GetZ())) continue;
         const float lift = kDensity * body.GetShape()->GetVolume() * body.GetMotionProperties()->GetInverseMass();
         if (!body.IsActive() && lift <= 1.0f) continue; // lies on the bottom
         // The surface under the whole body is one plane, through the middles of the sides of its outline.

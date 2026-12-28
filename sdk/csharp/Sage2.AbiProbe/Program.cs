@@ -670,7 +670,7 @@ internal static unsafe class Program {
         Emit("offset.Sage2FieldImpulse.duration_s", (ulong)((byte*)&vFieldImpulse.duration_s - (byte*)&vFieldImpulse));
         Emit("offset.Sage2FieldImpulse.heat", (ulong)((byte*)&vFieldImpulse.heat - (byte*)&vFieldImpulse));
         Emit("offset.Sage2FieldImpulse.press", (ulong)((byte*)&vFieldImpulse.press - (byte*)&vFieldImpulse));
-        Emit("offset.Sage2FieldImpulse.reserved", (ulong)((byte*)&vFieldImpulse.reserved - (byte*)&vFieldImpulse));
+        Emit("offset.Sage2FieldImpulse.water_mps", (ulong)((byte*)&vFieldImpulse.water_mps - (byte*)&vFieldImpulse));
         Emit("size.Sage2FieldSettings", (ulong)sizeof(Sage2FieldSettings)); Emit("align.Sage2FieldSettings", Align<Sage2FieldSettings>());
         Sage2FieldSettings vFieldSettings = default;
         Emit("offset.Sage2FieldSettings.cosmetic_fields", (ulong)((byte*)&vFieldSettings.cosmetic_fields - (byte*)&vFieldSettings));

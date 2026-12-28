@@ -1619,6 +1619,8 @@ Sage2Result HybridLightingPipeline::record_passes(RenderGraph& rg,
         (void)rg.use(p_gbuf, world_->rg_sea_waves, GraphAccess::ComputeSampledRead);
         (void)rg.use(p_gbuf, world_->rg_sea_foam, GraphAccess::ComputeSampledRead);
         (void)rg.use(p_gbuf, world_->rg_sea_shore, GraphAccess::BufferStorageRead);
+        (void)rg.use(p_gbuf, world_->rg_near_shown, GraphAccess::BufferStorageRead);
+        (void)rg.use(p_gbuf, world_->rg_near_pictures, GraphAccess::ComputeSampledRead);
     }
 
     // Pass B: Unified Hybrid Lighting (RT-OFF: CSM + Clustered Lights + GTAO + SSGI + Hi-Z SSR + DDGI |

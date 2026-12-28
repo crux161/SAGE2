@@ -645,7 +645,7 @@ void run_shots(Tour& tour, const std::string& list, const std::filesystem::path&
 } // namespace
 
 int run_world_tour(int argc, char** argv) {
-    bool test = false, field_test = false, cook = false, validation = false;
+    bool test = false, field_test = false, only_streams = false, cook = false, validation = false;
     int width = 1280, height = 720;
     double speed = 120.0;
     std::string shots, fx;
@@ -659,6 +659,7 @@ int run_world_tour(int argc, char** argv) {
         const bool more = i + 1 < argc;
         if (arg == "--m8-self-test") test = validation = true;
         else if (arg == "--m9-self-test") field_test = validation = true;
+        else if (arg == "--only-streams") only_streams = true; // the river and the poured water of --m9-self-test alone
         else if (arg == "--cook") cook = true;
         else if (arg == "--biomes" && more) { biomes = argv[++i]; cook = true; }
         else if (arg == "--validation") validation = true;
@@ -721,7 +722,7 @@ int run_world_tour(int argc, char** argv) {
         if (plain_haze || clear_sky) { const Sage2FieldSettings f{1u, plain_haze ? 1u : 0u, clear_sky ? 1u : 0u, 0u}; tour.session.check(tour.session.fields.settings_set(tour.session.engine, &f), "field settings"); }
         if (sun <= 90.0) tour.hour(static_cast<float>(sun));
         if (test) self_test(tour, captures, cooked, speed);
-        else if (field_test) field_self_test(tour, captures);
+        else if (field_test) field_self_test(tour, captures, only_streams);
         else if (!shots.empty()) run_shots(tour, shots, captures, runner);
         else fly(tour);
     } catch (const std::exception& e) { std::fprintf(stderr, "world tour: %s\n", e.what()); result = 1; }

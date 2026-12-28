@@ -2005,7 +2005,8 @@ Result<void> Renderer::ensure_world_renderer() {
          world_lighting_svgf_temporal_compute, world_lighting_svgf_atrous_compute, lighting_taa_compute},
         {bloom_take_compute, bloom_shrink_compute, bloom_grow_compute, bloom_give_compute},
         {world_cloud_shape_compute, world_cloud_detail_compute, world_cloud_shadow_compute, world_cloud_sky_compute, world_cloud_dome_compute, world_cloud_view_compute},
-        {world_sea_rows_compute, world_sea_columns_compute, world_sea_surface_compute, world_sea_slopes_compute, world_sea_texels_compute}};
+        {world_sea_rows_compute, world_sea_columns_compute, world_sea_surface_compute, world_sea_slopes_compute, world_sea_texels_compute},
+        {world_near_prepare_compute, world_near_push_compute, world_near_flow_compute, world_near_show_compute, world_near_slopes_compute}};
     auto next = std::make_unique<render::WorldRenderer>();
     if (!next->initialize(s.device, &s.d, s.allocator, s.pipeline_cache, spv, s.world->jobs(), budget, kAtmoSkyWidth, kAtmoSkyHeight))
         return s.fail("initialize M8 world renderer");

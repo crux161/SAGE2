@@ -598,7 +598,7 @@ int main(void) {
     printf("offset.Sage2FieldImpulse.duration_s\t%zu\n", offsetof(Sage2FieldImpulse, duration_s));
     printf("offset.Sage2FieldImpulse.heat\t%zu\n", offsetof(Sage2FieldImpulse, heat));
     printf("offset.Sage2FieldImpulse.press\t%zu\n", offsetof(Sage2FieldImpulse, press));
-    printf("offset.Sage2FieldImpulse.reserved\t%zu\n", offsetof(Sage2FieldImpulse, reserved));
+    printf("offset.Sage2FieldImpulse.water_mps\t%zu\n", offsetof(Sage2FieldImpulse, water_mps));
     printf("size.Sage2FieldSettings\t%zu\nalign.Sage2FieldSettings\t%zu\n", sizeof(Sage2FieldSettings), _Alignof(Sage2FieldSettings));
     printf("offset.Sage2FieldSettings.cosmetic_fields\t%zu\n", offsetof(Sage2FieldSettings, cosmetic_fields));
     printf("offset.Sage2FieldSettings.plain_haze\t%zu\n", offsetof(Sage2FieldSettings, plain_haze));

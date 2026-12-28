@@ -27,13 +27,14 @@ constexpr std::uint32_t kWindLevels = 3, kWindSide = 64, kWindTall = 32, kMarkLe
 constexpr double kWindCell[kWindLevels] = {1.0, 4.0, 16.0}, kMarkCell[kMarkLevels] = {0.25, 1.0, 4.0};
 constexpr VkFormat kFieldFormat = VK_FORMAT_R16G16B16A16_SFLOAT;
 constexpr float kFieldStep = 1.0f / 60.0f; // the visual clock counts frames, like the temporal filters
-constexpr std::array<VkDescriptorType, 25> kLightTypes{ // set 1 in world_common.slangh
+constexpr std::array<VkDescriptorType, 30> kLightTypes{ // set 1 in world_common.slangh
     VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, VK_DESCRIPTOR_TYPE_SAMPLER,
     VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
     VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, VK_DESCRIPTOR_TYPE_SAMPLER,
     VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, VK_DESCRIPTOR_TYPE_SAMPLER, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,
     VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,
-    VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, VK_DESCRIPTOR_TYPE_SAMPLER};
+    VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, VK_DESCRIPTOR_TYPE_SAMPLER,
+    VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE};
 constexpr std::array<VkDescriptorType, 12> kFogTypes{ // set 0 in world_fog.slang
     VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, VK_DESCRIPTOR_TYPE_SAMPLER, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,
     VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,
@@ -417,6 +418,7 @@ void WorldRenderer::plan_fields(const Frame& frame, WorldPos eye, WorldPos origi
                                 {i.velocity.x, i.velocity.y, i.velocity.z, i.outward_mps}, {i.lift_mps, i.heat, i.press, strength}};
         }
     field_source_count_ = u.info[0];
+    near_sources_.assign(bus.sources().begin(), bus.sources().end()); // before some of them go
     bus.expire(kFieldStep);
     u.info[1] = field_run_ ? 1u : 0u; u.info[2] = field_history_ ? 1u : 0u;
     (void)vmaFlushAllocation(allocator_, field_sources_.alloc, 0, VK_WHOLE_SIZE);
@@ -585,6 +587,73 @@ bool WorldRenderer::plan_sea(const Frame& frame, WorldPos eye, WorldPos origin) 
     const VkDescriptorBufferInfo info{ocean_.shore(), 0, VK_WHOLE_SIZE};
     const VkWriteDescriptorSet w{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, light_set_, 21, 0, 1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, nullptr, &info, nullptr};
     d_->vkUpdateDescriptorSets(device_, 1, &w, 0, nullptr);
+    return true;
+}
+// Moving water around the player: only where a river, the shore or poured water is within reach, and only once the fine
+// ground under the whole grid has arrived.
+bool WorldRenderer::plan_near(const Frame& frame, WorldPos eye, WorldPos origin) {
+    const auto& shore = frame.world->shore();
+    const auto& rivers = frame.world->rivers();
+    NearFrame f{};
+    f.rivers = &rivers; f.swimmers = frame.fields->swimmers(); f.sources = near_sources_;
+    for (std::size_t i = 0; i < 3; ++i) { const double o[3] = {origin.x, origin.y, origin.z}, e[3] = {eye.x, eye.y, eye.z}; f.origin[i] = o[i]; f.eye[i] = e[i]; }
+    f.time = frame.fields->visual_time(); f.sea = world::kSeaLevel; f.has_sea = !shore.empty();
+    if (!field_run_) f.sources = {};
+    bool wet = false;
+    double highest = -1e9, lowest = 1e9; // of the shore map under the grid
+    if (!shore.empty()) for (int j = -4; j <= 4; ++j) for (int i = -4; i <= 4; ++i) {
+        const double h = double{shore.ground(eye.x + i * 16.0, eye.z + j * 16.0)};
+        highest = std::max(highest, h); lowest = std::min(lowest, h);
+    }
+    wet = lowest < 0.0 && highest > -6.0;                    // a coast
+    wet = wet || (lowest < 0.0 && !f.swimmers.empty());      // open sea, but something moves in it
+    for (const auto& n : rivers.nodes()) if (std::abs(n.x - eye.x) < kNearHalf + 20.0 && std::abs(n.z - eye.z) < kNearHalf + 20.0) f.settles = true;
+    wet = wet || f.settles;
+    for (const auto& s : f.sources) if (s.impulse.water_mps > 0.0f) near_poured_ = f.time;
+    wet = wet || (f.time >= near_poured_ && f.time - near_poured_ < 600.0); // the ground drinks 1 m in some 40 minutes, but it spreads
+    const double height = eye.y - std::max(frame.world->sample_surface(eye).height, world::kSeaLevel);
+    f.runs = wet && height < 90.0 && frame.fields->settings().cosmetic_fields != 0;
+    const auto* keys = static_cast<const std::int32_t*>(surface_keys_.mapped);
+    const auto tile = [](double v) { return static_cast<std::int32_t>(std::floor(v / (world::kSurfaceTexel[0] * world::kSurfaceTileTexels))); };
+    for (std::int32_t z = tile(eye.z - kNearHalf - 2.0); f.runs && z <= tile(eye.z + kNearHalf + 2.0); ++z)
+        for (std::int32_t x = tile(eye.x - kNearHalf - 2.0); x <= tile(eye.x + kNearHalf + 2.0); ++x) {
+            const auto* key = keys + (static_cast<std::size_t>(z & 7) * 8 + static_cast<std::size_t>(x & 7)) * 2;
+            f.runs = f.runs && key[0] == x && key[1] == z;
+        }
+    std::vector<NearBox> boxes;
+    if (f.runs && has_proxy_) { // rocks, piers and walls
+        const WorldPos move = proxy_origin_ - origin, at = eye - origin;
+        const float shift[3] = {static_cast<float>(move.x), static_cast<float>(move.y), static_cast<float>(move.z)}, ex = static_cast<float>(at.x), ez = static_cast<float>(at.z);
+        std::vector<std::pair<float, NearBox>> near;
+        for (const auto& b : lighting_.proxy_bvh().boxes()) {
+            if (b.albedo_style[3] == 16.0f) continue;
+            NearBox o{};
+            for (std::size_t a = 0; a < 3; ++a) { // a box is wider than what stands in it
+                const float lo = b.bmin_rough[a] + shift[a], hi = b.bmax_metal[a] + shift[a], in = a == 1 ? 0.0f : std::min((hi - lo) * 0.12f, 0.4f);
+                o.low[a] = lo + in; o.high[a] = hi - in;
+            }
+            const float dx = std::max({o.low[0] - ex, ex - o.high[0], 0.0f}), dz = std::max({o.low[2] - ez, ez - o.high[2], 0.0f});
+            const WorldPos mid{origin.x + double{o.low[0] + o.high[0]} * 0.5, 0.0, origin.z + double{o.low[2] + o.high[2]} * 0.5};
+            if (std::max(dx, dz) > static_cast<float>(kNearHalf)) continue;
+            // Only what stands where water can be: the grid has room for few.
+            const auto river = rivers.at(mid.x, mid.z);
+            const bool coast = !shore.empty() && shore.ground(mid.x, mid.z) < 1.5f && double{o.low[1]} + origin.y < 2.0;
+            const bool poured = f.time - near_poured_ < 600.0 && f.time >= near_poured_;
+            if (!coast && !poured && !(river.water && double{o.low[1]} + origin.y < river.level)) continue;
+            near.push_back({dx * dx + dz * dz, o});
+        }
+        const auto count = std::min<std::size_t>(near.size(), kNearBoxes);
+        std::partial_sort(near.begin(), near.begin() + static_cast<std::ptrdiff_t>(count), near.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+        for (std::size_t i = 0; i < count; ++i) boxes.push_back(near[i].second);
+    }
+    f.boxes = boxes;
+    const VkBuffer was = near_.river_nodes(), table = near_.river_table();
+    if (!near_.plan(f)) return false;
+    if (near_.river_nodes() == was && near_.river_table() == table) return true;
+    const VkDescriptorBufferInfo info[2] = {{near_.river_nodes(), 0, VK_WHOLE_SIZE}, {near_.river_table(), 0, VK_WHOLE_SIZE}};
+    VkWriteDescriptorSet w[2];
+    for (std::uint32_t i = 0; i < 2; ++i) w[i] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, light_set_, 26 + i, 0, 1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, nullptr, &info[i], nullptr};
+    d_->vkUpdateDescriptorSets(device_, 2, w, 0, nullptr);
     return true;
 }
 bool WorldRenderer::plan_clouds(const Frame& frame, WorldPos eye, WorldPos origin, WorldPos moved, math::Vec3 sun, const float* sunlight) {
@@ -824,7 +893,7 @@ bool WorldRenderer::make_pipelines(const WorldShadersSpv& spv) {
     dl.bindingCount = static_cast<std::uint32_t>(kLightTypes.size());
     if (d_->vkCreateDescriptorSetLayout(device_, &dl, nullptr, &light_layout_) != VK_SUCCESS) return false;
 
-    const VkDescriptorPoolSize sizes[5] = {{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 15}, {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 45}, {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 42}, {VK_DESCRIPTOR_TYPE_SAMPLER, 15}, {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 22}};
+    const VkDescriptorPoolSize sizes[5] = {{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 16}, {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 48}, {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 43}, {VK_DESCRIPTOR_TYPE_SAMPLER, 15}, {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 22}};
     VkDescriptorPoolCreateInfo pc{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
     pc.maxSets = 11; pc.poolSizeCount = 5; pc.pPoolSizes = sizes;
     if (d_->vkCreateDescriptorPool(device_, &pc, nullptr, &pool_desc_) != VK_SUCCESS) return false;
@@ -901,7 +970,8 @@ void WorldRenderer::write_sets() {
     for (std::uint32_t i = 0; i < 16; ++i)
         w[i] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, set_, i, 0, 1, i < 2 ? VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER : VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, nullptr, &info[i], nullptr};
     const VkDescriptorBufferInfo light[kLightTypes.size()] = {{uniforms_.buffer, 0, VK_WHOLE_SIZE}, {surface_.buffer, 0, VK_WHOLE_SIZE}, {surface_keys_.buffer, 0, VK_WHOLE_SIZE}, {}, {},
-                                            {atlas_.buffer, 0, VK_WHOLE_SIZE}, {cards_.buffer, 0, VK_WHOLE_SIZE}, {ground_table_.buffer, 0, VK_WHOLE_SIZE}, {ground_marks_.buffer, 0, VK_WHOLE_SIZE}, {}, {}, {}, {field_ubo_.buffer, 0, VK_WHOLE_SIZE}, {}, {}, {}, {}, {}, {}, {}, {ocean_.uniforms(), 0, VK_WHOLE_SIZE}, {ocean_.shore(), 0, VK_WHOLE_SIZE}, {}, {}, {}};
+                                            {atlas_.buffer, 0, VK_WHOLE_SIZE}, {cards_.buffer, 0, VK_WHOLE_SIZE}, {ground_table_.buffer, 0, VK_WHOLE_SIZE}, {ground_marks_.buffer, 0, VK_WHOLE_SIZE}, {}, {}, {}, {field_ubo_.buffer, 0, VK_WHOLE_SIZE}, {}, {}, {}, {}, {}, {}, {}, {ocean_.uniforms(), 0, VK_WHOLE_SIZE}, {ocean_.shore(), 0, VK_WHOLE_SIZE}, {}, {}, {},
+                                            {near_.uniforms(), 0, VK_WHOLE_SIZE}, {near_.river_nodes(), 0, VK_WHOLE_SIZE}, {near_.river_table(), 0, VK_WHOLE_SIZE}, {near_.shown(), 0, VK_WHOLE_SIZE}, {}};
     VkDescriptorImageInfo pictures[kLightTypes.size()]{};
     pictures[3] = {VK_NULL_HANDLE, csm_view_, VK_IMAGE_LAYOUT_DEPTH_READ_ONLY_OPTIMAL}; pictures[4] = {csm_sampler_, VK_NULL_HANDLE, VK_IMAGE_LAYOUT_UNDEFINED};
     pictures[9] = {VK_NULL_HANDLE, ground_color_.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}; pictures[10] = {VK_NULL_HANDLE, ground_tilt_.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
@@ -911,6 +981,7 @@ void WorldRenderer::write_sets() {
     pictures[15] = {VK_NULL_HANDLE, fog_sums_.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
     pictures[22] = {VK_NULL_HANDLE, ocean_.waves_view(), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}; pictures[23] = {VK_NULL_HANDLE, ocean_.foam_view(), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
     pictures[24] = {ocean_.sampler(), VK_NULL_HANDLE, VK_IMAGE_LAYOUT_UNDEFINED};
+    pictures[29] = {VK_NULL_HANDLE, near_.pictures(), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
     for (std::uint32_t i = 16; i < 20; ++i) pictures[i] = pictures[9]; // plan_clouds() puts the real ones there before the first frame
     for (std::uint32_t i = 0; i < kLightTypes.size(); ++i) {
         const bool image = kLightTypes[i] == VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE || kLightTypes[i] == VK_DESCRIPTOR_TYPE_SAMPLER;
@@ -1002,7 +1073,8 @@ bool WorldRenderer::initialize(VkDevice device, const VolkDeviceTable* d, VmaAll
         s.d_->vkCmdPushConstants(cmd, s.layout_, VK_SHADER_STAGE_COMPUTE_BIT | VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof push, push);
         s.d_->vkCmdDrawIndirect(cmd, s.args_.buffer, 16, 1, 16);
     };
-    if (!bloom_.initialize(device, d, allocator, cache, spv.bloom) || !clouds_.initialize(device, d, allocator, cache, spv.clouds, sky_width, sky_height) || !ocean_.initialize(device, d, allocator, cache, spv.ocean)) { destroy(); return false; }
+    if (!bloom_.initialize(device, d, allocator, cache, spv.bloom) || !clouds_.initialize(device, d, allocator, cache, spv.clouds, sky_width, sky_height) || !ocean_.initialize(device, d, allocator, cache, spv.ocean) ||
+        !near_.initialize(device, d, allocator, cache, spv.near_water, light_layout_)) { destroy(); return false; }
     light_inputs_ = {};
     light_inputs_.set = light_set_; light_inputs_.cascades = cascades_;
     visbuf_.use_external_geometry(&geometry_);
@@ -1019,6 +1091,7 @@ void WorldRenderer::destroy() noexcept {
     bloom_.destroy();
     clouds_.destroy();
     ocean_.destroy();
+    near_.destroy();
     lighting_.destroy_gpu();
     visbuf_.destroy_gpu();
     for (Buf* b : {&ubo_, &uniforms_, &pool_, &clusters_, &page_table_, &meshes_, &props_, &foliage_, &batches_, &chunks_, &cpu_instances_, &instances_,
@@ -1240,6 +1313,7 @@ void WorldRenderer::requeue_unsubmitted(std::uint64_t serial) {
         fog_images_ready_ = fog_images_were_ready_; fog_settled_ = 0; air_history_ = false;
         clouds_.frame_lost();
         ocean_.frame_lost();
+        near_.frame_lost();
     }
     recorded_.clear();
     recorded_held_.clear(); // that frame's fence has signalled, so workers may write there again
@@ -1608,7 +1682,7 @@ Sage2Result WorldRenderer::record(RenderGraph& rg, const Frame& frame) {
         for (std::size_t i = 0; i < 2; ++i) { u.ground[l][i] = at[i] & 31; u.ground[l][2 + i] = centre[i] - at[i]; }
     }
     u.ground_info[0] = ground_.bias(); u.ground_info[1] = static_cast<float>(frame_ & 63u); u.ground_info[2] = settings.terrain_direct & 1u ? 0.0f : 1.0f; u.ground_info[3] = settings.terrain_direct & 2u ? 0.0f : 1.0f;
-    if (!plan_sea(frame, eye, origin)) return SAGE2_ERROR_CAPACITY;
+    if (!plan_sea(frame, eye, origin) || !plan_near(frame, eye, origin)) return SAGE2_ERROR_CAPACITY;
     if (!plan_clouds(frame, eye, origin, delta, sun, u.sun_color)) return SAGE2_ERROR_CAPACITY;
     std::copy_n(clouds_.layer(), 4, u.cloud_layer); std::copy_n(clouds_.shadow(), 4, u.cloud_shadow);
     plan_fog(frame, eye, origin, delta, sun);
@@ -1775,6 +1849,9 @@ Sage2Result WorldRenderer::record(RenderGraph& rg, const Frame& frame) {
     clouds_.record(rg, frame.sky);
     ocean_.record(rg);
     light_inputs_.rg_sea_waves = ocean_.rg_waves; light_inputs_.rg_sea_foam = ocean_.rg_foam; light_inputs_.rg_sea_shore = ocean_.rg_shore;
+    const std::pair<GraphResourceId, GraphAccess> sea_reads[2] = {{ocean_.rg_waves, GraphAccess::ComputeSampledRead}, {ocean_.rg_shore, GraphAccess::BufferStorageRead}};
+    near_.record(rg, light_set_, sea_reads);
+    light_inputs_.rg_near_shown = near_.rg_shown; light_inputs_.rg_near_pictures = near_.rg_pictures;
     light_inputs_.rg_cloud_view = clouds_.rg_view; light_inputs_.rg_cloud_shadow = clouds_.rg_shadow; light_inputs_.rg_cloudy_sky = clouds_.rg_sky; light_inputs_.rg_cloudy_dome = clouds_.rg_dome;
     record_fog(rg, rg_csm, frame.sky);
 
@@ -1789,6 +1866,7 @@ Sage2Result WorldRenderer::record(RenderGraph& rg, const Frame& frame) {
     (void)rg.export_resource(rg_csm, GraphAccess::DepthSampledComputeRead);
     clouds_.release(rg);
     ocean_.release(rg);
+    near_.release(rg);
     (void)rg.export_resource(light_inputs_.rg_fog, GraphAccess::ComputeSampledRead);
     (void)rg.export_resource(rg_ground_color, GraphAccess::ComputeSampledRead);
     (void)rg.export_resource(rg_ground_tilt, GraphAccess::ComputeSampledRead);

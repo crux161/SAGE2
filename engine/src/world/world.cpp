@@ -346,6 +346,7 @@ Result<std::unique_ptr<World>> World::open(const std::string& path, core::JobSys
     std::unique_ptr<World> world{new World{Generator{0}, jobs, physics, sink}};
     if (!world->read_index(path)) return std::unexpected(SAGE2_ERROR_NOT_FOUND);
     world->shore_ = ShoreMap::build(world->generator_, jobs);
+    world->rivers_ = RiverFlow::build(world->generator_);
     return world;
 }
 World::~World() {

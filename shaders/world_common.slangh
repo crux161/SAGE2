@@ -12,6 +12,7 @@
 #include "world_clouds.slangh"
 #endif
 #include "world_ocean.slangh"
+#include "world_near.slangh"
 
 struct WorldUniforms {
     float4 delta_aerial;   // xyz = this origin - previous origin, w = aerial range (m)
@@ -164,6 +165,14 @@ float3 foliage_albedo(uint species, float tint, float shade, float height, bool 
 [[vk::binding(22, 1)]] Texture2DArray<float4> sea_waves;   // by cascade: height, slopes, their squares
 [[vk::binding(23, 1)]] Texture2DArray<float4> sea_foam;    // how the surface folds (0 = at rest), whitecaps
 [[vk::binding(24, 1)]] SamplerState sea_sampler;
+[[vk::binding(25, 1)]] ConstantBuffer<NearUniforms> near_ubo; // M9 rivers and the water around the player, see world_near.slangh
+[[vk::binding(26, 1)]] StructuredBuffer<RiverNode> river_nodes;
+[[vk::binding(27, 1)]] StructuredBuffer<uint> river_table;
+[[vk::binding(28, 1)]] StructuredBuffer<NearShown> near_shown;
+[[vk::binding(29, 1)]] Texture2DArray<float4> near_pictures;
+#define NEAR_RIVERS
+#define NEAR_READER
+#include "world_near.slangh"
 #define SEA_READER
 #include "world_ocean.slangh"
 

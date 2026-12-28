@@ -71,7 +71,9 @@ A `river NAME` cuts a bed into the blended ground before erosion. A world has at
 | `point = x, z, bed;` | 2 to 64 of them from the source down, at least 32 m apart; `bed` is the height of its middle and never rises |
 
 The bed follows a smooth curve through the points and only ever lowers the ground. Erosion leaves it alone.
-The road crosses it on a bridge if the cut is deep enough. There is no moving water: a graph dresses the bed
+The road crosses it on a bridge if the cut is deep enough. Water runs in it, 24 m³/s in a bed 22 m wide and more
+in a wider one: how deep and how fast follows from the ground's real cross-section and its fall, and at the sea
+the river backs up to sea level. It starts below any stretch longer than some 40 m whose banks do not hold it. A graph dresses the bed
 through the input `river`, the distance to the nearest bed's edge in metres, negative inside the bed and
 1000000 outside every valley.
 

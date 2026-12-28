@@ -5,7 +5,7 @@ namespace Sage2.Bindings;
 
 public static class FieldsAbiConstants
 {
-    public const uint AbiVersion = 3;
+    public const uint AbiVersion = 4;
     public const uint MaxImpulses = 64;
 }
 
@@ -83,7 +83,7 @@ public struct Sage2FieldImpulse
     public float duration_s;
     public float heat;
     public float press;
-    public uint reserved;
+    public float water_mps;
 }
 
 [StructLayout(LayoutKind.Sequential)]

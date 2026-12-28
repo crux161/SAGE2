@@ -16,6 +16,7 @@
 #include <cstdint>
 #include <memory>
 #include <span>
+#include <vector>
 
 namespace sage2 {
 
@@ -45,7 +46,11 @@ public:
     // Dynamic bodies in water are lifted and dragged before the next step. The surface may be asked for only while this runs.
     struct WaterSurface { double height{}; math::Vec3 normal{0, 1, 0}, velocity{}; bool water{}; };
     using WaterAt = WaterSurface (*)(void* user, double x, double z);
-    void float_bodies(float fixed_dt, double top, WaterAt water, void* user); // `top`: no water stands higher
+    using WaterTop = double (*)(void* user, double x, double z); // no water stands higher there
+    void float_bodies(float fixed_dt, WaterTop top, WaterAt water, void* user);
+    // Dynamic and kinematic bodies whose box comes within `reach` metres of a point, for the picture's water. Between steps only.
+    struct MovingBody { std::uint32_t id{}; PrecisePosition low{}, high{}; math::Vec3 velocity{}; };
+    void moving_near(const PrecisePosition& at, double reach, std::vector<MovingBody>& out) const;
     [[nodiscard]] std::uint32_t drain_contacts(std::span<Sage2ContactEvent> out);
     // --- M8 streamed world statics (double-precision placement) ---
     struct StaticShape; // opaque, reference counted, safe to build on any thread

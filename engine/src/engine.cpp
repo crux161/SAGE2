@@ -142,7 +142,40 @@ struct Engine {
 #endif
         world.reset();
     }
+    // The surface of the sea or of a river over (x, z), the same on every machine. `depth` is not above zero on dry land.
+    [[nodiscard]] world::SeaPoint water_at(double x, double z) {
+        world::SeaPoint out;
+        if (!world) return out;
+        if (!world->shore().empty()) out = sea.sample(world->shore(), fields.weather(), x, z);
+        const auto river = world->rivers().at(x, z);
+        if (!river.water) return out;
+        const auto deep = static_cast<float>(river.level - world->generator().height(x, z, world->overrides()));
+        if (deep <= 0.0f) return out;
+        const float speed = river.pace * world::two_thirds(deep), vx = river.way_x * speed, vz = river.way_z * speed;
+        const math::Vec3 flow{vx, vx * river.fall_x + vz * river.fall_z, vz};
+        if (out.depth > 0.0f) { // the mouth: the river runs on under the waves of the sea
+            if (river.level > out.height) { out.depth += static_cast<float>(river.level - out.height); out.height = river.level; }
+            out.velocity.x += flow.x; out.velocity.y += flow.y; out.velocity.z += flow.z;
+            return out;
+        }
+        const float l = 1.0f / std::sqrt(1.0f + river.fall_x * river.fall_x + river.fall_z * river.fall_z);
+        out.height = river.level; out.depth = deep; out.normal = {-river.fall_x * l, l, -river.fall_z * l}; out.velocity = flow; out.open = 0.0f;
+        return out;
+    }
 #ifdef SAGE2_WITH_GRAPHICS
+    // What moves in the water around the camera, for the picture only.
+    void show_swimmers() {
+        physics.moving_near({world_camera.x, world_camera.y, world_camera.z}, world::kSwimReach, moving);
+        fields.clear_swimmers();
+        for (const auto& b : moving) {
+            const double x = 0.5 * (b.low.x + b.high.x), z = 0.5 * (b.low.z + b.high.z);
+            const auto water = water_at(x, z);
+            const auto sunk = static_cast<float>(std::clamp(water.height - b.low.y, 0.0, b.high.y - b.low.y));
+            if (!(water.depth > 0.0f) || sunk <= 0.0f) continue;
+            fields.add_swimmer({b.id, {x, b.low.y, z}, static_cast<float>(0.25 * (b.high.x - b.low.x + b.high.z - b.low.z)), std::min(sunk, water.depth), b.velocity});
+        }
+    }
+    std::vector<PhysicsWorld::MovingBody> moving;
     // The renderer draws from a float camera; give it the 64-bit one it would otherwise overwrite.
     void push_world_camera() {
         if (!renderer || !world) return;
@@ -372,6 +405,7 @@ void update_world(Engine& engine, float dt) {
         engine.renderer->idle_for_world(); // node commits write memory the last frame may still read
         engine.world->update(engine.world_camera, dt);
         engine.renderer->set_world_camera(engine.world_camera);
+        engine.show_swimmers();
         return;
     }
 #endif
@@ -681,10 +715,14 @@ Sage2Result SAGE2_CDECL gp_physics_step(Sage2Engine token, float fixed_dt) noexc
         const auto ready = [](const void* user, const PrecisePosition& p) noexcept { return static_cast<const world::World*>(user)->ground_ready({p.x, p.y, p.z}); };
         // The ground is as wet as the last tick left it; the weather moves on only if the bodies did.
         engine.physics.set_ground_friction(world::friction_scale(engine.fields.weather()));
-        if (engine.world && !engine.world->shore().empty())
-            engine.physics.float_bodies(fixed_dt, world::kSeaLevel + double{engine.sea.model(engine.world->shore(), engine.fields.weather()).reach}, [](void* user, double x, double z) {
+        if (engine.world && !(engine.world->shore().empty() && engine.world->rivers().empty()))
+            engine.physics.float_bodies(fixed_dt, [](void* user, double x, double z) {
                 auto& e = *static_cast<Engine*>(user);
-                const auto p = e.sea.sample(e.world->shore(), e.fields.weather(), x, z);
+                const double sea = e.world->shore().empty() ? -1e9 : world::kSeaLevel + double{e.sea.model(e.world->shore(), e.fields.weather()).reach};
+                const auto river = e.world->rivers().at(x, z);
+                return river.water ? std::max(sea, river.level) : sea;
+            }, [](void* user, double x, double z) {
+                const auto p = static_cast<Engine*>(user)->water_at(x, z);
                 return PhysicsWorld::WaterSurface{p.height, p.normal, p.velocity, p.depth > 0.0f};
             }, &engine);
         auto stepped = engine.physics.step(engine.scene, fixed_dt, engine.world ? +ready : nullptr, engine.world.get());
@@ -1701,8 +1739,8 @@ Sage2Result SAGE2_CDECL fd_water_sample(Sage2Engine token, const Sage2WorldPosit
     return access(token, [&](Engine& engine) -> Result<void> {
         *out = {};
         out->normal.y = 1.0f;
-        if (!engine.world || engine.world->shore().empty()) return {};
-        const auto s = engine.sea.sample(engine.world->shore(), engine.fields.weather(), p->x, p->z);
+        if (!engine.world) return {};
+        const auto s = engine.water_at(p->x, p->z);
         *out = {s.height, s.depth, s.open, {s.normal.x, s.normal.y, s.normal.z}, {s.velocity.x, s.velocity.y, s.velocity.z}, s.depth > 0.0f ? 1u : 0u, 0u};
         return {};
     });

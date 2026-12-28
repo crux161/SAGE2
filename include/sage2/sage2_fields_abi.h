@@ -13,7 +13,7 @@
 #define SAGE2_FIELDS_ABI_H
 #include "sage2_abi.h"
 #include "sage2_world_abi.h"
-#define SAGE2_FIELDS_ABI_VERSION UINT32_C(3) /* 2: clouds; 3: the sea */
+#define SAGE2_FIELDS_ABI_VERSION UINT32_C(4) /* 2: clouds; 3: the sea; 4: rivers, and impulses that pour water */
 #define SAGE2_FIELDS_MAX_IMPULSES UINT32_C(64)
 
 /* What the game asks the weather to become. */
@@ -55,8 +55,8 @@ typedef struct Sage2FieldSample {
 
 /* The surface of the sea of the open world above or below a point. */
 typedef struct Sage2WaterSample {
-    double height;             /* world y of the surface, waves included */
-    float depth_m;             /* water between the surface and the generated ground, below zero where the ground is dry */
+    double height;             /* world y of the surface of the sea or a river, waves included */
+    float depth_m;             /* water between the surface and the ground, below zero where the ground is dry */
     float openness;            /* 0 .. 1, how much of the open sea's waves arrive here */
     Sage2Vec3 normal;
     Sage2Vec3 velocity;        /* m/s of the water at the surface */
@@ -75,7 +75,7 @@ typedef struct Sage2FieldImpulse {
     float duration_s;          /* 0 .. 60, fades linearly; 0 = one frame */
     float heat;                /* 0 .. 1, dries, melts and scorches the ground */
     float press;               /* 0 .. 1, tramples snow and undergrowth */
-    uint32_t reserved;
+    float water_mps;           /* 0 .. 10, water poured at the centre, metres of depth per second; it runs over the ground near the camera */
 } Sage2FieldImpulse;
 
 typedef struct Sage2FieldSettings {

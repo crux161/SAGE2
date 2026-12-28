@@ -581,11 +581,76 @@ void world_marks(float3 wp, float user_rain, inout Surface s) {
         if (!leaf) s.metal *= 1.0 - cover;
     }
 }
+// Rivers, and the water around the player where it has left the sea. Its surface is known over every place, so a point under it
+// is under water, and the way there leads back up to where the ray went in.
+float stream_top(float2 xz, float foot) {
+    WaterLevel w = water_level(xz);
+    return w.waves > 0.0 && sea.shore_size.w != 0u ? w.level + w.waves * sea_height(xz, sea_local(xz), foot) : w.level;
+}
+bool stream_meet(float3 ro, float3 rd, float3 wp, float t_solid, float pixel, out float t) {
+    t = t_solid;
+    if (near_ubo.corner.w == 0.0 && near_ubo.river.w == 0.0) return false;
+    WaterLevel here = water_level(wp.xz);
+    if (here.level + (here.waves > 0.0 ? sea.shore.w : 0.0) <= wp.y + 0.003) return false;
+    float gap = wp.y - stream_top(wp.xz, t * pixel);
+    if (gap > -0.003) return false;
+    float under = t, over = t, gap_over = 0.0;
+    [loop] for (int i = 0; i < 12; ++i) {
+        over = max(under + max(gap / max(abs(rd.y), 0.03), -4.0) * 1.05 - 0.02, 0.0);
+        float3 p = ro + rd * over;
+        gap_over = p.y - stream_top(p.xz, over * pixel);
+        if (gap_over >= 0.0) break;
+        if (over <= 0.0) return false; // the eye itself is in it
+        under = over; gap = gap_over;
+    }
+    if (gap_over < 0.0) return false;
+    [unroll] for (int k = 0; k < 4; ++k) {
+        float m = clamp(over + (under - over) * gap_over / max(gap_over - gap, 1e-6), over + (under - over) * 0.05, under - (under - over) * 0.05);
+        float3 q = ro + rd * m;
+        float g = q.y - stream_top(q.xz, m * pixel);
+        if (g < 0.0) { under = m; gap = g; } else { over = m; gap_over = g; }
+    }
+    t = over + (under - over) * gap_over / max(gap_over - gap, 1e-6);
+    return true;
+}
+// Two copies of a pattern ride on the water and take turns, so that it moves with the flow and is never torn.
+void flow_places(float2 xz, float2 flow, out float2 a, out float2 b, out float second) {
+    float turn = ws.sea.y * 0.7, x = frac(turn), y = frac(turn + 0.5);
+    a = xz - flow * ((x - 0.5) / 0.7) + floor(turn) * float2(0.71, 0.37);
+    b = xz - flow * ((y - 0.5) / 0.7) + floor(turn + 0.5) * float2(0.53, 0.89) + 7.3;
+    second = abs(2.0 * x - 1.0);
+}
+float2 stream_ripples(float2 p, float speed) {
+    return wnoise_sloped(p, 320).yz * 0.045 + wnoise_sloped(p.yx + 31.0, 900).zy * (0.010 + 0.006 * min(speed, 3.0));
+}
+float near_ground_top(float2 xz) { float h; return surf_height(xz, 0u, h) ? h : -1e6; }
+float foam_grain(float2 drift, float t, out float lace) {
+    lace = lerp(0.5, wfbm(drift.yx, 900), detail_fade(t, 0.08));
+    return saturate((wfbm(drift, 160) * 0.68 + lace * 0.32 - 0.24) * 1.95);
+}
+// Running water draws its foam out into a web of thin threads.
+float foam_web(float2 p, float t) {
+    float a = 1.0 - abs(2.0 * wfbm(p, 300) - 1.0) * 2.4, b = lerp(0.6, 1.0 - abs(2.0 * wfbm(p.yx + 5.0, 1000) - 1.0) * 2.0, detail_fade(t, 0.07));
+    return saturate(a * 0.62 + b * 0.38);
+}
 // Water over whatever lies behind it: `s` is that on the way in and the water on the way out. `behind` = metres of ray to it.
 void sea_material(float3 ray_d, float3 sp, float t, float behind, float3 bottom, bool has_bottom, bool under, float pixel, float3 sun, inout Surface s) {
     SeaLocal l = sea_local(sp.xz);
     float glance = max(abs(ray_d.y), 0.02), foot = t * pixel, still = smoothstep(sea.draw.y, sea.draw.z, t);
     SeaSurface q = sea_surface(sp.xz, l, normalize(ray_d.xz + 1e-6), foot, min(1.0 / glance, 24.0));
+    // Where the grid or a river has the water, the sea's waves make room for its own.
+    WaterLevel level = water_level(sp.xz);
+    WaterHere here = water_here(sp.xz, has_bottom ? max(sp.y - bottom.y, 0.0) : 1.0);
+    float own = 1.0 - level.waves, speed = length(here.flow);
+    float2 ride_a = sp.xz, ride_b = sp.xz; float ride = 0.0;
+    if (speed > 0.02) flow_places(sp.xz, here.flow, ride_a, ride_b, ride);
+    q.slope = q.slope * level.waves + here.slope;
+    if (own > 0.0) {
+        float seen = detail_fade(t, 0.35);
+        if (seen > 0.0) q.slope += lerp(stream_ripples(ride_a, speed), stream_ripples(ride_b, speed), ride) * (own * seen * (0.25 + 0.75 * saturate(speed)));
+        q.rough = lerp(q.rough, 0.0006 + 0.010 * (1.0 - seen), own);
+    }
+    q.white *= level.waves; q.wash = q.wash * level.waves + here.foam;
     float3 n = normalize(float3(-q.slope.x, 1.0, -q.slope.y));
     if (under) { // the sky through the surface from below
         s.albedo = float3(0.10, 0.27, 0.30); s.n = -n; s.rough = 0.35; s.metal = 0.0; s.puddle = 0.0;
@@ -601,11 +666,13 @@ void sea_material(float3 ray_d, float3 sp, float t, float behind, float3 bottom,
     float3 body = s.albedo * left + float3(0.0042, 0.0290, 0.0370) * (1.0 - left);
     // Foam: the share of white is known, noise says where it is.
     float2 drift = sp.xz + float2(ws.sea.y * 0.25, -ws.sea.y * 0.18);
-    float fine = detail_fade(t, 0.35), lace = lerp(0.5, wfbm(drift.yx, 900), detail_fade(t, 0.08));
-    float grain = saturate((wfbm(drift, 160) * 0.68 + lace * 0.32 - 0.24) * 1.95);
+    if (speed > 0.02) drift = ride_a;
+    float fine = detail_fade(t, 0.35), lace, grain = foam_grain(drift, t, lace);
+    if (speed > 0.02) { float other; grain = lerp(grain, foam_grain(ride_b, t, other), ride); }
+    if (own > 0.0) grain = lerp(grain, lerp(foam_web(ride_a, t), foam_web(ride_b, t), ride), own);
     float share = saturate(q.white * 0.85 + q.wash * 0.95);
     float foam = lerp(share * 0.7, smoothstep(1.0 - share, 1.12 - share * 0.5, grain) * saturate(share * 6.0), fine);
-    if (has_bottom) foam = max(foam, smoothstep(0.10, 0.02, deep) * smoothstep(0.45, 0.75, grain) * saturate(l.tall * 5.0) * 0.8 * fine); // the last of a wave on the sand
+    if (has_bottom) foam = max(foam, smoothstep(0.10, 0.02, deep) * smoothstep(0.45, 0.75, grain) * saturate(l.tall * 5.0) * level.waves * 0.8 * fine); // the last of a wave on the sand
     s.albedo = lerp(body, float3(0.76, 0.80, 0.82), foam);
     s.n = normalize(lerp(n, float3(0.0, 1.0, 0.0), foam * 0.3));
     s.rough = lerp(clamp(pow(q.rough, 0.25), 0.07, 0.55), 0.80, foam);
@@ -714,10 +781,19 @@ void gbuffer_main(uint3 tid : SV_DispatchThreadID) {
         float3 sp = ray_o + ray_d * t_sea;
         sea_material(ray_d, sp, t_sea, t_solid - t_sea, wp, hit, under, pixel, normalize(lubo.sun_dir_intensity.xyz), s);
         wp = sp; hit = true;
+    } else if (hit && stream_meet(ray_o, ray_d, wp, t_solid, pixel, t_sea)) {
+        float3 sp = ray_o + ray_d * t_sea;
+        sea_material(ray_d, sp, t_sea, t_solid - t_sea, wp, true, false, pixel, normalize(lubo.sun_dir_intensity.xyz), s);
+        wp = sp;
     } else if (hit) {
         // A dark swash band ties the beach to the water.
         float top = 0.35 + 0.9 * sea.energy.w, wet = smoothstep(top, top * 0.35, wp.y - ws.sea.x) * step(ws.sea.x - sea.shore.w, wp.y);
         s.albedo *= 1.0 - 0.42 * wet; s.rough = lerp(s.rough, lerp(0.65, 0.34, smoothstep(0.45, 0.80, s.n.y)), wet); // steep rock sheds the water
+        // So are the banks of a river, and ground that water has just run off.
+        RiverHere river = river_at(wp.xz);
+        float bank = river.water ? smoothstep(0.30, 0.05, wp.y - river.level) : 0.0, share = near_share(wp.xz);
+        if (share > 0.0) bank = max(bank, water_here(wp.xz, 0.0).wet) * smoothstep(1.0, 0.3, wp.y - near_ground_top(wp.xz));
+        s.albedo *= 1.0 - 0.45 * bank; s.rough = lerp(s.rough, lerp(0.65, 0.30, smoothstep(0.45, 0.80, s.n.y)), bank);
         world_marks(wp, lubo.params0.x, s);
     }
     float4 cur = mul_rows(lubo.vp_r, float4(wp, 1.0)), prev = mul_rows(lubo.prev_vp_r, float4(wp, 1.0));

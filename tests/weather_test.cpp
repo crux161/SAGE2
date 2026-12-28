@@ -143,7 +143,7 @@ void wind() {
 
 void cosmetic() {
     FieldBus bus, quiet;
-    const Sage2FieldImpulse blast{{0, 1, 0}, {5, 0, 0}, 40.0f, 8.0f, 12.0f, 0.5f, 1.0f, 1.0f, 0u};
+    const Sage2FieldImpulse blast{{0, 1, 0}, {5, 0, 0}, 40.0f, 8.0f, 12.0f, 0.5f, 1.0f, 1.0f, 0.0f};
     CHECK(valid(blast));
     for (int i = 0; i < 300; ++i) {
         if (i % 3 == 0) bus.add({&blast, 1});

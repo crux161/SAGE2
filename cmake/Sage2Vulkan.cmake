@@ -169,6 +169,16 @@ if(SAGE2_SLANGC)
         "world_sea_surface|world_ocean|sea_surface_main|compute|"
         "world_sea_slopes|world_ocean|sea_slopes_main|compute|"
         "world_sea_texels|world_ocean|sea_texels_main|compute|"
+        "world_near_prepare|world_near|near_prepare_main|compute|"
+        "world_near_push|world_near|near_push_main|compute|"
+        "world_near_flow|world_near|near_flow_main|compute|"
+        "world_near_show|world_near|near_show_main|compute|"
+        "world_near_slopes|world_near|near_slopes_main|compute|"
+        "near_test_prepare|world_near|near_prepare_main|compute|-DNEAR_FIXTURE"
+        "near_test_push|world_near|near_push_main|compute|-DNEAR_FIXTURE"
+        "near_test_flow|world_near|near_flow_main|compute|-DNEAR_FIXTURE"
+        "near_test_show|world_near|near_show_main|compute|-DNEAR_FIXTURE"
+        "near_test_slopes|world_near|near_slopes_main|compute|-DNEAR_FIXTURE"
         "sea_test|sea_test|sea_test_main|compute|"
         "bloom_take|bloom|bloom_take_main|compute|"
         "bloom_shrink|bloom|bloom_shrink_main|compute|"
@@ -198,7 +208,7 @@ if(SAGE2_SLANGC)
                 -entry ${entry} -stage ${stage} -fvk-use-entrypoint-name -o "${spv}"
             COMMAND "${SAGE2_SPIRV_VAL}" --target-env vulkan1.3 "${spv}"
             DEPENDS "${PROJECT_SOURCE_DIR}/shaders/${source}.slang" "${PROJECT_SOURCE_DIR}/shaders/world_common.slangh" "${PROJECT_SOURCE_DIR}/shaders/world_fields.slangh" "${PROJECT_SOURCE_DIR}/shaders/world_fog.slangh"
-                "${PROJECT_SOURCE_DIR}/shaders/world_mist.slangh" "${PROJECT_SOURCE_DIR}/shaders/world_air.slangh" "${PROJECT_SOURCE_DIR}/shaders/world_clouds.slangh" "${PROJECT_SOURCE_DIR}/shaders/world_ocean.slangh"
+                "${PROJECT_SOURCE_DIR}/shaders/world_mist.slangh" "${PROJECT_SOURCE_DIR}/shaders/world_air.slangh" "${PROJECT_SOURCE_DIR}/shaders/world_clouds.slangh" "${PROJECT_SOURCE_DIR}/shaders/world_ocean.slangh" "${PROJECT_SOURCE_DIR}/shaders/world_near.slangh"
                 "${PROJECT_SOURCE_DIR}/shaders/terrain_material.slangh" VERBATIM)
         list(APPEND SAGE2_WORLD_EMBEDS --extra "${name}_${stage}=${spv}")
         list(APPEND SAGE2_WORLD_SPV "${spv}")

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // M9 field bus in the streamed world, included by world_tour.cpp.
-//   --m9-self-test   clouds over a coast, one meadow through calm, a blast, mist, storm, rain and snow; tools/check_m9_player.py judges it
+//   --m9-self-test   clouds over a coast, the sea, a river, one meadow through calm, a blast, mist, storm, rain and snow; tools/check_m9_player.py judges it
 struct FieldTour {
     Tour& tour;
     const Session& s;
@@ -136,6 +136,77 @@ void sea_and_shore(const FieldTour& steady, Json& j) {
     f.draw(48);
 }
 
+// Water around the player: a river that moves, carries a crate and shows its wake, water poured on a slope that runs off
+// and leaves wet ground, and none of the work where no water is near.
+void streams(const FieldTour& f, Json& j) {
+    auto& tour = f.tour;
+    const auto& s = tour.session;
+    const auto before = f.weather();
+    f.target(3.0f, 0.0f, 14.0f, 0.0f, 0.0f); f.advance(0.1f);
+    const auto runs = [&] { f.draw(4); tour.passes.clear(); for (int i = 0; i < 60; ++i) { (void)tour.draw(); (void)tour.sample_passes(); } return tour.passes.contains("WorldNearWater"); };
+    const auto look = [&](const Station& at) { tour.place(at); (void)tour.settle(25.0, 40); };
+    const auto gap = [&](const std::vector<std::uint8_t>& a, const std::vector<std::uint8_t>& b) { float e{}; (void)tour.psnr(a, b, &e); return e; };
+    Json c;
+    look({"river", 2939.0, 3.2, -236.0, 335.0f, -16.0f});
+    f.draw(480); // the water finds its way round the boulders before it is shown
+    c.raw("solved_at_the_river", runs() ? "true" : "false");
+    const auto at_river = tour.passes["WorldNearWater"], drawn = tour.passes["M7GBufferMotion"];
+    c.num("near_ms", at_river.empty() ? 0.0f : percentile(at_river, 0.5)); c.num("gbuffer_ms", drawn.empty() ? 0.0f : percentile(drawn, 0.5));
+    const auto first = f.shot("river");
+    f.draw(30);
+    c.num("moved_rmse", gap(first, f.shot("river")));
+    { // A crate thrown in 12 m up the river comes down past the camera.
+        Sage2WaterSample water{};
+        const Sage2WorldPosition at{2934.5, 0.0, -248.0};
+        s.check(s.fields.water_sample(s.engine, &at, &water), "river");
+        Sage2Entity crate{};
+        s.check(s.core.entity_create(s.engine, &crate), "crate");
+        Sage2WorldTransform put{}; put.position = {at.x, water.height + 1.5, at.z}; put.rotation.w = 1.0f; put.scale = {1, 1, 1};
+        s.check(s.world.entity_transform_set(s.engine, crate, &put), "place crate");
+        Sage2PhysicsBodyDesc b{};
+        b.shape_type = SAGE2_SHAPE_BOX; b.motion_type = SAGE2_MOTION_DYNAMIC; b.half_extents = {0.6f, 0.6f, 0.6f}; b.mass = 860.0f; b.friction = 0.5f;
+        s.check(s.gameplay.physics_body_add(s.engine, crate, &b), "crate body");
+        for (int i = 0; i < 90; ++i) { s.check(s.gameplay.physics_step(s.engine, 1.0f / 60.0f), "physics"); (void)tour.draw(); }
+        const auto wake = f.shot("river_wake");
+        c.num("wake_rmse", gap(first, wake));
+        for (int i = 0; i < 150; ++i) { s.check(s.gameplay.physics_step(s.engine, 1.0f / 60.0f), "physics"); (void)tour.draw(); }
+        Sage2WorldTransform now{};
+        s.check(s.world.entity_transform_get(s.engine, crate, &now), "crate");
+        s.check(s.fields.water_sample(s.engine, &now.position, &water), "river");
+        c.num("crate_went_m", std::hypot(now.position.x - at.x, now.position.z - at.z)); c.num("crate_off_m", std::abs(now.position.y - water.height)); c.num("river_depth_m", water.depth_m);
+        s.check(s.gameplay.physics_body_remove(s.engine, crate), "remove crate"); s.check(s.core.entity_destroy(s.engine, crate), "destroy crate");
+    }
+    f.draw(240);
+    { // Someone wades through it at 3 m/s, from the right bank to the middle.
+        const auto alone = f.shot("river_wade");
+        const double yaw = static_cast<double>(tour.yaw) * kPi / 180.0;
+        for (int i = 0; i < 110; ++i) {
+            const double side = 5.0 - i * 0.05;
+            auto body = f.ahead(8.0, 0.0);
+            body.x += std::cos(yaw) * side; body.z += std::sin(yaw) * side; body.y = tour.sample(body.x, 5000.0, body.z).height + 0.8;
+            f.impulse({body, {static_cast<float>(-std::cos(yaw)) * 3.0f, 0, static_cast<float>(-std::sin(yaw)) * 3.0f}, 0, 0, 0.7f, 0, 0, 0, 0.0f});
+            (void)tour.draw();
+        }
+        c.num("wade_rmse", gap(alone, f.shot("river_wade")));
+    }
+    Sage2WorldSettings grown{};
+    s.check(s.world.settings_get(s.engine, &grown), "world settings");
+    auto bare = grown; bare.foliage_density = 0.0f; // swaying plants would pass for water
+    s.check(s.world.settings_set(s.engine, &bare), "bare world");
+    look({"slope", 900.0, 3.2, -70.0, 30.0f, -16.0f});
+    c.raw("solved_on_dry_land", runs() ? "true" : "false");
+    const auto dry = f.shot("poured_before"); f.draw(30); const auto dry_again = f.shot("poured_before");
+    for (int i = 0; i < 240; ++i) { f.impulse({f.ahead(9.0, 0.2), {0, 0, 0}, 0, 0, 1.6f, 0, 0, 0, 1.2f}); (void)tour.draw(); }
+    const auto wet = f.shot("poured");
+    f.draw(900);
+    const auto left = f.shot("poured_after");
+    c.num("dry_again_rmse", gap(dry, dry_again)); c.num("poured_rmse", gap(dry, wet)); c.num("ran_off_rmse", gap(wet, left)); c.num("still_wet_rmse", gap(dry, left));
+    j.raw("streams", c.done());
+    s.check(s.world.settings_set(s.engine, &grown), "grown world");
+    s.check(s.fields.weather_state_set(s.engine, &before), "state");
+    f.draw(48);
+}
+
 void sky_with_clouds(const FieldTour& f, Json& j) {
     auto& tour = f.tour;
     const auto& s = tour.session;
@@ -187,16 +258,18 @@ void sky_with_clouds(const FieldTour& f, Json& j) {
     f.draw(48);
 }
 
-void field_self_test(Tour& tour, const std::filesystem::path& dir) {
+void field_self_test(Tour& tour, const std::filesystem::path& dir, bool only_streams = false) {
     FieldTour f{tour, tour.session, dir};
     const auto& s = tour.session;
     std::filesystem::create_directories(dir);
     const auto start = Clock::now();
     Json j;
     f.target(4.0f, 0.0f, 14.0f); f.advance(0.1f); // a clear sky until the clouds have their turn
+    if (only_streams) { streams(f, j); std::printf("%s\n", j.done().c_str()); return; }
     surface_finish(f, j);
     sky_with_clouds(f, j);
     sea_and_shore(f, j);
+    streams(f, j);
     const Station meadow{"meadow", 900.0, 2.6, -70.0, 30.0f, -9.0f};
     tour.place(meadow);
     (void)tour.settle(25.0, 40);

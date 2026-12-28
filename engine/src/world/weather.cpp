@@ -96,7 +96,7 @@ bool valid(const Sage2FieldImpulse& i) noexcept {
     const auto near = [](double v) { return std::abs(v) < 1e9; }; // false for NaN
     return near(i.position.x) && near(i.position.y) && near(i.position.z) && within(i.velocity.x, -500, 500) && within(i.velocity.y, -500, 500) && within(i.velocity.z, -500, 500) &&
            within(i.outward_mps, -500, 500) && within(i.lift_mps, -500, 500) && within(i.radius_m, 0.1f, 200) && within(i.duration_s, 0, 60) &&
-           within(i.heat, 0, 1) && within(i.press, 0, 1) && i.reserved == 0u;
+           within(i.heat, 0, 1) && within(i.press, 0, 1) && within(i.water_mps, 0, 10);
 }
 
 float friction_scale(const Sage2WeatherState& s) noexcept {

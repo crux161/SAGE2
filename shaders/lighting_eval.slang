@@ -515,7 +515,8 @@ void shade_world(uint2 px, float2 uv, float4 w_data, float4 alb_m, float4 nrm_r,
     }
 
     if (water) { // sunlight that comes through the thin top of a wave towards the eye
-        float crest = saturate((wp.y - ws.sea.x) * 0.9), against = saturate(dot(-V, L) * 0.5 + 0.5);
+        RiverHere river = river_at(wp.xz);
+        float crest = saturate((wp.y - (river.water ? max(river.level, ws.sea.x) : ws.sea.x)) * 0.9), against = saturate(dot(-V, L) * 0.5 + 0.5);
         diff_irr += float3(0.8, 1.15, 0.95) * sun * (sun_vis * crest * pow(against, 4.0) * saturate(0.9 - 0.6 * N.y + (1.0 - abs(dot(N, V))) * 0.5) * 1.6);
     }
 

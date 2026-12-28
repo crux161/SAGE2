@@ -433,7 +433,7 @@ struct VulkanState {
     VkSampler skybox_sampler{};
     VkSampler accum_sampler{};
     VkSampler material_sampler{};
-    bool rgba32f_linear_filter{};
+    bool rgba32f_linear_filter{}, rgba32f_blend{};
 
     VkImage accum_image{};
     VmaAllocation accum_memory{};
@@ -969,6 +969,7 @@ Result<void> Renderer::device() {
         return s.fail("D32 depth attachment required", VK_ERROR_FORMAT_NOT_SUPPORTED, SAGE2_GRAPHICS_UNSUPPORTED);
 
     VkFormatProperties hdr_props{}; s.i.vkGetPhysicalDeviceFormatProperties(s.physical, VK_FORMAT_R32G32B32A32_SFLOAT, &hdr_props);
+    s.rgba32f_blend = (hdr_props.optimalTilingFeatures & VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BLEND_BIT) != 0;
     s.rgba32f_linear_filter = (hdr_props.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT) != 0;
 
     const float priority = 1.0f;
@@ -1641,11 +1642,11 @@ Result<void> Renderer::ensure_accum_image(std::uint32_t width, std::uint32_t hei
     release_target(s.gbuf_image, s.gbuf_memory, s.gbuf_view);
     release_target(s.post_image, s.post_memory, s.post_view);
 
-    auto create_target = [&](VkFormat fmt, VkImage& img, VmaAllocation& mem, VkImageView& view) -> Result<void> {
+    auto create_target = [&](VkFormat fmt, VkImage& img, VmaAllocation& mem, VkImageView& view, VkImageUsageFlags more = 0) -> Result<void> {
         VkImageCreateInfo ci{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
         ci.imageType = VK_IMAGE_TYPE_2D; ci.format = fmt; ci.extent = {width, height, 1};
         ci.mipLevels = ci.arrayLayers = 1; ci.samples = VK_SAMPLE_COUNT_1_BIT; ci.tiling = VK_IMAGE_TILING_OPTIMAL;
-        ci.usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+        ci.usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | more;
         VmaAllocationCreateInfo alloc{}; alloc.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
         VK_TRY(vmaCreateImage(s.allocator, &ci, &alloc, &img, &mem, nullptr));
         VkImageViewCreateInfo vci{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
@@ -1657,7 +1658,7 @@ Result<void> Renderer::ensure_accum_image(std::uint32_t width, std::uint32_t hei
 
     if (auto r = create_target(VK_FORMAT_R32G32B32A32_SFLOAT, s.accum_image, s.accum_memory, s.accum_view); !r) return r;
     if (auto r = create_target(VK_FORMAT_R16G16B16A16_SFLOAT, s.gbuf_image, s.gbuf_memory, s.gbuf_view); !r) return r;
-    if (auto r = create_target(VK_FORMAT_R32G32B32A32_SFLOAT, s.post_image, s.post_memory, s.post_view); !r) return r;
+    if (auto r = create_target(VK_FORMAT_R32G32B32A32_SFLOAT, s.post_image, s.post_memory, s.post_view, s.rgba32f_blend ? VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT : 0); !r) return r;
 
     s.accum_extent = {width, height};
     s.accum_initialized = s.gbuf_initialized = s.post_initialized = false;
@@ -2006,7 +2007,10 @@ Result<void> Renderer::ensure_world_renderer() {
         {bloom_take_compute, bloom_shrink_compute, bloom_grow_compute, bloom_give_compute},
         {world_cloud_shape_compute, world_cloud_detail_compute, world_cloud_shadow_compute, world_cloud_sky_compute, world_cloud_dome_compute, world_cloud_view_compute},
         {world_sea_rows_compute, world_sea_columns_compute, world_sea_surface_compute, world_sea_slopes_compute, world_sea_texels_compute},
-        {world_near_prepare_compute, world_near_push_compute, world_near_flow_compute, world_near_show_compute, world_near_slopes_compute}};
+        {world_near_prepare_compute, world_near_push_compute, world_near_flow_compute, world_near_show_compute, world_near_slopes_compute,
+         {world_spray_born_compute, world_spray_args_compute, world_spray_clear_compute, world_spray_step_compute, world_spray_link_compute, world_spray_press_compute,
+          world_spray_shift_compute, world_spray_settle_compute, world_spray_land_compute, world_spray_light_compute, world_spray_vertex, world_spray_fragment}},
+        s.rgba32f_blend ? VK_FORMAT_R32G32B32A32_SFLOAT : VK_FORMAT_UNDEFINED};
     auto next = std::make_unique<render::WorldRenderer>();
     if (!next->initialize(s.device, &s.d, s.allocator, s.pipeline_cache, spv, s.world->jobs(), budget, kAtmoSkyWidth, kAtmoSkyHeight))
         return s.fail("initialize M8 world renderer");

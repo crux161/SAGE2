@@ -19,7 +19,7 @@ def expect(ok: bool, message: str) -> None:
 
 
 args.output.mkdir(parents=True, exist_ok=True)
-names = [f"m9_{n}.ppm" for n in ("cliff", "cliff_off", "lantern", "lantern_off", "clouds", "overcast", "sea_calm", "sea_storm", "sea_beach", "river", "river_wake", "river_wade", "poured_before", "poured", "poured_after", "calm", "fields_off", "blast", "scorched", "mist", "mist_parted", "mist_closed", "mist_alone", "mist_again", "mist_wake", "storm", "rain", "snow", "trail")]
+names = [f"m9_{n}.ppm" for n in ("cliff", "cliff_off", "lantern", "lantern_off", "clouds", "overcast", "sea_calm", "sea_storm", "sea_beach", "river", "river_wake", "river_wade", "poured_before", "poured", "poured_after", "splash_before", "splash_early", "splash", "splash_late", "splash_after", "splash_blast", "calm", "fields_off", "blast", "scorched", "mist", "mist_parted", "mist_closed", "mist_alone", "mist_again", "mist_wake", "storm", "rain", "snow", "trail")]
 result_json = args.output / "m9_player_result.json"
 for stale in [result_json, *(args.output / n for n in names)]:
     stale.unlink(missing_ok=True)  # evidence must come from this run
@@ -62,6 +62,12 @@ expect(streams["solved_at_the_river"] and not streams["solved_on_dry_land"], f"t
 expect(streams["moved_rmse"] > 0.008, f"the river stands still: {streams['moved_rmse']:.4f}")
 expect(streams["crate_went_m"] > 4.0 and streams["crate_off_m"] < 0.4 and streams["river_depth_m"] > 0.4, f"the river does not carry the crate: {streams}")
 expect(streams["poured_rmse"] > 5.0 * streams["dry_again_rmse"] and streams["ran_off_rmse"] > 3.0 * streams["dry_again_rmse"], f"poured water does not show, or does not run off: {streams}")
+
+splash = steps["splashes"]
+expect(splash["splash_rmse"] > 2.0 * splash["calm_rmse"], f"a crate that falls into the river throws up no water: {splash}")
+expect(splash["after_rmse"] < 0.6 * splash["splash_rmse"], f"the water thrown up does not come down again: {splash}")
+expect(splash["blast_rmse"] > 2.0 * splash["calm_rmse"], f"a blast in the river does not show: {splash}")
+expect(splash["river_moves_from_above"] and not splash["solved_from_above"], f"parcels are solved with nobody near, or the river stopped: {splash}")
 
 sea = steps["sea"]
 expect(sea["solved_at_sea"] and not sea["solved_from_afar"], f"the waves are not solved where they are seen, or are where they are not: {sea}")

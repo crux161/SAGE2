@@ -485,13 +485,20 @@ if(SAGE2_BUILD_GRAPHICS AND SAGE2_SLANGC)
     add_test(NAME m9.ocean COMMAND ocean_vk_test "${SAGE2_SHADER_DIR}/sea_test.compute.spv" "${SAGE2_SHADER_DIR}/world_sea_rows.compute.spv" "${SAGE2_SHADER_DIR}/world_sea_columns.compute.spv"
         "${SAGE2_SHADER_DIR}/world_sea_surface.compute.spv" "${SAGE2_SHADER_DIR}/world_sea_slopes.compute.spv" "${SAGE2_SHADER_DIR}/world_sea_texels.compute.spv")
     set_tests_properties(m9.ocean PROPERTIES LABELS m9 ENVIRONMENT "${SAGE2_WINDOW_ENV}" TIMEOUT 60)
-    add_executable(near_water_vk_test near_water_vk_test.cpp "${PROJECT_SOURCE_DIR}/engine/src/render/near_water.cpp" "${PROJECT_SOURCE_DIR}/engine/src/render/render_graph.cpp" $<TARGET_OBJECTS:sea_world>)
+    add_executable(near_water_vk_test near_water_vk_test.cpp "${PROJECT_SOURCE_DIR}/engine/src/render/near_water.cpp" "${PROJECT_SOURCE_DIR}/engine/src/render/near_spray.cpp" "${PROJECT_SOURCE_DIR}/engine/src/render/render_graph.cpp" $<TARGET_OBJECTS:sea_world>)
     add_dependencies(near_water_vk_test sage2_shaders)
     target_link_libraries(near_water_vk_test PRIVATE volk::volk GPUOpen::VulkanMemoryAllocator ${CMAKE_DL_LIBS} Threads::Threads)
     target_compile_definitions(near_water_vk_test PRIVATE SAGE2_WITH_GRAPHICS VMA_STATIC_VULKAN_FUNCTIONS=0 VMA_DYNAMIC_VULKAN_FUNCTIONS=1 SAGE2_VULKAN_LIBRARY="${SAGE2_VULKAN_LIBRARY}")
     add_test(NAME m9.near-water COMMAND near_water_vk_test "${SAGE2_SHADER_DIR}/near_test_prepare.compute.spv" "${SAGE2_SHADER_DIR}/near_test_push.compute.spv" "${SAGE2_SHADER_DIR}/near_test_flow.compute.spv"
         "${SAGE2_SHADER_DIR}/near_test_show.compute.spv" "${SAGE2_SHADER_DIR}/near_test_slopes.compute.spv")
     set_tests_properties(m9.near-water PROPERTIES LABELS m9 ENVIRONMENT "${SAGE2_WINDOW_ENV}" TIMEOUT 60)
+    set(SAGE2_SPRAY_SPV)
+    foreach(pass born args clear step link press shift settle land)
+        list(APPEND SAGE2_SPRAY_SPV "${SAGE2_SHADER_DIR}/spray_test_${pass}.compute.spv")
+    endforeach()
+    add_test(NAME m9.near-spray COMMAND near_water_vk_test "${SAGE2_SHADER_DIR}/near_test_prepare.compute.spv" "${SAGE2_SHADER_DIR}/near_test_push.compute.spv" "${SAGE2_SHADER_DIR}/near_test_flow.compute.spv"
+        "${SAGE2_SHADER_DIR}/near_test_show.compute.spv" "${SAGE2_SHADER_DIR}/near_test_slopes.compute.spv" ${SAGE2_SPRAY_SPV})
+    set_tests_properties(m9.near-spray PROPERTIES LABELS m9 ENVIRONMENT "${SAGE2_WINDOW_ENV}" TIMEOUT 60)
     list(APPEND SAGE2_M9_TESTS near_water_vk_test volume_fog_vk_test air_grid_vk_test finish_vk_test clouds_vk_test ocean_vk_test)
     add_test(NAME m9.air-grid COMMAND air_grid_vk_test "${SAGE2_SHADER_DIR}/air_test_move.compute.spv" "${SAGE2_SHADER_DIR}/world_air_gather.compute.spv"
         "${SAGE2_SHADER_DIR}/world_air_solve.compute.spv" "${SAGE2_SHADER_DIR}/world_air_settle.compute.spv")

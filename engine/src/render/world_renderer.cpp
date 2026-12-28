@@ -613,6 +613,7 @@ bool WorldRenderer::plan_near(const Frame& frame, WorldPos eye, WorldPos origin)
     wet = wet || (f.time >= near_poured_ && f.time - near_poured_ < 600.0); // the ground drinks 1 m in some 40 minutes, but it spreads
     const double height = eye.y - std::max(frame.world->sample_surface(eye).height, world::kSeaLevel);
     f.runs = wet && height < 90.0 && frame.fields->settings().cosmetic_fields != 0;
+    if (height < kSprayReach) f.foci = {&eye, 1}; // one viewer so far; the solver takes several
     const auto* keys = static_cast<const std::int32_t*>(surface_keys_.mapped);
     const auto tile = [](double v) { return static_cast<std::int32_t>(std::floor(v / (world::kSurfaceTexel[0] * world::kSurfaceTileTexels))); };
     for (std::int32_t z = tile(eye.z - kNearHalf - 2.0); f.runs && z <= tile(eye.z + kNearHalf + 2.0); ++z)
@@ -1074,7 +1075,7 @@ bool WorldRenderer::initialize(VkDevice device, const VolkDeviceTable* d, VmaAll
         s.d_->vkCmdDrawIndirect(cmd, s.args_.buffer, 16, 1, 16);
     };
     if (!bloom_.initialize(device, d, allocator, cache, spv.bloom) || !clouds_.initialize(device, d, allocator, cache, spv.clouds, sky_width, sky_height) || !ocean_.initialize(device, d, allocator, cache, spv.ocean) ||
-        !near_.initialize(device, d, allocator, cache, spv.near_water, light_layout_)) { destroy(); return false; }
+        !near_.initialize(device, d, allocator, cache, spv.near_water, light_layout_, spv.blended)) { destroy(); return false; }
     light_inputs_ = {};
     light_inputs_.set = light_set_; light_inputs_.cascades = cascades_;
     visbuf_.use_external_geometry(&geometry_);
@@ -1686,6 +1687,11 @@ Sage2Result WorldRenderer::record(RenderGraph& rg, const Frame& frame) {
     if (!plan_clouds(frame, eye, origin, delta, sun, u.sun_color)) return SAGE2_ERROR_CAPACITY;
     std::copy_n(clouds_.layer(), 4, u.cloud_layer); std::copy_n(clouds_.shadow(), 4, u.cloud_shadow);
     plan_fog(frame, eye, origin, delta, sun);
+    if (near_.sprays()) {
+        const auto at = world::to_render(eye, origin);
+        const float fov = math::resolve_fov_y_deg(cam.fov_y_deg, cam.focal_length_mm) * math::kDegToRad, aspect = static_cast<float>(frame.width) / static_cast<float>(std::max(1u, frame.height));
+        near_.spray().look({fog_view(at, cam.yaw_deg, cam.pitch_deg, fov, aspect), sun, cascades_, frame.width, frame.height});
+    }
     u.fog_volume[0] = kFogBegin; u.fog_volume[1] = kFogEnd; u.fog_volume[2] = std::log(kFogEnd / kFogBegin); u.fog_volume[3] = fog_run_ ? 1.0f : 0.0f;
     std::memcpy(uniforms_.mapped, &u, sizeof u);
     (void)vmaFlushAllocation(allocator_, uniforms_.alloc, 0, VK_WHOLE_SIZE);
@@ -1862,6 +1868,10 @@ Sage2Result WorldRenderer::record(RenderGraph& rg, const Frame& frame) {
     std::uint32_t draws = 0;
     Sage2Result r = visbuf_.record_frame(rg, *frame.staging, frame.serial, frame.width, frame.height, cam, atmo, frame.post, frame.sky, frame.aerial,
                                                frame.post_view, frame.sky_view, frame.aerial_view, frame.sampler, draws, &lighting_, frame.exposure_ev);
+    if (r == SAGE2_OK && light.debug_mode == 0u && near_.sprays()) {
+        const std::pair<GraphResourceId, GraphAccess> reads[4] = {{rg_csm, GraphAccess::DepthSampledComputeRead}, {clouds_.rg_shadow, GraphAccess::ComputeSampledRead}, {clouds_.rg_dome, GraphAccess::ComputeSampledRead}, {light_inputs_.rg_fog, GraphAccess::ComputeSampledRead}};
+        if (!near_.spray().draw(rg, light_set_, reads, lighting_.rg_distance(), lighting_.distance_view(), frame.sky, frame.sky_view, frame.post, frame.post_view)) r = SAGE2_ERROR_CAPACITY;
+    }
     if (r == SAGE2_OK && light.debug_mode == 0u) r = bloom_.record(rg, frame.post, frame.post_view, frame.width, frame.height, frame.exposure_ev, frame.bloom_gain, frame.bloom_knee);
     (void)rg.export_resource(rg_csm, GraphAccess::DepthSampledComputeRead);
     clouds_.release(rg);

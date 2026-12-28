@@ -4,6 +4,10 @@
 //   - no water is lost or made: not by waves, not at wet and dry edges, not by bodies
 //   - a breaking dam follows Stoker's exact solution
 //   - a river fed at one end carries the discharge and stands at the level that engine/src/world/river_flow.cpp gives
+// Given the shaders of the near field as well, it tests that instead:
+//   - parcels thrown up follow the exact parabola, parcels squeezed together come apart without being shot away
+//   - what leaves the grid as parcels and what comes back is the same water, also when there are more than fit
+//   - nobody near, nothing thrown; and once nobody is near, all of it comes down and no pass is left
 #include "render/near_water.hpp"
 #include "check.h"
 #define VMA_IMPLEMENTATION
@@ -76,7 +80,8 @@ constexpr std::size_t kSide = kNearSide, kCells = kSide * kSide;
 } // namespace
 
 int main(int argc, char** argv) {
-    CHECK(argc == 6);
+    CHECK(argc == 6 || argc == 15);
+    const bool sprays = argc == 15;
     auto get_proc = load_vk_proc();
     CHECK(get_proc != nullptr);
     volkInitializeCustom(get_proc);
@@ -246,8 +251,12 @@ int main(int argc, char** argv) {
     };
 
     const std::vector<std::uint32_t> code[5] = {spirv(argv[1]), spirv(argv[2]), spirv(argv[3]), spirv(argv[4]), spirv(argv[5])};
+    std::vector<std::uint32_t> more[9];
+    for (int i = 0; sprays && i < 9; ++i) more[i] = spirv(argv[6 + i]);
+    const NearSprayShadersSpv thrown{more[0], more[1], more[2], more[3], more[4], more[5], more[6], more[7], more[8], {}, {}, {}};
     NearWater water;
-    CHECK(water.initialize(device, &d, allocator, VK_NULL_HANDLE, {code[0], code[1], code[2], code[3], code[4]}, VK_NULL_HANDLE));
+    CHECK(water.initialize(device, &d, allocator, VK_NULL_HANDLE, {code[0], code[1], code[2], code[3], code[4], thrown}, VK_NULL_HANDLE));
+    CHECK(water.spray().ready() == sprays);
     Shared depths = shared(kCells * sizeof(Vec4), VK_BUFFER_USAGE_TRANSFER_DST_BIT), grounds = shared(kCells * sizeof(Cell), VK_BUFFER_USAGE_TRANSFER_DST_BIT);
     std::uint64_t serial = 0;
     const auto frame = [&](const NearFrame& f) {
@@ -255,7 +264,9 @@ int main(int argc, char** argv) {
         RenderGraph rg; rg.attach_vulkan(device, &d, allocator, props.limits.timestampPeriod);
         water.record(rg, VK_NULL_HANDLE, {});
         water.release(rg);
-        CHECK(rg.compile(serial) == SAGE2_OK);
+        const auto made = rg.compile(serial);
+        if (made != SAGE2_OK) std::printf("graph: %s\n", rg.last_error().c_str());
+        CHECK(made == SAGE2_OK);
         submit([&] { CHECK(rg.execute(++serial, cmd) == SAGE2_OK); });
     };
     std::vector<Vec4> s(kCells); std::vector<Cell> cells(kCells);
@@ -279,6 +290,149 @@ int main(int argc, char** argv) {
     };
     const auto run = [&](NearFrame& f, double seconds) { for (int i = 0; i < static_cast<int>(seconds * 60.0 + 0.5); ++i) { f.time += 1.0 / 60.0; frame(f); } time = f.time; };
 
+    if (sprays) {
+        using sage2::world::FieldBus; using sage2::world::WorldPos;
+        struct Drop { float at[3], age, speed[3], seed, dense, pad[3]; };
+        static_assert(sizeof(Drop) == 48);
+        Shared list = shared(kSprayDrops * sizeof(Drop), VK_BUFFER_USAGE_TRANSFER_DST_BIT), numbers = shared(64, VK_BUFFER_USAGE_TRANSFER_DST_BIT), given = shared(kCells * 16, VK_BUFFER_USAGE_TRANSFER_DST_BIT);
+        std::vector<Drop> out; std::uint32_t born = 0, landed = 0; double owed = 0;
+        const auto watch = [&] { // the grid, what is out, and what was handed back but not yet poured in
+            look();
+            submit([&] {
+                const VkBufferCopy a{0, 0, kSprayDrops * sizeof(Drop)}, b{0, 0, 64}, c{0, 0, kCells * 16};
+                d.vkCmdCopyBuffer(cmd, water.spray().drops(), list.buffer, 1, &a); d.vkCmdCopyBuffer(cmd, water.spray().args(), numbers.buffer, 1, &b); d.vkCmdCopyBuffer(cmd, water.back(), given.buffer, 1, &c);
+                VkMemoryBarrier2 mb{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2}; mb.srcStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT; mb.srcAccessMask = VK_ACCESS_2_MEMORY_WRITE_BIT; mb.dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT; mb.dstAccessMask = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT;
+                VkDependencyInfo dep{VK_STRUCTURE_TYPE_DEPENDENCY_INFO}; dep.memoryBarrierCount = 1; dep.pMemoryBarriers = &mb;
+                d.vkCmdPipelineBarrier2(cmd, &dep);
+            });
+            const auto* n = static_cast<const std::uint32_t*>(numbers.mapped);
+            born = n[13]; landed = n[14];
+            CHECK(n[10] <= kSprayDrops && n[7] == n[10] && n[0] == (n[10] + 63) / 64);
+            out.resize(n[10]); std::memcpy(out.data(), list.mapped, n[10] * sizeof(Drop));
+            owed = 0; for (std::size_t i = 0; i < kCells; ++i) owed += static_cast<const std::int32_t*>(given.mapped)[i * 4];
+        };
+        const auto all = [&] { return volume() + (static_cast<double>(out.size()) + owed) * kSprayVolume; };
+        const auto densest = [&] { // 1 = as close as water is; the solver's own kernel, summed here over every pair
+            const double h = kSprayWidth * 2.4, k = 315.0 / (64.0 * kPi * std::pow(h, 9.0)) * kSprayVolume; double most = 0;
+            for (const auto& a : out) {
+                double sum = 0;
+                for (const auto& b : out) { double r2 = 0; for (int i = 0; i < 3; ++i) { const double g = double{a.at[i]} - double{b.at[i]}; r2 += g * g; } if (r2 < h * h) sum += k * std::pow(h * h - r2, 3.0); }
+                most = std::max(most, sum);
+            }
+            return most;
+        };
+        const std::vector<WorldPos> here{{0.0, 1.0, 0.0}};
+        { // 1. Free flight: 1000 parcels, thrown up at 8 m/s and along at 3, no air.
+            auto f = scene(0, 0, 0, 0); f.foci = here; f.spray_wind[2] = f.spray_wind[3] = 0.0f;
+            frame(f);
+            f.spray_fixture[0] = 1000; f.spray_fixture[1] = 8; f.spray_fixture[2] = 3; f.spray_fixture[3] = 1.02f;
+            f.time += 1.0 / 60.0; frame(f); f.spray_fixture[0] = 0;
+            for (int i = 1; i < 60; ++i) { f.time += 1.0 / 60.0; frame(f); }
+            time = f.time; watch();
+            CHECK(out.size() == 1000);
+            double x = 0, y = 0, vy = 0; for (const auto& a : out) { x += double{a.at[0]} / 1000; y += double{a.at[1]} / 1000; vy += double{a.speed[1]} / 1000; }
+            std::printf("free flight: after 1 s at (%.4f, %.4f), exactly (3, %.4f); falling at %.4f, exactly %.4f\n", x, y, 3.0 + 8.0 - 0.5 * 9.81, vy, 8.0 - 9.81);
+            CHECK(std::abs(x - 3.0) < 0.01 && std::abs(y - (11.0 - 4.905)) < 0.01 && std::abs(vy + 1.81) < 0.01);
+            run(f, 4.0); watch(); look();
+            std::printf("landed: %u of %u; the ground holds %.6f m^3, thrown were %.6f\n", landed, born, volume(), 1000 * kSprayVolume);
+            CHECK(out.empty() && std::abs(volume() - 1000 * kSprayVolume) < 1e-5);
+        }
+        { // 2. A cube squeezed to nearly three times the density of water.
+            auto f = scene(0, 0, 0, 0); f.foci = here; f.spray_wind[2] = f.spray_wind[3] = 0.0f;
+            frame(f);
+            f.spray_fixture[0] = 1000; f.spray_fixture[1] = 6; f.spray_fixture[2] = 0; f.spray_fixture[3] = 0.72f;
+            f.time += 1.0 / 60.0; frame(f); f.spray_fixture[0] = 0; watch();
+            const double before = densest();
+            for (int i = 1; i < 40; ++i) { f.time += 1.0 / 60.0; frame(f); }
+            time = f.time; watch();
+            double fastest = 0; for (const auto& a : out) fastest = std::max(fastest, std::hypot(double{a.speed[0]}, double{a.speed[2]}, double{a.speed[1]} - (6.0 - 9.81 * 40.0 / 60.0)));
+            std::printf("squeezed: density %.2f at first, %.2f after 0.67 s; none leaves the middle faster than %.2f m/s\n", before, densest(), fastest);
+            CHECK(before > 1.8 && densest() < 1.2 && fastest < 2.0);
+            run(f, 4.0);
+        }
+        FieldBus::Swimmer body{7, {0.0, 0.0, 0.0}, 0.6f, 0.0f, {0.0f, -6.0f, 0.0f}};
+        const auto plunge = [&](NearFrame& f, int frames, auto&& each) { // in at 6 m/s, 1.2 m deep, and it stays there
+            for (int i = 0; i < frames; ++i) {
+                body.sunk = std::min(1.2f, 0.1f * static_cast<float>(i + 1)); body.velocity.y = body.sunk < 1.2f ? -6.0f : 0.0f; body.at.y = 1.5 - double{body.sunk};
+                f.swimmers = {&body, 1}; f.time += 1.0 / 60.0; frame(f); each(i);
+            }
+            time = f.time;
+        };
+        { // 3. A body falls into 1.5 m of water in a walled basin.
+            auto f = scene(1, 0, 0, 0); f.has_sea = true; f.sea = 1.5; f.foci = here;
+            run(f, 0.5); watch(); const double before = all();
+            CHECK(out.empty() && born == 0); // calm water throws nothing up
+            double worst = 0, high = 0; std::size_t most = 0;
+            plunge(f, 240, [&](int i) {
+                if (i % 6) return;
+                watch(); worst = std::max(worst, std::abs(all() - before - 0.0)); most = std::max(most, out.size());
+                for (const auto& a : out) { high = std::max(high, double{a.at[1]} - 1.5); for (float v : a.at) CHECK(std::isfinite(v)); }
+            });
+            std::printf("plunge: %u parcels in all, %zu at once, up to %.2f m high; %u back after 4 s; %.1f m^3 of water, off by %.4f at most\n", born, most, high, landed, before, worst);
+            CHECK(most > 150 && born == landed && out.empty() && high > 0.6 && high < 4.0);
+            CHECK(worst < before * 2e-3);
+        }
+        { // 3b. The splash does not depend on the frame rate: at 480 a second most frames have no step, and the clock may even stand still.
+            std::uint32_t thrown[3]{};
+            for (int k = 0; k < 3; ++k) {
+                auto f = scene(1, 0, 0, 0); f.has_sea = true; f.sea = 1.5; f.foci = here;
+                run(f, 0.2);
+                const int parts = k == 0 ? 1 : 8;
+                for (int i = 0; i < 12 * parts; ++i) {
+                    body.sunk = std::min(1.2f, 0.1f * static_cast<float>(i + 1) / static_cast<float>(parts)); body.velocity.y = -6.0f; body.at.y = 1.5 - double{body.sunk};
+                    f.swimmers = {&body, 1}; if (k < 2) f.time += 1.0 / (60.0 * parts);
+                    frame(f);
+                }
+                body.velocity.y = 0.0f;
+                for (int i = 0; i < 6; ++i) { f.time += 1.0 / 60.0; frame(f); }
+                time = f.time; watch(); thrown[k] = born;
+            }
+            std::printf("frame rate: %u parcels at 60 a second, %u at 480, %u with the clock standing still\n", thrown[0], thrown[1], thrown[2]);
+            CHECK(thrown[0] > 150);
+            for (int k = 1; k < 3; ++k) CHECK(thrown[k] > thrown[0] * 3 / 4 && thrown[k] < thrown[0] * 5 / 4);
+        }
+        { // 4. The same with the only viewer 60 m away, and with a second one beside it.
+            const std::vector<WorldPos> away{{40.0, 1.0, 45.0}}, two{{40.0, 1.0, 45.0}, {3.0, 1.0, 0.0}};
+            for (const auto* who : {&away, &two}) {
+                auto f = scene(1, 0, 0, 0); f.has_sea = true; f.sea = 1.5; f.foci = *who;
+                run(f, 0.2); plunge(f, 20, [](int) {}); watch();
+                std::printf("%zu viewers: %u parcels\n", who->size(), born);
+                CHECK(who->size() == 1 ? born == 0 : born > 150);
+                if (who->size() == 2) { // 5. Everybody leaves: it comes down, and then nothing runs any more.
+                    f.foci = {}; CHECK(water.sprays());
+                    run(f, 4.5); watch(); CHECK(out.empty() && born == landed);
+                    run(f, 1.5);
+                    CHECK(!water.sprays() && water.runs());
+                }
+            }
+        }
+        { // 6. More than fits: blasts all over the place.
+            auto f = scene(1, 0, 0, 0); f.has_sea = true; f.sea = 1.5; f.foci = here;
+            run(f, 0.2); watch(); const double before = all();
+            std::vector<FieldBus::Source> blasts;
+            for (int i = 0; i < 25; ++i) { FieldBus::Source b; b.impulse.position = {-12.0 + 6.0 * (i % 5), 1.5, -12.0 + 6.0 * (i / 5)}; b.impulse.radius_m = 4.0f; b.impulse.outward_mps = 9.0f; b.impulse.duration_s = 0.3f; b.left = 0.3f; blasts.push_back(b); }
+            std::size_t most = 0; std::vector<double> t;
+            for (int i = 0; i < 40; ++i) { f.sources = i < 12 ? std::span<const FieldBus::Source>{blasts} : std::span<const FieldBus::Source>{}; f.time += 1.0 / 60.0; frame(f); if (i >= 6 && i < 26) t.push_back(wall); if (i % 4 == 3) { watch(); most = std::max(most, out.size()); } }
+            time = f.time; std::sort(t.begin(), t.end());
+            const double full = t[t.size() / 2];
+            run(f, 5.0); watch();
+            std::printf("blasts: %zu parcels at once of %u, %u in all, %u back; water off by %.4f of %.1f m^3; %.2f ms for the grid and the parcels\n", most, kSprayDrops, born, landed, all() - before, before, full);
+            CHECK(most > kSprayDrops * 9 / 10 && most <= kSprayDrops && born == landed + out.size() && born > 30000 && std::abs(all() - before) < 0.05);
+        }
+        { // 7. What it costs with nothing out, against the grid alone.
+            double cost[2]{};
+            for (int k = 0; k < 2; ++k) {
+                auto f = scene(1, 0, 0, 0); f.has_sea = true; f.sea = 0.35; if (k == 0) f.foci = here;
+                std::vector<double> t;
+                for (int i = 0; i < 160; ++i) { f.time += 1.0 / 60.0; frame(f); if (i >= 40) t.push_back(wall); }
+                time = f.time; std::nth_element(t.begin(), t.begin() + 60, t.end()); cost[k] = t[60];
+                CHECK(water.sprays() == (k == 0));
+            }
+            std::printf("GPU: %.2f ms while watching calm water, %.2f with nobody near\n", cost[0], cost[1]);
+            CHECK(cost[0] - cost[1] < 1.0);
+        }
+        for (Shared* b : {&list, &numbers, &given}) vmaDestroyBuffer(allocator, b->buffer, b->memory);
+    } else {
     { // 1. Ponds between hills in a walled basin, with the player walking away under them.
         auto f = scene(1, 0, 0, 0); f.has_sea = true; f.sea = 0.35;
         frame(f); look();
@@ -382,6 +536,7 @@ int main(int argc, char** argv) {
         }
         std::printf("GPU: %.2f ms with the water moving, %.2f without\n", cost[0], cost[1]);
         CHECK(cost[0] - cost[1] < 3.0);
+    }
     }
     (void)kPi;
     water.destroy();

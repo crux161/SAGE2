@@ -34,6 +34,7 @@ struct WorldShadersSpv {
     CloudShadersSpv clouds;
     OceanShadersSpv ocean;
     NearWaterShadersSpv near_water;
+    VkFormat blended{}; // of the picture, if things can be blended into it
 };
 
 // A scene entity drawn inside the world. rows are relative to the render origin.

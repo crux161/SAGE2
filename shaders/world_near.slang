@@ -12,16 +12,6 @@
 // only what differs from them. NEAR_FIXTURE replaces the world by simple shapes for tests/near_water_vk_test.cpp.
 #include "world_near.slangh"
 
-struct NearCell {
-    float ground, calm;      // y of the ground; depth of the calm water
-    float2 calm_flow;        // on the lower faces
-    float hold;              // how firmly the calm water is kept, share per step
-    float waves;             // share of the sea's own waves,
-    float2 heading;          // where its surf goes
-    float wave;              // and the height of the sea's waves here
-    uint solid;
-    uint2 pad;               // 48 bytes in all, kCellBytes in engine/src/render/near_water.cpp
-};
 [[vk::binding(0, 0)]] ConstantBuffer<NearUniforms> grid;
 [[vk::binding(1, 0)]] RWStructuredBuffer<float4> kept;  // depth, speed on the lower faces, foam; below zero where it is dry: how wet the ground still is
 [[vk::binding(2, 0)]] RWStructuredBuffer<float4> now;
@@ -29,6 +19,7 @@ struct NearCell {
 [[vk::binding(4, 0)]] RWStructuredBuffer<NearCell> cells;
 [[vk::binding(5, 0)]] RWStructuredBuffer<NearShown> shown;
 [[vk::binding(6, 0)]] [[vk::image_format("rgba16f")]] RWTexture2DArray<float4> pictures; // speed, foam, wet ground; slope
+[[vk::binding(9, 0)]] RWStructuredBuffer<int> back; // what the near field's parcels brought back in the last frame, see world_spray.slang
 
 static const float kG = 9.81, kFilm = 0.001, kDeep = 4.0; // waves are no faster than in 4 m of water, which keeps a step stable
 static const float kRiverEase = 0.25; // 1/s
@@ -98,7 +89,16 @@ void near_prepare_main(uint3 id : SV_DispatchThreadID) {
 
     int2 old = c + grid.shift.xy;
     float4 s = float4(cell.calm, cell.calm_flow, 0.0);
-    if (grid.shift.z != 0 && inside(old)) s = kept[at(old)];
+    if (grid.shift.z != 0 && inside(old)) {
+        s = kept[at(old)];
+        int from = at(old) * 4, parcels = back[from];
+        if (parcels > 0) { // they bring their momentum along, and foam
+            float more = float(parcels) * grid.bed.y;
+            s.yz = (s.yz * s.x + float2(back[from + 1], back[from + 2]) * (grid.bed.y / 256.0)) / max(s.x + more, 0.03);
+            s.x += more;
+            s.w = saturate(max(s.w, 0.0) + float(back[from + 3]) * (0.004 / 16.0));
+        }
+    }
 #ifdef NEAR_FIXTURE
     else if (grid.fixture.z > 0.0) s = float4(p.x < 0.0 ? grid.fixture.z : grid.fixture.w, 0.0, 0.0, 0.0);
 #endif

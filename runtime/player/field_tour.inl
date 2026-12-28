@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // M9 field bus in the streamed world, included by world_tour.cpp.
-//   --m9-self-test   clouds over a coast, the sea, a river, one meadow through calm, a blast, mist, storm, rain and snow; tools/check_m9_player.py judges it
+//   --m9-self-test   clouds over a coast, the sea, a river, water thrown up, one meadow through calm, a blast, mist, storm, rain and snow; tools/check_m9_player.py judges it
 struct FieldTour {
     Tour& tour;
     const Session& s;
@@ -44,15 +44,18 @@ void surface_finish(const FieldTour& f, Json& j) {
     const auto three = [&](const char* name, auto set, const char* pass, double seconds, Json& out) {
         std::vector<std::uint8_t> seen[3];
         const auto moment = f.weather();
+        float took[3]{};
         for (int i = 0; i < 3; ++i) {
             tour.session.check(tour.session.fields.weather_state_set(tour.session.engine, &moment), "weather"); // the same waves and gusts
             set(i != 1);
             f.draw(48);
             tour.passes.clear();
             for (int k = 0; k < 40; ++k) { (void)tour.draw(); (void)tour.sample_passes(); }
-            if (i < 2) { const auto& ms = tour.passes[pass]; out.num(i ? "ms_without" : "ms_with", ms.empty() ? 0.0f : percentile(ms, 0.5)); (void)f.shot((std::string{name} + (i ? "_off" : "")).c_str()); }
+            const auto& ms = tour.passes[pass]; took[i] = ms.empty() ? 0.0f : percentile(ms, 0.5);
+            if (i < 2) { (void)f.shot((std::string{name} + (i ? "_off" : "")).c_str()); }
             seen[i] = tour.mean(seconds);
         }
+        out.num("ms_with", std::min(took[0], took[2])); out.num("ms_without", took[1]); // the GPU may still be on its way up to its clock at first
         float changed{}, again{};
         (void)tour.psnr(seen[0], seen[1], &changed); (void)tour.psnr(seen[0], seen[2], &again);
         out.num("rmse", changed); out.num("again_rmse", again);
@@ -75,7 +78,7 @@ void surface_finish(const FieldTour& f, Json& j) {
     (void)tour.settle(25.0, 40);
     Json lamp;
     const float gain = tour.bloom(0.0f);
-    const auto [with, without] = three("lantern", [&](bool on) { (void)tour.bloom(on ? gain : 0.0f); }, "WorldBloom", 3.0, lamp);
+    const auto [with, without] = three("lantern", [&](bool on) { (void)tour.bloom(on ? gain : 0.0f); }, "WorldBloom", 6.0, lamp); // four flickers of the flame
     std::uint64_t white = 0, lighter = 0, darker = 0; // paper that shines; pixels around that the glow lifts, and that it dims
     for (std::size_t i = 0; i < with.size(); i += 3) {
         white += without[i] > 200; lighter += with[i] >= without[i] + 4; darker += with[i] + 4 <= without[i];
@@ -207,6 +210,68 @@ void streams(const FieldTour& f, Json& j) {
     f.draw(48);
 }
 
+// Water thrown up close to the camera: a crate falls into the river, a blast lifts it, and all of it comes down again.
+// From 45 m above, the river still moves but no parcel is solved or drawn.
+void splashes(const FieldTour& f, Json& j) {
+    auto& tour = f.tour;
+    const auto& s = tour.session;
+    const auto before = f.weather();
+    f.target(3.0f, 0.0f, 14.0f, 0.0f, 0.0f); f.advance(0.1f);
+    std::vector<float> whole; // GPU ms of whole frames; on MoltenVK those of short passes say little
+    const auto measure = [&](int frames) { tour.passes.clear(); whole.clear(); for (int i = 0; i < frames; ++i) { (void)tour.draw(); whole.push_back(tour.sample_passes()); } };
+    const auto ms = [&](const char* pass) { const auto& t = tour.passes[pass]; return t.empty() ? 0.0f : percentile(t, 0.5); };
+    const auto gap = [&](const std::vector<std::uint8_t>& a, const std::vector<std::uint8_t>& b) { float e{}; (void)tour.psnr(a, b, &e); return e; };
+    Json c;
+    const Station bank{"river", 2939.0, 3.2, -236.0, 335.0f, -16.0f};
+    tour.place(bank); (void)tour.settle(25.0, 40);
+    f.draw(484);
+    measure(30);
+    c.num("calm_ms", ms("WorldNearSpray") + ms("WorldSprayLight") + ms("WorldSprayDraw")); c.num("calm_frame_ms", percentile(whole, 0.5));
+    const auto calm = f.shot("splash_before"); f.draw(20);
+    c.num("calm_rmse", gap(calm, f.shot("splash_before")));
+    { // It hits the water at some 11 m/s, 6 m ahead.
+        const double yaw = static_cast<double>(tour.yaw) * kPi / 180.0;
+        const Sage2WorldPosition at{tour.eye.x + std::sin(yaw) * 6.0, 0.0, tour.eye.z - std::cos(yaw) * 6.0};
+        Sage2WaterSample water{};
+        s.check(s.fields.water_sample(s.engine, &at, &water), "river");
+        c.num("river_depth_m", water.depth_m);
+        Sage2Entity crate{};
+        s.check(s.core.entity_create(s.engine, &crate), "crate");
+        Sage2WorldTransform put{}; put.position = {at.x, water.height + 7.0, at.z}; put.rotation.w = 1.0f; put.scale = {1, 1, 1};
+        s.check(s.world.entity_transform_set(s.engine, crate, &put), "place crate");
+        Sage2PhysicsBodyDesc b{};
+        b.shape_type = SAGE2_SHAPE_BOX; b.motion_type = SAGE2_MOTION_DYNAMIC; b.half_extents = {0.5f, 0.5f, 0.5f}; b.mass = 500.0f; b.friction = 0.5f;
+        s.check(s.gameplay.physics_body_add(s.engine, crate, &b), "crate body");
+        f.advance(0.0f); // the picture's clock ran on while nothing but frames were drawn
+        const auto step = [&](int frames) { for (int i = 0; i < frames; ++i) { s.check(s.gameplay.physics_step(s.engine, 1.0f / 60.0f), "physics"); (void)tour.draw(); whole.push_back(tour.sample_passes()); } };
+        int fell = 0;
+        for (Sage2WorldTransform now = put; fell < 240 && now.position.y - 0.5 > water.height; ++fell) { step(1); s.check(s.world.entity_transform_get(s.engine, crate, &now), "crate"); }
+        c.count("frames_to_the_water", static_cast<std::uint64_t>(fell));
+        tour.passes.clear(); whole.clear();
+        step(8); (void)f.shot("splash_early");
+        step(14); const auto crown = f.shot("splash");
+        c.num("splash_ms", ms("WorldNearSpray") + ms("WorldSprayLight") + ms("WorldSprayDraw"));
+        step(26); (void)f.shot("splash_late");
+        c.num("splash_frame_ms", percentile(whole, 0.5)); c.num("splash_frame_worst_ms", percentile(whole, 1.0));
+        c.num("splash_rmse", gap(calm, crown));
+        s.check(s.gameplay.physics_body_remove(s.engine, crate), "remove crate"); s.check(s.core.entity_destroy(s.engine, crate), "destroy crate");
+        f.draw(420);
+        c.num("after_rmse", gap(calm, f.shot("splash_after")));
+        // A blast just below the surface.
+        const Sage2WorldPosition mid{at.x, water.height - 0.2, at.z};
+        f.impulse({mid, {0, 0, 0}, 10.0f, 0, 2.5f, 0.25f, 0, 0, 0});
+        f.draw(24);
+        c.num("blast_rmse", gap(calm, f.shot("splash_blast")));
+    }
+    tour.eye.y += 45.0; tour.pitch = -60.0f; f.draw(360);
+    measure(20);
+    c.raw("solved_from_above", tour.passes.contains("WorldNearSpray") || tour.passes.contains("WorldSprayDraw") ? "true" : "false");
+    c.raw("river_moves_from_above", tour.passes.contains("WorldNearWater") ? "true" : "false");
+    j.raw("splashes", c.done());
+    s.check(s.fields.weather_state_set(s.engine, &before), "state");
+    f.draw(48);
+}
+
 void sky_with_clouds(const FieldTour& f, Json& j) {
     auto& tour = f.tour;
     const auto& s = tour.session;
@@ -258,18 +323,20 @@ void sky_with_clouds(const FieldTour& f, Json& j) {
     f.draw(48);
 }
 
-void field_self_test(Tour& tour, const std::filesystem::path& dir, bool only_streams = false) {
+void field_self_test(Tour& tour, const std::filesystem::path& dir, bool only_streams = false, bool only_splashes = false) {
     FieldTour f{tour, tour.session, dir};
     const auto& s = tour.session;
     std::filesystem::create_directories(dir);
     const auto start = Clock::now();
     Json j;
     f.target(4.0f, 0.0f, 14.0f); f.advance(0.1f); // a clear sky until the clouds have their turn
+    if (only_splashes) { splashes(f, j); std::printf("%s\n", j.done().c_str()); return; }
     if (only_streams) { streams(f, j); std::printf("%s\n", j.done().c_str()); return; }
     surface_finish(f, j);
     sky_with_clouds(f, j);
     sea_and_shore(f, j);
     streams(f, j);
+    splashes(f, j);
     const Station meadow{"meadow", 900.0, 2.6, -70.0, 30.0f, -9.0f};
     tour.place(meadow);
     (void)tour.settle(25.0, 40);

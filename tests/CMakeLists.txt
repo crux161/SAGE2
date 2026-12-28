@@ -534,7 +534,8 @@ if(TARGET finish_vk_test AND NOT MSVC) # engine sources and Vulkan structs, afte
     target_compile_options(ocean_vk_test PRIVATE -Wno-missing-field-initializers -Wno-unused-parameter -Wno-unused-variable -Wno-unused-private-field)
     target_compile_options(clouds_vk_test PRIVATE -Wno-missing-field-initializers -Wno-unused-parameter -Wno-unused-variable -Wno-unused-private-field)
 endif()
-set_tests_properties(m9.weather m9.fields-abi m9.sea m9.rivers m9.hangings PROPERTIES LABELS m9 TIMEOUT 120)
+set_tests_properties(m9.weather m9.fields-abi m9.sea m9.hangings PROPERTIES LABELS m9 TIMEOUT 120)
+set_tests_properties(m9.rivers PROPERTIES LABELS m9 TIMEOUT 600) # three worlds, also under the sanitizers
 
 # M7 Toggleable Hybrid Lighting, Shadows, Temporal Pipeline (SVGF + TAA/TAAU) & RT GI tests
 add_executable(hybrid_lighting_test hybrid_lighting_test.cpp "${PROJECT_SOURCE_DIR}/engine/src/render/hybrid_lighting.cpp")

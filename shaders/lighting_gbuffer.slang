@@ -658,14 +658,22 @@ void sea_material(float3 ray_d, float3 sp, float t, float behind, float3 bottom,
     RiverHere river = river_at(sp.xz);
     float in_grid = near_share(sp.xz);
     WaterLevel level = water_level(sp.xz, river, in_grid);
-    WaterHere here = water_here(sp.xz, has_bottom ? max(sp.y - bottom.y, 0.0) : 1.0, river, in_grid);
+    float over_bed = has_bottom ? max(sp.y - bottom.y, 0.0) : 1.0;
+    WaterHere here = water_here(sp.xz, over_bed, river, in_grid);
     float own = 1.0 - level.waves, speed = length(here.flow);
     float2 ride_a = sp.xz, ride_b = sp.xz; float ride = 0.0;
     if (speed > 0.02) flow_places(sp.xz, here.flow, ride_a, ride_b, ride);
     q.slope = q.slope * level.waves + here.slope;
     if (own > 0.0) {
         float seen = detail_fade(t, 0.35);
-        if (seen > 0.0) q.slope += lerp(stream_ripples(ride_a, speed), stream_ripples(ride_b, speed), ride) * (own * seen * (0.25 + 0.75 * saturate(speed)));
+        if (seen > 0.0) q.slope += lerp(stream_ripples(ride_a, speed), stream_ripples(ride_b, speed), ride) * (own * seen * (0.18 + 0.82 * saturate(speed * 0.42)));
+        // Rapids: humps that stand over the stones while the water runs through them, and foam behind them.
+        float broken = river_broken(river, over_bed);
+        if (broken > 0.0) {
+            float hump = detail_fade(t, 1.2);
+            q.slope += (wnoise_sloped(sp.xz + 17.0, 150).yz * 0.16 + wnoise_sloped(sp.zx - 9.0, 410).zy * 0.05) * (broken * hump);
+            here.foam += broken * lerp(0.24, smoothstep(0.38, 0.74, wfbm(sp.xz + 3.0, 110)) * 0.62, hump);
+        }
         q.rough = lerp(q.rough, 0.0006 + 0.010 * (1.0 - seen), own);
     }
     q.white *= level.waves; q.wash = q.wash * level.waves + here.foam;

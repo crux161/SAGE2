@@ -1021,7 +1021,7 @@ void Generator::scatter(const NodeDesc& node, const OverrideSet& overrides, Node
             const Stratum stratum = kSpeciesForm[p.species].stratum;
             if (level == 2 ? stratum > lowest : stratum != lowest) continue;
             const auto si = static_cast<std::size_t>((p.x - tx * kGrowthTile + kGrowthApron) / kGrowthLattice + 0.5), sj = static_cast<std::size_t>((p.z - tz * kGrowthTile + kGrowthApron) / kGrowthLattice + 0.5);
-            const double sink = sites[sj * kGrowthSide + si].slope * 0.05 * std::min<double>(p.height, 8.0);
+            const double sink = sites[sj * kGrowthSide + si].slope * (0.04 + 0.05 * std::min<double>(p.height, 8.0));
             const auto s = sample(p.x, p.z, overrides);
             // The simulation saw all this only every 4 m. The last word is at the plant's own foot.
             if (s.road_distance < 6.0f || s.height < 1.5 || kept_clear(p.x, p.z) || built_on(p.x, s.height, p.z) || unit(mix(p.hash + 81u)) >= kept(p.x, p.z, s.cover)) continue;

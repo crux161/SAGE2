@@ -139,6 +139,10 @@ void sea_and_shore(const FieldTour& steady, Json& j) {
     f.draw(48);
 }
 
+// Where the river of the player's own world (its seed is in world_tour.cpp) runs over a riffle, looking up it.
+const Station kRiffle{"river", 2947.0, 3.2, -239.0, 325.0f, -16.0f};
+// And one of its pools, where little moves by itself.
+const Station kPool{"pool", 2896.0, 3.2, -425.0, 346.0f, -16.0f};
 // Water around the player: a river that moves, carries a crate and shows its wake, water poured on a slope that runs off
 // and leaves wet ground, and none of the work where no water is near.
 void streams(const FieldTour& f, Json& j) {
@@ -150,7 +154,7 @@ void streams(const FieldTour& f, Json& j) {
     const auto look = [&](const Station& at) { tour.place(at); (void)tour.settle(25.0, 40); };
     const auto gap = [&](const std::vector<std::uint8_t>& a, const std::vector<std::uint8_t>& b) { float e{}; (void)tour.psnr(a, b, &e); return e; };
     Json c;
-    look({"river", 2939.0, 3.2, -236.0, 335.0f, -16.0f});
+    look(kRiffle);
     f.draw(480); // the water finds its way round the boulders before it is shown
     c.raw("solved_at_the_river", runs() ? "true" : "false");
     const auto at_river = tour.passes["WorldNearWater"], drawn = tour.passes["M7GBufferMotion"];
@@ -160,7 +164,8 @@ void streams(const FieldTour& f, Json& j) {
     c.num("moved_rmse", gap(first, f.shot("river")));
     { // A crate thrown in 12 m up the river comes down past the camera.
         Sage2WaterSample water{};
-        const Sage2WorldPosition at{2934.5, 0.0, -248.0};
+        const double up = static_cast<double>(kRiffle.yaw) * kPi / 180.0;
+        const Sage2WorldPosition at{kRiffle.x + std::sin(up) * 12.0, 0.0, kRiffle.z - std::cos(up) * 12.0};
         s.check(s.fields.water_sample(s.engine, &at, &water), "river");
         Sage2Entity crate{};
         s.check(s.core.entity_create(s.engine, &crate), "crate");
@@ -222,8 +227,7 @@ void splashes(const FieldTour& f, Json& j) {
     const auto ms = [&](const char* pass) { const auto& t = tour.passes[pass]; return t.empty() ? 0.0f : percentile(t, 0.5); };
     const auto gap = [&](const std::vector<std::uint8_t>& a, const std::vector<std::uint8_t>& b) { float e{}; (void)tour.psnr(a, b, &e); return e; };
     Json c;
-    const Station bank{"river", 2939.0, 3.2, -236.0, 335.0f, -16.0f};
-    tour.place(bank); (void)tour.settle(25.0, 40);
+    tour.place(kPool); (void)tour.settle(25.0, 40);
     f.draw(484);
     measure(30);
     c.num("calm_ms", ms("WorldNearSpray") + ms("WorldSprayLight") + ms("WorldSprayDraw")); c.num("calm_frame_ms", percentile(whole, 0.5));

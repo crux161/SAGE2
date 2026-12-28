@@ -18,7 +18,7 @@
 
 namespace sage2::world {
 
-inline constexpr std::uint32_t kGeneratorVersion = 12;
+inline constexpr std::uint32_t kGeneratorVersion = 13;
 inline constexpr std::uint32_t kBiomes = SAGE2_BIOME_COUNT;
 inline constexpr double kWorldMinX = -2048.0, kWorldMaxX = 12288.0, kWorldMinZ = -4096.0, kWorldMaxZ = 4096.0;
 inline constexpr double kSeaLevel = 0.0;

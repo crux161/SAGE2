@@ -259,7 +259,10 @@ void near_show_main(uint3 id : SV_DispatchThreadID) {
             if (now[at(k)].x > kFilm && cells[at(k)].solid == 0u) { sum += cells[at(k)].ground + now[at(k)].x; count += 1.0; }
         }
         if (cell.solid != 0u) o.surface = count > 0.0 ? sum / count : cell.ground + s.x;
-        else if (count == 0.0) o.surface = cell.ground - 0.5;
+        else if (count == 0.0) { // on a steep bank the ground that is drawn may lie a metre and more under the one that is known here
+            float rises = abs(cells[at(near_edge(c + int2(1, 0)))].ground - cells[at(near_edge(c - int2(1, 0)))].ground) + abs(cells[at(near_edge(c + int2(0, 1)))].ground - cells[at(near_edge(c - int2(0, 1)))].ground);
+            o.surface = cell.ground - 0.5 - 4.0 * saturate(rises / grid.corner.z - 0.7);
+        }
         else {
             // A front that stands above dry ground ends part of the way there: further the more water lies around, or its edge would show the cells.
             float over = max(sum / count - cell.ground + 0.01, 0.0);

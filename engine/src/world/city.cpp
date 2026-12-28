@@ -535,7 +535,8 @@ CitySite CityPlan::settle(const CityPiece& p, const Generator& g, const std::vec
         break;
     case CityPiece::Curtain:
         // On a step of the terraces it stands on the lower side: tall enough to look over the upper one.
-        out.p.y = std::min(std::max(out.low, out.high - 10.0), out.low + 6.5);
+        // It reaches 8 m down. On a cliff the coarse ground of a distance may lie some metres below the real one.
+        out.p.y = std::min(std::max(out.low, out.high - 10.0), out.low + 6.5 - std::clamp(0.15 * (range - 10.0), 0.0, 3.0));
         out.built = range < (p.mesh == kPropBastion ? 32.0 : 23.0);
         break;
     case CityPiece::Tower:

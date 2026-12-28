@@ -67,11 +67,14 @@ A `river NAME` cuts a bed into the blended ground before erosion. A world has at
 
 | Entry | Values |
 | --- | --- |
-| `width`, `depth`, `banks` | of the bed, 4 to 200 m; from its middle up to its edge, 1 to 50 m; from its edge to untouched ground, 8 to 600 m |
+| `width`, `depth`, `banks` | of the bed on average, 4 to 200 m; from its middle up to its edge, 1 to 50 m; from its edge to untouched ground, 8 to 600 m |
 | `point = x, z, bed;` | 2 to 64 of them from the source down, at least 32 m apart; `bed` is the height of its middle and never rises |
 
-The bed follows a smooth curve through the points and only ever lowers the ground. Gravel bars rise in it to just
-above the water, on alternate sides and always on the inside of bends, but not where it falls more than some 4 m in 100. Erosion leaves it alone.
+The bed winds about a smooth curve through the points, by up to one width to either side, and only ever lowers the ground.
+Where exactly it runs depends on the world's seed, so do not place things in the water by hand: ask
+`Sage2FieldsApi.water_sample`. It is 0.70 to 1.45 times as wide as `width`: broad and shallow on the riffles, narrower in the
+pools, which lie on the outside of its bends. Gravel bars rise to just above the water on the inside. All of this fades where
+the bed falls more than some 3 m in 100 and is nearly gone at 6 in 100. Erosion leaves the bed alone.
 The road crosses it on a bridge if the cut is deep enough. Water runs in it, 24 m³/s in a bed 22 m wide and more
 in a wider one: how deep and how fast follows from the ground's real cross-section and its fall, and at the sea
 the river backs up to sea level. It starts below any stretch longer than some 40 m whose banks do not hold it. A graph dresses the bed

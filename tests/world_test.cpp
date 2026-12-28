@@ -13,6 +13,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <functional>
 #include <random>
 #include <map>
 #include <thread>
@@ -846,7 +847,7 @@ void water(const Generator& g) {
                 shaped, streams, 100.0 * low / streams, 100.0 * fed / streams, 100.0 * onward / streams);
     CHECK(shaped > 2000 && streams > 500 && low > streams * 0.80 && fed > streams * 0.97 && onward > streams * 0.95);
 }
-// Riverbeds run downhill from end to end, lie below their banks, and pass under the road.
+// Riverbeds run downhill from end to end but for their pools, lie below their banks, and pass under the road.
 void rivers(const Generator& g) {
     const auto& net = g.rivers();
     CHECK(net.size() == 2);
@@ -863,9 +864,10 @@ void rivers(const Generator& g) {
             const auto bed = net.at(p.x, p.z);
             CHECK(std::abs(bed.edge + bed.half) < 0.5 && std::abs(bed.height - p.bed) < 0.5);
             ++points;
-            if (s.road_distance < 5.0f) { // only on a bridge, with room beneath
-                CHECK(g.standing_height(p.x, p.z, 1e9, {}) > s.height + 5.0);
-                ++under;
+            // The road only ever crosses on a bridge, with room beneath.
+            for (int k = 0; k < 4 && i + 1 < line.size(); ++k) {
+                const double u = 0.25 * k, x = p.x + (line[i + 1].x - p.x) * u, z = p.z + (line[i + 1].z - p.z) * u;
+                if (const auto t = g.sample(x, z, {}); t.road_distance < 5.0f) { CHECK(g.standing_height(x, z, 1e9, {}) > t.height + 5.0); ++under; }
             }
             if (s.road_distance < 30.0f) { before = std::min(before, s.height); continue; } // abutments
             CHECK(s.height <= p.bed + 0.6);
@@ -877,7 +879,49 @@ void rivers(const Generator& g) {
         CHECK(cut > 15.0); // a valley, not a painted stripe
     }
     std::printf("rivers: %u points, highest rise %.2f m, %.1f%% of banks above the bed, %u points under the road\n", points, rise, 100.0 * sunk / looked, under);
-    CHECK(rise < 0.5 && sunk > 0.90 * looked && under > 0);
+    CHECK(rise < 1.9 && sunk > 0.90 * looked && under > 0);
+}
+// A river winds, and is never the same width for long: pools on the outside of its bends, riffles between them.
+void bends(const Generator& g) {
+    const auto& net = g.rivers();
+    for (std::size_t r = 0; r < net.size(); ++r) {
+        const auto line = net.line(r);
+        std::vector<std::pair<double, double>> falls; // of the water per metre, by stretch
+        double narrow = 1e9, wide = 0.0, length = 0.0, outer = 0.0, inner = 0.0, straight = 0.0, pool_wide = 0.0, riffle_wide = 0.0;
+        std::uint32_t sharp = 0, pools = 0, riffles = 0, turns = 0;
+        double last = 0.0;
+        for (std::size_t i = 2; i + 2 < line.size(); ++i) {
+            const auto bed = net.at(line[i].x, line[i].z);
+            narrow = std::min(narrow, bed.half / net.half(r)); wide = std::max(wide, bed.half / net.half(r));
+            const double dx = line[i + 1].x - line[i - 1].x, dz = line[i + 1].z - line[i - 1].z, step = std::hypot(dx, dz) / 2.0;
+            CHECK(step > 6.0 && step < 20.0); // it neither folds nor tears
+            length += step;
+            // No step in the ground on the inside of a bend, where two stretches are about as near.
+            for (const double side : {-1.0, 1.0}) for (const double off : {30.0, 45.0, 60.0}) {
+                const double x = line[i].x - side * off * dz / (2.0 * step), z = line[i].z + side * off * dx / (2.0 * step);
+                CHECK(std::abs(net.at(x, z).height - net.at(x + 0.05, z).height) < 0.06);
+            }
+            if (std::abs(bed.bend) > 0.6) { turns += bed.bend * last < 0.0; last = bed.bend; }
+            const auto water = g.water().at(line[i].x, line[i].z);
+            if (!water.water || line[i].bed < 1.5 || g.road_distance(line[i].x, line[i].z) < 30.0) continue;
+            const auto deep = [&](double across) { const double k = across * bed.half; return double{g.sample(line[i].x - k * double{water.way_z}, line[i].z + k * double{water.way_x}, {}).water}; };
+            falls.emplace_back(std::hypot(double{water.fall_x}, double{water.fall_z}), step);
+            if (std::abs(bed.bend) > 0.8 && bed.pool > 0.5) { const double out = bed.bend > 0.0 ? 0.5 : -0.5; ++sharp; outer += deep(out); inner += deep(-out); }
+            if (bed.pool > 0.7) { ++pools; pool_wide += bed.half; }
+            if (bed.pool < -0.15) { ++riffles; riffle_wide += bed.half; straight += deep(0.0); }
+        }
+        const double direct = std::hypot(line.back().x - line.front().x, line.back().z - line.front().z);
+        CHECK(sharp && pools && riffles);
+        // The water stands nearly level in the pools and comes down in between: what the steepest quarter of its way does.
+        std::sort(falls.begin(), falls.end(), std::greater{});
+        double all = 0.0, steepest = 0.0, way = 0.0, gone = 0.0;
+        for (const auto& [f, l] : falls) { all += f * l; way += l; }
+        for (const auto& [f, l] : falls) if ((gone += l) < 0.25 * way) steepest += f * l;
+        std::printf("bends: river %zu is %.2f times as long as the way between its ends, %u changes of side, %.2f to %.2f of its width; in %u places in bends %.2f m deep outside and %.2f inside; %u pools, %u riffles %.2f m deep and %.2f times as wide; a quarter of the way takes %.0f%% of the fall\n",
+                    r, length / direct, turns, narrow, wide, sharp, outer / sharp, inner / sharp, pools, riffles, straight / riffles, riffle_wide / riffles * pools / pool_wide, 100.0 * steepest / all);
+        CHECK(turns >= 8 && narrow >= 0.69 && narrow < 0.85 && wide <= 1.46 && wide > 1.2);
+        CHECK(outer / sharp > 0.9 && inner / sharp < 0.35 && straight / riffles < 0.75 * outer / sharp && riffle_wide / riffles > 1.1 * pool_wide / pools && steepest > 0.45 * all);
+    }
 }
 // What rivers leave in their beds: stones as large as their floods can move, bars on alternate sides, wood on what falls dry.
 void beds(const Generator& g, core::JobSystem& jobs) {
@@ -1259,7 +1303,9 @@ int main(int argc, char** argv) {
     if (part.empty() || part == "ecology") ecology();
     if (part.empty() || part == "river-beds") {
         core::JobSystem jobs{{4, 2048, 8192, 1}};
-        beds(make_generator(1, &jobs), jobs);
+        const Generator g = make_generator(1, &jobs);
+        bends(g);
+        beds(g, jobs);
     }
     if (part.empty() || part == "streaming") streaming();
     if (part.empty() || part == "corruption") corruption();

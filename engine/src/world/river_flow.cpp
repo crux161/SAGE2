@@ -45,7 +45,7 @@ RiverFlow RiverFlow::build(const Generator& g) {
     const auto ground = [](const void* user, double x, double z) { return static_cast<const Generator*>(user)->height(x, z, none); };
     for (std::size_t i = 0; i < g.rivers().size(); ++i) {
         const auto line = g.rivers().line(i);
-        const double half = g.rivers().at(line[line.size() / 2].x, line[line.size() / 2].z).half;
+        const double half = g.rivers().half(i);
         out.add(line, half, kDischarge * half / 11.0, ground, &g, kSeaLevel);
     }
     out.index();
@@ -55,8 +55,12 @@ RiverFlow RiverFlow::build(const Generator& g) {
 void RiverFlow::add(std::span<const RiverPoint> line, double half, double discharge, Ground ground, const void* user, double sea) {
     const std::size_t n = line.size();
     if (n < 2) return;
-    const auto reach = static_cast<int>(half + kRiverReach);
+    const auto half_at = [&](std::size_t i) { return line[i].half > 0.0 ? line[i].half : half; };
+    double widest = half;
+    for (std::size_t i = 0; i < n; ++i) widest = std::max(widest, half_at(i));
+    const auto reach = static_cast<int>(widest + kRiverReach);
     std::vector<RiverNode> nodes(n);
+    std::vector<double> free(n);
     std::vector<double> profile(static_cast<std::size_t>(2 * reach + 1));
     std::size_t first = 0, loose = 0; // the river can only begin below the last long stretch that does not hold it
     for (std::size_t i = 0; i < n; ++i) {
@@ -70,9 +74,10 @@ void RiverFlow::add(std::span<const RiverPoint> line, double half, double discha
         double run = 0.0;
         for (std::size_t k = i > 2 ? i - 3 : 0; k < std::min(i + 3, n - 1); ++k) { const double x = line[k + 1].x - line[k].x, z = line[k + 1].z - line[k].z; run += std::sqrt(x * x + z * z); }
         const double fall = std::max((up.bed - down.bed) / std::max(run, 1.0), kLeastFall), free_pace = std::sqrt(fall) / double{kRiverRough};
+        free[i] = free_pace;
         for (int s = -reach; s <= reach; ++s) profile[static_cast<std::size_t>(s + reach)] = ground(user, o.x - s * double{o.way_z}, o.z + s * double{o.way_x});
         // Only what hangs together with the middle of the bed carries water.
-        const int bed = static_cast<int>(half) + 1;
+        const int bed = static_cast<int>(half_at(i)) + 1;
         const auto fills = [&](int side) { // the level at which water stands across `side` metres to each side of the middle
             double lo = profile[static_cast<std::size_t>(reach)], hi = lo + 12.0;
             for (int k = 0; k < 28; ++k) {
@@ -86,7 +91,7 @@ void RiverFlow::add(std::span<const RiverPoint> line, double half, double discha
             return dry(-1) && dry(1);
         };
         o.level = fills(reach);
-        o.reach = static_cast<float>(half + kRiverReach);
+        o.reach = static_cast<float>(half_at(i) + kRiverReach);
         if (!held(o.level)) { o.level = fills(bed); o.reach = static_cast<float>(bed); }
         loose = held(o.level) ? 0 : loose + 1;
         if (loose > kBreach) first = i + 1;
@@ -99,11 +104,15 @@ void RiverFlow::add(std::span<const RiverPoint> line, double half, double discha
         auto& o = nodes[i];
         for (int k = -reach; k <= reach; ++k) profile[static_cast<std::size_t>(k + reach)] = ground(user, o.x - k * double{o.way_z}, o.z + k * double{o.way_x});
         const double sum = carried(profile, o.level, reach, static_cast<int>(o.reach));
-        o.pace = static_cast<float>(discharge / std::max(sum, 1e-3));
+        // Where a bank is broken the level stops at its lip, and what the bed cannot carry runs off over it: the fall sets the pace.
+        o.pace = static_cast<float>(std::min(discharge / std::max(sum, 1e-3), 1.05 * free[i]));
         const std::size_t up = i > first + 2 ? i - 3 : first, down = std::min(i + 3, n - 1);
         double run = 0.0;
         for (std::size_t k = up; k < down; ++k) { const double x = line[k + 1].x - line[k].x, z = line[k + 1].z - line[k].z; run += std::sqrt(x * x + z * z); }
         o.slope = static_cast<float>((nodes[up].level - nodes[down].level) / std::max(run, 1.0));
+        const auto &above = nodes[i > first ? i - 1 : i], &under = nodes[std::min(i + 1, n - 1)];
+        const double sx = under.x - above.x, sz = under.z - above.z;
+        o.steep = static_cast<float>((above.level - under.level) / std::max(std::sqrt(sx * sx + sz * sz), 1.0));
         const auto ends = static_cast<float>(std::min(i - first, n - 1 - i));
         o.spring = o.level > sea ? std::max(1.0f - 0.5f * ends, 0.0f) : 0.0f; // where it meets the sea, the sea takes it
         nodes_.push_back(o);

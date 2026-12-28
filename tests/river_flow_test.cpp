@@ -97,7 +97,21 @@ int main() {
     for (int i = 0; i < 4000; ++i) { const auto p = r.at(2800.0 + (i % 50) * 9.0, -1480.0 + (i / 50) * 34.0); mix(p.level); mix(p.pace); mix(p.fall_x); }
     std::printf("standard world: %zu nodes, %zu ends, at most %.2f m deep and %.2f m/s, steepest step %.2f m; %.1f ms; bits %016llx\n", r.nodes().size(), ends, deepest, fastest, most, ms, static_cast<unsigned long long>(hash));
     CHECK(r.nodes().size() > 300 && down && deepest < 6.0 && fastest > 2.0 && fastest < 8.0);
-    CHECK(hash == 0x56086fc983d34c71ull);
+    CHECK(hash == 0xeb245fcca3378674ull);
+    // Nowhere across the river does the water shoot, also not where a bank is broken: 9 m/s is a torrent in flood.
+    for (const std::uint64_t seed : {1u, 42u, 0x5A6E2u}) {
+        const Generator w = make_generator(seed, &jobs);
+        double shoots = 0.0, x = 0.0, z = 0.0;
+        for (const auto& n : w.water().nodes()) for (double s = -double{n.reach}; s <= double{n.reach}; s += 2.0) {
+            const double px = n.x - s * double{n.way_z}, pz = n.z + s * double{n.way_x};
+            const auto p = w.water().at(px, pz);
+            if (!p.water || w.rivers().at(px, pz).edge > 0.0) continue;
+            const double v = double{p.pace * two_thirds(static_cast<float>(p.level - w.height(px, pz, none)))};
+            if (v > shoots) { shoots = v; x = px; z = pz; }
+        }
+        std::printf("seed %llx: at most %.2f m/s, at %.0f %.0f\n", static_cast<unsigned long long>(seed), shoots, x, z);
+        CHECK(shoots > 3.0 && shoots < 9.0);
+    }
     double keep = 0.0;
     const auto ask = std::chrono::steady_clock::now();
     for (int i = 0; i < 200000; ++i) keep += r.at(2800.0 + (i % 500) * 0.9, -1480.0 + (i / 500) * 6.8).level;

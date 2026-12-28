@@ -25,6 +25,7 @@ struct RiverNode {
     float reach{};                  // metres from the middle that its water may stand; just the bed where a gully breaks the bank
     float spring{};                 // 1 at the ends of the river, where water comes or goes; 0 between them
     float slope{};                  // fall of the water per metre, over some 70 m
+    float steep{};                  // the same over 24 m; only the picture asks, for where the water breaks
 };
 // The largest stones, as a diameter in metres, that a flood over a place could still move: what lies there is about that size,
 // because the finer went on and the coarser never came. `depth`: of today's water, below 0 on dry ground.
@@ -39,6 +40,7 @@ class RiverFlow {
 public:
     static RiverFlow build(const Generator& generator);
     // For tests: `ground(x, z)` of any landform; each river's middle line runs from the source down and carries `discharge` m^3/s.
+    // `half_width`: of the bed, where a point has none of its own.
     using Ground = double (*)(const void* user, double x, double z);
     void add(std::span<const RiverPoint> line, double half_width, double discharge, Ground ground, const void* user, double sea);
     void index(); // after the last add()

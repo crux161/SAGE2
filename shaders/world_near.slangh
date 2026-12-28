@@ -34,16 +34,16 @@ struct NearCell {
     uint solid;
     uint2 pad;               // 48 bytes in all, kCellBytes in engine/src/render/near_water.cpp
 };
-struct RiverNode { float4 place, way, bed; }; // x, z, level, pace; downstream (x, z), how far its water may stand from the middle, spring; slope
+struct RiverNode { float4 place, way, bed; }; // x, z, level, pace; downstream (x, z), how far its water may stand from the middle, spring; slope, over 70 m and over 24
 struct NearShown { float surface, depth, waves, pad; }; // what is drawn of a cell; waves: share of the sea's own waves that lie on it
 #endif
 
 #if defined(NEAR_RIVERS) && !defined(SAGE2_WORLD_NEAR_RIVERS) // the including file declares near_ubo, river_nodes and river_table
 #define SAGE2_WORLD_NEAR_RIVERS
-struct RiverHere { bool water; float level; float2 fall; float pace; float2 way; float spring, slope; };
+struct RiverHere { bool water; float level; float2 fall; float pace; float2 way; float spring, slope, steep; };
 // The same as RiverFlow::at in engine/src/world/river_flow.cpp.
 RiverHere river_at(float2 xz) {
-    RiverHere r; r.water = false; r.level = -1e6; r.fall = 0.0; r.pace = 0.0; r.way = 0.0; r.spring = 0.0; r.slope = 0.0;
+    RiverHere r; r.water = false; r.level = -1e6; r.fall = 0.0; r.pace = 0.0; r.way = 0.0; r.spring = 0.0; r.slope = 0.0; r.steep = 0.0;
     if (near_ubo.river.w == 0.0) return r;
     float2 g = floor((xz - near_ubo.river.xy) * near_ubo.river.z);
     if (any(g < 0.0) || any(g >= float2(near_ubo.river_size.xy))) return r;
@@ -59,12 +59,16 @@ RiverHere river_at(float2 xz) {
         nearest = away; // it decides, also that there is no water
         r.water = away <= reach * reach; r.level = lerp(a.place.z, b.place.z, u); r.fall = e * ((b.place.z - a.place.z) / l2);
         r.pace = lerp(a.place.w, b.place.w, u); r.way = lerp(a.way.xy, b.way.xy, u); r.spring = lerp(a.way.w, b.way.w, u);
-        r.slope = lerp(a.bed.x, b.bed.x, u);
+        r.slope = lerp(a.bed.x, b.bed.x, u); r.steep = lerp(a.bed.y, b.bed.y, u);
     }
     return r;
 }
 // Diameter of the largest stones that a flood could move here: river_grain in engine/src/world/river_flow.cpp. depth: below 0 on dry ground.
 float river_grain(float depth, float slope) { return 4.04 * max(depth + 0.6, 0.0) * pow(max(slope, 0.0), 0.75); }
+// How far the water is broken, 0 to 1: it is where the stones that lie there are about as large as the water is deep.
+float river_broken(RiverHere r, float depth) {
+    return r.water && depth > 0.0 ? smoothstep(0.26, 0.85, river_grain(depth, r.steep) / depth) * saturate(depth * 4.0) : 0.0;
+}
 float2 river_speed(RiverHere r, float depth) { return depth > 0.0 ? r.way * (r.pace * pow(depth, 2.0 / 3.0)) : float2(0.0, 0.0); }
 // How much of a reader's answer comes from the grid: all of it inside, none at its sides.
 float near_share(float2 xz) {

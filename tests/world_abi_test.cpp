@@ -267,10 +267,21 @@ int main(int argc, char** argv) {
         ok(fields.weather_state_set(engine, &calm), "calm again");
         // Rivers: the water stands above the bed and runs downhill, and carries a crate along; next to the river it is dry.
         {
-            const Sage2WorldPosition river{2939.0, 0.0, -236.0};
+            // It winds in every world in its own way: this is its deepest place on a line across the valley.
+            const auto deepest = [&](double middle, double z) {
+                Sage2WorldPosition at{middle, 0.0, z};
+                float most = -1.0f;
+                for (double x = middle - 45.0; x <= middle + 45.0; x += 1.0) {
+                    const Sage2WorldPosition here{x, 0.0, z};
+                    Sage2WaterSample w{}; ok(fields.water_sample(engine, &here, &w), "look for the river");
+                    if (w.water == 1 && w.height > 0.5 && w.depth_m > most) { most = w.depth_m; at.x = x; }
+                }
+                return at;
+            };
+            const Sage2WorldPosition river = deepest(2939.0, -236.0);
             ok(fields.water_sample(engine, &river, &water), "water in the river");
             Sage2WaterSample below{}, bank{};
-            const Sage2WorldPosition lower{2905.0 + 145.0, 0.0, 0.0}, beside{2939.0 + 60.0, 0.0, -236.0};
+            const Sage2WorldPosition lower = deepest(3050.0, 0.0), beside{river.x + 60.0, 0.0, -236.0};
             ok(fields.water_sample(engine, &lower, &below), "water further down"); ok(fields.water_sample(engine, &beside, &bank), "beside the river");
             const double pace = std::hypot(static_cast<double>(water.velocity.x), static_cast<double>(water.velocity.z));
             std::printf("river: %.2f m deep at %.2f m above the sea, %.2f m/s; 260 m further down %.2f m lower\n", static_cast<double>(water.depth_m), water.height, pace, water.height - below.height);
@@ -313,6 +324,10 @@ int main(int argc, char** argv) {
         settle();
         xf.position = {deck.x, deck.y + 1.5, deck.z};
         ok(world.entity_transform_set(engine, ball, &xf), "drop over bridge");
+        { // from rest: it has rolled on its hillside while the crates drifted
+            Sage2Transform pose{}; const Sage2Vec3 still{};
+            ok(core.transform_get(engine, ball, &pose), "pose over the bridge"); ok(gp.physics_reset_pose(engine, ball, &pose, &still, &still), "at rest");
+        }
         for (int i = 0; i < 150; ++i) ok(gp.physics_step(engine, 1.0f / 60.0f), "bridge step");
         ok(world.entity_transform_get(engine, ball, &back), "ball on bridge");
         for (double dx : {-3.0, -1.0, 0.0, 1.0, 3.0}) { Sage2WorldRay r{{deck.x + dx, deck.y + 5.0, deck.z}, {0, -1, 0}, 50.0f}; ok(world.raycast(engine, &r, &hit), "deck ray"); Sage2WorldPosition q{}; ok(world.route_point(engine, deck.x + dx, &q), "route"); std::printf("deck ray %+.0f: %.3f road %.3f n %.2f\n", dx, hit.position.y, q.y, static_cast<double>(hit.normal.y)); }

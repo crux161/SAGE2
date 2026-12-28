@@ -154,6 +154,11 @@ if(SAGE2_SLANGC)
         "world_field_parity|world_fields|field_parity_main|compute|-DFIELD_PARITY"
         "world_fog_scatter|world_fog|fog_scatter_main|compute|"
         "world_fog_integrate|world_fog|fog_integrate_main|compute|"
+        "world_air_move|world_air|air_move_main|compute|"
+        "world_air_gather|world_air|air_gather_main|compute|"
+        "world_air_solve|world_air|air_solve_main|compute|"
+        "world_air_settle|world_air|air_settle_main|compute|"
+        "air_test_move|world_air|air_move_main|compute|-DAIR_FIXTURE"
         "fog_test_scatter|world_fog|fog_scatter_main|compute|-DFOG_FIXTURE"
         "fog_test_integrate|world_fog|fog_integrate_main|compute|-DFOG_FIXTURE"
         "fog_test_ask|world_fog|fog_ask_main|compute|-DFOG_FIXTURE"
@@ -175,6 +180,7 @@ if(SAGE2_SLANGC)
                 -entry ${entry} -stage ${stage} -fvk-use-entrypoint-name -o "${spv}"
             COMMAND "${SAGE2_SPIRV_VAL}" --target-env vulkan1.3 "${spv}"
             DEPENDS "${PROJECT_SOURCE_DIR}/shaders/${source}.slang" "${PROJECT_SOURCE_DIR}/shaders/world_common.slangh" "${PROJECT_SOURCE_DIR}/shaders/world_fields.slangh" "${PROJECT_SOURCE_DIR}/shaders/world_fog.slangh"
+                "${PROJECT_SOURCE_DIR}/shaders/world_mist.slangh" "${PROJECT_SOURCE_DIR}/shaders/world_air.slangh"
                 "${PROJECT_SOURCE_DIR}/shaders/terrain_material.slangh" VERBATIM)
         list(APPEND SAGE2_WORLD_EMBEDS --extra "${name}_${stage}=${spv}")
         list(APPEND SAGE2_WORLD_SPV "${spv}")

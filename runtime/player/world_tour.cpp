@@ -4,6 +4,7 @@
 //   --m8-self-test     measured 10 km traversal, captures in every biome, RT toggle, multi-focus
 //   --m9-self-test     weather and field bus (field_tour.inl)
 //   --mist 0..1        ground mist; --plain-haze turns the fog volume off; --sun DEGREES sets the hour
+//   --runner           someone runs across every shot, 7 m ahead; --bare leaves the plants out
 //   --world-shots FILE "name x y z yaw pitch [rt]" per line; a y of "+h" is metres above the ground
 #include "../common/mac_restore.hpp"
 #include "../common/window_support.hpp"
@@ -193,31 +194,6 @@ void open_world(Tour& tour, const std::filesystem::path& file, bool force, const
         std::printf("COOK nodes=%u chunks=%u tris=%llu raw=%.1fMiB file=%.1fMiB %.2fs\n", cook.nodes, cook.chunks, static_cast<unsigned long long>(cook.triangles),
                     static_cast<double>(cook.raw_bytes) / 1048576.0, static_cast<double>(cook.file_bytes) / 1048576.0, cook.seconds);
         s.check(s.world.open(s.engine, view), "world open");
-    }
-}
-
-void run_shots(Tour& tour, const std::string& list, const std::filesystem::path& dir) {
-    std::ifstream in(list);
-    std::string line;
-    while (std::getline(in, line)) {
-        std::istringstream row(line);
-        Station s; std::string y, rt;
-        if (line.empty() || line[0] == '#' || !(row >> s.name >> s.x >> y >> s.z >> s.yaw >> s.pitch)) continue;
-        row >> rt;
-        s.above = y[0] == '+'; s.height = std::strtod(y.c_str(), nullptr); s.rt = rt == "rt" || std::strtol(rt.c_str(), nullptr, 10) != 0;
-        tour.place(s);
-        const auto t = Clock::now();
-        const int frames = tour.settle(20.0, 40);
-        tour.passes.clear();
-        for (int i = 0; i < 6; ++i) { (void)tour.draw(); (void)tour.sample_passes(); }
-        (void)tour.shoot(dir / (s.name + ".ppm"));
-        const auto w = tour.stats();
-        std::printf("SHOT %s eye=%.1f,%.1f,%.1f settle=%d/%.1fs drawn=%u pages=%u trees=%u cards=%u grass=%u ground=%u+%u errors=%llu\n", s.name.c_str(), tour.eye.x, tour.eye.y, tour.eye.z,
-                    frames, since(t), w.drawn_nodes, w.resident_pages, w.foliage_meshes_drawn, w.impostors_drawn, w.grass_drawn, w.ground_pages_resident, w.ground_pages_waiting,
-                    static_cast<unsigned long long>(tour.session.info().validation_errors));
-        float total = 0;
-        for (const auto& [name, ms] : tour.passes) { const float p = percentile(ms, 0.5); total += p; if (p > 0.3f || name.find("Fog") != std::string::npos) std::printf("  %s %.2f", name.c_str(), static_cast<double>(p)); }
-        std::printf("  GPU %.2f ms\n", static_cast<double>(total));
     }
 }
 
@@ -598,6 +574,40 @@ void self_test(Tour& tour, const std::filesystem::path& captures, const Sage2Wor
     std::printf("DONE m8 self-test in %.1f s; tools/check_m8_player.py judges %s\n", since(start) + cooked.seconds, (captures / "m8_player_result.json").string().c_str());
 }
 #include "field_tour.inl"
+
+void run_shots(Tour& tour, const std::string& list, const std::filesystem::path& dir, bool runner) {
+    std::ifstream in(list);
+    std::string line;
+    while (std::getline(in, line)) {
+        std::istringstream row(line);
+        Station s; std::string y, rt;
+        if (line.empty() || line[0] == '#' || !(row >> s.name >> s.x >> y >> s.z >> s.yaw >> s.pitch)) continue;
+        row >> rt;
+        s.above = y[0] == '+'; s.height = std::strtod(y.c_str(), nullptr); s.rt = rt == "rt" || std::strtol(rt.c_str(), nullptr, 10) != 0;
+        tour.place(s);
+        const auto t = Clock::now();
+        const int frames = tour.settle(20.0, 40);
+        tour.passes.clear();
+        for (int i = 0; i < 6; ++i) { (void)tour.draw(); (void)tour.sample_passes(); }
+        if (runner) { // NAME_alone is the same moment without the runner
+            const FieldTour f{tour, tour.session, dir};
+            const auto before = f.weather();
+            for (const bool runs : {false, true}) {
+                tour.session.check(tour.session.fields.weather_state_set(tour.session.engine, &before), "state"); // also sets the drift of the mist
+                f.cross(runs);
+                if (!runs) (void)tour.shoot(dir / (s.name + "_alone.ppm"));
+            }
+        }
+        (void)tour.shoot(dir / (s.name + ".ppm"));
+        const auto w = tour.stats();
+        std::printf("SHOT %s eye=%.1f,%.1f,%.1f settle=%d/%.1fs drawn=%u pages=%u trees=%u cards=%u grass=%u ground=%u+%u errors=%llu\n", s.name.c_str(), tour.eye.x, tour.eye.y, tour.eye.z,
+                    frames, since(t), w.drawn_nodes, w.resident_pages, w.foliage_meshes_drawn, w.impostors_drawn, w.grass_drawn, w.ground_pages_resident, w.ground_pages_waiting,
+                    static_cast<unsigned long long>(tour.session.info().validation_errors));
+        float total = 0;
+        for (const auto& [name, ms] : tour.passes) { const float p = percentile(ms, 0.5); total += p; if (p > 0.3f || name.find("Fog") != std::string::npos || name.find("Air") != std::string::npos) std::printf("  %s %.2f", name.c_str(), static_cast<double>(p)); }
+        std::printf("  GPU %.2f ms\n", static_cast<double>(total));
+    }
+}
 } // namespace
 
 int run_world_tour(int argc, char** argv) {
@@ -606,7 +616,7 @@ int run_world_tour(int argc, char** argv) {
     double speed = 120.0;
     std::string shots, fx;
     double mist = 0.0, sun = 1000.0;
-    bool plain_haze = false;
+    bool plain_haze = false, runner = false, bare = false;
     std::filesystem::path captures = "captures/m8", file, biomes;
     bool direct_ground = false; // no virtual texture: every pixel works out the ground
     for (int i = 1; i < argc; ++i) {
@@ -623,6 +633,8 @@ int run_world_tour(int argc, char** argv) {
         else if (arg == "--fx" && more) fx = argv[++i];
         else if (arg == "--mist" && more) mist = std::clamp(std::strtod(argv[++i], nullptr), 0.0, 1.0);
         else if (arg == "--plain-haze") plain_haze = true;
+        else if (arg == "--runner") runner = true;
+        else if (arg == "--bare") bare = true;
         else if (arg == "--sun" && more) sun = std::clamp(std::strtod(argv[++i], nullptr), -20.0, 90.0);
         else if (arg == "--world-file" && more) file = argv[++i];
         else if (arg == "--capture-dir" && more) captures = argv[++i];
@@ -648,10 +660,11 @@ int run_world_tour(int argc, char** argv) {
         Tour tour{window, validation};
         Sage2WorldCookResult cooked{};
         open_world(tour, file, cook || test, biomes, cooked);
-        if (direct_ground) {
+        if (direct_ground || bare) {
             Sage2WorldSettings look{};
             tour.session.check(tour.session.world.settings_get(tour.session.engine, &look), "world settings");
-            look.terrain_direct = 1u;
+            if (direct_ground) look.terrain_direct = 1u;
+            if (bare) look.foliage_density = 0.0f;
             tour.session.check(tour.session.world.settings_set(tour.session.engine, &look), "world settings");
         }
         if (!fx.empty()) sage2::window::enable_fx(tour.session, fx);
@@ -671,7 +684,7 @@ int run_world_tour(int argc, char** argv) {
         }
         if (test) self_test(tour, captures, cooked, speed);
         else if (field_test) field_self_test(tour, captures);
-        else if (!shots.empty()) run_shots(tour, shots, captures);
+        else if (!shots.empty()) run_shots(tour, shots, captures, runner);
         else fly(tour);
     } catch (const std::exception& e) { std::fprintf(stderr, "world tour: %s\n", e.what()); result = 1; }
     SDL_DestroyWindow(window);

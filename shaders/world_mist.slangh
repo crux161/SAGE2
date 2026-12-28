@@ -1,0 +1,33 @@
+// SPDX-License-Identifier: Apache-2.0
+// M9 mist in undisturbed air, as a share of `mist` extinction. The fog volume draws it and the air grid moves it.
+// Needs world_common.slangh with SAGE2_WORLD_SET.
+#ifndef SAGE2_WORLD_MIST
+#define SAGE2_WORLD_MIST
+
+float noise3(float3 p, int period, uint seed) { // -1 .. 1, repeats after `period` cells
+    float3 b = floor(p), f = p - b;
+    f = f * f * (3.0 - 2.0 * f);
+    int3 c = int3(b);
+    int m = period - 1;
+    float v = 0.0;
+    [unroll] for (int k = 0; k < 8; ++k) {
+        int3 o = int3(k & 1, (k >> 1) & 1, k >> 2);
+        float3 w = lerp(1.0 - f, f, float3(o));
+        v += signed_unit(lattice_hash((c.x + o.x) & m, (c.y + o.y) & m, (c.z + o.z) & m, seed)) * w.x * w.y * w.z;
+    }
+    return v;
+}
+// Mist lies on the ground as a 16 m grid sees it, so it fills hollows and stays level across them. A thin layer of
+// the lowest half metre is densest, which is where people walk and leave a wake. The more mist there is (`rise`, 0 .. 1),
+// the more of it stands above that: a little is a shallow sea, a lot closes over one's head. What is left at a fiftieth counts as nothing, which saves the noise and the light above the mist.
+float mist_thick(float3 p, float per_metre, float sea, float rise) {
+    float ground;
+    if (!surf_height(p.xz, 2u, ground)) return 0.0;
+    float h = max(p.y - max(ground, sea), 0.0);
+    return rise * max(exp(-h * per_metre) - 0.02, 0.0) + 12.0 * exp(-h * 2.0) * step(h, 6.0);
+}
+float mist_banks(float3 p) { // drift with the wind and churn slowly
+    float3 q = p + fields.origin.xyz + fields.drift.xzy;
+    return saturate(0.62 + 1.25 * (noise3(q * (1.0 / 32.0), 128, 21u) * 0.55 + noise3(q * (1.0 / 8.0), 512, 22u) * 0.30 + noise3(q * (1.0 / 2.0), 2048, 23u) * 0.15));
+}
+#endif

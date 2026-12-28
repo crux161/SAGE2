@@ -8,6 +8,7 @@
 #include "../core/jobs.hpp"
 #include "../world/weather.hpp"
 #include "../world/world.hpp"
+#include "air_grid.hpp"
 #include "atmosphere.hpp"
 #include "ground_pages.hpp"
 #include "hybrid_lighting.hpp"
@@ -21,7 +22,7 @@
 namespace sage2::render {
 
 struct WorldShadersSpv {
-    std::span<const std::uint32_t> reset_cs, expand_cs, args_cs, shadow_cull_cs, ground_page_cs, field_wind_cs, field_marks_cs, fog_scatter_cs, fog_integrate_cs;
+    std::span<const std::uint32_t> reset_cs, expand_cs, args_cs, shadow_cull_cs, ground_page_cs, field_wind_cs, field_marks_cs, fog_scatter_cs, fog_integrate_cs, air_move_cs, air_gather_cs, air_solve_cs, air_settle_cs;
     std::span<const std::uint32_t> shadow_vs, card_vs, card_fs, card_shadow_vs, card_shadow_fs;
     VisBufShadersSpv visbuf;
     LightingShadersSpv lighting;
@@ -127,6 +128,9 @@ private:
     void plan_ground(world::WorldPos eye, world::WorldPos origin);
     [[nodiscard]] bool make_fields(const WorldShadersSpv& spv);
     bool make_fog(const WorldShadersSpv& spv);
+    bool make_air(const WorldShadersSpv& spv);
+    void plan_air(const Frame& frame, world::WorldPos eye, world::WorldPos origin);
+    void record_air(RenderGraph& rg, GraphResourceId state);
     void plan_fog(const Frame& frame, world::WorldPos eye, world::WorldPos origin, world::WorldPos moved, math::Vec3 sun);
     void record_fog(RenderGraph& rg, GraphResourceId csm, GraphResourceId sky);
     void plan_fields(const Frame& frame, world::WorldPos eye, world::WorldPos origin);
@@ -178,7 +182,7 @@ private:
     VkPipeline field_wind_pipe_{}, field_marks_pipe_{};
     std::array<std::array<std::int64_t, 3>, 3> wind_corner_{}, wind_corner_was_{};
     std::array<std::array<std::int64_t, 2>, 3> mark_corner_{}, mark_corner_was_{};
-    std::uint32_t field_flip_{};
+    std::uint32_t field_flip_{}, field_source_count_{};
     bool field_history_{}, field_history_was_{}, field_images_ready_{}, field_images_were_ready_{}, field_run_{}, field_was_run_{};
     world::WorldPos field_eye_{};
     GraphResourceId rg_field_air_{}, rg_field_marks_{}, rg_field_push_{};
@@ -194,6 +198,16 @@ private:
     std::uint32_t fog_flip_{}, fog_settled_{};
     bool fog_run_{}, fog_images_ready_{}, fog_images_were_ready_{};
     FogView fog_view_was_{};
+
+    // M9 air grid. A set is chosen by whose turn it is in field_push_.
+    Image air_state_, air_moved_, air_wind_;
+    Buf air_ubo_, air_cells_, air_pressure_;
+    VkDescriptorSetLayout air_layout_{};
+    VkPipelineLayout air_pl_{};
+    VkDescriptorSet air_set_[2]{};
+    VkPipeline air_move_pipe_{}, air_gather_pipe_{}, air_solve_pipe_{}, air_settle_pipe_{};
+    AirCorner air_corner_{};
+    bool air_run_{}, air_history_{};
 
     VkDescriptorSetLayout set_layout_{}, light_layout_{};
     VkDescriptorPool pool_desc_{};

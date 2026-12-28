@@ -17,10 +17,10 @@ inline constexpr std::uint32_t kFogFrames = 12; // frames that the picture avera
 struct FogUniforms {
     float eye[4], forward[4], across[4], down[4];
     float eye_was[4], forward_was[4], across_was[4], down_was[4];
-    float jitter[4], sun[4], cluster[4], mist[4], fixture[4];
+    float jitter[4], sun[4], cluster[4], mist[4], fixture[4], air[4];
     float csm_vp_r[3][4][4];
 };
-static_assert(sizeof(FogUniforms) == 400);
+static_assert(sizeof(FogUniforms) == 416);
 
 struct FogView { // relative to the render origin of its own frame
     math::Vec3 eye{}, forward{0, 0, -1}, right{1, 0, 0}, up{0, 1, 0};

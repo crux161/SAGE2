@@ -65,7 +65,7 @@ Raw figures: [m9_fog_player_result.json](m9-media/m9_fog_player_result.json). To
 
 ## Not done yet
 
-- Air pushes thin and shift the mist, but it does not swirl or flow around anything: that needs the Eulerian grid with its pressure solve.
+- Air pushes thin and shift the mist, but it does not swirl or flow around anything. *Since then:* the [air grid](M9-AIR-GRID-2026-12-27.md) does that, and mist is denser at the ground than in the picture above.
 - No clouds, and so no cloud shadows. The sky stays blue in rain and above thick mist.
 - Mist fades out between 420 and 730 m, so from a high place distant valleys are clear.
 - It follows the ground on a 16 m grid and does not know about roofs or walls: it also lies indoors.

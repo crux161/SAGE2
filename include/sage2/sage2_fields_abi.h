@@ -25,7 +25,7 @@ typedef struct Sage2WeatherTarget {
     float rain;                /* 0 .. 1; it falls as snow below 1 degree */
     float temperature_c;       /* -60 .. 60 */
     float transition_s;        /* 0 .. 86400, time to get there; 0 = at the next tick */
-    float mist;                /* 0 .. 1, ground mist: 0 = none, 1 = some 40 m of sight */
+    float mist;                /* 0 .. 1, ground mist: 0 = none, 1 = some 40 m of sight, far less in the lowest half metre */
 } Sage2WeatherTarget;
 
 typedef struct Sage2WeatherState {

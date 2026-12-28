@@ -18,8 +18,9 @@ struct FogUniforms { // FogUniforms in engine/src/render/volume_fog.hpp
     float4 jitter;      // xyz = place of the sample inside its cell, w = 1 to look up sun shadows
     float4 sun;         // direction towards the sun, w = number of local lights
     float4 cluster;     // light grid: near, far, layers / log(far / near), log(near)
-    float4 mist;        // extinction at the ground (1/m), 1 / height, sea level (y), 1 = air pushes part it
+    float4 mist;        // extinction at the ground (1/m), 1 / height, sea level (y), how much there is (0 .. 1), negative = air pushes do not part it
     float4 fixture;     // tests only
+    float4 air;         // lower corner of the air grid, w = cells per metre, 0 = there is none
     float4 csm_vp_r[3][4];
 };
 

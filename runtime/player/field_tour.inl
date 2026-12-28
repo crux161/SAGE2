@@ -24,6 +24,16 @@ struct FieldTour {
         p.y = tour.sample(p.x, 5000.0, p.z).height + above;
         return p;
     }
+    void cross(bool runs = true) const { // someone runs across the view at 6 m/s, 7 m ahead
+        const double yaw = static_cast<double>(tour.yaw) * kPi / 180.0;
+        for (int i = 0; i < 128; ++i) {
+            const double side = -6.0 + i * 0.1;
+            auto body = ahead(7.0, 0.0);
+            body.x += std::cos(yaw) * side; body.z += std::sin(yaw) * side; body.y = tour.sample(body.x, 5000.0, body.z).height + 0.9;
+            if (runs) impulse({body, {static_cast<float>(std::cos(yaw)) * 6.0f, 0, static_cast<float>(std::sin(yaw)) * 6.0f}, 0, 0, 0.9f, 0, 0, 0, 0u});
+            (void)tour.draw();
+        }
+    }
 };
 double wind_gap(const Sage2Vec3& a, const Sage2Vec3& b) { return std::hypot(static_cast<double>(a.x - b.x), static_cast<double>(a.y - b.y), static_cast<double>(a.z - b.z)); }
 
@@ -125,9 +135,21 @@ void field_self_test(Tour& tour, const std::filesystem::path& dir) {
     const auto whole = still("mist", false), parted = still("mist_parted", true);
     f.draw(600);
     const auto closed = still("mist_closed", false);
+    // The wake of someone running, again without plants: they sway in it too, which alone would pass for a wake.
+    s.check(s.world.settings_set(s.engine, &bare), "bare world");
+    (void)tour.settle(20.0, 64, 1.0);
+    const auto crossing = [&](const char* name, bool runs) {
+        s.check(s.fields.weather_state_set(s.engine, &misty), "state");
+        f.cross(runs);
+        return f.shot(name);
+    };
+    f.draw(300);
+    const auto alone = crossing("mist_alone", false), again = crossing("mist_again", false), wake = crossing("mist_wake", true);
+    s.check(s.world.settings_set(s.engine, &grown), "grown world");
+    (void)tour.settle(20.0, 32, 1.0);
     tour.passes.clear();
     for (int i = 0; i < 60; ++i) { (void)tour.draw(); (void)tour.sample_passes(); }
-    { Json m; float a{}, b{}, c{}, d{}; (void)tour.psnr(whole, parted, &a); (void)tour.psnr(whole, closed, &b); (void)tour.psnr(volume, plain, &c); (void)tour.psnr(plain_again, plain, &d);
+    { Json m; float e{}; (void)tour.psnr(alone, wake, &e); m.num("wake_rmse", e); (void)tour.psnr(alone, again, &e); m.num("no_wake_rmse", e); float a{}, b{}, c{}, d{}; (void)tour.psnr(whole, parted, &a); (void)tour.psnr(whole, closed, &b); (void)tour.psnr(volume, plain, &c); (void)tour.psnr(plain_again, plain, &d);
       float veil{}; (void)tour.psnr(calm, whole, &veil);
       m.num("mist", f.weather().mist); m.num("veil_rmse", veil); m.num("parted_rmse", a); m.num("closed_rmse", b); m.num("volume_against_plain_haze_rmse", c); m.num("plain_haze_again_rmse", d); m.raw("passes", pass_json(tour.passes)); j.raw("mist", m.done()); }
     f.target(4.0f, 0.0f, 14.0f); f.advance(1.0f);

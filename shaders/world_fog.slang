@@ -42,6 +42,8 @@ bool block_may_hold(uint3 block) {
 #else
 #define SAGE2_WORLD_SET
 #include "world_common.slangh"
+#include "world_mist.slangh"
+#include "world_air.slangh"
 
 struct GpuSceneLight { float4 pos_radius, color_intensity, dir_cone; uint4 kind_flags; };
 struct GpuLightClusterHeader { uint offset, count; };
@@ -50,42 +52,29 @@ struct GpuLightClusterHeader { uint offset, count; };
 [[vk::binding(8, 0)]] StructuredBuffer<GpuSceneLight> lights;
 [[vk::binding(9, 0)]] StructuredBuffer<GpuLightClusterHeader> light_headers;
 [[vk::binding(10, 0)]] StructuredBuffer<uint> light_indices;
+[[vk::binding(11, 0)]] Texture3D<float4> whirl; // the air grid, w = mist it has moved
 static const float kPi = 3.14159265359;
-
-float noise3(float3 p, int period, uint seed) { // -1 .. 1, repeats after `period` cells
-    float3 b = floor(p), f = p - b;
-    f = f * f * (3.0 - 2.0 * f);
-    int3 c = int3(b);
-    int m = period - 1;
-    float v = 0.0;
-    [unroll] for (int k = 0; k < 8; ++k) {
-        int3 o = int3(k & 1, (k >> 1) & 1, k >> 2);
-        float3 w = lerp(1.0 - f, f, float3(o));
-        v += signed_unit(lattice_hash((c.x + o.x) & m, (c.y + o.y) & m, (c.z + o.z) & m, seed)) * w.x * w.y * w.z;
-    }
-    return v;
-}
 
 Air air_at(float3 p, float3 dir, float depth) {
     Air a;
     a.haze = ws.fog.x * exp(-max(p.y - ws.fog.z, 0.0) * ws.fog.y); // the haze that lighting_svgf.slang carries on beyond the volume
     a.mist = 0.0; a.under = 0.0;
     if (fog.mist.x <= 0.0) return a;
-    // Mist lies on the ground as a 16 m grid sees it, so it fills hollows and stays level across them.
-    float ground;
-    if (!surf_height(p.xz, 2u, ground)) return a;
-    float height = p.y - max(ground, fog.mist.z), thick = exp(-max(height, 0.0) * fog.mist.y);
-    if (thick < 0.02) return a; // nothing here: no noise, no light. Exact to 2 % of what lies on the ground
-
-    float4 shove = fog.mist.w > 0.5 ? clip_air(fields, push, clamped, p, 0.0) : 0.0;
-    // Banks drift with the wind, churn slowly, and slide aside with whatever pushes the air.
-    float3 q = p + fields.origin.xyz + fields.drift.xzy - shove.xyz * 0.35;
-    float n = noise3(q * (1.0 / 32.0), 128, 21u) * 0.55 + noise3(q * (1.0 / 8.0), 512, 22u) * 0.30 + noise3(q * (1.0 / 2.0), 2048, 23u) * 0.15;
-    float banks = saturate(0.62 + 1.25 * n);
-    float parted = exp(-4.0 * shove.w) / (1.0 + dot(shove.xyz, shove.xyz) * 0.25); // blown away and burnt off
+    float thick = mist_thick(p, fog.mist.y, fog.mist.z, abs(fog.mist.w)), share = 0.0, moved = 0.0, mist = 0.0;
+    if (fog.air.w > 0.0) { // near the camera the air grid knows where the mist has gone
+        float3 g = (p - fog.air.xyz) * fog.air.w;
+        share = air_share(g);
+        if (share > 0.0) moved = whirl.SampleLevel(clamped, g / float3(kAirCells), 0.0).w;
+    }
+    if (thick <= 0.0 && moved <= 0.0) return a; // nothing here: no noise, no light
+    if (share > 0.0) mist = share * max(moved + (thick > 0.0 ? thick * mist_banks(p) : 0.0), 0.0);
+    if (share < 1.0 && thick > 0.0) { // elsewhere it only thins and slides aside where something pushes the air
+        float4 shove = fog.mist.w > 0.0 ? clip_air(fields, push, clamped, p, 0.0) : 0.0;
+        mist += (1.0 - share) * thick * mist_banks(p - shove.xyz * 0.35) * exp(-4.0 * shove.w) / (1.0 + dot(shove.xyz, shove.xyz) * 0.25);
+    }
     float fade = 1.0 - smoothstep(0.55, 0.95, depth / fog.forward.w); // seen from afar, so that the end of the volume does not show
-    a.mist = fog.mist.x * (thick - 0.02) * banks * parted * fade;
-    a.under = fog.mist.x * thick * 0.6 / fog.mist.y;
+    a.mist = fog.mist.x * mist * fade;
+    a.under = fog.mist.x * (min(thick, abs(fog.mist.w)) + 0.02) * 0.6 / fog.mist.y;
     return a;
 }
 

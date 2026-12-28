@@ -1359,6 +1359,7 @@ Sage2Result VisBufPipeline::record_frame(RenderGraph& rg,
         (void)rg.use(p_hw1, ext_->rg_args, GraphAccess::BufferIndirectRead);
         (void)rg.use(p_hw1, ext_->rg_instances, GraphAccess::BufferStorageRead);
         (void)rg.use(p_hw1, ext_->rg_cards, GraphAccess::BufferStorageRead);
+        (void)rg.use(p_hw1, ext_->rg_cloth, GraphAccess::BufferStorageRead);
     }
 
     // Pass 5: Compute Software Micro-Triangle Rasterizer Pass 1 (2-stage lock-free 32-bit atomic Reverse-Z)

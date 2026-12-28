@@ -13,6 +13,7 @@
 #endif
 #include "world_ocean.slangh"
 #include "world_near.slangh"
+#include "world_cloth.slangh"
 
 struct WorldUniforms {
     float4 delta_aerial;   // xyz = this origin - previous origin, w = aerial range (m)
@@ -170,6 +171,8 @@ float3 foliage_albedo(uint species, float tint, float shade, float height, bool 
 [[vk::binding(27, 1)]] StructuredBuffer<uint> river_table;
 [[vk::binding(28, 1)]] StructuredBuffer<NearShown> near_shown;
 [[vk::binding(29, 1)]] Texture2DArray<float4> near_pictures;
+[[vk::binding(30, 1)]] StructuredBuffer<ClothRecord> cloths;     // M9 cloth, see world_cloth.slangh
+[[vk::binding(31, 1)]] StructuredBuffer<ClothShown> cloth_shown;
 #define NEAR_RIVERS
 #define NEAR_READER
 #include "world_near.slangh"

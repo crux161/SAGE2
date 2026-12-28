@@ -686,6 +686,45 @@ void sea_material(float3 ray_d, float3 sp, float t, float behind, float3 bottom,
     s.metal = foam > 0.5 ? 0.0 : -0.25; s.puddle = 0.0; // -0.25 = water, see lighting_eval.slang;
     if (foam <= 0.5) s.n *= 0.5;                        // and a short normal tells the same to the temporal filter, which has no albedo
 }
+// Banners, curtains and ropes. Woven thread, a hem, and a pattern: 0 = plain, 1 = a tall banner with bands and a crest,
+// 2 = a curtain with crests, 3 = checked, 4 = rope, 5 = as 1, but white with the colour on it.
+void cloth_material(ClothRecord c, float2 uv, float3 n, float t, inout Surface s) {
+    float2 size = float2(c.from.w * float((c.info.z & 255u) - 1u), c.to.w * float(((c.info.z >> 8) & 255u) - 1u)), p = (uv - 0.5) * size;
+    uint pattern = uint(c.color.w);
+    float3 base = c.color.rgb, pale = float3(0.60, 0.56, 0.47), dye = base;
+    float dirt = wfbm(uv * size * 1.7 + float2(c.info.w & 63u, c.info.w >> 6) * 3.7, 700);
+    if (pattern == 4u) {
+        float along = uv.y * size.y, lay = frac(along * 9.0 / max(c.stuff.z * 90.0, 0.3) + uv.x * 3.0);
+        s.albedo = base * lerp(0.55, 1.1, smoothstep(0.0, 0.25, lay) * smoothstep(1.0, 0.75, lay)) * (0.8 + 0.4 * dirt);
+        s.n = n; s.rough = 0.9; s.metal = 0.0; s.puddle = 0.0;
+        return;
+    }
+    bool white = pattern == 5u;
+    if (white) pattern = 1u;
+    if (pattern == 1u || pattern == 2u) {
+        float r = pattern == 1u ? min(size.x * 0.30, 0.34) : min(min(size.x, size.y) * 0.28, 0.30);
+        float2 q = p - (pattern == 1u ? float2(0.0, -size.y * 0.5 + size.x * 0.95) : float2(0.0, 0.0));
+        if (pattern == 2u) { float every = size.x / max(floor(size.x / size.y * 0.6 + 0.5), 1.0); q.x = (frac(p.x / every + (uint(size.x / every + 0.5) & 1u) * 0.5) - 0.5) * every; }
+        float edge = max(t * 0.0012, 0.004), d = length(q), a = atan2(q.y, q.x);
+        float crest = smoothstep(edge, -edge, abs(d - r * 0.90) - r * 0.09);                                       // a ring
+        float petal = r * (0.40 + 0.26 * abs(cos(a * 2.5 + float(c.info.w & 3u))));
+        crest = max(crest, smoothstep(edge, -edge, d - petal) * smoothstep(-edge, edge, d - r * 0.13));            // and a flower in it
+        dye = white ? lerp(pale, base, crest) : lerp(base, pale, crest);
+        if (pattern == 1u) {
+            float band = max(smoothstep(edge, -edge, abs(uv.y - 0.035) * size.y - 0.045), smoothstep(edge, -edge, abs(uv.y - 0.93) * size.y - 0.10));
+            dye = lerp(dye, white ? base : pale, band);
+        }
+    } else if (pattern == 3u) {
+        float2 q = frac(uv * size / 0.36);
+        dye = lerp(base, pale, (q.x < 0.5) != (q.y < 0.5) ? 1.0 : 0.0);
+    }
+    float hem = min(min(uv.x, 1.0 - uv.x) * size.x, min(uv.y, 1.0 - uv.y) * size.y);
+    dye *= lerp(1.0, 0.80, smoothstep(0.034, 0.028, hem));
+    float near = saturate(1.6 - t * 0.35); // single threads are only seen from close by
+    if (near > 0.0) { float2 w = sin(uv * size * (6.2831853 / 0.0032)); dye *= 1.0 + 0.10 * near * w.x * w.y; }
+    s.albedo = dye * (0.78 + 0.34 * dirt) * lerp(1.0, 0.62, saturate(fields.weather.x));
+    s.n = n; s.rough = 0.88; s.metal = -1.0; s.puddle = 0.0; // -1: thin, light comes through
+}
 float3 world_ray(float2 ndc) {
     float2 slope = float2((ndc.x + vubo.proj_r[0].z) / vubo.proj_r[0].x, (ndc.y + vubo.proj_r[1].z) / vubo.proj_r[1].y);
     return normalize(vubo.view_r[0].xyz * slope.x + vubo.view_r[1].xyz * slope.y - vubo.view_r[2].xyz);
@@ -723,7 +762,21 @@ void gbuffer_main(uint3 tid : SV_DispatchThreadID) {
     float3 wp = ray_o + ray_d * 20000.0;
     Surface s; s.albedo = 0.0; s.rough = 1.0; s.metal = 0.0; s.n = ray_d; s.puddle = 0.0;
     float view_z = 0.0;
-    if (hit && (vis_id & 0xC0000000u) == 0x40000000u) {
+    float3 drift = 0.0; // how far this point was from here in the last frame, besides the camera
+    if (hit && (vis_id & kClothMask) == kClothBit) {
+        uint slot = (vis_id >> 10) & 127u, tri = vis_id & 1023u;
+        ClothRecord c = cloths[slot];
+        ClothShown v0 = cloth_shown[slot * kClothNodes + cloth_corner(c.info.z, tri, 0u)], v1 = cloth_shown[slot * kClothNodes + cloth_corner(c.info.z, tri, 1u)], v2 = cloth_shown[slot * kClothNodes + cloth_corner(c.info.z, tri, 2u)];
+        float3 w0 = v0.at + c.place.xyz - ray_o, e1 = v1.at - v0.at, e2 = v2.at - v0.at, hv = cross(ray_d, e2);
+        float det = dot(e1, hv), b1 = 0.3333, b2 = 0.3333;
+        if (abs(det) > 1e-12) { b1 = saturate(dot(-w0, hv) / det); b2 = saturate(dot(ray_d, cross(-w0, e1)) / det); float bs = b1 + b2; if (bs > 1.0) { b1 /= bs; b2 /= bs; } }
+        float b0 = max(0.0, 1.0 - b1 - b2);
+        wp = ray_o + w0 + e1 * b1 + e2 * b2;
+        drift = (v0.was - v0.at) * b0 + (v1.was - v1.at) * b1 + (v2.was - v2.at) * b2;
+        float3 n = normalize(unpack_unit(v0.normal) * b0 + unpack_unit(v1.normal) * b1 + unpack_unit(v2.normal) * b2);
+        if (dot(n, -ray_d) < 0.0) n = -n;
+        cloth_material(c, unpack_uv(v0.uv) * b0 + unpack_uv(v1.uv) * b1 + unpack_uv(v2.uv) * b2, n, length(wp - ray_o), s);
+    } else if (hit && (vis_id & 0xC0000000u) == 0x40000000u) {
         WorldCard card = world_cards[vis_id & 0x3FFFFFFFu];
         uint species = card.species_tint & 255u;
         float half_size = ws.card_extent[species].x * card.pos_scale.w;
@@ -790,14 +843,14 @@ void gbuffer_main(uint3 tid : SV_DispatchThreadID) {
     if (sea_meet(ray_o, ray_d, t_solid, ws.sea.x, pixel, t_sea, under)) {
         float3 sp = ray_o + ray_d * t_sea;
         sea_material(ray_d, sp, t_sea, t_solid - t_sea, wp, hit, under, pixel, normalize(lubo.sun_dir_intensity.xyz), s);
-        wp = sp; hit = true;
+        wp = sp; hit = true; drift = 0.0;
     } else if (hit) {
         RiverHere river = river_at(wp.xz);
         float share = near_share(wp.xz);
         if (stream_meet(ray_o, ray_d, wp, river, share, t_solid, pixel, t_sea)) {
             float3 sp = ray_o + ray_d * t_sea;
             sea_material(ray_d, sp, t_sea, t_solid - t_sea, wp, true, false, pixel, normalize(lubo.sun_dir_intensity.xyz), s);
-            wp = sp;
+            wp = sp; drift = 0.0;
         } else {
             // A dark swash band ties the beach to the water.
             float top = 0.35 + 0.9 * sea.energy.w, wet = smoothstep(top, top * 0.35, wp.y - ws.sea.x) * step(ws.sea.x - sea.shore.w, wp.y);
@@ -813,7 +866,7 @@ void gbuffer_main(uint3 tid : SV_DispatchThreadID) {
         }
     }
     if (land) world_marks(wp, lubo.params0.x, s);
-    float4 cur = mul_rows(lubo.vp_r, float4(wp, 1.0)), prev = mul_rows(lubo.prev_vp_r, float4(wp, 1.0));
+    float4 cur = mul_rows(lubo.vp_r, float4(wp, 1.0)), prev = mul_rows(lubo.prev_vp_r, float4(wp + drift, 1.0));
     float2 motion = prev.w > 1e-4 && cur.w > 1e-4 ? (prev.xy / prev.w - cur.xy / cur.w) * 0.5 : float2(0.0, 0.0);
     if (hit) {
         view_z = max(-mul_rows(lubo.view_r, float4(wp, 1.0)).z, 0.05);

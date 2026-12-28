@@ -163,11 +163,12 @@ struct Engine {
         return out;
     }
 #ifdef SAGE2_WITH_GRAPHICS
-    // What moves in the water around the camera, for the picture only.
-    void show_swimmers() {
+    // What moves around the camera, and what of it is in water, for the picture only.
+    void show_moving() {
         physics.moving_near({world_camera.x, world_camera.y, world_camera.z}, world::kSwimReach, moving);
-        fields.clear_swimmers();
+        fields.clear_swimmers(); fields.clear_bodies();
         for (const auto& b : moving) {
+            fields.add_body({b.id, {b.low.x, b.low.y, b.low.z}, {b.high.x, b.high.y, b.high.z}});
             const double x = 0.5 * (b.low.x + b.high.x), z = 0.5 * (b.low.z + b.high.z);
             const auto water = water_at(x, z);
             const auto sunk = static_cast<float>(std::clamp(water.height - b.low.y, 0.0, b.high.y - b.low.y));
@@ -405,7 +406,7 @@ void update_world(Engine& engine, float dt) {
         engine.renderer->idle_for_world(); // node commits write memory the last frame may still read
         engine.world->update(engine.world_camera, dt);
         engine.renderer->set_world_camera(engine.world_camera);
-        engine.show_swimmers();
+        engine.show_moving();
         return;
     }
 #endif

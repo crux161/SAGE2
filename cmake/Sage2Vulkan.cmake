@@ -143,6 +143,9 @@ if(SAGE2_SLANGC)
         "world_card|world_geometry|world_card_fragment|fragment|"
         "world_card_shadow|world_geometry|world_card_shadow_vertex|vertex|"
         "world_card_shadow|world_geometry|world_card_shadow_fragment|fragment|"
+        "world_cloth|world_geometry|world_cloth_vertex|vertex|"
+        "world_cloth|world_geometry|world_cloth_fragment|fragment|"
+        "world_cloth_shadow|world_geometry|world_cloth_shadow_vertex|vertex|"
         "world_visbuf_cull_pass1|visbuf_cull|cull_pass1_main|compute|-DSAGE2_WORLD"
         "world_visbuf_cull_pass2|visbuf_cull|cull_pass2_main|compute|-DSAGE2_WORLD"
         "world_lighting_gbuffer|lighting_gbuffer|gbuffer_main|compute|-DSAGE2_WORLD"
@@ -200,6 +203,12 @@ if(SAGE2_SLANGC)
         "spray_test_shift|world_spray|spray_shift_main|compute|-DNEAR_FIXTURE"
         "spray_test_settle|world_spray|spray_settle_main|compute|-DNEAR_FIXTURE"
         "spray_test_land|world_spray|spray_land_main|compute|-DNEAR_FIXTURE"
+        "world_cloth_begin|world_cloth|cloth_begin_main|compute|"
+        "world_cloth_step|world_cloth|cloth_step_main|compute|"
+        "world_cloth_finish|world_cloth|cloth_finish_main|compute|"
+        "cloth_test_begin|world_cloth|cloth_begin_main|compute|-DCLOTH_FIXTURE"
+        "cloth_test_step|world_cloth|cloth_step_main|compute|-DCLOTH_FIXTURE"
+        "cloth_test_finish|world_cloth|cloth_finish_main|compute|-DCLOTH_FIXTURE"
         "sea_test|sea_test|sea_test_main|compute|"
         "bloom_take|bloom|bloom_take_main|compute|"
         "bloom_shrink|bloom|bloom_shrink_main|compute|"
@@ -229,7 +238,7 @@ if(SAGE2_SLANGC)
                 -entry ${entry} -stage ${stage} -fvk-use-entrypoint-name -o "${spv}"
             COMMAND "${SAGE2_SPIRV_VAL}" --target-env vulkan1.3 "${spv}"
             DEPENDS "${PROJECT_SOURCE_DIR}/shaders/${source}.slang" "${PROJECT_SOURCE_DIR}/shaders/world_common.slangh" "${PROJECT_SOURCE_DIR}/shaders/world_fields.slangh" "${PROJECT_SOURCE_DIR}/shaders/world_fog.slangh"
-                "${PROJECT_SOURCE_DIR}/shaders/world_mist.slangh" "${PROJECT_SOURCE_DIR}/shaders/world_air.slangh" "${PROJECT_SOURCE_DIR}/shaders/world_clouds.slangh" "${PROJECT_SOURCE_DIR}/shaders/world_ocean.slangh" "${PROJECT_SOURCE_DIR}/shaders/world_near.slangh"
+                "${PROJECT_SOURCE_DIR}/shaders/world_mist.slangh" "${PROJECT_SOURCE_DIR}/shaders/world_air.slangh" "${PROJECT_SOURCE_DIR}/shaders/world_clouds.slangh" "${PROJECT_SOURCE_DIR}/shaders/world_ocean.slangh" "${PROJECT_SOURCE_DIR}/shaders/world_near.slangh" "${PROJECT_SOURCE_DIR}/shaders/world_cloth.slangh"
                 "${PROJECT_SOURCE_DIR}/shaders/terrain_material.slangh" VERBATIM)
         list(APPEND SAGE2_WORLD_EMBEDS --extra "${name}_${stage}=${spv}")
         list(APPEND SAGE2_WORLD_SPV "${spv}")

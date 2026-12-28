@@ -19,7 +19,7 @@ def expect(ok: bool, message: str) -> None:
 
 
 args.output.mkdir(parents=True, exist_ok=True)
-names = [f"m9_{n}.ppm" for n in ("cliff", "cliff_off", "lantern", "lantern_off", "clouds", "overcast", "sea_calm", "sea_storm", "sea_beach", "river", "river_wake", "river_wade", "poured_before", "poured", "poured_after", "splash_before", "splash_early", "splash", "splash_late", "splash_after", "splash_blast", "calm", "fields_off", "blast", "scorched", "mist", "mist_parted", "mist_closed", "mist_alone", "mist_again", "mist_wake", "storm", "rain", "snow", "trail")]
+names = [f"m9_{n}.ppm" for n in ("cliff", "cliff_off", "lantern", "lantern_off", "clouds", "overcast", "sea_calm", "sea_storm", "sea_beach", "river", "river_wake", "river_wade", "poured_before", "poured", "poured_after", "splash_before", "splash_early", "splash", "splash_late", "splash_after", "splash_blast", "banner_calm", "banner_body", "banner_after", "banner_blast", "banner_rested", "banner_wind", "banner_city", "calm", "fields_off", "blast", "scorched", "mist", "mist_parted", "mist_closed", "mist_alone", "mist_again", "mist_wake", "storm", "rain", "snow", "trail")]
 result_json = args.output / "m9_player_result.json"
 for stale in [result_json, *(args.output / n for n in names)]:
     stale.unlink(missing_ok=True)  # evidence must come from this run
@@ -68,6 +68,12 @@ expect(splash["splash_rmse"] > 2.0 * splash["calm_rmse"], f"a crate that falls i
 expect(splash["after_rmse"] < 0.6 * splash["splash_rmse"], f"the water thrown up does not come down again: {splash}")
 expect(splash["blast_rmse"] > 2.0 * splash["calm_rmse"], f"a blast in the river does not show: {splash}")
 expect(splash["river_moves_from_above"] and not splash["solved_from_above"], f"parcels are solved with nobody near, or the river stopped: {splash}")
+
+cloth = steps["banners"]
+expect(cloth["asleep"] and cloth["awake"] and cloth["asleep_again"], f"cloth does not sleep in calm air, or does not wake in the wind: {cloth}")
+expect(cloth["body_rmse"] > 2.0 * cloth["calm_rmse"] and cloth["after_body_rmse"] < 0.6 * cloth["body_rmse"], f"the curtain does not give way to what passes, or stays pushed aside: {cloth}")
+expect(cloth["blast_rmse"] > 2.0 * cloth["calm_rmse"] and cloth["rested_rmse"] < 0.6 * cloth["blast_rmse"], f"a blast does not lift the curtain, or it does not fall back: {cloth}")
+expect(cloth["flies_rmse"] > 1.4 * cloth["calm_rmse"], f"the curtain hangs still in the wind: {cloth}")
 
 sea = steps["sea"]
 expect(sea["solved_at_sea"] and not sea["solved_from_afar"], f"the waves are not solved where they are seen, or are where they are not: {sea}")

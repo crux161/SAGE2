@@ -1620,6 +1620,7 @@ Sage2Result HybridLightingPipeline::record_passes(RenderGraph& rg,
         (void)rg.use(p_gbuf, world_->rg_sea_foam, GraphAccess::ComputeSampledRead);
         (void)rg.use(p_gbuf, world_->rg_sea_shore, GraphAccess::BufferStorageRead);
         (void)rg.use(p_gbuf, world_->rg_near_shown, GraphAccess::BufferStorageRead);
+        (void)rg.use(p_gbuf, world_->rg_cloth_shown, GraphAccess::BufferStorageRead);
         (void)rg.use(p_gbuf, world_->rg_near_pictures, GraphAccess::ComputeSampledRead);
     }
 

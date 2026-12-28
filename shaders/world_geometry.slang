@@ -285,6 +285,8 @@ void world_shadow_cull_main(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadI
 [[vk::binding(13, 0)]] StructuredBuffer<uint> pool;
 [[vk::binding(14, 0)]] StructuredBuffer<GpuVisibleCluster> shadow_visible;
 [[vk::binding(15, 0)]] StructuredBuffer<uint> card_atlas;
+[[vk::binding(21, 0)]] StructuredBuffer<ClothRecord> cloths; // M9 cloth
+[[vk::binding(22, 0)]] StructuredBuffer<ClothShown> cloth_shown;
 
 struct ShadowOut { float4 pos : SV_Position; };
 [shader("vertex")]
@@ -370,5 +372,30 @@ ShadowCardOut world_card_shadow_vertex(uint vid : SV_VertexID, uint iid : SV_Vul
 void world_card_shadow_fragment(ShadowCardOut i) {
     uint t = card_atlas[card_texel_index(i.view_base, i.uv, i.px)];
     if ((t >> 24) < 96u) discard;
+}
+
+// ---- M9 cloth: one instance per slot, and the number of its triangles from the CPU. Both sides are drawn.
+float3 cloth_point(uint slot, uint vid) {
+    uint i = cloth_corner(cloths[slot].info.z, vid / 3u, vid % 3u);
+    return i == 0xffffffffu ? float3(0.0, 0.0, 0.0) : cloth_shown[slot * kClothNodes + i].at + cloths[slot].place.xyz;
+}
+struct ClothOut { float4 pos : SV_Position; nointerpolation uint id : TEXCOORD0; };
+[shader("vertex")]
+ClothOut world_cloth_vertex(uint vid : SV_VertexID, uint slot : SV_VulkanInstanceID) {
+    ClothOut o;
+    o.pos = mul_rows(ubo.vp_r, float4(cloth_point(slot, vid), 1.0));
+    o.id = kClothBit | (slot << 10) | (vid / 3u);
+    return o;
+}
+[shader("fragment")]
+float4 world_cloth_fragment(ClothOut i) : SV_Target0 {
+    uint v = i.id;
+    return float4(float(v & 255u), float((v >> 8) & 255u), float((v >> 16) & 255u), float((v >> 24) & 255u)) * (1.0 / 255.0);
+}
+[shader("vertex")]
+ShadowOut world_cloth_shadow_vertex(uint vid : SV_VertexID, uint slot : SV_VulkanInstanceID) {
+    ShadowOut o; o.pos = mul_cascade(push.cascade, float4(cloth_point(slot, vid), 1.0));
+    o.pos.z = min(o.pos.z, 1.0);
+    return o;
 }
 #endif

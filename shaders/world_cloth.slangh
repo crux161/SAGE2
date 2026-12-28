@@ -1,0 +1,44 @@
+// SPDX-License-Identifier: Apache-2.0
+// M9 cloth: what its solver (world_cloth.slang) shares with the passes that draw it. Also in engine/src/render/cloth.hpp.
+#ifndef SAGE2_WORLD_CLOTH
+#define SAGE2_WORLD_CLOTH
+
+static const uint kClothSlots = 128u, kClothNodes = 448u, kClothTriangles = 768u; // per slot
+static const uint kClothBit = 0x60000000u, kClothMask = 0xE0000000u; // in the visibility buffer: this | slot << 10 | triangle
+
+struct ClothRecord {
+    float4 place;     // of the point its own positions count from, from the render origin; w = its grid as the solver sees it: columns | rows << 8
+    float4 from, to;  // of its holder before and after this frame, from that point; w = distance of columns, of rows (m)
+    float4 turn_from, turn_to;
+    float4 shift;     // to be added to what is left of the last frame; w = height of a floor
+    float4 wall;      // cloth stays where dot(xyz, p) > w
+    float4 stuff;     // half the drag per weight (1/m), share of the bending correction, radius of a rope (m), share of flutter
+    float4 color;     // albedo; w = pattern
+    uint4  info;      // 1 = begins anew | 2 = a rope, bodies near it (a bit each), grid as it is drawn, seed
+};
+struct ClothShown { float3 at; uint normal; float3 was; uint uv; }; // from its place; normal and uv in 16 bits each
+
+uint pack_unit(float3 n) { // octahedral
+    n /= max(abs(n.x) + abs(n.y) + abs(n.z), 1e-9);
+    float2 o = n.z >= 0.0 ? n.xy : (1.0 - abs(n.yx)) * float2(n.x >= 0.0 ? 1.0 : -1.0, n.y >= 0.0 ? 1.0 : -1.0);
+    int2 q = int2(round(clamp(o, -1.0, 1.0) * 32767.0));
+    return uint(q.x & 0xffff) | (uint(q.y & 0xffff) << 16);
+}
+float3 unpack_unit(uint v) {
+    float2 o = float2(float(int(v << 16) >> 16), float(int(v) >> 16)) / 32767.0;
+    float3 n = float3(o, 1.0 - abs(o.x) - abs(o.y));
+    if (n.z < 0.0) n.xy = (1.0 - abs(n.yx)) * float2(n.x >= 0.0 ? 1.0 : -1.0, n.y >= 0.0 ? 1.0 : -1.0);
+    return normalize(n);
+}
+float2 unpack_uv(uint v) { return float2(float(v & 0xffffu), float(v >> 16)) / 65535.0; }
+// Node of a corner of a triangle, or 0xffffffff where this cloth has no such triangle. Its diagonals alternate.
+uint cloth_corner(uint grid, uint tri, uint corner) {
+    uint cols = grid & 255u, rows = (grid >> 8) & 255u, quad = tri >> 1;
+    if (cols < 2u || rows < 2u || quad >= (cols - 1u) * (rows - 1u)) return 0xffffffffu;
+    uint x = quad % (cols - 1u), y = quad / (cols - 1u), a = y * cols + x;
+    uint4 q = uint4(a, a + 1u, a + cols, a + cols + 1u);
+    bool odd = ((x + y) & 1u) != 0u;
+    if (odd) return (tri & 1u) == 0u ? (corner == 0u ? q.x : corner == 1u ? q.z : q.y) : (corner == 0u ? q.y : corner == 1u ? q.z : q.w);
+    return (tri & 1u) == 0u ? (corner == 0u ? q.x : corner == 1u ? q.z : q.w) : (corner == 0u ? q.x : corner == 1u ? q.w : q.y);
+}
+#endif

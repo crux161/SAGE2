@@ -118,7 +118,7 @@ public:
         VkDeviceSize instance_bytes{}, cluster_bytes{}, page_table_bytes{}, pool_bytes{};
         std::uint32_t max_instances{}, page_count{};
         VkBuffer args{};                 // first three words = cull dispatch
-        GraphResourceId rg_pool{}, rg_instances{}, rg_args{}, rg_cards{};
+        GraphResourceId rg_pool{}, rg_instances{}, rg_args{}, rg_cards{}, rg_cloth{};
         float jitter_px[2]{};
         void (*draw_extra)(void* user, VkCommandBuffer cmd){}; // inside the first raster pass
         void* user{};

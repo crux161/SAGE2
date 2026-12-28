@@ -61,6 +61,11 @@ public:
     void clear_swimmers() noexcept { swimmer_count_ = 0; }
     void add_swimmer(const Swimmer& s) noexcept { if (swimmer_count_ < swimmers_.size()) swimmers_[swimmer_count_++] = s; }
     [[nodiscard]] std::span<const Swimmer> swimmers() const noexcept { return {swimmers_.data(), swimmer_count_}; }
+    // Everything that moves around the camera, wet or dry: cloth gives way to it.
+    struct Body { std::uint32_t id{}; WorldPos low{}, high{}; }; // its box
+    void clear_bodies() noexcept { body_count_ = 0; }
+    void add_body(const Body& b) noexcept { if (body_count_ < bodies_.size()) bodies_[body_count_++] = b; }
+    [[nodiscard]] std::span<const Body> bodies() const noexcept { return {bodies_.data(), body_count_}; }
     [[nodiscard]] const Sage2FieldSettings& settings() const noexcept { return settings_; }
     void set_settings(const Sage2FieldSettings& s) noexcept { settings_ = s; }
     [[nodiscard]] Sage2FieldStats stats() const noexcept { auto s = stats_; s.impulses_alive = count_; return s; }
@@ -75,6 +80,8 @@ private:
     std::uint32_t count_{};
     std::array<Swimmer, kSwimmers> swimmers_{};
     std::size_t swimmer_count_{};
+    std::array<Body, kSwimmers> bodies_{};
+    std::size_t body_count_{};
     double time_{}, drift_x_{}, drift_z_{};
     bool ticked_{}, resync_{};
 };

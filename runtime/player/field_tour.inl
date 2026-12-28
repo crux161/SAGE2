@@ -272,6 +272,69 @@ void splashes(const FieldTour& f, Json& j) {
     f.draw(48);
 }
 
+// The curtain below the lintel of a checkpoint: it hangs still and sleeps in calm air, flies in the wind, gives way to something
+// that passes through, answers a blast, and comes to rest again. Then the city, where most of the cloth is.
+void banners(const FieldTour& f, Json& j) {
+    auto& tour = f.tour;
+    const auto& s = tour.session;
+    const auto before = f.weather();
+    const auto gap = [&](const std::vector<std::uint8_t>& a, const std::vector<std::uint8_t>& b) { float e{}; (void)tour.psnr(a, b, &e); return e; };
+    const auto measure = [&](Json& out, const std::string& name) { // GPU ms, median of 40 frames
+        std::vector<float> whole;
+        tour.passes.clear();
+        for (int i = 0; i < 40; ++i) { (void)tour.draw(); whole.push_back(tour.sample_passes()); }
+        const auto began = Clock::now();
+        f.draw(120);
+        out.num((name + "_clock_ms").c_str(), std::chrono::duration<double, std::milli>(Clock::now() - began).count() / 120.0); // of a whole frame
+        const auto& t = tour.passes["WorldCloth"];
+        out.num((name + "_ms").c_str(), t.empty() ? 0.0f : percentile(t, 0.5)); out.num((name + "_frame_ms").c_str(), percentile(whole, 0.5));
+        return !t.empty();
+    };
+    Json c;
+    f.target(0.0f, 0.0f, 14.0f, 0.0f, 0.0f); f.advance(0.1f);
+    tour.place({"sekisho", 298.1, 22.52, 76.8, 69.4f, 10.0f, false}); (void)tour.settle(25.0, 40);
+    f.draw(420); // more than five seconds of calm
+    c.raw("asleep", measure(c, "calm") ? "false" : "true");
+    const auto calm = f.shot("banner_calm"); f.draw(20);
+    c.num("calm_rmse", gap(calm, f.shot("banner_calm")));
+    { // A body of 0.45 m that nobody sees goes through below the lintel, out of the gate.
+        Sage2Entity ball{};
+        s.check(s.core.entity_create(s.engine, &ball), "ball");
+        Sage2WorldTransform at{}; at.rotation.w = 1.0f; at.scale = {1, 1, 1};
+        const auto put = [&](double along) { at.position = {306.1 + along, 23.7, 73.8}; s.check(s.world.entity_transform_set(s.engine, ball, &at), "move ball"); };
+        put(9.0);
+        Sage2PhysicsBodyDesc b{};
+        b.shape_type = SAGE2_SHAPE_SPHERE; b.motion_type = SAGE2_MOTION_KINEMATIC; b.half_extents = {0.45f, 0.45f, 0.45f}; b.mass = 1.0f;
+        s.check(s.gameplay.physics_body_add(s.engine, ball, &b), "ball body");
+        float most = 0.0f;
+        for (int i = 0; i < 200; ++i) { // 5 m/s towards the camera
+            put(9.0 - i * 5.0 / 60.0);
+            s.check(s.gameplay.physics_step(s.engine, 1.0f / 60.0f), "physics"); (void)tour.draw();
+            if (i % 8 == 7 && i > 90 && i < 150) most = std::max(most, gap(calm, f.shot("banner_body_last")));
+            if (i == 114) (void)f.shot("banner_body");
+        }
+        c.num("body_rmse", most);
+        s.check(s.gameplay.physics_body_remove(s.engine, ball), "remove ball"); s.check(s.core.entity_destroy(s.engine, ball), "destroy ball");
+    }
+    f.advance(0.0f); f.draw(480);
+    c.num("after_body_rmse", gap(calm, f.shot("banner_after")));
+    f.impulse({{308.5, 23.0, 73.8}, {0, 0, 0}, 14.0f, 0, 6.0f, 0.3f, 0, 0, 0});
+    f.draw(12);
+    c.num("blast_rmse", gap(calm, f.shot("banner_blast")));
+    f.draw(600);
+    c.raw("asleep_again", measure(c, "rested") ? "false" : "true");
+    c.num("rested_rmse", gap(calm, f.shot("banner_rested")));
+    f.target(7.0f, 0.0f, 14.0f, 0.0f, 0.0f); f.advance(0.1f); f.draw(180);
+    const auto wind = f.shot("banner_wind"); c.raw("awake", measure(c, "wind") ? "true" : "false");
+    c.num("wind_rmse", gap(calm, wind)); f.draw(20); c.num("flies_rmse", gap(wind, f.shot("banner_wind")));
+    tour.place({"palace", 7752.1, 342.55, -141.2, -19.4f, 9.4f, false}); (void)tour.settle(25.0, 40);
+    f.draw(120); (void)measure(c, "city_wind"); (void)f.shot("banner_city");
+    f.target(0.0f, 0.0f, 14.0f, 0.0f, 0.0f); f.advance(0.1f); f.draw(400); (void)measure(c, "city_calm");
+    j.raw("banners", c.done());
+    s.check(s.fields.weather_state_set(s.engine, &before), "state");
+    f.draw(48);
+}
+
 void sky_with_clouds(const FieldTour& f, Json& j) {
     auto& tour = f.tour;
     const auto& s = tour.session;
@@ -323,13 +386,14 @@ void sky_with_clouds(const FieldTour& f, Json& j) {
     f.draw(48);
 }
 
-void field_self_test(Tour& tour, const std::filesystem::path& dir, bool only_streams = false, bool only_splashes = false) {
+void field_self_test(Tour& tour, const std::filesystem::path& dir, bool only_streams = false, bool only_splashes = false, bool only_banners = false) {
     FieldTour f{tour, tour.session, dir};
     const auto& s = tour.session;
     std::filesystem::create_directories(dir);
     const auto start = Clock::now();
     Json j;
     f.target(4.0f, 0.0f, 14.0f); f.advance(0.1f); // a clear sky until the clouds have their turn
+    if (only_banners) { banners(f, j); std::printf("%s\n", j.done().c_str()); return; }
     if (only_splashes) { splashes(f, j); std::printf("%s\n", j.done().c_str()); return; }
     if (only_streams) { streams(f, j); std::printf("%s\n", j.done().c_str()); return; }
     surface_finish(f, j);
@@ -337,6 +401,7 @@ void field_self_test(Tour& tour, const std::filesystem::path& dir, bool only_str
     sea_and_shore(f, j);
     streams(f, j);
     splashes(f, j);
+    banners(f, j);
     const Station meadow{"meadow", 900.0, 2.6, -70.0, 30.0f, -9.0f};
     tour.place(meadow);
     (void)tour.settle(25.0, 40);

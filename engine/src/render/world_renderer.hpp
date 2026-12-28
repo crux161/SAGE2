@@ -14,6 +14,7 @@
 #include "clouds.hpp"
 #include "ocean.hpp"
 #include "near_water.hpp"
+#include "hangings.hpp"
 #include "ground_pages.hpp"
 #include "hybrid_lighting.hpp"
 #include "visbuf_pipeline.hpp"
@@ -34,6 +35,8 @@ struct WorldShadersSpv {
     CloudShadersSpv clouds;
     OceanShadersSpv ocean;
     NearWaterShadersSpv near_water;
+    ClothShadersSpv cloth;
+    std::span<const std::uint32_t> cloth_vs, cloth_fs, cloth_shadow_vs;
     VkFormat blended{}; // of the picture, if things can be blended into it
 };
 
@@ -123,7 +126,7 @@ private:
     struct Lamp { world::WorldPos p; float phase; };
     struct ProxyBuild { // gathered over some frames on the main thread, then built by a job
         SceneProxyBvh bvh; world::WorldPos origin{}; std::atomic<bool> done{false};
-        std::vector<std::uint32_t> pending; std::size_t next{}, item{}; std::uint32_t boxes{}; std::vector<Lamp> lamps; bool submitted{};
+        std::vector<std::uint32_t> pending; std::size_t next{}, item{}; std::uint32_t boxes{}; std::vector<Lamp> lamps; std::vector<ClothItem> cloths; bool submitted{};
     };
     struct Upload { std::uint32_t node{}, slot{}; const std::uint32_t* words{}; bool staged{}; };
     struct Held { std::uint32_t node{}; std::vector<std::uint32_t> heap; world::StagedPages staged; }; // page words until the GPU has them
@@ -145,6 +148,8 @@ private:
     void record_fog(RenderGraph& rg, GraphResourceId csm, GraphResourceId sky);
     [[nodiscard]] bool plan_sea(const Frame& frame, world::WorldPos eye, world::WorldPos origin);
     [[nodiscard]] bool plan_near(const Frame& frame, world::WorldPos eye, world::WorldPos origin);
+    void plan_cloth(const Frame& frame, world::WorldPos eye, world::WorldPos origin);
+    [[nodiscard]] bool in_cascade(std::uint32_t cascade, math::Vec3 middle, float reach) const noexcept; // from the render origin
     [[nodiscard]] bool plan_clouds(const Frame& frame, world::WorldPos eye, world::WorldPos origin, world::WorldPos moved, math::Vec3 sun, const float* sunlight);
     void plan_fields(const Frame& frame, world::WorldPos eye, world::WorldPos origin);
     void record_fields(RenderGraph& rg);
@@ -226,7 +231,7 @@ private:
     VkDescriptorPool pool_desc_{};
     VkDescriptorSet set_{}, light_set_{};
     VkPipelineLayout layout_{};
-    VkPipeline reset_{}, expand_{}, args_pipe_{}, shadow_cull_{}, shadow_{}, card_{}, card_shadow_{};
+    VkPipeline reset_{}, expand_{}, args_pipe_{}, shadow_cull_{}, shadow_{}, card_{}, card_shadow_{}, cloth_draw_{}, cloth_shadow_{};
 
     std::vector<std::uint32_t> free_slots_;
     Ranges cluster_ranges_, prop_ranges_, foliage_ranges_, static_ranges_;
@@ -262,6 +267,11 @@ private:
     Clouds clouds_;
     Ocean ocean_;
     NearWater near_;
+    Cloth cloth_;
+    std::vector<ClothItem> cloths_, cloths_near_; // what hangs around the camera, and the nearest of it
+    std::vector<std::pair<double, std::uint32_t>> cloth_order_;
+    std::vector<ClothBodyNow> cloth_bodies_;
+    std::array<bool, kClothSlots> cloth_seen_{}; // by place in cloth_.drawn(): in the picture
     std::vector<world::FieldBus::Source> near_sources_;
     double near_poured_{-1e9}; // when water was last poured somewhere, s
     VisBufPipeline::ExternalGeometry geometry_{};

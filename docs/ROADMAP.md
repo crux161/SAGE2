@@ -33,9 +33,10 @@ evidence rather than unchecked feature breadth.
 | M9 — unified world field bus, reactive fog, 3-tier water & XPBD cloth/hair | In progress; field bus, fog volume, air grid, rock relief, bloom and clouds done on macOS arm64, 2026-12-27 | Shared 3D Wind/Velocity & Surface Wetness/Snow clipmaps, Temporal Froxel fog + local GPU Eulerian velocity advection + volumetric clouds, 3-tier water (FFT Ocean + GPU SWE shoreline + proximity-activated GPU FLIP bubble), GPU XPBD cloth & strand hair + Marschner/sheen shading. Field bus: 114/114 CTests, 28/28 ASan/UBSan, 28/28 TSan; [report](evidence/M9-FIELD-BUS-2026-12-25.md). Fog volume: [report](evidence/M9-FOG-VOLUME-2026-12-27.md). Air grid: [report](evidence/M9-AIR-GRID-2026-12-27.md). Clouds: [report](evidence/M9-CLOUDS-2026-12-27.md) |
 | M10 — gameplay foundation, characters, animation, spatial audio, GPU VFX & 3D crowd AI | Planned; gates M10.1–M10.6 | Crash reporter, console and input map; character controller, volumes and spatial queries; GPU skeletal skinning + IK + Motion Matching + Jolt active ragdoll; spatial 3D audio + occlusion + FDN reverb + stems; modular GPU compute VFX, render-to-texture and HDR output; tiled + 3D volumetric navmesh, perception & tiered crowd/battlefield LOD |
 | M11 — production authoring scale, DDC, prefabs, saves, in-game UI, DCC & packaging | Planned; gates M11.1–M11.8 | Content-addressed DDC and `sage2_cli`, nested prefabs/variants + One-File-Per-Actor world layering in SAGE·Lab, versioned atomic saves and travel, in-game UI and localization, OpenUSD/Alembic/Blender live-link, project export to a finished application, installers for each platform, offline PSO precompile manifests & zero-stutter Native AOT release |
-| LAB — SAGE·Lab workbench (runs beside M9–M11) | In progress; LAB.1 ([report](evidence/LAB.1-2026-12-25.md)), LAB.2 ([report](evidence/LAB.2-2026-12-25.md)) and LAB.3 ([report](evidence/LAB.3-2026-12-27.md)) passed on macOS arm64, 2026-12-27 | Gates LAB.1–LAB.17: standalone project format, C# metadata bridge, language server, code editor, project wizard and templates, 2D support, version control, Radicle, C# and C++ debugging, media tools, user-project build providers, virtual devices, play while editing, move timeline, practice mode and stage editor |
+| LAB — SAGE·Lab workbench (runs beside M9–M11) | In progress; LAB.1 ([report](evidence/LAB.1-2026-12-25.md)), LAB.2 ([report](evidence/LAB.2-2026-12-25.md)) and LAB.3 ([report](evidence/LAB.3-2026-12-27.md)) passed on macOS arm64, 2026-12-27 | Gates LAB.1–LAB.18: standalone project format, C# metadata bridge, language server, code editor, project wizard and templates, 2D support, version control, Radicle, C# and C++ debugging, media tools, user-project build providers, virtual devices, play while editing, move timeline, practice mode, stage editor and control by outside programs |
 | [CPU render workers](#cpu-render-workers) | Planned, CPU.0–CPU.3 | Headless Vulkan rendering with VROOOM, multicore scheduling, image checks and restartable jobs |
 | [Shared multiplayer](#net--shared-multiplayer) | NET.0 and NET.1 passed locally on macOS arm64. NET.2–NET.5 planned | Optional Tubular module, deterministic simulated link, SAGE and SAGE2 bindings, local discovery, peer and dedicated play. Crunch is conditional. |
+| [QA — checks that miss less](#qa--checks-that-miss-less) | Planned, QA.1 | An unexpected error fails any test, small picture faults are caught, no test without a label, no editor code inside the player, one format for timings |
 | OPT — optional modules | Not scheduled; OPT.1–OPT.2 | Portals, mirrors and 3D skyboxes; royalty-free video playback |
 
 **Independent game.** [NOISE COMPLAINT](../projects/NoiseComplaint/ROADMAP.md) owns its own release sequence and acceptance evidence. Its offline road and driving work can start immediately. Its network milestones consume the library gates below. No engine milestone depends on shipping the game.
@@ -48,6 +49,7 @@ The rest of M9's reactive fog stays first. The items below have met their entry 
 | --- | --- | --- |
 | [LAB.4](#gate-lab4--code-editor-and-savebuildreload) | Next LAB gate | Code editor on the LAB.3 language server client |
 | [M10.1](#gate-m101--crash-reporter-console-and-input-map-p1-p2) crash reporter | Early part of an M10 gate | Usable reports from every later test run |
+| [QA.1](#gate-qa1--errors-pictures-labels-and-symbols) | Test tools | Whether today's tests pass over errors that nobody looked for |
 | [CPU.0](#cpu-render-workers) | Probe, needs a Linux host | Whether VROOOM can draw one correct SAGE2 frame. No queue is built before this passes |
 | [LAB.12](#gate-lab12--user-project-build-providers) step B0 | Probe | One build plan shared by SAGE·Lab and `sage2_cli`, with today's .NET builds unchanged |
 | [LAB.13](#gate-lab13--virtual-device-manager) step D0 | Probe | Whether a disposable guest starts, stops and recovers reliably |
@@ -563,6 +565,7 @@ to the massive, vertical, multi-biome open-world architecture required by
 - [ ] Volumes with separate body, foot and head probes and enter/exit events, for gravity, drag, currents, hazards and reverb.
 - [ ] Entity timers, automatic expiry and trigger enter/stay/exit events, all counted in fixed ticks.
 - [ ] `Sage2.Gameplay`: a typed state machine with waits (`WaitSeconds`, `WaitMoveTo` and others), generated by SourceGen, without reflection and without allocation per tick.
+- [ ] An error in one entity's script stops that script only. The game and SAGE·Lab run on, the entity is marked with the full stack trace, and a hot reload starts it again. In development builds a tick that takes too long is reported with the name of the script; it is not cut off, because .NET cannot stop running code safely. Today one game class holds all scripts, so this waits for scripts per entity.
 
 **Exit:** CTests cover stairs, slopes, ledges, a moving and turning lift, a blocked mover, and swimming to shore, with the same results at the origin and 10 km away. Timers, trigger edges and state changes are identical in CoreCLR and Native AOT, and a reload in the middle of a state neither leaks nor calls old code. A player walks the M8 world with this controller.
 
@@ -582,7 +585,7 @@ to the massive, vertical, multi-biome open-world architecture required by
 
 **Entry:** M10.2 (occlusion rays and reverb volumes).
 
-- [ ] `sage2_audio_abi.h` and a silent, clock-driven `NullAudio` device first, so tests and headless hosts need no sound hardware.
+- [ ] `sage2_audio_abi.h` and a silent, clock-driven `NullAudio` device first, so tests and headless hosts need no sound hardware. Tests can read the mixed samples of each step and measure loudness, panning and fall-off with distance.
 - [ ] Streaming QOA/Opus/WAV banks with no allocation in the audio callback, voice priorities and loop points.
 - [ ] 3D spatialization/Doppler, Jolt raycast occlusion, biome/interior Hadamard FDN reverb zones and authorable DSP buses.
 - [ ] Adaptive music stems with crossfades and section changes on the beat.
@@ -629,22 +632,26 @@ to the massive, vertical, multi-biome open-world architecture required by
 **Entry:** LAB.1, which created `sage2_cli` with `new`, `check` and `build`, and LAB.5, which adds templates.
 
 - [ ] Content-addressed derived data cache keyed by source hash, cooker version, settings, and target profile (local + shared filesystem cache, corruption recovery) feeding M6 Cluster-DAG, virtual texture, and biome cooks.
+- [ ] A small text file beside every source asset (`<asset>.meta`) holds its GUID, those of its parts and its import settings, and goes into version control. Today a GUID follows from the folder's place, so renaming a folder or adding a mesh changes it. The SQLite database becomes an index that can be deleted and rebuilt. Projects made before are converted once, with their GUIDs kept.
+- [ ] SAGE·Lab and the exported player read the same cooked form of each asset through the same code.
 - [ ] Make the [geometry quality report](REFERENCE_PROJECTS_PROPOSAL.md) an opt-in derived artifact, once its [trial](#reference-experiments-with-adoption-criteria) has passed on two asset collections. The trial can run before this gate. If it fails, drop this item and record why.
 - [ ] More `sage2_cli` commands: `cook`, `export`, `validate-scene`, `nav-bake` and `collision-probe`: no prompts, fixed exit codes, JSON messages.
 
-**Exit:** a second cook does no work, one changed asset recooks only what depends on it, and a damaged cache entry is rebuilt. Cached and clean cooks are identical to the byte.
+**Exit:** a second cook does no work, one changed asset recooks only what depends on it, and a damaged cache entry is rebuilt. Cached and clean cooks are identical to the byte. Moving a model with its `.meta` file, importing it again after adding a mesh, and deleting the database each leave every reference intact.
 
 #### Gate M11.2 — prefabs, one file per actor, saves and travel (includes P9)
 
 **Entry:** M11.1.
 
-- [ ] Nested prefabs/variants with stable property overrides over persistent 128-bit GUIDs.
+- [ ] One table describes every saved engine component: fields, types, ranges, units and defaults, registered explicitly and without RTTI. Scene files, the Inspector, M11.4 and LAB.18 all read it. C# scripts keep their generated metadata from LAB.2.
+- [ ] Scene and prefab files (versioned text, `SAGE2SCENE 3` today) are brought up to date one version at a time, with a before and after file in the tests for each step. A file from a newer SAGE2 is refused with a clear message, and unknown entries survive loading and saving.
+- [ ] Nested prefabs/variants with stable property overrides over persistent 128-bit GUIDs. An override names its component and field. Changing the prefab keeps overrides; an override can be written back, dropped singly or all at once, and an instance can be detached. Undoing and redoing a creation keeps its GUID.
 - [ ] **One-File-Per-Actor** world partitioning in SAGE·Lab for conflict-free editing.
 - [ ] Versioned, atomic saves and persistent unloaded-world state through `sage2_persistence_abi.h`: write a temporary file, check it, rename it, keep the previous slot.
 - [ ] Travel between worlds by address (`world#spawn?option=value`), carrying entities marked as persistent.
 - [ ] Optional C# package `Sage2.Narrative` for story flags and dialogue, stored in the same saves.
 
-**Exit:** a save cut off at any point leaves the previous one readable. Player and inventory survive travel, no process-local handle is ever written, and a save from the previous version still loads. Two authors edit different actors in one area without a merge conflict.
+**Exit:** a save cut off at any point leaves the previous one readable. Player and inventory survive travel, no process-local handle is ever written, and a save from the previous version still loads. Two authors edit different actors in one area without a merge conflict. Saving, loading and saving a scene that uses every component with values other than the defaults gives identical bytes, and a component missing from that scene fails the test.
 
 #### Gate M11.3 — in-game UI, localization and camera rails (P12, P8)
 
@@ -694,14 +701,17 @@ to the massive, vertical, multi-biome open-world architecture required by
 | Windows | `<Name>.exe` with icon and version details | Engine and game libraries, Microsoft C++ runtime if needed, packs, notices |
 | Linux | `<name>` with desktop entry and icon | Engine and game libraries, packs, notices |
 
+- [ ] Check before building: missing start scene, broken references, scripts that do not build, missing platform files. Every scene to be shipped is loaded once without a window. Each finding has a fixed code, the same in SAGE·Lab, in `sage2_cli export --validate` and in its JSON output.
+- [ ] Build in a temporary folder and start the finished application there for 300 frames without a window, before signing and again after it. Only if it runs without an error does it replace the previous export.
+- [ ] Packing the same content in any order gives the same bytes.
 - [ ] Settings, saves and logs go to the user's own folders, never into the application folder.
 - [ ] At start, check for Vulkan 1.3 and the required features and explain in plain words what is missing.
 - [ ] Generate the license notices and SBOM from what was really included. Debug symbols go to a separate archive.
-- [ ] Optional signing, with certificates kept in the system's own store and never in the project. Unsigned exports are labelled as such.
+- [ ] Optional signing, by a command the author sets, with certificates kept in the system's own store and never in the project. Unsigned exports are labelled as such.
 
 Native AOT cannot build for another operating system, so each platform is exported on its own host. Exporting for a platform the host cannot build says so instead of producing something incomplete.
 
-**Exit:** a 3D and a 2D project are exported, moved to a folder with spaces and non-English letters in its path, and run on an account or machine without the SDK, .NET, Qt or this repository. A scan finds no build path, SQLite, Qt or CoreCLR. Editor and command line exports hold the same files. A damaged pack is refused. Each platform counts only once this has run on it.
+**Exit:** a 3D and a 2D project are exported, moved to a folder with spaces and non-English letters in its path, and run on an account or machine without the SDK, .NET, Qt or this repository. A scan finds no build path, SQLite, Qt or CoreCLR. Editor and command line exports hold the same files. A damaged pack is refused. A project with six planted faults reports exactly those six in SAGE·Lab and on the command line, and an export that fails its start leaves the previous one untouched. Each platform counts only once this has run on it.
 
 #### Gate M11.7 — installers
 
@@ -747,7 +757,7 @@ Delta patches, automatic updates and store uploads are not part of this gate.
 
 **Goal:** an author creates a project outside this repository, writes and debugs C# in SAGE·Lab or in an editor of their choice, keeps it under version control, and can build and launch it on a selected native or virtual device.
 
-This track merges the [C# language server and templates proposal](CSHARP_LSP_AND_TEMPLATES_ROADMAP.md) (gates L0–L5) and the [project and IDE proposal](SAGELAB_PROJECT_IDE_PROPOSAL.md) (gates W0–W6), which overlap. It runs beside M9–M11. Only three engine gates wait directly for it: M11.1 (LAB.5), M11.3 and M11.4 (LAB.6). LAB.14 to LAB.17 wait for engine gates instead: M10.1 to M10.3 and M11.4. If time is short, M9–M11 go first.
+This track merges the [C# language server and templates proposal](CSHARP_LSP_AND_TEMPLATES_ROADMAP.md) (gates L0–L5) and the [project and IDE proposal](SAGELAB_PROJECT_IDE_PROPOSAL.md) (gates W0–W6), which overlap. It runs beside M9–M11. Only three engine gates wait directly for it: M11.1 (LAB.5), M11.3 and M11.4 (LAB.6). LAB.14 to LAB.18 wait for engine gates instead: M10.1 to M10.3 and M11.4. If time is short, M9–M11 go first.
 
 **Rules for every LAB gate:** the evidence rules above apply. Nothing from this track enters `engine/` or the shipped player, except the small engine additions named in LAB.6. External tools run as separate processes, are pinned by hash when we supply them, and may crash without losing editor work. Git is never bundled. No secret is written to disk. External editors keep working on the same project files.
 
@@ -770,6 +780,7 @@ This track merges the [C# language server and templates proposal](CSHARP_LSP_AND
 | LAB.15 | Move timeline, body boxes and follow-ups | LAB.14, M10.2, M10.3 | Action editor |
 | LAB.16 | Practice mode and frame data | LAB.15 | Action editor |
 | LAB.17 | Stage editor: zones, walls, start points | LAB.14, M10.2, M11.4 | Action editor |
+| LAB.18 | Control of a running SAGE·Lab by scripts and AI agents | LAB.14, the read-only trial | Basalt BG1, BG4 |
 
 "Action editor" means the features seen on 2026-12-27 in four screenshots of an editor for 3D fighting games. They were taken over as ideas: no code, file format, icon or character comes from it.
 
@@ -816,6 +827,8 @@ This gate goes straight to Scintilla. The simpler `QPlainTextEdit` editor of pro
 - [ ] A Problems page that merges language server and build messages.
 - [ ] Save builds in the background and hot-reloads. A failed build keeps the last good scripts running.
 - [ ] **Open in external editor**, with reload when files change on disk.
+- [ ] A project opens in one SAGE·Lab at a time (`QLockFile`, which is part of Qt Core). A second one says who holds it; a lock left by a crash is noticed and removed. Today two can write the same database and scene.
+- [ ] Sizes, spacing and text styles join the colours in `theme.hpp`, with interface scaling from 75 to 200 %. A test checks that text stands out from its background (4.5:1; 3:1 for disabled text and signs) and that every icon really comes from the icon font.
 - [ ] Fonts and icons, chosen 2026-12-27. Each is a pinned snapshot with its license, and the about box names them all:
 
   | Where | Font | To settle |
@@ -939,10 +952,12 @@ Templates:
 - [ ] **Check Project:** missing files, broken links between assets, scenes and states, values out of range. A click opens the place. `sage2_cli check` reports the same list.
 - [ ] One search box for commands, assets, entities and, from LAB.15, moves: grouped, filtered while typing, usable without the mouse.
 - [ ] Viewport overlays for colliders, triggers, facing and start points, each switchable, in edit and in Play.
+- [ ] Hold the exposure of the edit view, with one key to measure again. It changes neither the scene nor Play; today the only switch is the scene's own setting. Whenever the view differs from the game's camera (held exposure, wireframe, debug picture), a label says so and a click puts it back.
+- [ ] Play waits for imports that are still running, and says so.
 - [ ] Input history: device input, the resulting command and its tick.
 - [ ] A template chooses which large tool buttons and panels are shown first; the author can change and reset that.
 
-**Exit:** a CTest plays the marble course, pauses, steps ten ticks, changes a value and a script, and arrives at the same checkpoint as an uninterrupted run with those values from the start. A killed editor restores the last autosave. A project with six planted errors reports exactly those six in SAGE·Lab and on the command line.
+**Exit:** a CTest plays the marble course, pauses, steps ten ticks, changes a value and a script, and arrives at the same checkpoint as an uninterrupted run with those values from the start. After Play, a scene without kept changes saves to the same bytes as before. A killed editor restores the last autosave. A project with six planted errors reports exactly those six in SAGE·Lab and on the command line.
 
 ### Gate LAB.15 — move timeline, body boxes and follow-ups
 
@@ -986,6 +1001,40 @@ Useful for any game with melee, dodges or tools, not only for fighting games.
 - [ ] **Test Here:** play from the start points or from the camera, and return to the same view.
 
 **Exit:** a walled stage with a damaging floor, a fog zone and a moving part is drawn from an empty scene without code. The damage ticks as set, the 3D and top views agree to a millimetre, everything can be undone, and the exported player shows the same stage. Names in Korean, Japanese and Chinese are displayed and saved correctly.
+
+### Gate LAB.18 — control by scripts and AI agents
+
+**Entry:** LAB.14, and the read-only trial under [reference experiments](#reference-experiments-with-adoption-criteria) has shown a use beyond the JSON output of the command line. If it has not, this gate is dropped.
+
+A program can work in an open SAGE·Lab as a person does: read and change the scene, build scripts, play for a set number of ticks, take pictures, run tests and export.
+
+- [ ] Off until the author switches it on for a project, and visible while it is on: what was asked, what changed, and a Pause button.
+- [ ] A local socket that only the same user can open (a named pipe on Windows), not a web server. No port, no key in a file and no Qt Network are needed, and no web page can reach it. M11.5 uses the same socket for Blender.
+- [ ] One list of commands with described, checked parameters. Every change goes through the same undo list as the author's own, marked with where it came from. A group of commands is applied completely or not at all.
+- [ ] Long commands (play for 300 ticks, export) report back when done and never block the window. Files are written inside the project only, except to a place named by the author.
+- [ ] `sage2_cli` sends these commands, and `sage2_cli mcp` offers them to AI agents over stdio. It links neither the engine nor Qt. The command reference is generated from the list, and a test compares it with the committed file.
+- [ ] Nothing of this is in `engine/` or in an exported game.
+
+**Exit:** a script without a window creates a scene, builds a C# script, plays 120 ticks, compares a picture and stops, with the same checkpoint twice. Every command has a test that succeeds and one that is refused. Another user's process cannot connect, a group with a failing step changes nothing, undo returns byte-identical files, and the symbol check of QA.1 finds none of it in the player.
+
+## QA — checks that miss less
+
+Test tools, not engine features. This may run beside M9 and is worth doing early, because every later gate relies on it.
+
+### Gate QA.1 — errors, pictures, labels and symbols
+
+**Entry:** none.
+
+**Today:** each test looks for the errors it knows about. Pictures are mostly compared by their average difference, which hides a small hole. 169 tests were registered on 2026-12-27, and one of them, just added, had no label and would have been left out of any run by label.
+
+- [ ] An error or a Vulkan validation message that a test did not announce fails it, in the engine tests and in the players. The same for Qt warnings in SAGE·Lab's tests.
+- [ ] Picture comparison that also looks at tiles of 8 × 8 pixels, and writes a picture of the differences when it fails. The checks of M7 and M8 move to it first; CPU.0 and CPU.1 use it from the start.
+- [ ] A test fails when any registered test has no known label.
+- [ ] A test lists the functions of the C11 interface that no test calls.
+- [ ] A release build writes a linker map, and a test searches it for editor, database and Qt code inside the engine and player. Today only the libraries they load are checked, which misses code linked in statically.
+- [ ] One JSON format for timings (mean, 95th and 99th percentile, per GPU pass) from the player and SAGE·Lab, and a tool that compares two of them. The players' own reports are the starting point.
+
+**Exit:** each check is shown to catch a planted fault: a stray error, a wrong 8 × 8 tile in a 640 × 360 picture, a test without a label, an uncalled function and an SQLite symbol in the map. Whatever the checks then find in today's tests is fixed or listed.
 
 ## CPU render workers
 
@@ -1098,7 +1147,7 @@ Not scheduled, and no other gate waits for them. Each starts only when a scene o
 
 ## Adopted proposals
 
-The first three proposals were adopted on 2026-12-25. The other four were added on 2026-12-26 and compared with the gates again on 2026-12-27. This roadmap decides SAGE2 scope, sequencing and exit checks. The design documents supply implementation detail. External projects decide their own scope and release dates.
+The first three proposals were adopted on 2026-12-25. The next four were added on 2026-12-26 and compared with the gates again on 2026-12-27. The Basalt proposal was added on 2026-12-27, in part. This roadmap decides SAGE2 scope, sequencing and exit checks. The design documents supply implementation detail. External projects decide their own scope and release dates.
 
 | Proposal | Items | Gate |
 | --- | --- | --- |
@@ -1119,8 +1168,23 @@ The first three proposals were adopted on 2026-12-25. The other four were added 
 | [Project builds and devices](LAB_BUILD_AND_DEVICE_PROPOSAL.md) | B0–B1, native runner and D0–D2 | LAB.12, LAB.13 and the M11.6 artifact manifest |
 | [Headless render workers](HEADLESS_RENDER_WORKERS_PROPOSAL.md) | VROOOM compatibility, batch rendering, CPU scaling, recovery | CPU.0–CPU.3 |
 | [Shared multiplayer](SHARED_NETCODE_PROPOSAL.md) | Tubular Net API, adapters, session presets and optional Crunch | NET.0–NET.5 |
+| [Basalt comparison](BASALT_ENGINE_GAP_PROPOSAL.md) | BG1 control by agents | Read-only trial below, then LAB.18 |
+| | BG2 test checks | QA.1; full component scene in M11.2 |
+| | BG3 component table and file versions; BG7 `.meta` files and prefab overrides | M11.2; M11.1 and M11.2 |
+| | BG4 lock, Play on a copy, shared undo | LAB.4, LAB.14, LAB.18 |
+| | BG5 export checks | M11.6; symbol check in QA.1 |
+| | BG6 editor sizes, contrast, held exposure | LAB.4, LAB.14; Qt warnings in QA.1 |
+| | BG8 script errors, readable sound, timings | M10.2, M10.4, QA.1 |
 
 SurrealEngine is a reference for behaviour only; no code is copied from it.
+
+**Basalt, changed or left out.** It is an MIT-licensed C++20 engine; its ideas are taken over, its code is not. The audit's own list of exclusions stands (NVRHI, Lua, Dear ImGui, downloads while configuring, exceptions in the engine). Beyond that:
+
+- **No web server with a key in a file** for agent control. The LAB rules allow no secret on disk, and SAGE·Lab links only Core, Gui and Widgets of Qt. A local socket does the same job with less to defend. It is off by default, not on.
+- **Agent control waits** for LAB.14, because playing tick by tick and the shared undo list are what make it useful, and for the read-only trial.
+- **No conversion of scenes to JSON.** They are versioned text already; the step-by-step upgrade applies to that.
+- **No component table before M11.2.** Few engine components are saved so far, and prefabs decide what it must hold.
+- **No repository skills, random test order or replaceable clock for now.** `AGENTS.md` covers the first; the other two are added when a test needs them.
 
 ### Reference experiments with adoption criteria
 

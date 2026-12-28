@@ -33,6 +33,8 @@ evidence rather than unchecked feature breadth.
 | M9 — unified world field bus, reactive fog, 3-tier water & XPBD cloth/hair | In progress; field bus, fog volume, air grid, rock relief, bloom, clouds, sea, shallow water and a first near field of it done on macOS arm64, 2026-12-28 | Shared 3D Wind/Velocity & Surface Wetness/Snow clipmaps, Temporal Froxel fog + local GPU Eulerian velocity advection + volumetric clouds, 3-tier water (FFT Ocean + GPU SWE shoreline + proximity-activated GPU FLIP bubble), GPU XPBD cloth & strand hair + Marschner/sheen shading. Field bus: 114/114 CTests, 28/28 ASan/UBSan, 28/28 TSan; [report](evidence/M9-FIELD-BUS-2026-12-25.md). Fog volume: [report](evidence/M9-FOG-VOLUME-2026-12-27.md). Air grid: [report](evidence/M9-AIR-GRID-2026-12-27.md). Clouds: [report](evidence/M9-CLOUDS-2026-12-27.md). Sea: [report](evidence/M9-OCEAN-2026-12-27.md). Rivers and shallow water: [report](evidence/M9-SHALLOW-WATER-2026-12-27.md). Spray: [report](evidence/M9-NEAR-FIELD-2026-12-28.md) |
 | M10 — gameplay foundation, characters, animation, spatial audio, GPU VFX & 3D crowd AI | Planned; gates M10.1–M10.6 | Crash reporter, console and input map; character controller, volumes and spatial queries; GPU skeletal skinning + IK + Motion Matching + Jolt active ragdoll; spatial 3D audio + occlusion + FDN reverb + stems; modular GPU compute VFX, render-to-texture and HDR output; tiled + 3D volumetric navmesh, perception & tiered crowd/battlefield LOD |
 | M11 — production authoring scale, DDC, prefabs, saves, in-game UI, DCC & packaging | Planned; gates M11.1–M11.8 | Content-addressed DDC and `sage2_cli`, nested prefabs/variants + One-File-Per-Actor world layering in SAGE·Lab, versioned atomic saves and travel, in-game UI and localization, OpenUSD/Alembic/Blender live-link, project export to a finished application, installers for each platform, offline PSO precompile manifests & zero-stutter Native AOT release |
+| [M12 — living world](#m12--living-world-growth-farming-wildlife-and-disasters) | Planned; gates M12.1–M12.3 | Seasons, plants with a lifecycle and farming; fish, insects, birds and land animals; floods, storms, landslides, fire and earthquakes |
+| [TER — landforms](#ter--landforms) (runs beside M9 and M10) | Planned; TER.1 may start any time | Control maps, curves and warping; erosion finer than 8 m; caves and overhangs in the terrain |
 | LAB — SAGE·Lab workbench (runs beside M9–M11) | In progress; LAB.1 ([report](evidence/LAB.1-2026-12-25.md)), LAB.2 ([report](evidence/LAB.2-2026-12-25.md)) and LAB.3 ([report](evidence/LAB.3-2026-12-27.md)) passed on macOS arm64, 2026-12-27 | Gates LAB.1–LAB.18: standalone project format, C# metadata bridge, language server, code editor, project wizard and templates, 2D support, version control, Radicle, C# and C++ debugging, media tools, user-project build providers, virtual devices, play while editing, move timeline, practice mode, stage editor and control by outside programs |
 | [CPU render workers](#cpu-render-workers) | Planned, CPU.0–CPU.3 | Headless Vulkan rendering with VROOOM, multicore scheduling, image checks and restartable jobs |
 | [Shared multiplayer](#net--shared-multiplayer) | NET.0 and NET.1 passed locally on macOS arm64. NET.2–NET.5 planned | Optional Tubular module, deterministic simulated link, SAGE and SAGE2 bindings, local discovery, peer and dedicated play. Crunch is conditional. |
@@ -55,6 +57,7 @@ The rest of M9's reactive fog stays first. The items below have met their entry 
 | [LAB.13](#gate-lab13--virtual-device-manager) step D0 | Probe | Whether a disposable guest starts, stops and recovers reliably |
 | [Geometry report trial](#reference-experiments-with-adoption-criteria) | Host tool trial | Whether the report catches real asset defects before M11.1 depends on it |
 | [NET.2](#net2--local-play-and-discovery) | Tubular work | Live LAN play on top of the simulated link |
+| [TER.1](#gate-ter1--shapes) | Terrain | Whether better large shapes alone lift the mountains, before finer erosion is built |
 
 Keep all prior CTest and sanitizer gates green as M5–M11 advance. The
 bootstrap's `bootstrap.*` tests only check repository provenance and source
@@ -391,17 +394,17 @@ Delivered `Sage2AtmosphereApi` (Hillaire Transmittance, Sky-View, and 32³ Aeria
 
 ---
 
-## Post-M4 AAA Engine Roadmap (M5–M11)
+## Post-M4 AAA Engine Roadmap (M5–M12)
 
 Ratified 2026-12-22 to bridge SAGE2 from its completed vertical slice (M0–M4)
 to the massive, vertical, multi-biome open-world architecture required by
 *Meiro* ([notes/thoughts.md](../notes/thoughts.md)) and specified in
 [ADR 0002](decisions/0002-hybrid-gpu-driven-architecture.md).
 
-**Sequencing & qualification rules (inherited by every milestone M5–M11):**
+**Sequencing & qualification rules (inherited by every milestone M5–M12):**
 - Every milestone extends the C11 ABI (`include/sage2/sage2_*_abi.h`) with matching C# layout parity checks (`m02.abi-parity`), retains private engine `-fno-exceptions -fno-rtti`, keeps SQLite/Qt out of the shipping player, and stays compatible with Native AOT shipping builds.
 - Every milestone preserves the four future co-op architectural seams defined in [ADR 0002 §6](decisions/0002-hybrid-gpu-driven-architecture.md#6-architectural-seams-preserved-for-future-online-co-op): authoritative vs. cosmetic simulation separation, multi-source streaming foci, persistent 128-bit GUID authority metadata, and command-frame C# input.
-- M10 and M11 are split into gates. A gate is promoted only on its own evidence, and the milestone passes when all its gates and its closing exit pass.
+- M10, M11 and M12 are split into gates. A gate is promoted only on its own evidence, and the milestone passes when all its gates and its closing exit pass.
 - Every milestone publishes reproducible captures, per-pass GPU/CPU timings (`p50`/`p95`/`p99` + hitch counts), peak RAM/VRAM, and named hardware/driver metadata under `docs/evidence/`.
 
 ### M5 — Engine Scale, Production Render Graph, Profiler & Cross-Platform Qualification
@@ -496,17 +499,33 @@ to the massive, vertical, multi-biome open-world architecture required by
 
 **Goal:** Unify atmosphere, water, cloth, hair, and vegetation into one reactive physical world ([notes/thoughts.md](../notes/thoughts.md) §3, §4, §7).
 
+**Progress:** `█████░░░░░░░░░░░░░░░` **10 of 40** lines below done, 2026-12-28. The lines differ much in size, so this counts steps and not effort.
+
+| Part | | Done |
+| --- | --- | --- |
+| Field bus | `██░░░░░░░░` | 1 of 4 |
+| Fog, mist and clouds | `████████░░` | 4 of 5 |
+| Water | `██░░░░░░░░` | 3 of 19 |
+| Cloth, hair and plants | `░░░░░░░░░░` | 0 of 5 |
+| Surfaces and picture | `███░░░░░░░` | 2 of 6 |
+| Showcase | `░░░░░░░░░░` | 0 of 1 |
+
+**In work:** the cloth solver. Next: the four lines on what lies in and around rivers (added 2026-12-28), because the water simulation has outrun its surroundings.
+
 1. **Unified World Field Bus (Cosmetic GPU Clipmaps + Authoritative Weather State):**
    - Shared **3D Wind/Velocity & Impulse Clipmap** (ambient wind + curl turbulence + moving entity/explosion/fire impulses) and **Surface Wetness/Snow/Heat Clipmap** driving PBR porosity/roughness, Jolt friction, and all simulation passes below.
    - [x] Weather state, wind and ground clipmaps, impulses, plants, ground materials and Jolt friction; [report](evidence/M9-FIELD-BUS-2026-12-25.md).
-   - [ ] Shelter from rain and snow under roofs, motion vectors for swaying plants, a weather panel in SAGE·Lab.
+   - [ ] Shelter from rain and snow under roofs.
+   - [ ] Motion vectors for swaying plants.
+   - [ ] A weather panel in SAGE·Lab, with the wind over the sea.
    - Enforce strict separation between authoritative Jolt gameplay state and client-local cosmetic GPU simulation (ADR 0002 §6).
 2. **Reactive Volumetric Atmosphere & Clouds:**
    - Upgrade M4's 32³ Aerial LUT into a **Camera-Frustum Temporal Froxel Volumetric Fog** volume (`160×90×128+`) coupled to VSM/CSM shadows, dynamic fire/local lights, and Hillaire multi-scattering sky gradients.
    - Inject a bounded **Player-Centered GPU 3D Eulerian Velocity/Density Grid** so character movement, weapons, and fire physically swirl and part the fog; add temporal quarter-res volumetric clouds with ground shadows.
    - [x] Fog volume with ground mist, sun shadows, sky and local lights, thinned by blasts and moving bodies; [report](evidence/M9-FOG-VOLUME-2026-12-27.md).
    - [x] Compare empty space, a homogeneous slab and a moving thin fog bank with the [volume fixtures](REFERENCE_PROJECTS_PROPOSAL.md). Check transmission against the analytic result. Interval skipping met its rule (≥25% of samples saved, ≤0.01 absolute error, no missed occupied interval) but is not used, because the world's haze leaves no block empty.
-   - [x] Eulerian velocity/density grid around the player with a pressure solve, so that fog swirls and flows around obstacles; [report](evidence/M9-AIR-GRID-2026-12-27.md). Still to show: flow around a building in the streamed world, and firelight in moving mist.
+   - [x] Eulerian velocity/density grid around the player with a pressure solve, so that fog swirls and flows around obstacles; [report](evidence/M9-AIR-GRID-2026-12-27.md).
+   - [ ] Show in the streamed world: mist that flows around a building, and firelight in moving mist.
    - [x] Quarter-resolution volumetric clouds with ground shadows, tied to the weather; [report](evidence/M9-CLOUDS-2026-12-27.md).
 3. **3-Tier Proximity-Activated Volumetric Water:**
    - **Far-field:** GPU Compute **FFT Spectral Ocean Cascades** with shoreline SDF wave refraction/damping and Jolt buoyancy sampling.
@@ -514,16 +533,32 @@ to the massive, vertical, multi-biome open-world architecture required by
    - **Near-field:** **Proximity-Activated GPU Narrow-Band FLIP / PBF** volumetric liquid bubble that spawns/activates only around active focus radii via mass-conserving SWE ↔ particle exchange and hibernates cleanly (zero idle GPU cost) when out of range.
    - Volumetric Beer-Lambert depth extinction, subsurface wave scattering, caustics, and RT-OFF/RT-ON reflections.
    - [x] Far field: the sea as three FFT cascades that follow the weather, turned towards the beach and calmed by depth and shelter, with surf, whitecaps, depth colour, light through crests, caustics and a view from below. Bodies float on the same waves without a GPU; [report](evidence/M9-OCEAN-2026-12-27.md).
-   - [ ] Far field, still open: digging or building at the shore changes the waves, waves cast shadows, and SAGE·Lab has a control for the wind over the sea.
+   - [ ] Far field: digging or building at the shore changes the waves.
+   - [ ] Far field: waves cast shadows.
    - [x] Mid field: rivers that carry bodies and are felt without a GPU, and a shallow-water grid of 128 m around the player for surf that runs up the beach, boulders in the current, wakes and water that flows over the ground; [report](evidence/M9-SHALLOW-WATER-2026-12-27.md).
-   - [ ] Mid field, still open: one grid instead of a clipmap, rain does not fill streams, a dam does not change the river that bodies feel, and there is no underwater view inside a river.
+   - [ ] Mid field: a clipmap instead of one grid.
+   - [ ] Mid field: rain fills streams.
+   - [ ] Mid field: a dam changes the river that bodies feel.
+   - [ ] Mid field: an underwater view inside a river.
    - [ ] Speed: beside the sea, in surf and on rivers a frame takes 17 to 22 ms at 1920 × 1017 on the M4 Pro (Debug build, 2026-12-28), and 16.67 ms is the limit. Measure larger sizes offscreen and in small steps: heavy frames slow the whole desktop. [Figures](evidence/M9-SHALLOW-WATER-2026-12-27.md).
    - [x] Near field, first version: water thrown up within 28 m of the player as position-based particles, exchanged with the mid field without loss, and no work when nobody is near; [report](evidence/M9-NEAR-FIELD-2026-12-28.md).
-   - [ ] Near field, still open: the body of the water is a height field, not a FLIP/PBF volume, so nothing overturns or fills a container; spray from surf; shadows and wet surfaces from spray; more than one viewer.
+   - [ ] Near field: a FLIP/PBF volume for the body of the water, so that it overturns and fills containers. Today that is a height field.
+   - [ ] Near field: spray from surf.
+   - [ ] Near field: spray casts shadows and wets what it hits.
+   - [ ] Near field: more than one viewer.
+   - [ ] River beds with something in them: gravel, cobbles and boulders sorted by how fast the water runs, bars on the inside of bends, driftwood. Today a bed is treated like any scree: by the formulas about one stone or patch of rubble per 90 m² and one boulder per 1,000 m², most of them small, and placed without regard to the current.
+   - [ ] Rivers that vary: width, deep outer bends, pools and shallow riffles with broken water. Today a bed has one width and the same rounded cross-section from source to mouth.
+   - [ ] Water plants and wet banks: reeds, pondweed that bends with the current, algae on stones, roots at the edge. None of the eight plant species grows in water.
+   - [ ] Each water its own look: clear, green or muddy, and stirred up by floods and feet. The view bends where it enters the water. Today the sea and every river share one colour, and the ground below is seen along a straight ray.
    - [ ] Planar reflection for the one calm water level in view, with ray tracing off: the mirrored view is drawn at reduced resolution, clipped at the water and disturbed by its waves. Only runs when such water is visible; elsewhere screen-space reflections stay. Mirrors in rooms remain [OPT.1](#opt1--portals-mirrors-and-3d-skyboxes-p6).
 4. **GPU XPBD Cloth, Strand Hair & Interactive Foliage:**
    - Unified **Vulkan Compute XPBD Solver** for garments, capes, banners, ropes, and hair guide-strands with Jolt capsule collision, aerodynamic wind drag, and automatic distance LOD/sleep.
    - **Marschner/Chiang Dual-Scattering Hair BSDF** (close-range strands → mid/far cards), **Charlie Sheen woven fabric BSDF**, and **Interactive Foliage** (pivot-baked hierarchical wind + player-contact bend-away with damped spring recovery).
+   - [ ] XPBD solver for banners, capes and ropes: wind drag, bodies and blasts, sleep and distance steps.
+   - [ ] Woven fabric shading (Charlie sheen, light through thin cloth).
+   - [ ] Hair guide strands on the same solver, with cards further away.
+   - [ ] Marschner/Chiang dual-scattering hair shading.
+   - [ ] Plants bend away on contact and spring back.
 5. **Surface and Picture Finish** (checked against the code on 2026-12-27):
    - Already in the streamed world: tiling procedural noise for ground, rock, wood, gusts and mist; GTAO; ACES filmic tone mapping, selectable beside the default AgX.
    - [x] Emissive bloom in the streamed world: multi-level, energy-conserving, before tone mapping, with SAGE·Lab's Bloom Gain and Bloom Knee. Lantern paper now shines by itself; [report](evidence/M9-ROCK-RELIEF-BLOOM-2026-12-27.md).
@@ -532,6 +567,8 @@ to the massive, vertical, multi-biome open-world architecture required by
    - [ ] Sun shadows whose edges widen with distance from the object that casts them (blocker search in the cascades). Today the edge is soft but about equally wide everywhere.
    - [ ] Subsurface scattering for wax, paper lanterns, jade, snow and skin: wrapped and back light by thickness for all, screen-space diffusion for skin before [M10.3](#gate-m103--animation-motion-matching-and-active-ragdoll). Today only leaves let light through.
    - [ ] Reference stills for each of these with the feature on and off, and its measured GPU cost.
+
+- [ ] The showcase below, within its frame budget.
 
 **Exit:** Single showcase traversing rocky shoreline → misty lantern-lit street → windy tower bridge proving: shoreline waves interact with terrain, near-player volumetric FLIP splashes activate and hibernate cleanly on proximity, fog visibly swirls around movement and firelight, cloth/hair/foliage respond coherently to the same wind and contact impulses, and lanterns bloom, rocks show relief and still water mirrors the scene, within desktop frame budgets.
 
@@ -755,6 +792,49 @@ Delta patches, automatic updates and store uploads are not part of this gate.
 **Exit:** the installed region boots cold with zero frame-thread shader compilation hitches, and an altered file is refused.
 
 **M11 exit:** An author edits a multi-biome *Meiro* slice in SAGE·Lab (prefabs, biome PCG overrides, materials, scripts), cooks incrementally via DDC, exports a standalone Native AOT player with zero SQLite/Qt/CoreCLR linkage and zero cold-traversal shader stutter, and installs it from its own installer, with all eight gates passed.
+
+### M12 — Living World: Growth, Farming, Wildlife and Disasters
+
+**Goal:** the world changes by itself over days and seasons, and what lives in it answers to weather, water, ground and people. Added 2026-12-28.
+
+**Rules for every M12 gate:** whatever changes play (a crop's age, a herd's place, a flood's level) is authoritative: it advances on fixed ticks, is saved, and gives the same result on every machine. Leaves, single fish and insects are cosmetic. Nothing is simulated for places that nobody is near: they catch up in one step when somebody comes back.
+
+| Gate | Result | Needs |
+| --- | --- | --- |
+| M12.1 | Seasons, plant lifecycles and farming | M10.2, M11.2 (saves) |
+| M12.2 | Fish, insects, birds and land animals | M10.3, M10.6; M9 water plants for the fish |
+| M12.3 | Floods, storms, landslides, fire and earthquakes | M9 exit, M10.5, M12.1 |
+
+#### Gate M12.1 — seasons, plant lifecycles and farming
+
+- [ ] Calendar and seasons that drive the M9 weather: temperature, rain, snow, length of day.
+- [ ] Plants with an age: seed, seedling, grown, flowering, fruit, dying, dead wood. The cook already grows forests over 40 years with light, soil, water and wind (`growth.cpp`); the same rules go on from there during play, in coarse steps.
+- [ ] Soil that remembers: moisture from rain, rivers and watering, and nutrients that crops use up and rest, compost and floods give back.
+- [ ] Farming on top of it: till, sow, water, weed, harvest, orchards and fallow. Crops are data files; rules are C#.
+- [ ] Plants replaced or resized in a running world without a hitch.
+
+**Exit:** a field and the forest edge beside it run through one year in minutes. Two machines and a saved and reloaded game reach the same state, a field left alone for a season catches up to the same result as one that was watched, and the frame time stays within budget.
+
+#### Gate M12.2 — wildlife
+
+- [ ] Fish: shoals that keep to the depth and current they like, hide behind boulders and scatter from splashes. Far away they are only shadows and rings on the water.
+- [ ] Insects and other small life as cosmetic swarms: fireflies, dragonflies over water, butterflies on flowers, bees. They follow season, time of day, wind and rain.
+- [ ] Birds in flocks that perch, feed and take off from noise.
+- [ ] Land animals on M10.6 navigation and perception, with needs (food, water, rest, fear), ranges and herds.
+- [ ] Populations as numbers per region that rise and fall with food, season and hunting. Animals appear out of sight and their number is the region's own.
+
+**Exit:** a river valley from dawn to night with fish, insects, birds and deer that react to the player and the weather. Populations stay bounded over ten simulated years and survive a save.
+
+#### Gate M12.3 — natural disasters
+
+- [ ] One event system: warning signs, start, strength over time, area, aftermath. Games start events or let the weather do it; the same seed gives the same event.
+- [ ] Flood and storm surge from rain and M9 water: the authoritative level rises, bodies float, low ground goes under and mud stays behind.
+- [ ] Windstorm: trees bend, break and fall as bodies, and cloth tears loose.
+- [ ] Wildfire that spreads by fuel, dryness, slope and wind, with smoke through the M9 fog, and burnt ground that M12.1 grows over again.
+- [ ] Landslide and avalanche on steep wet or snowy slopes, from the soil depth that the terrain maps already hold. The changed ground is stored as an edit of the world.
+- [ ] Earthquake: ground motion for bodies and camera, falling props, triggered landslides.
+
+**Exit:** a storm floods a valley, brings down trees and one slope, and burns a hillside the next dry season. The place shows it afterwards, also after a save, and recovers over the following years. No event stalls a frame by more than the recorded budget.
 
 ## LAB — SAGE·Lab workbench track
 
@@ -1019,6 +1099,62 @@ A program can work in an open SAGE·Lab as a person does: read and change the sc
 - [ ] Nothing of this is in `engine/` or in an exported game.
 
 **Exit:** a script without a window creates a scene, builds a C# script, plays 120 ticks, compares a picture and stops, with the same checkpoint twice. Every command has a test that succeeds and one that is refused. Another user's process cannot connect, a group with a failing step changes nothing, undo returns byte-identical files, and the symbol check of QA.1 finds none of it in the player.
+
+## TER — landforms
+
+**Goal:** mountains, valleys and coasts that look shaped by geology and water from a kilometre away and from one metre away. Added 2026-12-28. The track runs beside M9 and M10, and no other milestone waits for it.
+
+**What there is** (checked in the code, 2026-12-28):
+
+| Step | Today | Missing |
+| --- | --- | --- |
+| Noise | Gradient noise with a quintic fade, in double precision and the same on every processor | Simplex-type noise. It has no quintic fade: its corners fall off by themselves |
+| Large shapes | Biomes in a row along the road, blended at their borders | Control maps for height, roughness and rock, remapped by curves |
+| Domain warping | Only the borders between biomes are warped | One or two rounds on the landform itself |
+| Octaves | fBm, and a ridged sum in which each octave is weighted by the one before | Octaves weighted by height and slope: sharp tops, smooth valley floors |
+| Erosion | At cook time on the CPU: 20 rounds of stream carving, deposits, slides and soil creep on an 8 m grid, fed back by plant cover | Anything finer than 8 m |
+| Overhangs | Meshes for sea arches, ledges and floating islands | Caves, and overhangs that belong to the terrain |
+
+The 8 m grid is the main reason why mountains look smooth up close: gullies narrower than about 20 m cannot form, and noise fills in below.
+
+**Rules for every TER gate:** terrain carries collision, roads, rivers and buildings, so the same seed and biome file give the same world on every machine. The landform changes with these gates, so each one looks at road, city, river beds and stored pictures again.
+
+### Gate TER.1 — shapes
+
+**Entry:** none.
+
+- [ ] `curve` in the biome language: a piecewise cubic through given points that does not overshoot.
+- [ ] Control maps for continent, erosion and ridge strength at a scale of kilometres. The mountains, forests and islands take their base height and roughness from them.
+- [ ] `warp` in the biome language: one or two rounds, used by mountains and islands. An angle limit keeps slopes free of folds.
+- [ ] `ridged` and `fbm` with weights by height and slope.
+- [ ] `simplex` (OpenSimplex2, CC0) beside `noise`. Compare the directions in the spectrum of both, and keep it only if it shows less of the grid.
+
+**Exit:** before and after from the same places, near and far. The world cooks in under 30 s, `m8` tests pass, and seeds repeat bit for bit on arm64 and x86-64.
+
+### Gate TER.2 — fine erosion
+
+**Entry:** TER.1.
+
+- [ ] Refine the 8 m result to 2 m in tiles, and to 1 m near road and rivers, with seams that match.
+- [ ] Two candidates on the GPU, side by side: droplets, and shallow water with sediment on a grid. Thermal slides go with either. The grid version shares its water steps with M9 and is the favourite, because droplets that write to one cell at once depend on their order.
+- [ ] Same result everywhere: whole-number arithmetic for what is stored, or a CPU version that rebuilds damaged worlds. Today a damaged world is rebuilt from its seed on the player's machine, and floating-point results differ between GPUs.
+- [ ] Streams found by the erosion can become M9 rivers, instead of two that are drawn by hand.
+- [ ] Bands of hard and soft rock, so that ledges and gorges form.
+
+**Exit:** no cell gains or loses material beyond a recorded error. A slope at 5 m distance shows gullies, scree and beds that the erosion made. Cook time, world size and streaming cost are recorded against today's, and the streaming budget of M8 still holds.
+
+### Gate TER.3 — caves and overhangs
+
+**Entry:** TER.1. A first use is planned: the ocean cavern under the [Meiro citadel](MEIRO_CITADEL_BLUEPRINT.md).
+
+- [ ] A density field only where the biome file asks for it. Everywhere else the heightfield stays, which is far cheaper.
+- [ ] Dual Contouring, which keeps sharp edges, compared with Marching Cubes on the same cave. Cooked to ordinary cluster meshes with collision, so nothing new runs during play.
+- [ ] Openings in the heightfield that meet the cave mesh without a gap, in the picture and for bodies.
+- [ ] Inside a cave: no rain, no sky light, no plants that need sun, darker fog, and water at its own level.
+
+**Exit:** a walk from a slope through a cave to a sea cavern without a crack, a hitch or light from nowhere.
+
+This is terrain made at cook time. Digging during play stays [closed](decisions/0004-svet-not-adopted.md) until a planned game needs it.
 
 ## QA — checks that miss less
 

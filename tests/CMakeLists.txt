@@ -385,6 +385,7 @@ sage2_sanitize(world_test)
 add_test(NAME m8.world-core COMMAND world_test core)
 add_test(NAME m8.world-roadside COMMAND world_test roadside)
 add_test(NAME m8.world-ecology COMMAND world_test ecology)
+add_test(NAME m9.river-beds COMMAND world_test river-beds)
 add_test(NAME m8.world-streaming COMMAND world_test streaming)
 add_test(NAME m8.world-corruption COMMAND world_test corruption)
 add_test(NAME m8.world-robust COMMAND world_test robust)
@@ -421,6 +422,7 @@ endif()
 sage2_sanitize(world_abi_test)
 add_test(NAME m8.world-abi COMMAND world_abi_test "${CMAKE_CURRENT_BINARY_DIR}/world_abi_test.sageworld")
 set_tests_properties(m8.biome-graph m8.ground-pages m8.world-core m8.world-roadside m8.world-ecology m8.world-streaming m8.world-corruption m8.world-robust m8.world-abi PROPERTIES LABELS m8 TIMEOUT 1800) # ten times slower under the thread sanitizer
+set_tests_properties(m9.river-beds PROPERTIES LABELS m9 TIMEOUT 1800)
 
 # M9 world field bus: authoritative weather, the wind function on both processors, and the C table
 add_executable(weather_test weather_test.cpp "${PROJECT_SOURCE_DIR}/engine/src/world/weather.cpp")

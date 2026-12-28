@@ -17,16 +17,22 @@ namespace sage2::world {
 inline constexpr double kRiverCell = 32.0;    // metres, of the grid that finds a river
 inline constexpr double kRiverReach = 18.0;   // metres beyond the bed's edge that its water may flood
 inline constexpr float kRiverRough = 0.045f;  // Manning's n of a bed of cobbles, s/m^(1/3)
+inline constexpr float kRiverFlood = 0.6f;    // metres that the floods which laid the bed stood above today's water
 struct RiverNode {
     double x{}, z{}, level{};       // world; the water's surface
     float pace{};                   // m/s where the water is 1 m deep; it goes with depth^(2/3)
     float way_x{}, way_z{};         // downstream
     float reach{};                  // metres from the middle that its water may stand; just the bed where a gully breaks the bank
     float spring{};                 // 1 at the ends of the river, where water comes or goes; 0 between them
+    float slope{};                  // fall of the water per metre, over some 70 m
 };
+// The largest stones, as a diameter in metres, that a flood over a place could still move: what lies there is about that size,
+// because the finer went on and the coarser never came. `depth`: of today's water, below 0 on dry ground.
+// Shields' law with the threshold of Lamb et al. (2008), 0.15 slope^(1/4): depth slope / (1.65 threshold).
+[[nodiscard]] float river_grain(float depth, float slope) noexcept;
 // ---- End of the shared part ----------------------------------------------------------
 
-struct RiverPoint3 { bool water{}; double level{}; float fall_x{}, fall_z{}; float pace{}, way_x{}, way_z{}; float spring{}; }; // fall: change of the level per metre
+struct RiverPoint3 { bool water{}; double level{}; float fall_x{}, fall_z{}; float pace{}, way_x{}, way_z{}; float spring{}, slope{}; }; // fall: change of the level per metre
 [[nodiscard]] float two_thirds(float x) noexcept; // x^(2/3) for x >= 0; the same bits everywhere
 
 class RiverFlow {

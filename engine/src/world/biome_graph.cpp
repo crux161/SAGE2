@@ -109,9 +109,9 @@ public:
             if (accept("graph")) {
                 const auto name = identifier();
                 static constexpr const char* kLand[] = {"x", "z", "height", "coast", "forest", "mountain", "city", "islands"};
-                static constexpr const char* kSurface[] = {"x", "z", "height", "coast", "forest", "mountain", "city", "islands", "flow", "soil", "curvature", "road", "bridge", "river", "eroded"};
+                static constexpr const char* kSurface[] = {"x", "z", "height", "coast", "forest", "mountain", "city", "islands", "flow", "soil", "curvature", "road", "bridge", "river", "water", "grain", "eroded"};
                 static constexpr const char* kPlace[] = {"x", "z", "height", "coast", "forest", "mountain", "city", "islands", "sand", "grass", "litter", "rock", "snow", "paved", "dirt", "wet",
-                                                         "needles", "moss", "mud", "scree", "soil", "moisture", "cover", "road", "river", "slope", "light"};
+                                                         "needles", "moss", "mud", "scree", "soil", "moisture", "cover", "road", "river", "water", "grain", "slope", "light"};
                 static_assert(std::size(kLand) == BiomeGraph::kLandIn && std::size(kSurface) == BiomeGraph::kSurfaceIn && std::size(kPlace) == BiomeGraph::kPlaceIn);
                 const std::array<const char*, 6> names{"land", "weathering", "surface", "growth", "scatter", "city"};
                 std::size_t k = 0;

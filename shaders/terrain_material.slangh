@@ -118,6 +118,57 @@ float3 wall_color(float3 wp, inout float3 n, float view_z, float damp) {
     return lerp(c, float3(0.060, 0.078, 0.028), smoothstep(0.52, 0.74, broad) * 0.55 * damp);
 }
 
+// Stones that a river has rounded and sorted, seen from above: three sizes, each half of the last, the smaller ones in the
+// gaps of the larger. `grain` is the size of the largest that its floods can move here (m).
+uint stone_hash(int2 c, int n) {
+    uint2 q = uint2(((c % n) + n) % n);
+    uint h = q.x * 374761393u + q.y * 668265263u + uint(n) * 2246822519u;
+    h = (h ^ (h >> 13)) * 1274126177u;
+    return h ^ (h >> 16);
+}
+void river_stones(float2 p, float grain, float view_z, float coarse, out float3 albedo, inout float3 n, out float rough) {
+    static const float3 kStone[4] = { float3(0.205, 0.198, 0.186), float3(0.240, 0.205, 0.165), float3(0.110, 0.116, 0.122), float3(0.330, 0.318, 0.295) };
+    grain = clamp(grain * lerp(0.45, 1.55, coarse), 0.032, 0.70);
+    float top = ceil(log2(grain));
+    float grit = detail_fade(view_z, 0.03);
+    float3 colour = float3(0.172, 0.155, 0.130) * lerp(1.0, lerp(0.62, 1.30, wnoise(p, 16384)), grit);
+    float2 tilt = 0.0;
+    for (int layer = 2; layer >= 0; --layer) { // the large ones lie on the small ones
+        float size = exp2(top - float(layer)), shown = detail_fade(view_z, size * 0.7);
+        float many = smoothstep(1.0, -0.7, log2(size / grain)) * 0.80;
+        if (many <= 0.0) continue;
+        int cells = int(256.0 / size + 0.5);
+        float3 mean = float3(0.190, 0.178, 0.160) * 0.80;
+        colour = lerp(lerp(colour, mean, many * 0.8), colour, shown);
+        if (shown <= 0.0) continue;
+        float2 q = p / size, i = floor(q);
+        float best = 0.0; float2 lean = 0.0; uint which = 0u; float rim = 1.0;
+        for (int k = 0; k < 9; ++k) {
+            int2 c = int2(i) + int2(k % 3 - 1, k / 3 - 1);
+            uint h = stone_hash(c, cells);
+            if (float(h & 255u) * (1.0 / 255.0) > many) continue;
+            float2 d = q - (float2(c) + 0.5 + (float2(float((h >> 8) & 255u), float((h >> 16) & 255u)) * (1.0 / 255.0) - 0.5) * 0.85);
+            float a = float(h >> 24) * (6.2832 / 256.0);
+            float2 along = float2(cos(a), sin(a));
+            float radius = 0.36 + 0.20 * float((h >> 4) & 15u) * (1.0 / 15.0);
+            d = float2(dot(d, along) / radius, dot(d, float2(-along.y, along.x)) / (radius * 0.72));
+            float r2 = dot(d, d), up = (1.0 - r2) * radius;
+            rim = min(rim, smoothstep(1.0, 1.6, r2)); // its shade on what lies beside it
+            if (up <= best) continue;
+            best = up; which = h;
+            lean = (along * d.x + float2(-along.y, along.x) * d.y) / sqrt(1.25 - min(r2, 1.0));
+        }
+        if (best > 0.0) {
+            float body = saturate(best / 0.40);
+            float3 tone = kStone[(which >> 12) % 16u < 7u ? 0u : (which >> 12) % 16u < 11u ? 1u : (which >> 12) % 16u < 15u ? 2u : 3u] * lerp(0.80, 1.18, float((which >> 18) & 63u) * (1.0 / 63.0));
+            colour = lerp(colour, tone * lerp(0.42, 1.0, smoothstep(0.0, 0.45, body)), shown);
+            tilt = lerp(tilt, lean * 0.75, shown);
+        } else { colour *= lerp(1.0, 0.55, (1.0 - rim) * shown); tilt *= lerp(1.0, 0.6, (1.0 - rim) * shown); }
+    }
+    albedo = colour * lerp(0.86, 1.12, coarse); rough = 0.80;
+    n = normalize(n + float3(tilt.x, 0.0, tilt.y));
+}
+
 // first = the finest surface level to read.
 Surface terrain_material(float3 wp, float3 n, float view_z, uint first, bool island) {
     Splat splat;
@@ -179,11 +230,23 @@ Surface terrain_material(float3 wp, float3 n, float view_z, uint first, bool isl
     s.albedo = lerp(s.albedo, pebble, gravel * 0.85) * lerp(1.0, 0.88, wear * (1.0 - kept));
     // Scree: angular stones of a hand to a head in size, small soil between them.
     float stones = 0.0;
+    float3 river_n = n;
+    float rounded = 0.0; // of it, lying in a river's bed
     if (over.w > 0.01) {
         stones = smoothstep(0.30, 0.62, over.w + (meso - 0.5) * 0.8);
         float block = lerp(0.5, wnoise(wp.xz + 17.0, 900), detail_fade(view_z, 0.3)), chip = lerp(0.5, wnoise(wp.xz + 5.0, 2600), f2);
         float3 rubble = kSplatColor[3] * lerp(0.62, 1.22, block) * lerp(0.72, 1.20, chip) * lerp(0.86, 1.10, macro);
         s.albedo = lerp(s.albedo, rubble, stones * 0.92); s.rough = lerp(s.rough, 0.90, stones); soft *= 1.0 - stones;
+#ifdef NEAR_RIVERS
+        RiverHere river = river_at(wp.xz);
+        float grain = river.water ? river_grain(river.level - wp.y, river.slope) : 0.0;
+        rounded = stones * smoothstep(0.0, 0.02, grain);
+        if (rounded > 0.0) {
+            float3 pebbles, pebble_n = n; float pebble_rough;
+            river_stones(wp.xz, grain, view_z, smoothstep(0.30, 0.70, wfbm(wp.xz, 28)), pebbles, pebble_n, pebble_rough);
+            s.albedo = lerp(s.albedo, pebbles, rounded); s.rough = lerp(s.rough, pebble_rough, rounded); river_n = pebble_n;
+        }
+#endif
     }
     // Moss swells over damp ground in cushions; mud lies in the lowest places.
     float moss = smoothstep(0.40, 0.66, over.y + (meso - 0.5) * 0.9 + (macro - 0.5) * 0.5) * (1.0 - b.x);
@@ -193,7 +256,8 @@ Surface terrain_material(float3 wp, float3 n, float view_z, uint first, bool isl
     float bare = w[3] / max(sum, 1e-4) * (1.0 - stones) * (1.0 - moss * 0.6) * (1.0 - mud);
     s.n = normalize(lerp(n, rock_n, bare));
     f1 *= 1.0 - bare * smoothstep(0.85, 0.65, n.y); f2 *= 1.0 - bare * smoothstep(0.85, 0.65, n.y); // these are seen from above and smear on a face
-    if (stones > 0.0) s.n = bump_normal(s.n, wp.xz, 1100, 0.9 * stones * detail_fade(view_z, 0.3));
+    s.n = normalize(lerp(s.n, river_n, rounded)); f1 *= 1.0 - 0.7 * rounded; f2 *= 1.0 - rounded;
+    if (stones > rounded) s.n = bump_normal(s.n, wp.xz, 1100, 0.9 * (stones - rounded) * detail_fade(view_z, 0.3));
     if (f1 > 0.0) s.n = bump_normal(s.n, wp.xz, 512, lerp(0.75, 0.22, soft) * f1);
     if (f2 > 0.0) s.n = bump_normal(s.n, wp.xz, 4096, lerp(0.42, 0.12, soft) * f2);
     s.albedo *= 1.0 - 0.45 * b.w; s.rough = lerp(s.rough, 0.30, b.w * 0.8);

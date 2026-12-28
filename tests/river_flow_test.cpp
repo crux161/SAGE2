@@ -97,7 +97,7 @@ int main() {
     for (int i = 0; i < 4000; ++i) { const auto p = r.at(2800.0 + (i % 50) * 9.0, -1480.0 + (i / 50) * 34.0); mix(p.level); mix(p.pace); mix(p.fall_x); }
     std::printf("standard world: %zu nodes, %zu ends, at most %.2f m deep and %.2f m/s, steepest step %.2f m; %.1f ms; bits %016llx\n", r.nodes().size(), ends, deepest, fastest, most, ms, static_cast<unsigned long long>(hash));
     CHECK(r.nodes().size() > 300 && down && deepest < 6.0 && fastest > 2.0 && fastest < 8.0);
-    CHECK(hash == 0x22f934f0a2495559ull);
+    CHECK(hash == 0x56086fc983d34c71ull);
     double keep = 0.0;
     const auto ask = std::chrono::steady_clock::now();
     for (int i = 0; i < 200000; ++i) keep += r.at(2800.0 + (i % 500) * 0.9, -1480.0 + (i / 500) * 6.8).level;

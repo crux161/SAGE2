@@ -67,6 +67,7 @@ public:
         std::vector<PhysicsWorld::ShapePart> parts;
         for (const auto& p : props) {
             if (p.style == 9u && std::max({p.sx, p.sy, p.sz}) < 0.5f) continue; // pebbles
+            if (world::lies_flat(p.mesh) || ((p.mesh == world::kPropRiverBoulder || p.mesh == world::kPropRiverBlock) && p.sx < 0.24f)) continue;
             // The same rotation world_geometry.slang draws: masonry pitches along its length, the rest across it.
             const float cy = std::cos(p.yaw * 0.5f), sy = std::sin(p.yaw * 0.5f), cp = std::cos(p.pitch * 0.5f), sp = std::sin(p.pitch * 0.5f);
             const Sage2Quat q = p.style == 5u || p.style == 0u || p.style == 10u ? Sage2Quat{sy * sp, sy * cp, cy * sp, cy * cp} : Sage2Quat{cy * sp, sy * cp, -sy * sp, cy * cp};

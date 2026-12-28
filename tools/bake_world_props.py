@@ -42,7 +42,8 @@ VERSION = 1
 MATERIALS = ('paint', 'stone', 'timber', 'bronze', 'paper', 'plaster', 'tile', 'lacquer', 'rock', 'turf', 'hearting',
              'fieldstone_grey', 'fieldstone_warm', 'fieldstone_green', 'fieldstone_dark',
              'cedar_bark', 'heartwood', 'polypore', 'moss', 'mossy_stone',
-             'masonry', 'whitewash', 'boards_dark', 'boards_pale', 'kawara', 'lattice', 'iron', 'crimson', 'gold', 'glow', 'windows', 'ashlar')
+             'masonry', 'whitewash', 'boards_dark', 'boards_pale', 'kawara', 'lattice', 'iron', 'crimson', 'gold', 'glow', 'windows', 'ashlar',
+             'river_stone', 'driftwood')
 # Used as they are, at the detail the running world can afford.
 KIT = {'dohyo': 'kaido/source/dohyo.sculta', 'ishigaki': 'kaido/ishigaki_a_lod1.gltf', 'ishigaki_corner': 'kaido/ishigaki_corner_lod1.gltf',
        **{name: f'mori/{name}_lod1.gltf' for name in ('nurse_log', 'split_log', 'snag', 'erratic', 'shelf', 'scree')}}

@@ -2,6 +2,7 @@
 #include "generator.hpp"
 #include "noise.hpp"
 #include "prop_blob.hpp"
+#include "river_flow.hpp"
 #include <cstring>
 #include <limits>
 
@@ -22,7 +23,7 @@ float quantize(double v, double q) noexcept { return static_cast<float>(std::rou
 } // namespace
 
 Generator::Generator(std::uint64_t seed, std::shared_ptr<const TerrainMaps> maps, std::shared_ptr<const BiomeGraph> biomes)
-    : seed_{seed}, s_{mix(static_cast<std::uint32_t>(seed ^ (seed >> 32)) + 0x5a6e2u)}, maps_{std::move(maps)}, biomes_{biomes ? std::move(biomes) : BiomeGraph::standard()}, rivers_{std::make_shared<const RiverNet>(biomes_->rivers)} {
+    : seed_{seed}, s_{mix(static_cast<std::uint32_t>(seed ^ (seed >> 32)) + 0x5a6e2u)}, maps_{std::move(maps)}, biomes_{biomes ? std::move(biomes) : BiomeGraph::standard()}, rivers_{std::make_shared<const RiverNet>(biomes_->rivers, s_)} {
     // Road profile: heavily low-passed natural ground, so the terrain conforms to
     // the road on slopes and the road becomes a bridge across gaps.
     std::vector<Vec3> anchors;
@@ -63,6 +64,7 @@ Generator::Generator(std::uint64_t seed, std::shared_ptr<const TerrainMaps> maps
         add(x, z, y, r, r * 1.15, 0);
     }
     place_road_features();
+    water_ = std::make_shared<const RiverFlow>(maps_ ? RiverFlow::build(*this) : RiverFlow{});
     city_ = maps_ ? std::make_shared<const CityPlan>(*this) : std::make_shared<const CityPlan>();
 }
 
@@ -312,6 +314,13 @@ void Generator::sample_batch(std::span<const double> x, std::span<const double> 
             in[BiomeGraph::SSoil][i] = maps_ ? maps_->soil_at(px, pz) : 1.0;
             in[BiomeGraph::SCurvature][i] = maps_ ? maps_->curvature_at(px, pz) : 0.0;
             in[BiomeGraph::SMapped][i] = maps_ ? 1.0 : 0.0;
+            p.water = -1e3f; p.grain = 0.0f;
+            if (roads[2][i] < kRiverReach)
+                if (const auto river = water_->at(px, pz); river.water) {
+                    p.water = static_cast<float>(river.level - in[BiomeGraph::SHeight][i]);
+                    p.grain = river_grain(p.water, river.slope);
+                }
+            in[BiomeGraph::SWater][i] = p.water; in[BiomeGraph::SGrain][i] = p.grain;
         }
         biomes_->surface.run(in, cover, n, s_);
         for (std::size_t i = 0; i < n; ++i) {
@@ -332,7 +341,7 @@ void Generator::place(Lane* in, std::size_t i, double x, double z, const Surface
     for (std::uint32_t b = 0; b < kBiomes; ++b) in[BiomeGraph::PCoast + b][i] = p.biome[b];
     for (std::uint32_t c = 0; c < kSurfaceChannels; ++c) in[BiomeGraph::PSand + c][i] = p.splat[c];
     in[BiomeGraph::PSoil][i] = p.soil; in[BiomeGraph::PMoisture][i] = p.moisture; in[BiomeGraph::PCover][i] = p.cover;
-    in[BiomeGraph::PRoad][i] = p.road_distance; in[BiomeGraph::PRiver][i] = p.river_distance; in[BiomeGraph::PSlope][i] = slope; in[BiomeGraph::PLight][i] = light;
+    in[BiomeGraph::PRoad][i] = p.road_distance; in[BiomeGraph::PRiver][i] = p.river_distance; in[BiomeGraph::PWater][i] = p.water; in[BiomeGraph::PGrain][i] = p.grain; in[BiomeGraph::PSlope][i] = slope; in[BiomeGraph::PLight][i] = light;
 }
 double Generator::chance(BiomeGraph::ScatterOut what, double x, double z, const SurfacePoint& p) const noexcept {
     Lane in[BiomeGraph::kPlaceIn], out;
@@ -1045,7 +1054,29 @@ void Generator::scatter(const NodeDesc& node, const OverrideSet& overrides, Node
         static_assert(std::size(kinds) == std::size(kRockNames));
         return kinds[static_cast<std::size_t>(set[mix(h + 34u) % set.size()])];
     };
+    // What a river has left in its bed, by the size of stone that its floods can move there (SurfacePoint::grain).
+    const auto in_bed = [&](double spacing, std::uint32_t salt, auto&& visit) {
+        lattice(spacing, salt, [&](double x, double z, std::uint32_t h) {
+            const auto bed = rivers_->at(x, z);
+            if (bed.edge > 0.5) return;
+            const auto r = road(x, z);
+            if (r.distance < 8.0 && r.bridge < 0.9) return;
+            if (const auto s = sample(x, z, overrides); s.grain > 0.0f && s.splat[kPaved] < 0.1f) visit(x, z, h, s, bed);
+        });
+    };
+    const auto river_stone = [&](double x, double z, std::uint32_t h, double height_here, double across) { // of that diameter
+        const auto k = static_cast<float>(across / 2.1);
+        const bool block = unit(mix(h + 5u)) < 0.35;
+        prop(block ? kPropRiverBlock : kPropRiverBoulder, {x, height_here + (block ? 0.34 : 0.38) * k, z}, unit(h) * 6.28,
+             {k, k * static_cast<float>(0.72 + 0.35 * unit(mix(h + 6u))), k * static_cast<float>(0.85 + 0.3 * unit(mix(h + 7u)))}, 5, 10);
+    };
     if (level == 2) {
+        in_bed(6.0, 711u, [&](double x, double z, std::uint32_t h, const SurfacePoint& s, const RiverNet::Bed&) {
+            // Few are ever moved: they came down the valley's sides. A torrent leaves hardly anything else.
+            const double u = unit(mix(h + 2u)), torrent = smooth(0.30, 0.85, s.grain), pick = unit(mix(h + 1u));
+            if (pick < 0.75 * torrent) river_stone(x, z, h, s.height, std::clamp(s.grain * (1.5 + 4.5 * u * u), 0.9, 3.8));
+            else if (pick < 0.75 * torrent + 0.07) river_stone(x, z, h, s.height, 0.9 + 1.8 * u * u);
+        });
         // Boulders: fresh ones on scree and bare rock, mossy ones where water and shade reach them.
         lattice(23.0, 701u, [&](double x, double z, std::uint32_t h) {
             const auto s = sample(x, z, overrides);
@@ -1064,6 +1095,22 @@ void Generator::scatter(const NodeDesc& node, const OverrideSet& overrides, Node
         });
     }
     if (level == 1) {
+        in_bed(3.2, 721u, [&](double x, double z, std::uint32_t h, const SurfacePoint& s, const RiverNet::Bed&) {
+            if (unit(mix(h + 1u)) < 0.05 + 0.45 * smooth(0.16, 0.42, s.grain)) river_stone(x, z, h, s.height, std::clamp((0.10 + s.grain) * (0.9 + 1.4 * unit(mix(h + 2u))), 0.35, 1.1));
+        });
+        // Driftwood strands where a falling flood leaves it: on the bars, lying with the current, and in heaps at their upstream ends.
+        in_bed(8.0, 731u, [&](double x, double z, std::uint32_t h, const SurfacePoint& s, const RiverNet::Bed& bed) {
+            const auto river = water_->at(x, z);
+            const double strong = bed.side * bed.bar < 0.0 ? 0.0 : std::abs(bed.bar), before = std::abs(rivers_->at(x - 24.0 * double{river.way_x}, z - 24.0 * double{river.way_z}).bar);
+            const double trees = std::min(double{s.biome[1]} + 0.5 * s.biome[2] + 0.4 * s.biome[3] + 0.8 * s.biome[4], 1.0), pick = unit(mix(h + 1u));
+            if (s.water > -0.02f || s.water < -0.9f || pick >= mask(x, z, trees) * (0.08 + 0.50 * strong)) return;
+            const bool heap = strong > before + 0.08 && unit(mix(h + 2u)) < 0.6;
+            const auto k = static_cast<float>(heap ? 0.7 + 0.5 * unit(mix(h + 3u)) : 0.5 + 0.55 * unit(mix(h + 3u)));
+            const double yaw = std::atan2(-double{river.way_z}, double{river.way_x}) + (unit(mix(h + 4u)) - 0.5) * (heap ? 0.5 : 1.3);
+            const double half = (heap ? 1.2 : 2.3) * double{k}, ax = std::cos(yaw) * half, az = -std::sin(yaw) * half;
+            const double a = height(x - ax, z - az, overrides), b = height(x + ax, z + az, overrides);
+            prop(heap ? kPropDriftPile : kPropDriftwood, {x, std::max(0.5 * (a + b), s.height - 0.1) - 0.05, z}, yaw, {k, k, k}, 5, 10, std::asin(std::clamp((b - a) / (2.0 * half), -0.4, 0.4)));
+        });
         // Fallen and standing dead wood in old stands. Logs lie along the contour, clear of living stems.
         lattice(19.0, 751u, [&](double x, double z, std::uint32_t h) {
             const auto s = sample(x, z, overrides);
@@ -1082,6 +1129,14 @@ void Generator::scatter(const NodeDesc& node, const OverrideSet& overrides, Node
     }
     if (level == 0) {
         const auto& tile = grown.front();
+        in_bed(1.8, 741u, [&](double x, double z, std::uint32_t h, const SurfacePoint& s, const RiverNet::Bed&) {
+            if (unit(mix(h + 1u)) < 0.06 + 0.42 * smooth(0.06, 0.20, s.grain)) river_stone(x, z, h, s.height, std::clamp((0.05 + s.grain) * (0.7 + 1.1 * unit(mix(h + 2u))), 0.14, 0.50));
+        });
+        in_bed(2.6, 743u, [&](double x, double z, std::uint32_t h, const SurfacePoint& s, const RiverNet::Bed&) {
+            if (unit(mix(h + 1u)) >= 0.80 * smooth(0.05, 0.15, s.grain)) return;
+            const auto k = static_cast<float>(std::clamp(double{s.grain} / 0.24, 0.45, 1.35) * (0.8 + 0.4 * unit(mix(h + 2u))));
+            prop(h & 64u ? kPropRiverCobbles : kPropRiverShingle, {x, s.height, z}, unit(h) * 6.28, {k, k, k}, 5, 10);
+        });
         lattice(6.5, 801u, [&](double x, double z, std::uint32_t h) {
             const auto s = sample(x, z, overrides);
             if (s.road_distance < 5.5f || s.splat[kPaved] > 0.4f || unit(mix(h + 41u)) > chance(BiomeGraph::CStones, x, z, s)) return;
@@ -1131,7 +1186,8 @@ std::vector<render::GpuTriangle> make_prop_mesh(PropMesh mesh) {
         "nurse_log", "split_log", "snag", "erratic", "shelf", "scree",
         "keep", "water_tower", "market", "hoist_depot", "shopfront", "granary", "row_house", "tenement", "courtyard", "slope_house", "duplex", "stilt_house",
         "curtain", "bastion", "spire_tower", "palace", "grand_stair", "city_gate", "terrace_wall",
-        "rock_tidal", "rock_slab", "rock_tor", "rock_cut", "rock_column"};
+        "rock_tidal", "rock_slab", "rock_tor", "rock_cut", "rock_column",
+        "river_boulder", "river_block", "river_cobbles", "river_shingle", "driftwood", "drift_pile"};
     if (mesh < kPropMeshCount && kSculpted[mesh]) return decode_prop(embedded_props(), kSculpted[mesh]).value_or(std::vector<GpuTriangle>{});
     std::vector<GpuTriangle> tris;
     auto quad = [&](Vec3 a, Vec3 b, Vec3 c, Vec3 d) {

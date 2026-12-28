@@ -70,12 +70,18 @@ A `river NAME` cuts a bed into the blended ground before erosion. A world has at
 | `width`, `depth`, `banks` | of the bed, 4 to 200 m; from its middle up to its edge, 1 to 50 m; from its edge to untouched ground, 8 to 600 m |
 | `point = x, z, bed;` | 2 to 64 of them from the source down, at least 32 m apart; `bed` is the height of its middle and never rises |
 
-The bed follows a smooth curve through the points and only ever lowers the ground. Erosion leaves it alone.
+The bed follows a smooth curve through the points and only ever lowers the ground. Gravel bars rise in it to just
+above the water, on alternate sides and always on the inside of bends, but not where it falls more than some 4 m in 100. Erosion leaves it alone.
 The road crosses it on a bridge if the cut is deep enough. Water runs in it, 24 m³/s in a bed 22 m wide and more
 in a wider one: how deep and how fast follows from the ground's real cross-section and its fall, and at the sea
 the river backs up to sea level. It starts below any stretch longer than some 40 m whose banks do not hold it. A graph dresses the bed
 through the input `river`, the distance to the nearest bed's edge in metres, negative inside the bed and
-1000000 outside every valley.
+1000000 outside every valley. Two more inputs tell what the river does there: `water`, the metres of its calm water
+that stand on the ground, negative on dry ground and -1000 where there is none, and `grain`, the diameter in metres of
+the largest stone that its floods could move, 0 beyond their reach.
+
+The engine puts loose stones, cobbles, boulders and driftwood into the bed by itself, by `grain`, so `scatter` should
+leave the bed out: `smooth(0, 3, river)` does that.
 
 The graphs, all of which are needed. Every one also reads `x`, `z`, `height` and the five biome weights
 by name.
@@ -85,8 +91,8 @@ by name.
 | `land` | | `height`, the blended ground |
 | `city` (reads `x` and `z` only) | | `level`: how many 17 m terraces up the city hill |
 | `weathering` | | `erosion` and `fertility`, 0..1 |
-| `surface` | `flow` (log2 of the cells that drain here), `soil` (m), `curvature` (1/m), `road` (distance, m), `bridge`, `river` (m), `eroded` | `sand grass litter rock snow paved dirt wet needles moss mud scree`, `moisture`, `cover`, 0..1 |
-| `growth` | the surface, `soil`, `road`, `river` | `wind`, and the affinity of `pine broadleaf cedar maple shrub`, 0..1 |
+| `surface` | `flow` (log2 of the cells that drain here), `soil` (m), `curvature` (1/m), `road` (distance, m), `bridge`, `river` (m), `water` (m), `grain` (m), `eroded` | `sand grass litter rock snow paved dirt wet needles moss mud scree`, `moisture`, `cover`, 0..1 |
+| `growth` | the surface, `soil`, `road`, `river`, `water`, `grain` | `wind`, and the affinity of `pine broadleaf cedar maple shrub`, 0..1 |
 | `scatter` | the same, `slope` and `light` (tussocks and dryness only) | the chance of `boulders logs stones tussocks`, and `dryness` of the grass |
 
 The city is planned from `level`: retaining walls stand where it is a whole number, houses between them, the

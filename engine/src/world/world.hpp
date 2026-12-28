@@ -94,7 +94,7 @@ public:
 
     [[nodiscard]] const Generator& generator() const noexcept { return generator_; }
     [[nodiscard]] const ShoreMap& shore() const noexcept { return shore_; }
-    [[nodiscard]] const RiverFlow& rivers() const noexcept { return rivers_; }
+    [[nodiscard]] const RiverFlow& rivers() const noexcept { return generator_.water(); }
     [[nodiscard]] WorldPos render_origin() const noexcept { return origin_; }
     [[nodiscard]] std::span<const DrawItem> draw_list() const noexcept { return draw_; }
     [[nodiscard]] std::uint64_t draw_revision() const noexcept { return draw_revision_; }
@@ -154,7 +154,6 @@ private:
 
     Generator generator_;
     ShoreMap shore_;   // both of the generated ground
-    RiverFlow rivers_;
     core::JobSystem* jobs_{};
     ColliderSink* physics_{};
     NodeSink* sink_{};

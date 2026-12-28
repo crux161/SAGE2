@@ -406,7 +406,7 @@ void building_material(uint id, float3 op, float3 ln, float broad, float fine, f
 // Sculpted props: uv = (material, grain axis), constant over each solid part.
 // The ids are MATERIALS in tools/bake_world_props.py.
 Surface sculpted_material(GpuVisInstance inst, float3 op, float3 n, float3 ln, float2 uv, float view_z) {
-    static const float4 kMaterial[32] = { // linear albedo, roughness; id 0 takes the instance palette
+    static const float4 kMaterial[34] = { // linear albedo, roughness; id 0 takes the instance palette
         float4(0.0, 0.0, 0.0, 0.42), float4(0.330, 0.318, 0.298, 0.86), float4(0.130, 0.083, 0.052, 0.66),
         float4(0.360, 0.255, 0.120, 0.40), float4(0.780, 0.620, 0.380, 0.70), float4(0.560, 0.520, 0.440, 0.90),
         float4(0.066, 0.082, 0.098, 0.46), float4(0.028, 0.025, 0.027, 0.30), float4(0.300, 0.285, 0.265, 0.88),
@@ -416,9 +416,10 @@ Surface sculpted_material(GpuVisInstance inst, float3 op, float3 n, float3 ln, f
         float4(0.120, 0.120, 0.108, 0.90), // mossy stone
         float4(0.185, 0.176, 0.160, 0.90), float4(0.560, 0.535, 0.480, 0.88), float4(0.060, 0.050, 0.044, 0.78), float4(0.200, 0.165, 0.125, 0.82), // masonry, whitewash, charred and weathered boards
         float4(0.074, 0.084, 0.094, 0.52), float4(0.105, 0.072, 0.050, 0.70), float4(0.080, 0.058, 0.046, 0.55), float4(0.330, 0.060, 0.040, 0.62), // roof tile, lattice, iron, crimson
-        float4(0.780, 0.540, 0.190, 0.36), float4(0.900, 0.640, 0.330, 0.60), float4(0.500, 0.478, 0.430, 0.86), float4(0.150, 0.146, 0.142, 0.90) }; // gold, lit paper, rows of windows, ashlar
+        float4(0.780, 0.540, 0.190, 0.36), float4(0.900, 0.640, 0.330, 0.60), float4(0.500, 0.478, 0.430, 0.86), float4(0.150, 0.146, 0.142, 0.90), // gold, lit paper, rows of windows, ashlar
+        float4(0.200, 0.192, 0.178, 0.74), float4(0.330, 0.305, 0.270, 0.86) }; // stone rounded by a river, driftwood
     Surface s; s.metal = 0.0; s.puddle = 0.0; s.n = n;
-    uint id = min(uint(uv.x + 0.5), 31u), axis = min(uint(uv.y + 0.5), 2u);
+    uint id = min(uint(uv.x + 0.5), 33u), axis = min(uint(uv.y + 0.5), 2u);
     float4 m = kMaterial[id];
     if (id == 0u) m = inst.base_color;
     float3 w = pow(abs(ln), 4.0); w /= max(w.x + w.y + w.z, 1e-4);
@@ -428,6 +429,19 @@ Surface sculpted_material(GpuVisInstance inst, float3 op, float3 n, float3 ln, f
     if (axis == 0u) g.x *= 0.06; else if (axis == 1u) g.y *= 0.06; else g.z *= 0.06;
     float fine = lerp(0.5, w.x * fbm2(g.zy) + w.y * fbm2(g.xz) + w.z * fbm2(g.xy), near);
     s.albedo = m.rgb; s.rough = m.w;
+    if (id == 32u) { // one tint to a stone: grey, warm or dark. Speckled
+        uint pick = (axis + uint(inst.mat_extra.w)) % 3u;
+        s.albedo *= pick == 0u ? float3(1.06, 1.05, 1.04) : pick == 1u ? float3(1.14, 0.98, 0.82) : float3(0.58, 0.62, 0.66);
+        float3 k = op * 21.0;
+        float speck = lerp(0.5, w.x * fbm2(k.zy) + w.y * fbm2(k.xz) + w.z * fbm2(k.xy), near); // no grain: `fine` is for sawn parts
+        s.albedo *= lerp(0.80, 1.16, broad) * lerp(0.72, 1.28, speck);
+        return s;
+    }
+    if (id == 33u) { // bleached by sun and water: silver, dark in the checks along the grain
+        s.albedo *= lerp(0.80, 1.14, broad) * lerp(0.55, 1.30, fine);
+        s.albedo = lerp(s.albedo, float3(0.150, 0.112, 0.078), smoothstep(0.52, 0.75, broad) * 0.5);
+        return s;
+    }
     if (id >= 20u) { building_material(id, op, ln, broad, fine, view_z, s); return s; }
     if (id >= 15u && id != 19u) { // dead wood and what grows on it
         s.albedo *= lerp(0.72, 1.24, broad) * lerp(id == 18u ? 0.70 : 0.50, id == 18u ? 1.30 : 1.50, fine);

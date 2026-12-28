@@ -34,6 +34,11 @@ float two_thirds(float x) noexcept {
     return r * r * scale;
 }
 
+float river_grain(float depth, float slope) noexcept {
+    const float half = std::sqrt(std::max(slope, 0.0f));
+    return 4.04f * std::max(depth + kRiverFlood, 0.0f) * half * std::sqrt(half);
+}
+
 RiverFlow RiverFlow::build(const Generator& g) {
     RiverFlow out;
     static const OverrideSet none;
@@ -95,6 +100,10 @@ void RiverFlow::add(std::span<const RiverPoint> line, double half, double discha
         for (int k = -reach; k <= reach; ++k) profile[static_cast<std::size_t>(k + reach)] = ground(user, o.x - k * double{o.way_z}, o.z + k * double{o.way_x});
         const double sum = carried(profile, o.level, reach, static_cast<int>(o.reach));
         o.pace = static_cast<float>(discharge / std::max(sum, 1e-3));
+        const std::size_t up = i > first + 2 ? i - 3 : first, down = std::min(i + 3, n - 1);
+        double run = 0.0;
+        for (std::size_t k = up; k < down; ++k) { const double x = line[k + 1].x - line[k].x, z = line[k + 1].z - line[k].z; run += std::sqrt(x * x + z * z); }
+        o.slope = static_cast<float>((nodes[up].level - nodes[down].level) / std::max(run, 1.0));
         const auto ends = static_cast<float>(std::min(i - first, n - 1 - i));
         o.spring = o.level > sea ? std::max(1.0f - 0.5f * ends, 0.0f) : 0.0f; // where it meets the sea, the sea takes it
         nodes_.push_back(o);
@@ -151,7 +160,7 @@ RiverPoint3 RiverFlow::at(double x, double z) const noexcept {
         if (away > reach * reach) { out = {}; continue; }
         const auto f = static_cast<float>(u), drop = static_cast<float>((b.level - a.level) / l2);
         out = {true, a.level + (b.level - a.level) * u, static_cast<float>(ex) * drop, static_cast<float>(ez) * drop,
-               a.pace + (b.pace - a.pace) * f, a.way_x + (b.way_x - a.way_x) * f, a.way_z + (b.way_z - a.way_z) * f, a.spring + (b.spring - a.spring) * f};
+               a.pace + (b.pace - a.pace) * f, a.way_x + (b.way_x - a.way_x) * f, a.way_z + (b.way_z - a.way_z) * f, a.spring + (b.spring - a.spring) * f, a.slope + (b.slope - a.slope) * f};
     }
     return out;
 }

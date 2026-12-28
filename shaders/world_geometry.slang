@@ -69,7 +69,8 @@ float3 transform_point(GpuVisInstance inst, float3 p) {
 [[vk::binding(19, 0)]] Texture2DArray<float4> field_marks_map;
 [[vk::binding(20, 0)]] SamplerState field_marks_sampler;
 
-static const uint kMeshTree = 51u, kMeshCount = 59u; // meshes[lod * kMeshCount + mesh]; props carry two coarse proxies
+static const uint kMeshTree = 57u, kMeshCount = 65u; // meshes[lod * kMeshCount + mesh]; props carry two coarse proxies
+static const uint kMeshCobbles = 53u; // kPropRiverCobbles and the shingle after it: half buried, their shade hardly leaves them
 static const uint kMeshRubble = 19u; // kPropIshigaki and the corner after it: podium stones
 
 uint hash1(uint v) { v = (v ^ (v >> 16)) * 0x45d9f3bu; v = (v ^ (v >> 16)) * 0x45d9f3bu; return v ^ (v >> 16); }
@@ -253,7 +254,9 @@ void world_shadow_cull_main(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadI
         if (px < 1.5) return;
         float fine = cas == 0u ? 26.0 : 120.0; // far cascades are only seen from 20 m and beyond
         uint mesh = inst.mat_extra.y > 1.5 ? uint(inst.mat_extra.y - 1.5) : kMeshCount;
-        bool rubble = mesh >= kMeshRubble && mesh < kMeshRubble + 2u; // rough blocks: the joints between them cast nothing worth drawing
+        bool cobbles = mesh >= kMeshCobbles && mesh < kMeshCobbles + 2u;
+        if (cobbles && cas > 0u) return;
+        bool rubble = cobbles || mesh >= kMeshRubble && mesh < kMeshRubble + 2u; // rough blocks: the joints between them cast nothing worth drawing
         if (mesh < kMeshCount && (px < fine || rubble)) {
             WorldMesh m = meshes[(px < fine * (cas == 2u ? 0.75 : 0.34) || (rubble && cas > 0u) ? 2u : 1u) * kMeshCount + mesh];
             inst.cluster_first = m.cluster_first; inst.cluster_count = m.cluster_count;

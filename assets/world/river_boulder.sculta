@@ -1,0 +1,5 @@
+# A boulder that a river has rounded: a flattened egg with one worn shoulder, no edge left.
+_body = icosphere(1.0, subdiv=3) | scale(1.08,0.84,0.66)
+_side = icosphere(0.66, subdiv=3) | scale(1.10,0.90,0.72) | move(0.44,0.26,-0.04)
+_mass = union([_body, _side])
+rock = _mass | remesh(0.09) | subsurf(1) | decimate(0.070) | rot(6,-8,0) | mat("river_stone") | smooth(80)

@@ -4,6 +4,7 @@
 #include "world/world.hpp"
 #include "world/lz4_block.hpp"
 #include "world/prop_blob.hpp"
+#include "world/river_flow.hpp"
 #include <algorithm>
 #include <array>
 #include <cerrno>
@@ -191,7 +192,10 @@ void props() {
         {kPropTerraceWall, "terrace_wall", {-4.0f, -20.0f, -1.21f}, {4.0f, 1.14f, 6.76f}, 300},
         {kPropRockTidal, "rock_tidal", {-1.25f, -0.9f, -1.2f}, {1.25f, 1.1f, 1.2f}, 1800}, {kPropRockSlab, "rock_slab", {-1.2f, -0.9f, -1.2f}, {1.2f, 1.2f, 1.2f}, 1800},
         {kPropRockTor, "rock_tor", {-1.2f, -0.9f, -1.2f}, {1.2f, 1.1f, 1.2f}, 1900}, {kPropRockCut, "rock_cut", {-1.2f, -0.9f, -1.2f}, {1.2f, 1.1f, 1.2f}, 200},
-        {kPropRockColumn, "rock_column", {-1.2f, -0.9f, -1.2f}, {1.2f, 1.5f, 1.2f}, 500}};
+        {kPropRockColumn, "rock_column", {-1.2f, -0.9f, -1.2f}, {1.2f, 1.5f, 1.2f}, 500},
+        {kPropRiverBoulder, "river_boulder", {-1.2f, -0.8f, -1.0f}, {1.2f, 0.8f, 1.0f}, 1100}, {kPropRiverBlock, "river_block", {-1.0f, -0.8f, -0.8f}, {1.0f, 0.8f, 0.8f}, 900},
+        {kPropRiverCobbles, "river_cobbles", {-2.4f, -0.3f, -1.9f}, {2.3f, 0.4f, 1.9f}, 3000}, {kPropRiverShingle, "river_shingle", {-2.4f, -0.3f, -1.9f}, {2.3f, 0.4f, 1.9f}, 3200},
+        {kPropDriftwood, "driftwood", {-3.2f, -0.4f, -1.2f}, {3.0f, 1.3f, 1.2f}, 900}, {kPropDriftPile, "drift_pile", {-2.6f, -0.4f, -2.6f}, {2.6f, 1.4f, 2.6f}, 1400}};
     static_assert(std::size(expect) == kPropMeshCount);
     const auto blob = embedded_props();
     std::size_t total = 0;
@@ -875,6 +879,72 @@ void rivers(const Generator& g) {
     std::printf("rivers: %u points, highest rise %.2f m, %.1f%% of banks above the bed, %u points under the road\n", points, rise, 100.0 * sunk / looked, under);
     CHECK(rise < 0.5 && sunk > 0.90 * looked && under > 0);
 }
+// What rivers leave in their beds: stones as large as their floods can move, bars on alternate sides, wood on what falls dry.
+void beds(const Generator& g, core::JobSystem& jobs) {
+    auto nodes = g.build_tree();
+    std::erase_if(nodes, [&](const NodeDesc& n) {
+        if (n.key.kind != NodeKind::Terrain || n.key.level > 2) return true;
+        const double size = level_size(n.key.level), wide = 12.0;
+        for (std::size_t r = 0; r < g.rivers().size(); ++r) for (const auto& p : g.rivers().line(r))
+            if (p.x > n.origin.x - wide && p.x < n.origin.x + size + wide && p.z > n.origin.z - wide && p.z < n.origin.z + size + wide) return false;
+        return true;
+    });
+    const auto cooked = cook_all(g, nodes, {}, jobs);
+    CHECK(std::abs(river_grain(0.6f, 0.0135f) - 0.192f) < 0.01f && river_grain(0.6f, 0.07f) > 3.0f * river_grain(0.6f, 0.0135f) && river_grain(-0.7f, 0.05f) == 0.0f);
+    // Bars change sides, stay clear of torrents, and their backs lie about the water's level with the other side deep.
+    std::uint32_t bars = 0, turns = 0, dry = 0, looked = 0, deep = 0, finer = 0;
+    for (std::size_t r = 0; r < g.rivers().size(); ++r) {
+        const auto line = g.rivers().line(r);
+        double last = 0.0;
+        for (std::size_t i = 1; i + 1 < line.size(); ++i) {
+            const auto bed = g.rivers().at(line[i].x, line[i].z);
+            const double fall = (line[i - 1].bed - line[i + 1].bed) / std::hypot(line[i + 1].x - line[i - 1].x, line[i + 1].z - line[i - 1].z);
+            CHECK(std::abs(bed.bar) <= 1.0 && (fall < 0.05 || bed.bar == 0.0));
+            if (std::abs(bed.bar) < 0.6) continue;
+            ++bars; turns += bed.bar * last < 0.0; last = bed.bar;
+            const auto w = g.water().at(line[i].x, line[i].z);
+            if (!w.water || g.road_distance(line[i].x, line[i].z) < 40.0) continue;
+            const double k = 0.66 * bed.half * (bed.bar > 0.0 ? 1.0 : -1.0); // the bar's side is +, as RiverNet::Bed::side has it
+            const auto on = g.sample(line[i].x - k * double{w.way_z}, line[i].z + k * double{w.way_x}, {}), off = g.sample(line[i].x + 0.3 * k * double{w.way_z}, line[i].z - 0.3 * k * double{w.way_x}, {});
+            ++looked; dry += on.water < 0.10f; deep += off.water > 0.4f;
+            finer += on.grain < off.grain || w.slope < 0.002f; // slack water sorts nothing
+        }
+    }
+    // Every stone by the place it lies on.
+    const auto class_of = [](float grain) { return grain < 0.1f ? 0u : grain < 0.2f ? 1u : grain < 0.4f ? 2u : 3u; }; // what can move there, m
+    std::array<double, 4> area{};
+    for (std::size_t r = 0; r < g.rivers().size(); ++r) for (const auto& p : g.rivers().line(r)) {
+        const auto w = g.water().at(p.x, p.z);
+        const double half = g.rivers().at(p.x, p.z).half;
+        if (w.water) for (int k = -4; k <= 4; ++k) {
+            const auto s = g.sample(p.x - k * 0.22 * half * double{w.way_z}, p.z + k * 0.22 * half * double{w.way_x}, {});
+            if (s.grain > 0.0f) area[class_of(s.grain)] += 12.0 * 0.22 * half;
+        }
+    }
+    std::array<std::vector<double>, 4> small{}; // sizes of what lies on the finest nodes
+    std::array<std::uint32_t, 4> boulders{};    // 0.9 m and more; some roll in from the valley's sides wherever they please
+    std::uint32_t stones = 0, wood = 0, flat = 0, stray = 0, wet = 0;
+    double largest = 0.0;
+    for (std::size_t i = 0; i < nodes.size(); ++i) for (const auto& p : cooked[i].props) {
+        if (p.mesh < kPropRiverBoulder || p.mesh > kPropDriftPile) continue;
+        const double x = nodes[i].origin.x + p.px, z = nodes[i].origin.z + p.pz;
+        const auto s = g.sample(x, z, {});
+        stray += s.river_distance > 0.5f || s.grain <= 0.0f;
+        if (p.mesh >= kPropDriftwood) { ++wood; wet += s.water > 0.0f; continue; }
+        if (lies_flat(p.mesh)) { ++flat; continue; }
+        const double size = 2.1 * p.sx;
+        ++stones; largest = std::max(largest, size);
+        if (nodes[i].key.level == 0) small[class_of(s.grain)].push_back(size);
+        boulders[class_of(s.grain)] += size >= 0.9;
+    }
+    const auto median = [&](std::size_t k) { auto& v = small[k]; if (v.empty()) return 0.0; std::nth_element(v.begin(), v.begin() + static_cast<std::ptrdiff_t>(v.size() / 2), v.end()); return v[v.size() / 2]; };
+    const auto dense = [&](std::size_t k) { return boulders[k] / std::max(area[k], 1.0) * 1000.0; };
+    std::printf("beds: %u points with bars, %u changes of side, backs dry at %.0f%%, deep beside them at %.0f%%, finer stones on them at %.0f%%; %u stones, the small ones %.2f, %.2f, %.2f and %.2f m, boulders per 1000 m2 %.1f, %.1f, %.1f and %.1f, largest %.1f; %u patches of cobbles, %u pieces of driftwood, %u astray\n",
+                bars, turns, 100.0 * dry / std::max(looked, 1u), 100.0 * deep / std::max(looked, 1u), 100.0 * finer / std::max(looked, 1u), stones, median(0), median(1), median(2), median(3), dense(0), dense(1), dense(2), dense(3), largest, flat, wood, stray);
+    CHECK(bars > 80 && turns > 15 && dry > 0.85 * looked && deep > 0.95 * looked && finer > 0.98 * looked);
+    CHECK(stones > 2000 && flat > 500 && wood > 30 && stray == 0 && wet == 0 && largest > 2.0 && largest < 4.5);
+    CHECK(median(0) < median(1) && median(1) < median(2) && median(2) < median(3) && dense(3) > 3.0 * dense(1) && dense(3) > dense(2));
+}
 // Edits: clearing empties its circle exactly and leaves everything else alone, planting fills it.
 void clearing(const Generator& g, core::JobSystem& jobs) {
     const auto count = [&](WorldPos middle, float strength, std::uint32_t kind, double radius, float then_add = 0.0f) {
@@ -1187,6 +1257,10 @@ int main(int argc, char** argv) {
     if (part.empty() || part == "core") { lz4(); io(); precision(); props(); look(); generation(); }
     if (part.empty() || part == "roadside") roadside();
     if (part.empty() || part == "ecology") ecology();
+    if (part.empty() || part == "river-beds") {
+        core::JobSystem jobs{{4, 2048, 8192, 1}};
+        beds(make_generator(1, &jobs), jobs);
+    }
     if (part.empty() || part == "streaming") streaming();
     if (part.empty() || part == "corruption") corruption();
     if (part.empty() || part == "robust") robust();

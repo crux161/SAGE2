@@ -170,11 +170,13 @@ graph surface {
     moisture = max(ground_moisture(flow, curvature), 0.62 * smooth(34, 4, river));
     cover = stand_cover(plant_climate(coast, forest, mountain, city, islands, height), soil, moisture) * (1 - 0.75 * fallen) * smooth(-2, 4, river);
 
-    # A riverbed: cobbles from bank to bank, wet along the middle where the water runs in season.
+    # A riverbed: gravel and cobbles as coarse as the floods could move, sand where they were too weak for that.
+    # The engine puts the single stones, the boulders and the driftwood there.
     bed = smooth(1.5, -1.5, river + 4 * n);
-    gravel = bed * smooth(-2, 4, height);
+    slack = smooth(0.045, 0.012, grain) * smooth(-900, -800, water);
+    gravel = bed * smooth(-2, 4, height) * (1 - 0.6 * slack);
 
-    sand = max(coast * smooth(7.5, 2.0, height + 3 * n), bed - gravel);
+    sand = max(coast * smooth(7.5, 2.0, height + 3 * n), 0.6 * (bed - gravel));
     snow_line = 330 + 70 * n + 45 * broad;
     snow = mountain * smooth(snow_line - 60, snow_line + 70, height)
          * (1 - 0.7 * fallen * smooth(snow_line + 220, snow_line, height));   # melts first between dark stones
@@ -193,7 +195,7 @@ graph surface {
 
     open = smooth(8, 14, road) * (1 - core) * (1 - snow) * (1 - sand) * smooth(0.5, 3.0, height);
     stream = smooth(9.5, 13, flow + 0.8 * n);
-    wet = max(coast * smooth(5.0, 0.5, height), smooth(17, 13, height) * forest, max(0.45 * stream * open, 0.85 * gravel * smooth(-3, -7, river + 3 * n)));
+    wet = max(coast * smooth(5.0, 0.5, height), smooth(17, 13, height) * forest, max(0.45 * stream * open, 0.85 * bed * smooth(-0.15, 0.05, water)));
     needles = shade * conifers(x, z, moisture, height) * (1 - snow);
     moss = open * smooth(0.18, 0.55, moisture + 0.18 * n) * smooth(0.15, 0.55, cover);
     mud = open * smooth(8, 11.5, flow + 0.8 * n) * smooth(0.1, 0.4, soil) * (1 - 0.5 * cover) * (1 - bed);
@@ -218,9 +220,10 @@ graph growth {
 
 # Chance that a lattice point carries one: boulders every 23 m, dead wood every 19, stones every 6.5, tussocks every 0.9.
 graph scatter {
-    boulders = 0.30 * coast + 0.10 * forest + 0.30 * mountain + 0.18 * islands + 0.45 * scree + 0.15 * rock;
+    dry = smooth(0, 3, river);         # beds have their own
+    boulders = dry * (0.30 * coast + 0.10 * forest + 0.30 * mountain + 0.18 * islands + 0.45 * scree + 0.15 * rock);
     logs = 0.55 * smooth(0.35, 0.8, cover) * (forest + 0.3 * mountain);
-    stones = 0.16 * coast + 0.06 * forest + 0.12 * mountain + 0.10 * islands + 0.02 + 0.40 * scree + 0.20 * mud;
+    stones = dry * (0.16 * coast + 0.06 * forest + 0.12 * mountain + 0.10 * islands + 0.02 + 0.40 * scree + 0.20 * mud);
     tussocks = grass * (0.85 - 0.35 * dirt) * (1 - mud) * (1 - scree) * smooth(0.10, 0.60, light)
              * verge(paved) * (1 - snow) * smooth(1.25, 0.80, slope);
     dryness = smooth(0.145, 0.120, moisture);

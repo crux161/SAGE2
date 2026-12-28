@@ -48,10 +48,10 @@ struct BiomeGraph {
     // What every program reads and writes, in the order of the lanes passed to run().
     enum BorderIn { BX, BZ, kBorderIn };
     enum LandIn { LX, LZ, LHeight, LCoast, LForest, LMountain, LCity, LIslands, kLandIn };
-    enum SurfaceIn { SX, SZ, SHeight, SCoast, SForest, SMountain, SCity, SIslands, SFlow, SSoil, SCurvature, SRoad, SBridge, SRiver, SMapped, kSurfaceIn };
+    enum SurfaceIn { SX, SZ, SHeight, SCoast, SForest, SMountain, SCity, SIslands, SFlow, SSoil, SCurvature, SRoad, SBridge, SRiver, SWater, SGrain, SMapped, kSurfaceIn };
     enum SurfaceOut { OSand, OGrass, OLitter, ORock, OSnow, OPaved, ODirt, OWet, ONeedles, OMoss, OMud, OScree, OMoisture, OCover, kSurfaceOut }; // the splat channels in order, then two more
     enum PlaceIn { PX, PZ, PHeight, PCoast, PForest, PMountain, PCity, PIslands, PSand, PGrass, PLitter, PRock, PSnow, PPaved, PDirt, PWet, PNeedles, PMoss, PMud, PScree,
-                   PSoil, PMoisture, PCover, PRoad, PRiver, PSlope, PLight, kPlaceIn };
+                   PSoil, PMoisture, PCover, PRoad, PRiver, PWater, PGrain, PSlope, PLight, kPlaceIn };
     enum GrowthOut { GWind, GPine, GBroadleaf, GCedar, GMaple, GShrub, kGrowthOut };
     enum ScatterOut { CBoulders, CLogs, CStones, CTussocks, CDryness, kScatterOut };
 

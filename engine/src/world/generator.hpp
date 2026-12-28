@@ -18,7 +18,7 @@
 
 namespace sage2::world {
 
-inline constexpr std::uint32_t kGeneratorVersion = 11;
+inline constexpr std::uint32_t kGeneratorVersion = 12;
 inline constexpr std::uint32_t kBiomes = SAGE2_BIOME_COUNT;
 inline constexpr double kWorldMinX = -2048.0, kWorldMaxX = 12288.0, kWorldMinZ = -4096.0, kWorldMaxZ = 4096.0;
 inline constexpr double kSeaLevel = 0.0;
@@ -32,6 +32,7 @@ struct SurfacePoint {
     std::array<float, kSurfaceChannels> splat{};
     float road_distance{1e6f};
     float river_distance{1e6f}; // from the edge of the nearest bed, negative in it; 1e6 outside every valley
+    float water{-1e3f}, grain{}; // metres of a river's calm water that stand here, below 0 on dry ground; size of the stones it leaves (river_grain), 0 beyond its reach
     float soil{}, moisture{}, cover{}; // metres; 0..1; share of the ground a mature stand would cover
 };
 
@@ -52,8 +53,11 @@ enum PropMesh : std::uint32_t {
     kPropKeep, kPropWaterTower, kPropMarket, kPropHoistDepot, kPropShopfront, kPropGranary, kPropRowHouse, kPropTenement, kPropCourtyard,
     kPropSlopeHouse, kPropDuplex, kPropStiltHouse, kPropCurtain, kPropBastion, kPropSpireTower, kPropPalace, kPropGrandStair, kPropCityGate, kPropTerraceWall,
     kPropRockTidal, kPropRockSlab, kPropRockTor, kPropRockCut, kPropRockColumn,
+    kPropRiverBoulder, kPropRiverBlock, kPropRiverCobbles, kPropRiverShingle, kPropDriftwood, kPropDriftPile,
     kPropMeshCount // count is also in shaders/world_geometry.slang
 };
+// Things to walk over: they stop nobody, hold back no water and cast no light around.
+[[nodiscard]] constexpr bool lies_flat(std::uint32_t mesh) noexcept { return mesh == kPropRiverCobbles || mesh == kPropRiverShingle; }
 // 48 bytes, position relative to the owning node's origin.
 struct PropInstance {
     float px{}, py{}, pz{}, yaw{};
@@ -140,6 +144,7 @@ struct Island {
     std::uint32_t kind{}; // 0 floating island, 1 sea arch, 2 cliff overhang
 };
 
+class RiverFlow;
 class Generator {
 public:
     // Without maps this is the bare landform that erosion starts from; the world is Generator{seed, maps}.
@@ -150,6 +155,7 @@ public:
     // How far beyond its edge a node looks at the ground: an edit within this distance can change it.
     [[nodiscard]] static double outlook(const NodeDesc& node) noexcept;
     [[nodiscard]] const RiverNet& rivers() const noexcept { return *rivers_; }
+    [[nodiscard]] const RiverFlow& water() const noexcept { return *water_; } // what runs in them; empty without maps
     [[nodiscard]] double landform(double x, double z) const noexcept; // height before erosion, road and edits
     [[nodiscard]] std::vector<GrowthSite> growth_sites(std::int32_t tx, std::int32_t tz, const OverrideSet& overrides) const; // what the ground offers a growth tile
     [[nodiscard]] std::uint64_t seed() const noexcept { return seed_; }
@@ -197,6 +203,7 @@ private:
     std::shared_ptr<const TerrainMaps> maps_;
     std::shared_ptr<const BiomeGraph> biomes_;
     std::shared_ptr<const RiverNet> rivers_;
+    std::shared_ptr<const RiverFlow> water_;
     geom::BakedSpline route_;
     std::vector<float> route_bridge_; // per baked point: 1 where the deck leaves the ground
     std::vector<Island> islands_;

@@ -59,7 +59,7 @@ Raw figures: [m9_shallow_player_result.json](m9-media/m9_shallow_player_result.j
 
 ## Cost
 
-GPU time of a whole frame at 5120 × 2880. "Before" is what the [report on the sea](M9-OCEAN-2026-12-27.md) recorded for the same views on the same day.
+GPU time of a whole frame at 1920 × 1017. "Before" is what the [report on the sea](M9-OCEAN-2026-12-27.md) recorded for the same views on the same day.
 
 | | Open sea | Beach | Inland | River |
 | --- | --- | --- | --- | --- |
@@ -69,6 +69,24 @@ GPU time of a whole frame at 5120 × 2880. "Before" is what the [report on the s
 - One run each, and the GPU changes its clock, so differences below about 2 ms mean little.
 - Solving the grid takes 0.8 ms by whole submissions. For the first 8 seconds beside a river it takes about three times the steps, because the current first finds its way round the boulders unseen.
 - The rest is the search for the surface in the G-buffer pass.
+- **Corrected on 2026-12-28:** the size first given here was 5120 × 2880. That was only asked for: the window cannot be larger than the display, which leaves 1920 × 1017. The player now says so when it happens.
+
+### Faster on 2026-12-28
+
+Each picture element now looks up its river and its place in the grid once instead of several times, foam noise is worked out only where there is foam, and the search in nearly flat water stops when it has arrived.
+
+Time from one frame to the next, median of 80 frames, asked for at 5120 × 2880 and so taken at 1920 × 1017, with `--world-shots … --timed 80`:
+
+| | Beach | Surf | River | Gorge |
+| --- | --- | --- | --- | --- |
+| Before | 20.4 ms | 22.3 ms | 24.0 ms | 18.5 ms |
+| Now | 19.2 ms | 20.5 ms | 21.5 ms | 17.2 ms |
+
+- These are not the GPU times of the table above and cannot be compared with them. Nothing reads below about 16.5 ms, not even a picture of 320 × 180, so this way of timing cannot show how far below the limit a view is.
+- **All four are still above the 16.67 ms of 60 frames per second**, at less than full HD, in a Debug build with everything else drawn as well.
+- Pictures of six views at 1280 × 720 differ between old and new by RMSE 0.025 to 0.070, and between two runs of the new one by 0.023 to 0.067, because the waves move on. Side by side they show no other difference.
+- **Tried and dropped:** letting the 64 elements of a compute group search for the sea together. The computer froze within a minute of the first build and had to be switched off. There was no panic report, so the cause is likely but not proven. That code was never committed.
+- **Tests on 2026-12-28:** Debug 168 of 169, `bootstrap.legacy-provenance` as before; `m9.player-fields` reports 0 validation errors and warnings. The sanitizer builds contain no shaders and no player: building them again compiled nothing, so their results below still stand.
 
 ## Whole suites
 

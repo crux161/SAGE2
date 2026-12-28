@@ -71,14 +71,13 @@ float3 near_nodes(float2 xz) { // surface, depth, share of the sea's waves
     return lerp(lerp(float3(p.surface, p.depth, p.waves), float3(q.surface, q.depth, q.waves), f.x), lerp(float3(r.surface, r.depth, r.waves), float3(s.surface, s.depth, s.waves), f.x), f.y);
 }
 struct WaterLevel { float level, waves; }; // the surface without the sea's own waves, and how much of those lie on it
-WaterLevel water_level(float2 xz) {
+WaterLevel water_level(float2 xz, RiverHere r, float share) { // r = river_at(xz), share = near_share(xz)
     WaterLevel w; w.level = near_ubo.sea.x; w.waves = 1.0;
-    RiverHere r = river_at(xz);
     if (r.water && r.level > w.level) { w.waves = saturate(1.0 - (r.level - w.level) * 4.0); w.level = r.level; }
-    float share = near_share(xz);
     if (share > 0.0) { float3 n = near_nodes(xz); w.level = lerp(w.level, n.x, share); w.waves = lerp(w.waves, n.z, share); }
     return w;
 }
+WaterLevel water_level(float2 xz) { return water_level(xz, river_at(xz), near_share(xz)); }
 float near_waves(float2 xz, float height) { // the sea's own height, with what the grid adds to it
     float share = near_share(xz);
     if (share <= 0.0) return height;
@@ -86,19 +85,20 @@ float near_waves(float2 xz, float height) { // the sea's own height, with what t
     return height * lerp(1.0, n.z, share) + clamp(lerp(0.0, n.x - near_ubo.sea.x, share), -kNearSwell, kNearSwell);
 }
 struct WaterHere { float2 flow, slope; float foam, wet, share; };
-WaterHere water_here(float2 xz, float depth) {
+float2 near_place(float2 xz) { return (xz - near_ubo.corner.xy) / (near_ubo.corner.z * float(kNearSide)); }
+WaterHere water_here(float2 xz, float depth, RiverHere r, float share) {
     WaterHere w; w.foam = 0.0; w.wet = 0.0; w.flow = 0.0; w.slope = 0.0;
-    RiverHere r = river_at(xz);
     if (r.water) {
         w.flow = river_speed(r, depth); w.slope = r.fall;
         w.foam = smoothstep(0.9, 2.2, length(w.flow) / sqrt(9.81 * max(depth, 0.05))) * 0.45;
     }
-    w.share = near_share(xz);
+    w.share = share;
     if (w.share > 0.0) {
-        float2 uv = (xz - near_ubo.corner.xy) / (near_ubo.corner.z * float(kNearSide));
+        float2 uv = near_place(xz);
         float4 a = near_pictures.SampleLevel(ground_sampler, float3(uv, 0.0), 0.0), b = near_pictures.SampleLevel(ground_sampler, float3(uv, 1.0), 0.0);
         w.flow = lerp(w.flow, a.xy, w.share); w.foam = lerp(w.foam, a.z, w.share); w.wet = a.w * w.share; w.slope = lerp(w.slope, b.xy, w.share);
     }
     return w;
 }
+float near_wet(float2 xz, float share) { return share > 0.0 ? near_pictures.SampleLevel(ground_sampler, float3(near_place(xz), 0.0), 0.0).w * share : 0.0; }
 #endif

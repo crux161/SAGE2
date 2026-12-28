@@ -609,7 +609,7 @@ void self_test(Tour& tour, const std::filesystem::path& captures, const Sage2Wor
 }
 #include "field_tour.inl"
 
-void run_shots(Tour& tour, const std::string& list, const std::filesystem::path& dir, bool runner) {
+void run_shots(Tour& tour, const std::string& list, const std::filesystem::path& dir, bool runner, int timed) {
     std::ifstream in(list);
     std::string line;
     while (std::getline(in, line)) {
@@ -640,6 +640,15 @@ void run_shots(Tour& tour, const std::string& list, const std::filesystem::path&
         float total = 0;
         for (const auto& [name, ms] : tour.passes) { const float p = percentile(ms, 0.5); total += p; if (p > 0.3f || name.find("Fog") != std::string::npos || name.find("Air") != std::string::npos || name.find("Bloom") != std::string::npos) std::printf("  %s %.2f", name.c_str(), static_cast<double>(p)); }
         std::printf("  GPU %.2f ms\n", static_cast<double>(total));
+        if (timed > 0) { // whole frames one after another: what a player waits for, without trusting the stamps of single passes
+            std::vector<float> wall;
+            for (int i = -timed / 2; i < timed; ++i) { // the first ones bring the GPU up to its clock
+                const auto begin = Clock::now();
+                (void)tour.draw();
+                if (i >= 0) wall.push_back(static_cast<float>(since(begin) * 1000.0));
+            }
+            std::printf("  FRAMES %s %ux%u median %.2f fastest tenth %.2f slowest tenth %.2f ms\n", s.name.c_str(), tour.width, tour.height, static_cast<double>(percentile(wall, 0.5)), static_cast<double>(percentile(wall, 0.1)), static_cast<double>(percentile(wall, 0.9)));
+        }
     }
 }
 } // namespace
@@ -652,6 +661,7 @@ int run_world_tour(int argc, char** argv) {
     double mist = 0.0, sun = 1000.0;
     double wind = -1.0, heading = 30.0, clouds = -1.0, rain = 0.0; // below zero: the weather the engine starts with
     bool plain_haze = false, clear_sky = false, runner = false, bare = false, plain_rock = false, no_bloom = false;
+    int timed = 0;
     std::filesystem::path captures = "captures/m8", file, biomes;
     bool direct_ground = false; // no virtual texture: every pixel works out the ground
     for (int i = 1; i < argc; ++i) {
@@ -675,6 +685,7 @@ int run_world_tour(int argc, char** argv) {
         else if (arg == "--rain" && more) rain = std::clamp(std::strtod(argv[++i], nullptr), 0.0, 1.0);
         else if (arg == "--clear-sky") clear_sky = true;
         else if (arg == "--runner") runner = true;
+        else if (arg == "--timed" && more) timed = std::clamp(static_cast<int>(std::strtol(argv[++i], nullptr, 10)), 0, 2000); // frames to time in each shot
         else if (arg == "--bare") bare = true;
         else if (arg == "--plain-rock") plain_rock = true;
         else if (arg == "--no-bloom") no_bloom = true;
@@ -698,6 +709,8 @@ int run_world_tour(int argc, char** argv) {
     // One drawable pixel per window pixel, so evidence sizes do not depend on the display.
     auto* window = SDL_CreateWindow("SAGE2 · M8 streamed world (SDL3)", width, height, SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE);
     if (!window) throw std::runtime_error(SDL_GetError());
+    if (int w = 0, h = 0; SDL_SyncWindow(window) && SDL_GetWindowSizeInPixels(window, &w, &h) && (w != width || h != height))
+        std::fprintf(stderr, "world tour: the display has room for %dx%d, not for %dx%d; every picture and time is for the smaller size\n", w, h, width, height);
     int result = 0;
     try {
         Tour tour{window, validation};
@@ -723,7 +736,7 @@ int run_world_tour(int argc, char** argv) {
         if (sun <= 90.0) tour.hour(static_cast<float>(sun));
         if (test) self_test(tour, captures, cooked, speed);
         else if (field_test) field_self_test(tour, captures, only_streams);
-        else if (!shots.empty()) run_shots(tour, shots, captures, runner);
+        else if (!shots.empty()) run_shots(tour, shots, captures, runner, timed);
         else fly(tour);
     } catch (const std::exception& e) { std::fprintf(stderr, "world tour: %s\n", e.what()); result = 1; }
     SDL_DestroyWindow(window);

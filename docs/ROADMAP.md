@@ -517,6 +517,7 @@ to the massive, vertical, multi-biome open-world architecture required by
    - [ ] Far field, still open: digging or building at the shore changes the waves, waves cast shadows, and SAGE·Lab has a control for the wind over the sea.
    - [x] Mid field: rivers that carry bodies and are felt without a GPU, and a shallow-water grid of 128 m around the player for surf that runs up the beach, boulders in the current, wakes and water that flows over the ground; [report](evidence/M9-SHALLOW-WATER-2026-12-27.md).
    - [ ] Mid field, still open: one grid instead of a clipmap, rain does not fill streams, a dam does not change the river that bodies feel, and there is no underwater view inside a river.
+   - [ ] Speed: beside the sea, in surf and on rivers a frame takes 17 to 22 ms at 1920 × 1017 on the M4 Pro (Debug build, 2026-12-28), and 16.67 ms is the limit. Measure larger sizes offscreen and in small steps: heavy frames slow the whole desktop. [Figures](evidence/M9-SHALLOW-WATER-2026-12-27.md).
    - [ ] Near field: particles close to the player, exchanged with the mid field, and none when nobody is near.
    - [ ] Planar reflection for the one calm water level in view, with ray tracing off: the mirrored view is drawn at reduced resolution, clipped at the water and disturbed by its waves. Only runs when such water is visible; elsewhere screen-space reflections stay. Mirrors in rooms remain [OPT.1](#opt1--portals-mirrors-and-3d-skyboxes-p6).
 4. **GPU XPBD Cloth, Strand Hair & Interactive Foliage:**

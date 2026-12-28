@@ -450,6 +450,10 @@ Jitter zero_jitter(Tour& tour, const std::filesystem::path& captures) {
     // The view sits half-way between two 256 m origin lattice points. Arriving from a point
     // nearer to either one, after a jump long enough to force a rebase, selects that one.
     const Station view{"origin", 39.5 * 256.0, 26.0, 0.0, 285.0f, 3.0f};
+    // Clouds stay in the picture, but drift: each picture is taken at the same moment of the weather.
+    Sage2WeatherState moment{};
+    s.check(s.fields.weather_state_get(s.engine, &moment), "weather");
+    const auto same_moment = [&] { s.check(s.fields.weather_state_set(s.engine, &moment), "weather"); for (int i = 0; i < 64; ++i) (void)tour.draw(); };
     std::vector<std::uint8_t> image[2], mean[2];
     for (int side = 0; side < 2; ++side) {
         const double dir = side ? 1.0 : -1.0;
@@ -462,11 +466,14 @@ Jitter zero_jitter(Tour& tour, const std::filesystem::path& captures) {
         Sage2WorldPosition eye{};
         s.check(s.world.camera_get(s.engine, &eye, &out.origin[side]), "camera");
         if (eye.x != view.x) throw std::runtime_error("the 64-bit camera was rounded");
+        same_moment();
         image[side] = tour.shoot(captures / (side ? "m8_origin_b.ppm" : "m8_origin_a.ppm"));
         mean[side] = tour.mean();
     }
     out.origin_psnr = tour.psnr(image[0], image[1], &out.origin_rmse);
     out.origin_mean_psnr = tour.psnr(mean[0], mean[1]);
+    same_moment();
+    (void)tour.shoot({});
     out.mean_psnr = tour.psnr(mean[1], tour.mean()); // the control: same origin, later frames
     const auto now = tour.shoot({});
     out.still_psnr = tour.psnr(now, tour.shoot(captures / "m8_static_next.ppm"), &out.still_rmse);
@@ -643,7 +650,8 @@ int run_world_tour(int argc, char** argv) {
     double speed = 120.0;
     std::string shots, fx;
     double mist = 0.0, sun = 1000.0;
-    bool plain_haze = false, runner = false, bare = false, plain_rock = false, no_bloom = false;
+    double clouds = -1.0, rain = 0.0; // below zero: the weather the engine starts with
+    bool plain_haze = false, clear_sky = false, runner = false, bare = false, plain_rock = false, no_bloom = false;
     std::filesystem::path captures = "captures/m8", file, biomes;
     bool direct_ground = false; // no virtual texture: every pixel works out the ground
     for (int i = 1; i < argc; ++i) {
@@ -660,6 +668,9 @@ int run_world_tour(int argc, char** argv) {
         else if (arg == "--fx" && more) fx = argv[++i];
         else if (arg == "--mist" && more) mist = std::clamp(std::strtod(argv[++i], nullptr), 0.0, 1.0);
         else if (arg == "--plain-haze") plain_haze = true;
+        else if (arg == "--clouds" && more) clouds = std::clamp(std::strtod(argv[++i], nullptr), 0.0, 1.0);
+        else if (arg == "--rain" && more) rain = std::clamp(std::strtod(argv[++i], nullptr), 0.0, 1.0);
+        else if (arg == "--clear-sky") clear_sky = true;
         else if (arg == "--runner") runner = true;
         else if (arg == "--bare") bare = true;
         else if (arg == "--plain-rock") plain_rock = true;
@@ -697,11 +708,14 @@ int run_world_tour(int argc, char** argv) {
             tour.session.check(tour.session.world.settings_set(tour.session.engine, &look), "world settings");
         }
         if (!fx.empty()) sage2::window::enable_fx(tour.session, fx);
-        if (mist > 0.0) FieldTour{tour, tour.session, captures}.target(4.0f, 0.0f, 14.0f, static_cast<float>(mist));
-        if (mist > 0.0) FieldTour{tour, tour.session, captures}.advance(0.1f);
+        if (mist > 0.0 || clouds >= 0.0 || rain > 0.0) {
+            const FieldTour field{tour, tour.session, captures};
+            field.target(4.0f, static_cast<float>(rain), 14.0f, static_cast<float>(mist), static_cast<float>(clouds >= 0.0 ? clouds : 0.35));
+            field.advance(rain > 0.0 ? 60.0f : 0.1f);
+        }
         if (plain_rock) tour.rock_relief(false);
         if (no_bloom) (void)tour.bloom(0.0f);
-        if (plain_haze) { const Sage2FieldSettings f{1u, 1u}; tour.session.check(tour.session.fields.settings_set(tour.session.engine, &f), "field settings"); }
+        if (plain_haze || clear_sky) { const Sage2FieldSettings f{1u, plain_haze ? 1u : 0u, clear_sky ? 1u : 0u, 0u}; tour.session.check(tour.session.fields.settings_set(tour.session.engine, &f), "field settings"); }
         if (sun <= 90.0) tour.hour(static_cast<float>(sun));
         if (test) self_test(tour, captures, cooked, speed);
         else if (field_test) field_self_test(tour, captures);

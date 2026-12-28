@@ -1681,7 +1681,7 @@ Sage2Result SAGE2_CDECL fd_settings_get(Sage2Engine token, Sage2FieldSettings* o
     return access(token, [&](Engine& engine) -> Result<void> { *out = engine.fields.settings(); return {}; });
 }
 Sage2Result SAGE2_CDECL fd_settings_set(Sage2Engine token, const Sage2FieldSettings* value) noexcept {
-    if (!value || value->cosmetic_fields > 1u || value->plain_haze > 1u) return SAGE2_ERROR_ARGUMENT;
+    if (!value || value->cosmetic_fields > 1u || value->plain_haze > 1u || value->clear_sky > 1u || value->reserved != 0u) return SAGE2_ERROR_ARGUMENT;
     return access(token, [&](Engine& engine) -> Result<void> { engine.fields.set_settings(*value); return {}; });
 }
 Sage2Result SAGE2_CDECL fd_stats_get(Sage2Engine token, Sage2FieldStats* out) noexcept {

@@ -1665,6 +1665,7 @@ Sage2Result HybridLightingPipeline::record_passes(RenderGraph& rg,
     (void)rg.use(p_eval, ext.rg_atmo_sky, GraphAccess::ComputeSampledRead);
     (void)rg.use(p_eval, rg_rd, GraphAccess::ComputeStorageWrite);
     (void)rg.use(p_eval, rg_rs, GraphAccess::ComputeStorageWrite);
+    if (world_) for (const auto id : {world_->rg_cloud_shadow, world_->rg_cloudy_sky, world_->rg_cloudy_dome}) (void)rg.use(p_eval, id, GraphAccess::ComputeSampledRead);
     if (world_) (void)rg.use(p_eval, world_->rg_csm, GraphAccess::DepthSampledComputeRead);
 
     // Pass C: Lobe-Demodulated SVGF Temporal Accumulation + Variance Estimation
@@ -1751,7 +1752,7 @@ Sage2Result HybridLightingPipeline::record_passes(RenderGraph& rg,
     (void)rg.use(p_svgf_a, rg_mot, GraphAccess::ComputeSampledRead);
     (void)rg.use(p_svgf_a, ext.rg_atmo_sky, GraphAccess::ComputeSampledRead);
     (void)rg.use(p_svgf_a, ext.rg_atmo_aerial, GraphAccess::ComputeSampledRead);
-    if (world_) (void)rg.use(p_svgf_a, world_->rg_fog, GraphAccess::ComputeSampledRead);
+    if (world_) for (const auto id : {world_->rg_fog, world_->rg_cloud_view}) (void)rg.use(p_svgf_a, id, GraphAccess::ComputeSampledRead);
     (void)rg.use(p_svgf_a, rg_lit, GraphAccess::ComputeStorageWrite);
 
     // Pass E: Halton-Jittered TAA / TAAU + Physical DoF & Motion Blur + ACEScg Color Transform -> post_hdr

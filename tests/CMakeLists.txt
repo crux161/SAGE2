@@ -452,7 +452,14 @@ if(SAGE2_BUILD_GRAPHICS AND SAGE2_SLANGC)
     add_test(NAME m9.surface-finish COMMAND finish_vk_test "${SAGE2_SHADER_DIR}/rock_test.compute.spv" "${SAGE2_SHADER_DIR}/bloom_take.compute.spv"
         "${SAGE2_SHADER_DIR}/bloom_shrink.compute.spv" "${SAGE2_SHADER_DIR}/bloom_grow.compute.spv" "${SAGE2_SHADER_DIR}/bloom_give.compute.spv")
     set_tests_properties(m9.surface-finish PROPERTIES LABELS m9 ENVIRONMENT "${SAGE2_WINDOW_ENV}" TIMEOUT 60)
-    list(APPEND SAGE2_M9_TESTS volume_fog_vk_test air_grid_vk_test finish_vk_test)
+    add_executable(clouds_vk_test clouds_vk_test.cpp "${PROJECT_SOURCE_DIR}/engine/src/render/clouds.cpp" "${PROJECT_SOURCE_DIR}/engine/src/render/render_graph.cpp")
+    add_dependencies(clouds_vk_test sage2_shaders)
+    target_link_libraries(clouds_vk_test PRIVATE volk::volk GPUOpen::VulkanMemoryAllocator ${CMAKE_DL_LIBS} Threads::Threads)
+    target_compile_definitions(clouds_vk_test PRIVATE SAGE2_WITH_GRAPHICS VMA_STATIC_VULKAN_FUNCTIONS=0 VMA_DYNAMIC_VULKAN_FUNCTIONS=1 SAGE2_VULKAN_LIBRARY="${SAGE2_VULKAN_LIBRARY}")
+    add_test(NAME m9.clouds COMMAND clouds_vk_test "${SAGE2_SHADER_DIR}/clouds_test.compute.spv" "${SAGE2_SHADER_DIR}/world_cloud_shape.compute.spv" "${SAGE2_SHADER_DIR}/world_cloud_detail.compute.spv"
+        "${SAGE2_SHADER_DIR}/world_cloud_shadow.compute.spv" "${SAGE2_SHADER_DIR}/world_cloud_sky.compute.spv" "${SAGE2_SHADER_DIR}/world_cloud_dome.compute.spv" "${SAGE2_SHADER_DIR}/world_cloud_view.compute.spv")
+    set_tests_properties(m9.clouds PROPERTIES LABELS m9 ENVIRONMENT "${SAGE2_WINDOW_ENV}" TIMEOUT 60)
+    list(APPEND SAGE2_M9_TESTS volume_fog_vk_test air_grid_vk_test finish_vk_test clouds_vk_test)
     add_test(NAME m9.air-grid COMMAND air_grid_vk_test "${SAGE2_SHADER_DIR}/air_test_move.compute.spv" "${SAGE2_SHADER_DIR}/world_air_gather.compute.spv"
         "${SAGE2_SHADER_DIR}/world_air_solve.compute.spv" "${SAGE2_SHADER_DIR}/world_air_settle.compute.spv")
     set_tests_properties(m9.air-grid PROPERTIES LABELS m9 ENVIRONMENT "${SAGE2_WINDOW_ENV}" TIMEOUT 60)
@@ -470,6 +477,7 @@ foreach(target IN LISTS SAGE2_M9_TESTS)
 endforeach()
 if(TARGET finish_vk_test AND NOT MSVC) # engine sources and Vulkan structs, after the flags above
     target_compile_options(finish_vk_test PRIVATE -Wno-missing-field-initializers -Wno-unused-parameter -Wno-unused-variable -Wno-unused-private-field)
+    target_compile_options(clouds_vk_test PRIVATE -Wno-missing-field-initializers -Wno-unused-parameter -Wno-unused-variable -Wno-unused-private-field)
 endif()
 set_tests_properties(m9.weather m9.fields-abi PROPERTIES LABELS m9 TIMEOUT 120)
 

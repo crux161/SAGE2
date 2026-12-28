@@ -173,9 +173,10 @@ float fog_depth(float height, float dir_y, float distance) { // height_fog_depth
 // Haze takes the colour of the sky at the horizon behind it, so distance and sky meet without a seam.
 float3 apply_height_fog(float3 color, float3 dir, float from, float distance) {
     if (ws.fog.x <= 0.0 || distance <= from) return color;
-    float3 behind = sample_sky_a(normalize(float3(dir.x, max(dir.y, 0.0) + 0.03, dir.z)));
+    // Of the clear sky: single clouds at the horizon would leave streaks.
+    float3 behind = cloud_grey(sample_sky_a(normalize(float3(dir.x, max(dir.y, 0.0) + 0.03, dir.z))), ws.cloud_shadow.w);
     float toward = saturate(dot(dir, normalize(ubo.sun_dir_intensity.xyz)));
-    float3 lit = min(behind, 6.0) + ws.sun_color.rgb * 0.02 * pow(toward, 8.0);
+    float3 lit = min(behind, 6.0) + ws.sun_color.rgb * (0.02 * ws.cloud_layer.z) * pow(toward, 8.0);
     float t = exp(-fog_depth(ubo.cam_pos_time.y + dir.y * from, dir.y, distance - from));
     return color * t + lit * (1.0 - t);
 }
@@ -267,6 +268,7 @@ void svgf_atrous_main(uint3 tid : SV_DispatchThreadID) {
         float sun_cos = dot(ray_d, normalize(ubo.sun_dir_intensity.xyz));
 #ifdef SAGE2_WORLD
         sky = min(sky, 12.0) + ws.sun_color.rgb * (smoothstep(0.99992, 0.99996, sun_cos) * 6.0 + pow(saturate(sun_cos), 1400.0) * 0.35);
+        if (ws.cloud_layer.w > 0.5) { float4 c = cloud_view.SampleLevel(a_sampler, uv, 0.0); sky = sky * c.a + c.rgb; }
 #else
         if (sun_cos > 0.9994) sky += float3(1.0, 0.78, 0.45) * 16.0;
 #endif
@@ -290,9 +292,10 @@ void svgf_atrous_main(uint3 tid : SV_DispatchThreadID) {
         float range_t = length(c_wld.xyz - ubo.cam_pos_time.xyz) / ws.delta_aerial.w;
         float4 aerial = a_atmo_aerial.SampleLevel(a_sampler, float3(uv, saturate(range_t)), 0.0);
         aerial = lerp(float4(0.0, 0.0, 0.0, 1.0), aerial, saturate(range_t * 64.0)); // froxel 0 is not zero distance
-        out_col = out_col * aerial.a + aerial.rgb;
+        out_col = out_col * aerial.a + cloud_grey(aerial.rgb, ws.cloud_shadow.w);
         float3 to_surface = c_wld.xyz - ubo.cam_pos_time.xyz;
-        out_col = apply_fog(out_col, normalize(to_surface), uv, length(to_surface));
+        float4 over = clouds_before(ubo.cam_pos_time.xyz, c_wld.xyz, uv, a_sampler);
+        out_col = apply_fog(out_col * over.a + over.rgb, normalize(to_surface), uv, length(to_surface));
 #else
         float slice_z = saturate(c_wld.w / 96.0);
         float4 aerial = a_atmo_aerial.SampleLevel(a_sampler, float3(uv, slice_z), 0.0);

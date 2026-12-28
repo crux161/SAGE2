@@ -559,6 +559,8 @@ int main(void) {
     printf("offset.Sage2WeatherTarget.temperature_c\t%zu\n", offsetof(Sage2WeatherTarget, temperature_c));
     printf("offset.Sage2WeatherTarget.transition_s\t%zu\n", offsetof(Sage2WeatherTarget, transition_s));
     printf("offset.Sage2WeatherTarget.mist\t%zu\n", offsetof(Sage2WeatherTarget, mist));
+    printf("offset.Sage2WeatherTarget.clouds\t%zu\n", offsetof(Sage2WeatherTarget, clouds));
+    printf("offset.Sage2WeatherTarget.reserved\t%zu\n", offsetof(Sage2WeatherTarget, reserved));
     printf("size.Sage2WeatherState\t%zu\nalign.Sage2WeatherState\t%zu\n", sizeof(Sage2WeatherState), _Alignof(Sage2WeatherState));
     printf("offset.Sage2WeatherState.time_s\t%zu\n", offsetof(Sage2WeatherState, time_s));
     printf("offset.Sage2WeatherState.drift_x\t%zu\n", offsetof(Sage2WeatherState, drift_x));
@@ -575,6 +577,8 @@ int main(void) {
     printf("offset.Sage2WeatherState.ice\t%zu\n", offsetof(Sage2WeatherState, ice));
     printf("offset.Sage2WeatherState.transition_left_s\t%zu\n", offsetof(Sage2WeatherState, transition_left_s));
     printf("offset.Sage2WeatherState.mist\t%zu\n", offsetof(Sage2WeatherState, mist));
+    printf("offset.Sage2WeatherState.clouds\t%zu\n", offsetof(Sage2WeatherState, clouds));
+    printf("offset.Sage2WeatherState.reserved\t%zu\n", offsetof(Sage2WeatherState, reserved));
     printf("offset.Sage2WeatherState.target\t%zu\n", offsetof(Sage2WeatherState, target));
     printf("size.Sage2FieldSample\t%zu\nalign.Sage2FieldSample\t%zu\n", sizeof(Sage2FieldSample), _Alignof(Sage2FieldSample));
     printf("offset.Sage2FieldSample.wind\t%zu\n", offsetof(Sage2FieldSample, wind));
@@ -596,6 +600,8 @@ int main(void) {
     printf("size.Sage2FieldSettings\t%zu\nalign.Sage2FieldSettings\t%zu\n", sizeof(Sage2FieldSettings), _Alignof(Sage2FieldSettings));
     printf("offset.Sage2FieldSettings.cosmetic_fields\t%zu\n", offsetof(Sage2FieldSettings, cosmetic_fields));
     printf("offset.Sage2FieldSettings.plain_haze\t%zu\n", offsetof(Sage2FieldSettings, plain_haze));
+    printf("offset.Sage2FieldSettings.clear_sky\t%zu\n", offsetof(Sage2FieldSettings, clear_sky));
+    printf("offset.Sage2FieldSettings.reserved\t%zu\n", offsetof(Sage2FieldSettings, reserved));
     printf("size.Sage2FieldStats\t%zu\nalign.Sage2FieldStats\t%zu\n", sizeof(Sage2FieldStats), _Alignof(Sage2FieldStats));
     printf("offset.Sage2FieldStats.ticks\t%zu\n", offsetof(Sage2FieldStats, ticks));
     printf("offset.Sage2FieldStats.impulses\t%zu\n", offsetof(Sage2FieldStats, impulses));

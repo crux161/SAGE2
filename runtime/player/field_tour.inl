@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // M9 field bus in the streamed world, included by world_tour.cpp.
-//   --m9-self-test   one meadow through calm, a blast, mist, storm, rain and snow; tools/check_m9_player.py judges it
+//   --m9-self-test   clouds over a coast, one meadow through calm, a blast, mist, storm, rain and snow; tools/check_m9_player.py judges it
 struct FieldTour {
     Tour& tour;
     const Session& s;
@@ -9,14 +9,14 @@ struct FieldTour {
     [[nodiscard]] Sage2WeatherState weather() const { Sage2WeatherState w{}; s.check(s.fields.weather_state_get(s.engine, &w), "weather"); return w; }
     [[nodiscard]] Sage2FieldStats stats() const { Sage2FieldStats f{}; s.check(s.fields.stats_get(s.engine, &f), "field stats"); return f; }
     [[nodiscard]] Sage2FieldSample sample(const Sage2WorldPosition& p) const { Sage2FieldSample f{}; s.check(s.fields.sample(s.engine, &p, &f), "field sample"); return f; }
-    void target(float speed, float rain, float celsius, float mist = 0.0f) const {
-        const Sage2WeatherTarget t{speed, 25.0f, 0.7f, 0.6f, rain, celsius, 0.0f, mist};
+    void target(float speed, float rain, float celsius, float mist = 0.0f, float clouds = 0.0f) const {
+        const Sage2WeatherTarget t{speed, 25.0f, 0.7f, 0.6f, rain, celsius, 0.0f, mist, clouds, 0u};
         s.check(s.fields.weather_target_set(s.engine, &t), "weather target");
     }
     void advance(float seconds) const { s.check(s.fields.weather_advance(s.engine, seconds), "advance"); }
     void impulse(const Sage2FieldImpulse& i) const { s.check(s.fields.impulses_add(s.engine, &i, 1), "impulse"); }
     void draw(int frames) const { for (int i = 0; i < frames; ++i) (void)tour.draw(); }
-    void fields(bool on, bool plain_haze = false) const { const Sage2FieldSettings f{on ? 1u : 0u, plain_haze ? 1u : 0u}; s.check(s.fields.settings_set(s.engine, &f), "field settings"); }
+    void fields(bool on, bool plain_haze = false) const { const Sage2FieldSettings f{on ? 1u : 0u, plain_haze ? 1u : 0u, 0u, 0u}; s.check(s.fields.settings_set(s.engine, &f), "field settings"); }
     std::vector<std::uint8_t> shot(const char* name) const { return tour.shoot(dir / (std::string{"m9_"} + name + ".ppm")); }
     [[nodiscard]] Sage2WorldPosition ahead(double metres, double above) const {
         const double yaw = static_cast<double>(tour.yaw) * kPi / 180.0;
@@ -83,13 +83,67 @@ void surface_finish(const FieldTour& f, Json& j) {
     s.check(s.world.settings_set(s.engine, &look), "world settings"); s.check(s.atmosphere.settings_set(s.engine, &sky), "atmosphere");
 }
 
+// Clouds over the coast: none, some, a closed cover, and some that are not drawn. The view is half sky, half land.
+void sky_with_clouds(const FieldTour& f, Json& j) {
+    auto& tour = f.tour;
+    const auto& s = tour.session;
+    const auto before = f.weather(); // the later steps judge mist, which drifts with the clock
+    tour.place({"coast", 900.0, 40.0, -70.0, 90.0f, 0.0f});
+    const auto cover = [&](float share) { f.target(4.0f, 0.0f, 14.0f, 0.0f, share); f.advance(0.1f); f.draw(48); };
+    const auto timed = [&](Json& out, const char* name) {
+        tour.passes.clear();
+        for (int i = 0; i < 60; ++i) { (void)tour.draw(); (void)tour.sample_passes(); }
+        out.raw(name, pass_json(tour.passes));
+    };
+    const auto light = [&](const std::vector<std::uint8_t>& p, bool land) { // average of the lowest or the highest third
+        const std::size_t third = p.size() / 9 * 3, from = land ? p.size() - third : 0;
+        double sum = 0.0;
+        for (std::size_t i = from; i < from + third; ++i) sum += p[i];
+        return sum / static_cast<double>(third);
+    };
+    Json c;
+    cover(0.0f);
+    (void)tour.settle(25.0, 60);
+    timed(c, "passes_clear");
+    const auto clear = tour.mean(1.0), again = tour.mean(1.0);
+    cover(0.45f);
+    timed(c, "passes_clouds");
+    (void)f.shot("clouds");
+    const auto some = tour.mean(1.0);
+    std::uint64_t shaded = 0, sunny = 0; // of the land, against the same picture without clouds
+    for (std::size_t i = some.size() - some.size() / 9 * 3; i + 2 < some.size(); i += 3) {
+        const int bare = clear[i] + clear[i + 1] + clear[i + 2], now = some[i] + some[i + 1] + some[i + 2];
+        shaded += now * 100 < bare * 85; sunny += now * 100 > bare * 93;
+    }
+    f.advance(60.0f); f.draw(48); // the wind carries them on
+    const auto later = tour.mean(1.0);
+    const Sage2FieldSettings hidden{1u, 0u, 1u, 0u};
+    s.check(s.fields.settings_set(s.engine, &hidden), "field settings"); f.draw(48);
+    const auto off = tour.mean(1.0);
+    f.fields(true);
+    cover(1.0f);
+    timed(c, "passes_closed");
+    (void)f.shot("overcast");
+    const auto closed = tour.mean(1.0);
+    const auto gap = [&](const char* name, const std::vector<std::uint8_t>& a, const std::vector<std::uint8_t>& b) { float rmse{}; (void)tour.psnr(a, b, &rmse); c.num(name, rmse); };
+    gap("again_rmse", clear, again); gap("clouds_rmse", clear, some); gap("drift_rmse", some, later); gap("hidden_rmse", clear, off); gap("closed_rmse", clear, closed);
+    c.num("land_clear", light(clear, true)); c.num("land_closed", light(closed, true)); c.num("sky_clear", light(clear, false)); c.num("sky_closed", light(closed, false));
+    const auto land = static_cast<double>(some.size() / 9);
+    c.num("land_shaded", static_cast<double>(shaded) / land); c.num("land_sunny", static_cast<double>(sunny) / land);
+    j.raw("clouds", c.done());
+    s.check(s.fields.weather_state_set(s.engine, &before), "state");
+    f.draw(48);
+}
+
 void field_self_test(Tour& tour, const std::filesystem::path& dir) {
     FieldTour f{tour, tour.session, dir};
     const auto& s = tour.session;
     std::filesystem::create_directories(dir);
     const auto start = Clock::now();
     Json j;
+    f.target(4.0f, 0.0f, 14.0f); f.advance(0.1f); // a clear sky until the clouds have their turn
     surface_finish(f, j);
+    sky_with_clouds(f, j);
     const Station meadow{"meadow", 900.0, 2.6, -70.0, 30.0f, -9.0f};
     tour.place(meadow);
     (void)tour.settle(25.0, 40);

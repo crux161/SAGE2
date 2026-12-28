@@ -2003,9 +2003,10 @@ Result<void> Renderer::ensure_world_renderer() {
          visbuf_hw_vertex, visbuf_hw_fragment, visbuf_sw_raster_compute, visbuf_hiz_compute, visbuf_shade_compute},
         {world_lighting_gbuffer_compute, world_lighting_eval_compute,
          world_lighting_svgf_temporal_compute, world_lighting_svgf_atrous_compute, lighting_taa_compute},
-        {bloom_take_compute, bloom_shrink_compute, bloom_grow_compute, bloom_give_compute}};
+        {bloom_take_compute, bloom_shrink_compute, bloom_grow_compute, bloom_give_compute},
+        {world_cloud_shape_compute, world_cloud_detail_compute, world_cloud_shadow_compute, world_cloud_sky_compute, world_cloud_dome_compute, world_cloud_view_compute}};
     auto next = std::make_unique<render::WorldRenderer>();
-    if (!next->initialize(s.device, &s.d, s.allocator, s.pipeline_cache, spv, s.world->jobs(), budget))
+    if (!next->initialize(s.device, &s.d, s.allocator, s.pipeline_cache, spv, s.world->jobs(), budget, kAtmoSkyWidth, kAtmoSkyHeight))
         return s.fail("initialize M8 world renderer");
     s.world_renderer = std::move(next);
     s.world->set_sink(s.world_renderer.get());

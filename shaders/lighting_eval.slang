@@ -400,13 +400,18 @@ float3 shade_rt_hit(float3 hp, float3 hn, GpuProxyBox bx, float3 sun_dir, float3
 }
 
 #ifdef SAGE2_WORLD
-float3 world_sky(float3 d) { return min(sample_sky(normalize(float3(d.x, max(d.y, 0.015), d.z))), 6.0); }
+float3 world_sky(float3 d) {
+    d = normalize(float3(d.x, max(d.y, 0.015), d.z));
+    if (ws.cloud_layer.w < 0.5) return min(sample_sky(d), 6.0);
+    return min(cloudy_sky.SampleLevel(linear_sampler, sky_place(d), 0.0).rgb, 6.0);
+}
+float3 world_dome(float3 d) { return ws.cloud_layer.w < 0.5 ? world_sky(d) : cloudy_dome.SampleLevel(linear_sampler, sky_place(normalize(float3(d.x, max(d.y, 0.015), d.z))), 0.0).rgb; }
 // Sky dome irradiance plus one analytic ground bounce, for open country no probe grid could cover.
-float3 sky_irradiance(float3 n, float3 sun_dir) {
-    float3 up = world_sky(float3(n.x, 0.9 + n.y, n.z)) * 0.40 + world_sky(float3(0.12, 1.0, 0.09)) * 0.22
-              + world_sky(float3(n.x + 0.01, 0.22, n.z)) * 0.22 + world_sky(float3(-n.x, 0.22, -n.z + 0.01)) * 0.16;
+float3 sky_irradiance(float3 n, float3 sun_dir, float sunlit) { // sunlit = how much sun reaches the ground around
+    float3 up = world_dome(float3(n.x, 0.9 + n.y, n.z)) * 0.40 + world_dome(float3(0.12, 1.0, 0.09)) * 0.22
+              + world_dome(float3(n.x + 0.01, 0.22, n.z)) * 0.22 + world_dome(float3(-n.x, 0.22, -n.z + 0.01)) * 0.16;
     up *= kPi;
-    float3 ground = float3(0.17, 0.165, 0.135) * (ws.sun_color.rgb * max(sun_dir.y, 0.0) + up) * 0.75;
+    float3 ground = float3(0.17, 0.165, 0.135) * (ws.sun_color.rgb * (max(sun_dir.y, 0.0) * sunlit) + up) * 0.75;
     return lerp(ground, up, 0.5 + 0.5 * n.y);
 }
 float csm_tap(uint c, float2 uv, float z) {
@@ -457,8 +462,9 @@ float terrain_shadow(float3 wp, float3 l, float start) {
 }
 float3 shade_world_hit(float3 p, float3 n, float3 albedo, float3 emissive, float3 l) {
     float w, vis = csm_shadow(p, n, 0.7, w);
-    vis = lerp(1.0, vis, w);
-    return emissive + albedo * (1.0 / kPi) * (ws.sun_color.rgb * max(dot(n, l), 0.0) * vis + sky_irradiance(n, l) * 0.6);
+    float sunlit = cloud_shadow(p, l);
+    vis = lerp(1.0, vis, w) * sunlit;
+    return emissive + albedo * (1.0 / kPi) * (ws.sun_color.rgb * max(dot(n, l), 0.0) * vis + sky_irradiance(n, l, sunlit) * 0.6);
 }
 // Nearest of the proxy boxes (buildings, crowns, rocks) and the streamed heightfield.
 bool world_trace(float3 ro, float3 rd, float t_max, float3 l, out float3 radiance) {
@@ -489,13 +495,14 @@ void shade_world(uint2 px, float2 uv, float4 w_data, float4 alb_m, float4 nrm_r,
     float3 T, B; build_onb(N, T, B);
     float3 L = normalize(ubo.sun_dir_intensity.xyz), sun = ws.sun_color.rgb;
 
-    float ndl = dot(N, L), sun_vis = 1.0;
+    float ndl = dot(N, L), sun_vis = 1.0, sunlit = cloud_shadow(wp, L);
     if (ubo.flags0.y != 0u && (ndl > 0.0 || leaf)) {
         float w;
         sun_vis = csm_shadow(wp, leaf ? L : N, rand01(rng) * 6.2831853, w);
         sun_vis = lerp(1.0, sun_vis, w);
         if (sun_vis > 0.0) sun_vis *= terrain_shadow(wp + N * (0.5 + view_z * 0.002), L, w > 0.5 ? 45.0 : 10.0);
     }
+    sun_vis *= sunlit;
     float3 kD, spec;
     eval_ggx_lobe(N, V, L, rough, F0, metal, kD, spec);
     float lit = max(ndl, 0.0);
@@ -544,12 +551,12 @@ void shade_world(uint2 px, float2 uv, float4 w_data, float4 alb_m, float4 nrm_r,
             float phi = 6.2831853 * rand01(rng), u2 = rand01(rng), st = sqrt(u2);
             float3 d = normalize(T * (cos(phi) * st) + B * (sin(phi) * st) + N * sqrt(1.0 - u2));
             float3 rad;
-            gi += (world_trace(wp + N * (0.08 + view_z * 0.001), d, 48.0, L, rad) ? rad : d.y > 0.0 ? world_sky(d) : float3(0.17, 0.165, 0.135) * sun * (max(L.y, 0.0) * 0.6 / kPi)) * (kPi * 0.5);
+            gi += (world_trace(wp + N * (0.08 + view_z * 0.001), d, 48.0, L, rad) ? rad : d.y > 0.0 ? world_sky(d) : float3(0.17, 0.165, 0.135) * sun * (max(L.y, 0.0) * sunlit * 0.6 / kPi)) * (kPi * 0.5);
         }
         gi = min(gi, 24.0);
-        gi = lerp(gi, sky_irradiance(N, L), smoothstep(150.0, 220.0, view_z));
+        gi = lerp(gi, sky_irradiance(N, L, sunlit), smoothstep(150.0, 220.0, view_z));
     } else {
-        gi = sky_irradiance(N, L);
+        gi = sky_irradiance(N, L, sunlit);
         if (ubo.flags0.w != 0u && view_z < 150.0) {
             float conf;
             float3 hit = eval_hiz_ssr(wp, normalize(N + T * (rand01(rng) - 0.5) + B * (rand01(rng) - 0.5)), 0.6, conf);

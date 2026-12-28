@@ -628,6 +628,8 @@ internal static unsafe class Program {
         Emit("offset.Sage2WeatherTarget.temperature_c", (ulong)((byte*)&vWeatherTarget.temperature_c - (byte*)&vWeatherTarget));
         Emit("offset.Sage2WeatherTarget.transition_s", (ulong)((byte*)&vWeatherTarget.transition_s - (byte*)&vWeatherTarget));
         Emit("offset.Sage2WeatherTarget.mist", (ulong)((byte*)&vWeatherTarget.mist - (byte*)&vWeatherTarget));
+        Emit("offset.Sage2WeatherTarget.clouds", (ulong)((byte*)&vWeatherTarget.clouds - (byte*)&vWeatherTarget));
+        Emit("offset.Sage2WeatherTarget.reserved", (ulong)((byte*)&vWeatherTarget.reserved - (byte*)&vWeatherTarget));
         Emit("size.Sage2WeatherState", (ulong)sizeof(Sage2WeatherState)); Emit("align.Sage2WeatherState", Align<Sage2WeatherState>());
         Sage2WeatherState vWeatherState = default;
         Emit("offset.Sage2WeatherState.time_s", (ulong)((byte*)&vWeatherState.time_s - (byte*)&vWeatherState));
@@ -645,6 +647,8 @@ internal static unsafe class Program {
         Emit("offset.Sage2WeatherState.ice", (ulong)((byte*)&vWeatherState.ice - (byte*)&vWeatherState));
         Emit("offset.Sage2WeatherState.transition_left_s", (ulong)((byte*)&vWeatherState.transition_left_s - (byte*)&vWeatherState));
         Emit("offset.Sage2WeatherState.mist", (ulong)((byte*)&vWeatherState.mist - (byte*)&vWeatherState));
+        Emit("offset.Sage2WeatherState.clouds", (ulong)((byte*)&vWeatherState.clouds - (byte*)&vWeatherState));
+        Emit("offset.Sage2WeatherState.reserved", (ulong)((byte*)&vWeatherState.reserved - (byte*)&vWeatherState));
         Emit("offset.Sage2WeatherState.target", (ulong)((byte*)&vWeatherState.target - (byte*)&vWeatherState));
         Emit("size.Sage2FieldSample", (ulong)sizeof(Sage2FieldSample)); Emit("align.Sage2FieldSample", Align<Sage2FieldSample>());
         Sage2FieldSample vFieldSample = default;
@@ -669,6 +673,8 @@ internal static unsafe class Program {
         Sage2FieldSettings vFieldSettings = default;
         Emit("offset.Sage2FieldSettings.cosmetic_fields", (ulong)((byte*)&vFieldSettings.cosmetic_fields - (byte*)&vFieldSettings));
         Emit("offset.Sage2FieldSettings.plain_haze", (ulong)((byte*)&vFieldSettings.plain_haze - (byte*)&vFieldSettings));
+        Emit("offset.Sage2FieldSettings.clear_sky", (ulong)((byte*)&vFieldSettings.clear_sky - (byte*)&vFieldSettings));
+        Emit("offset.Sage2FieldSettings.reserved", (ulong)((byte*)&vFieldSettings.reserved - (byte*)&vFieldSettings));
         Emit("size.Sage2FieldStats", (ulong)sizeof(Sage2FieldStats)); Emit("align.Sage2FieldStats", Align<Sage2FieldStats>());
         Sage2FieldStats vFieldStats = default;
         Emit("offset.Sage2FieldStats.ticks", (ulong)((byte*)&vFieldStats.ticks - (byte*)&vFieldStats));

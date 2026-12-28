@@ -80,7 +80,7 @@ Air air_at(float3 p, float3 dir, float depth) {
 
 float3 sky_at(float3 d) {
     float2 uv = float2(0.5 + atan2(d.z, d.x) / (2.0 * kPi), saturate(0.5 - asin(clamp(d.y, -1.0, 1.0)) / kPi));
-    return min(sky_map.SampleLevel(clamped, uv, 0.0).rgb, 6.0);
+    return min(night_sky(sky_map.SampleLevel(clamped, uv, 0.0).rgb, d), 6.0);
 }
 float sun_reaches(float3 p) {
     if (fog.jitter.w < 0.5) return 1.0;
@@ -95,8 +95,8 @@ float sun_reaches(float3 p) {
 float forward_lobe(float c, float g) { float k = 1.0 + g * g - 2.0 * g * c; return (1.0 - g * g) / (4.0 * kPi * k * sqrt(k)); }
 
 float3 light_at(float3 p, float3 dir, float2 uv, float depth, Air a) {
-    float toward = dot(dir, fog.sun.xyz), reached = sun_reaches(p);
-    float3 horizon = sky_at(normalize(float3(dir.x, max(dir.y, 0.0) + 0.03, dir.z)));
+    float toward = dot(dir, fog.sun.xyz), reached = sun_reaches(p) * cloud_shadow(p, fog.sun.xyz);
+    float3 horizon = cloud_grey(sky_at(normalize(float3(dir.x, max(dir.y, 0.0) + 0.03, dir.z))), ws.cloud_shadow.w);
     // Haze: the light of apply_height_fog(), with the glow around the sun now cut by shadows.
     float3 sum = a.haze * (horizon + ws.sun_color.rgb * (0.02 * pow(saturate(toward), 8.0) * reached));
     if (a.mist > 0.0) {
@@ -104,7 +104,7 @@ float3 light_at(float3 p, float3 dir, float2 uv, float depth, Air a) {
         float through = a.under / max(fog.sun.y, 0.15);
         float direct = 0.6 * exp(-through) + 0.4 * exp(-0.2 * through);
         float phase = 0.55 * forward_lobe(toward, 0.72) + 0.45 / (4.0 * kPi);
-        float3 dome = sky_at(float3(0.12, 0.99, 0.09)) * 0.45 + horizon * 0.40;
+        float3 dome = (ws.cloud_layer.w < 0.5 ? sky_at(float3(0.12, 0.99, 0.09)) : cloudy_dome.SampleLevel(clamped, sky_place(float3(0.12, 0.99, 0.09)), 0.0).rgb) * 0.45 + horizon * 0.40;
         sum += a.mist * 0.97 * (ws.sun_color.rgb * (phase * direct * reached) + dome * (0.45 + 0.55 * exp(-0.35 * a.under)));
     }
     if (fog.sun.w > 0.5 && depth > fog.cluster.x && depth < fog.cluster.y) {

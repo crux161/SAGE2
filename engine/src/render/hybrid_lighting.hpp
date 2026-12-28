@@ -266,7 +266,7 @@ public:
         VkDescriptorSet set{};
         const float (*cascades)[4][4]{};
         float origin_delta[3]{};
-        GraphResourceId rg_csm{}, rg_cards{}, rg_instances{}, rg_ground_color{}, rg_ground_tilt{}, rg_ground_marks{}, rg_field_marks{}, rg_fog{};
+        GraphResourceId rg_csm{}, rg_cards{}, rg_instances{}, rg_ground_color{}, rg_ground_tilt{}, rg_ground_marks{}, rg_field_marks{}, rg_fog{}, rg_cloud_view{}, rg_cloud_shadow{}, rg_cloudy_sky{}, rg_cloudy_dome{};
     };
     bool initialize_gpu(VkDevice device, const VolkDeviceTable* d, VmaAllocator allocator,
                         VkPipelineCache pipeline_cache, const LightingShadersSpv& spv,

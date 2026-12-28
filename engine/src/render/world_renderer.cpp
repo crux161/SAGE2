@@ -27,11 +27,12 @@ constexpr std::uint32_t kWindLevels = 3, kWindSide = 64, kWindTall = 32, kMarkLe
 constexpr double kWindCell[kWindLevels] = {1.0, 4.0, 16.0}, kMarkCell[kMarkLevels] = {0.25, 1.0, 4.0};
 constexpr VkFormat kFieldFormat = VK_FORMAT_R16G16B16A16_SFLOAT;
 constexpr float kFieldStep = 1.0f / 60.0f; // the visual clock counts frames, like the temporal filters
-constexpr std::array<VkDescriptorType, 16> kLightTypes{ // set 1 in world_common.slangh
+constexpr std::array<VkDescriptorType, 20> kLightTypes{ // set 1 in world_common.slangh
     VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, VK_DESCRIPTOR_TYPE_SAMPLER,
     VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
     VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, VK_DESCRIPTOR_TYPE_SAMPLER,
-    VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, VK_DESCRIPTOR_TYPE_SAMPLER, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE};
+    VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, VK_DESCRIPTOR_TYPE_SAMPLER, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,
+    VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE};
 constexpr std::array<VkDescriptorType, 12> kFogTypes{ // set 0 in world_fog.slang
     VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, VK_DESCRIPTOR_TYPE_SAMPLER, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,
     VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,
@@ -62,7 +63,7 @@ struct WorldUniforms { // world_common.slangh
     std::int32_t surface[3][4];
     float csm[4], card_extent[world::kFoliageSpeciesCount][4], biome[4], fog[4];
     std::int32_t ground[GroundPages::kLevels][4];
-    float ground_info[4], fog_volume[4];
+    float ground_info[4], fog_volume[4], cloud_layer[4], cloud_shadow[4];
 };
 struct GroundWork { float corner[2], texel; std::uint32_t place, first, pad[3]; }; // ground_page.slang
 struct WorldBatch { float origin[3]; std::uint32_t first, count, kind, pad0, pad1; };
@@ -573,6 +574,30 @@ void WorldRenderer::plan_fog(const Frame& frame, WorldPos eye, WorldPos origin, 
     (void)vmaFlushAllocation(allocator_, fog_ubo_.alloc, 0, VK_WHOLE_SIZE);
 }
 
+// The clouds follow the weather; every reader of set 1 gets this frame's pictures of them.
+bool WorldRenderer::plan_clouds(const Frame& frame, WorldPos eye, WorldPos origin, WorldPos moved, math::Vec3 sun, const float* sunlight) {
+    const auto& weather = frame.fields->weather();
+    const auto& cam = *frame.camera;
+    const WorldPos at = eye - origin;
+    const float fov = math::resolve_fov_y_deg(cam.fov_y_deg, cam.focal_length_mm) * math::kDegToRad, aspect = static_cast<float>(frame.width) / static_cast<float>(std::max(1u, frame.height));
+    CloudFrame c{};
+    c.view = fog_view({static_cast<float>(at.x), static_cast<float>(at.y), static_cast<float>(at.z)}, cam.yaw_deg, cam.pitch_deg, fov, aspect);
+    c.origin[0] = origin.x; c.origin[1] = origin.y; c.origin[2] = origin.z; c.moved[0] = moved.x; c.moved[1] = moved.y; c.moved[2] = moved.z;
+    c.sun = sun; std::copy_n(sunlight, 3, c.sunlight);
+    c.cover = frame.fields->settings().clear_sky ? 0.0f : world::cloud_cover(weather); c.rain = weather.rain;
+    const auto drift = frame.fields->visual_drift();
+    c.drift[0] = drift[0]; c.drift[1] = drift[1]; c.time = frame.fields->visual_time();
+    c.width = frame.width; c.height = frame.height; c.frame = lighting_.temporal_frame();
+    if (!clouds_.plan(c, frame.sky_view)) return false;
+    // The last frame has left the GPU, so the set is free to change.
+    const VkDescriptorImageInfo images[4] = {{VK_NULL_HANDLE, clouds_.view_view(), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}, {VK_NULL_HANDLE, clouds_.shadow_view(), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
+                                             {VK_NULL_HANDLE, clouds_.sky_view(), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}, {VK_NULL_HANDLE, clouds_.dome_view(), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}};
+    VkWriteDescriptorSet w[4]{};
+    for (std::uint32_t i = 0; i < 4; ++i) w[i] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, light_set_, 16 + i, 0, 1, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, &images[i], nullptr, nullptr};
+    d_->vkUpdateDescriptorSets(device_, 4, w, 0, nullptr);
+    return true;
+}
+
 void WorldRenderer::record_fog(RenderGraph& rg, GraphResourceId csm, GraphResourceId sky) {
     const auto import = [&](const char* name, const Image& image) {
         GraphImageDesc d{};
@@ -617,6 +642,8 @@ void WorldRenderer::record_fog(RenderGraph& rg, GraphResourceId csm, GraphResour
         (void)rg.use(scatter, rg_air, GraphAccess::ComputeSampledRead);
         (void)rg.use(scatter, csm, GraphAccess::DepthSampledComputeRead);
         (void)rg.use(scatter, sky, GraphAccess::ComputeSampledRead);
+        (void)rg.use(scatter, clouds_.rg_dome, GraphAccess::ComputeSampledRead);
+        (void)rg.use(scatter, clouds_.rg_shadow, GraphAccess::ComputeSampledRead);
         const auto integrate = rg.add_pass("WorldFogIntegrate", GraphPassKind::Compute, GraphQueueKind::Graphics, [](const GraphPassExecContext& ctx, void* user) noexcept -> Sage2Result {
             auto& s = *static_cast<WorldRenderer*>(user);
             const VkDescriptorSet sets[2] = {s.fog_set_[s.fog_flip_][s.field_flip_], s.light_set_};
@@ -785,7 +812,7 @@ bool WorldRenderer::make_pipelines(const WorldShadersSpv& spv) {
     dl.bindingCount = static_cast<std::uint32_t>(kLightTypes.size());
     if (d_->vkCreateDescriptorSetLayout(device_, &dl, nullptr, &light_layout_) != VK_SUCCESS) return false;
 
-    const VkDescriptorPoolSize sizes[5] = {{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 14}, {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 44}, {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 36}, {VK_DESCRIPTOR_TYPE_SAMPLER, 14}, {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 22}};
+    const VkDescriptorPoolSize sizes[5] = {{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 14}, {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 44}, {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 40}, {VK_DESCRIPTOR_TYPE_SAMPLER, 14}, {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 22}};
     VkDescriptorPoolCreateInfo pc{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
     pc.maxSets = 11; pc.poolSizeCount = 5; pc.pPoolSizes = sizes;
     if (d_->vkCreateDescriptorPool(device_, &pc, nullptr, &pool_desc_) != VK_SUCCESS) return false;
@@ -862,7 +889,7 @@ void WorldRenderer::write_sets() {
     for (std::uint32_t i = 0; i < 16; ++i)
         w[i] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, set_, i, 0, 1, i < 2 ? VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER : VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, nullptr, &info[i], nullptr};
     const VkDescriptorBufferInfo light[kLightTypes.size()] = {{uniforms_.buffer, 0, VK_WHOLE_SIZE}, {surface_.buffer, 0, VK_WHOLE_SIZE}, {surface_keys_.buffer, 0, VK_WHOLE_SIZE}, {}, {},
-                                            {atlas_.buffer, 0, VK_WHOLE_SIZE}, {cards_.buffer, 0, VK_WHOLE_SIZE}, {ground_table_.buffer, 0, VK_WHOLE_SIZE}, {ground_marks_.buffer, 0, VK_WHOLE_SIZE}, {}, {}, {}, {field_ubo_.buffer, 0, VK_WHOLE_SIZE}, {}, {}};
+                                            {atlas_.buffer, 0, VK_WHOLE_SIZE}, {cards_.buffer, 0, VK_WHOLE_SIZE}, {ground_table_.buffer, 0, VK_WHOLE_SIZE}, {ground_marks_.buffer, 0, VK_WHOLE_SIZE}, {}, {}, {}, {field_ubo_.buffer, 0, VK_WHOLE_SIZE}, {}, {}, {}, {}, {}, {}, {}};
     VkDescriptorImageInfo pictures[kLightTypes.size()]{};
     pictures[3] = {VK_NULL_HANDLE, csm_view_, VK_IMAGE_LAYOUT_DEPTH_READ_ONLY_OPTIMAL}; pictures[4] = {csm_sampler_, VK_NULL_HANDLE, VK_IMAGE_LAYOUT_UNDEFINED};
     pictures[9] = {VK_NULL_HANDLE, ground_color_.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}; pictures[10] = {VK_NULL_HANDLE, ground_tilt_.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
@@ -870,6 +897,7 @@ void WorldRenderer::write_sets() {
     const VkDescriptorImageInfo air{VK_NULL_HANDLE, field_air_.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}, clamp{field_clamp_, VK_NULL_HANDLE, VK_IMAGE_LAYOUT_UNDEFINED};
     pictures[13] = {VK_NULL_HANDLE, field_marks_.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}; pictures[14] = {field_wrap_, VK_NULL_HANDLE, VK_IMAGE_LAYOUT_UNDEFINED};
     pictures[15] = {VK_NULL_HANDLE, fog_sums_.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+    for (std::uint32_t i = 16; i < 20; ++i) pictures[i] = pictures[9]; // plan_clouds() puts the real ones there before the first frame
     for (std::uint32_t i = 0; i < kLightTypes.size(); ++i) {
         const bool image = kLightTypes[i] == VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE || kLightTypes[i] == VK_DESCRIPTOR_TYPE_SAMPLER;
         w[16 + i] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, light_set_, i, 0, 1, kLightTypes[i], image ? &pictures[i] : nullptr, image ? nullptr : &light[i], nullptr};
@@ -899,7 +927,7 @@ void WorldRenderer::write_sets() {
 }
 
 bool WorldRenderer::initialize(VkDevice device, const VolkDeviceTable* d, VmaAllocator allocator, VkPipelineCache cache,
-                               const WorldShadersSpv& spv, core::JobSystem* jobs, std::uint32_t page_budget) {
+                               const WorldShadersSpv& spv, core::JobSystem* jobs, std::uint32_t page_budget, std::uint32_t sky_width, std::uint32_t sky_height) {
     destroy();
     device_ = device; d_ = d; allocator_ = allocator; cache_ = cache; jobs_ = jobs;
     page_budget_ = page_budget;
@@ -960,7 +988,7 @@ bool WorldRenderer::initialize(VkDevice device, const VolkDeviceTable* d, VmaAll
         s.d_->vkCmdPushConstants(cmd, s.layout_, VK_SHADER_STAGE_COMPUTE_BIT | VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof push, push);
         s.d_->vkCmdDrawIndirect(cmd, s.args_.buffer, 16, 1, 16);
     };
-    if (!bloom_.initialize(device, d, allocator, cache, spv.bloom)) { destroy(); return false; }
+    if (!bloom_.initialize(device, d, allocator, cache, spv.bloom) || !clouds_.initialize(device, d, allocator, cache, spv.clouds, sky_width, sky_height)) { destroy(); return false; }
     light_inputs_ = {};
     light_inputs_.set = light_set_; light_inputs_.cascades = cascades_;
     visbuf_.use_external_geometry(&geometry_);
@@ -975,6 +1003,7 @@ void WorldRenderer::destroy() noexcept {
     proxy_build_.reset();
     if (!device_) return;
     bloom_.destroy();
+    clouds_.destroy();
     lighting_.destroy_gpu();
     visbuf_.destroy_gpu();
     for (Buf* b : {&ubo_, &uniforms_, &pool_, &clusters_, &page_table_, &meshes_, &props_, &foliage_, &batches_, &chunks_, &cpu_instances_, &instances_,
@@ -1194,6 +1223,7 @@ void WorldRenderer::requeue_unsubmitted(std::uint64_t serial) {
         field_images_ready_ = field_images_were_ready_; // the fields themselves start over: their history was never drawn
         field_history_ = field_was_run_ = false;
         fog_images_ready_ = fog_images_were_ready_; fog_settled_ = 0; air_history_ = false;
+        clouds_.frame_lost();
     }
     recorded_.clear();
     recorded_held_.clear(); // that frame's fence has signalled, so workers may write there again
@@ -1562,6 +1592,8 @@ Sage2Result WorldRenderer::record(RenderGraph& rg, const Frame& frame) {
         for (std::size_t i = 0; i < 2; ++i) { u.ground[l][i] = at[i] & 31; u.ground[l][2 + i] = centre[i] - at[i]; }
     }
     u.ground_info[0] = ground_.bias(); u.ground_info[1] = static_cast<float>(frame_ & 63u); u.ground_info[2] = settings.terrain_direct & 1u ? 0.0f : 1.0f; u.ground_info[3] = settings.terrain_direct & 2u ? 0.0f : 1.0f;
+    if (!plan_clouds(frame, eye, origin, delta, sun, u.sun_color)) return SAGE2_ERROR_CAPACITY;
+    std::copy_n(clouds_.layer(), 4, u.cloud_layer); std::copy_n(clouds_.shadow(), 4, u.cloud_shadow);
     plan_fog(frame, eye, origin, delta, sun);
     u.fog_volume[0] = kFogBegin; u.fog_volume[1] = kFogEnd; u.fog_volume[2] = std::log(kFogEnd / kFogBegin); u.fog_volume[3] = fog_run_ ? 1.0f : 0.0f;
     std::memcpy(uniforms_.mapped, &u, sizeof u);
@@ -1723,6 +1755,8 @@ Sage2Result WorldRenderer::record(RenderGraph& rg, const Frame& frame) {
     ground_was_ready_ = ground_ready_;
     ground_ready_ = true;
 
+    clouds_.record(rg, frame.sky);
+    light_inputs_.rg_cloud_view = clouds_.rg_view; light_inputs_.rg_cloud_shadow = clouds_.rg_shadow; light_inputs_.rg_cloudy_sky = clouds_.rg_sky; light_inputs_.rg_cloudy_dome = clouds_.rg_dome;
     record_fog(rg, rg_csm, frame.sky);
 
     geometry_.rg_pool = rg_pool_; geometry_.rg_instances = rg_instances_; geometry_.rg_args = rg_args_; geometry_.rg_cards = rg_cards_;
@@ -1734,6 +1768,7 @@ Sage2Result WorldRenderer::record(RenderGraph& rg, const Frame& frame) {
                                                frame.post_view, frame.sky_view, frame.aerial_view, frame.sampler, draws, &lighting_, frame.exposure_ev);
     if (r == SAGE2_OK && light.debug_mode == 0u) r = bloom_.record(rg, frame.post, frame.post_view, frame.width, frame.height, frame.exposure_ev, frame.bloom_gain, frame.bloom_knee);
     (void)rg.export_resource(rg_csm, GraphAccess::DepthSampledComputeRead);
+    clouds_.release(rg);
     (void)rg.export_resource(light_inputs_.rg_fog, GraphAccess::ComputeSampledRead);
     (void)rg.export_resource(rg_ground_color, GraphAccess::ComputeSampledRead);
     (void)rg.export_resource(rg_ground_tilt, GraphAccess::ComputeSampledRead);

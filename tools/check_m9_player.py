@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify the M9 world field bus in the SDL3 player: one meadow through calm, a blast, mist, storm, rain and snow."""
+"""Verify the M9 world field bus in the SDL3 player: clouds over a coast, one meadow through calm, a blast, mist, storm, rain and snow."""
 import argparse
 import json
 from pathlib import Path
@@ -19,7 +19,7 @@ def expect(ok: bool, message: str) -> None:
 
 
 args.output.mkdir(parents=True, exist_ok=True)
-names = [f"m9_{n}.ppm" for n in ("cliff", "cliff_off", "lantern", "lantern_off", "calm", "fields_off", "blast", "scorched", "mist", "mist_parted", "mist_closed", "mist_alone", "mist_again", "mist_wake", "storm", "rain", "snow", "trail")]
+names = [f"m9_{n}.ppm" for n in ("cliff", "cliff_off", "lantern", "lantern_off", "clouds", "overcast", "calm", "fields_off", "blast", "scorched", "mist", "mist_parted", "mist_closed", "mist_alone", "mist_again", "mist_wake", "storm", "rain", "snow", "trail")]
 result_json = args.output / "m9_player_result.json"
 for stale in [result_json, *(args.output / n for n in names)]:
     stale.unlink(missing_ok=True)  # evidence must come from this run
@@ -56,6 +56,16 @@ expect(0.0 < relief["ms_with"] and relief_ms < 0.5, f"the relief takes {relief_m
 expect(bloom["shining"] > 200, f"the lantern's paper does not shine: {bloom}")
 expect(bloom["rmse"] > 4.0 * bloom["again_rmse"] and bloom["lighter"] > 2000, f"the lantern does not bloom: {bloom}")
 expect(0.0 < bloom["ms_with"] < 1.0 and bloom["ms_without"] == 0.0, f"bloom takes {bloom['ms_with']:.3f} ms, and {bloom['ms_without']:.3f} when it is off")
+
+clouds = steps["clouds"]
+# Which passes run, not how long they take: on MoltenVK their timestamps read about 0.01 ms. m9.clouds times whole submissions.
+expect({p for p in clouds["passes_clouds"] if p.startswith("WorldCloud")} >= {"WorldCloudShadow", "WorldCloudSky", "WorldCloudDome", "WorldCloudView"}, "a cloud pass did not run")
+expect(not any(p in clouds["passes_clear"] for p in ("WorldCloudShadow", "WorldCloudDome", "WorldCloudView")), "clouds are drawn under a clear sky")
+expect(clouds["again_rmse"] < 0.01, f"two pictures of the same clear sky differ by {clouds['again_rmse']:.4f}, so the next lines mean nothing")
+expect(clouds["clouds_rmse"] > 0.05 and clouds["drift_rmse"] > 0.02, f"clouds do not show or do not move: {clouds['clouds_rmse']:.4f}, {clouds['drift_rmse']:.4f}")
+expect(clouds["hidden_rmse"] < 0.015, f"a sky set to clear still differs from one without clouds: {clouds['hidden_rmse']:.4f}")
+expect(clouds["land_shaded"] > 0.1 and clouds["land_sunny"] > 0.05, f"the clouds cast no single shadows: {clouds['land_shaded']:.2f} of the land shaded, {clouds['land_sunny']:.2f} sunny")
+expect(clouds["land_closed"] < 0.85 * clouds["land_clear"], f"the land does not darken under a closed cover: {clouds['land_clear']:.0f} to {clouds['land_closed']:.0f}")
 
 # Plants see the wind through metre cells, gameplay evaluates the function: the difference is what the cells smooth away.
 expect(wind["points"] >= 100 and wind["mean_speed_mps"] > 5.0, "the wind was not compared")
@@ -97,7 +107,7 @@ expect(snow["dropped"] == 0, f"{snow['dropped']} impulses were dropped")
 
 if failures:
     raise SystemExit("m9.player-fields failed:\n  " + "\n  ".join(failures))
-print(f"OK m9.player-fields: relief={relief['rmse']:.4f}/{relief['again_rmse']:.4f} {relief_ms:+.3f}ms bloom={bloom['rmse']:.4f}/{bloom['again_rmse']:.4f} {bloom['ms_with']:.3f}ms device={data['device']} build={data['build_type']} wind_gap={wind['mean_gap_mps']:.2f}/{wind['worst_gap_mps']:.2f}m/s "
+print(f"OK m9.player-fields: relief={relief['rmse']:.4f}/{relief['again_rmse']:.4f} {relief_ms:+.3f}ms bloom={bloom['rmse']:.4f}/{bloom['again_rmse']:.4f} {bloom['ms_with']:.3f}ms clouds={clouds['clouds_rmse']:.3f}/{clouds['again_rmse']:.4f} shaded={clouds['land_shaded']:.2f} device={data['device']} build={data['build_type']} wind_gap={wind['mean_gap_mps']:.2f}/{wind['worst_gap_mps']:.2f}m/s "
       f"of {wind['mean_speed_mps']:.1f} fields={field_ms:.3f}ms gpu={cost['gpu_ms_on']:.2f}/{cost['gpu_ms_off']:.2f}ms on/off "
       f"fog={fog_ms:.3f}ms air={air_ms:.3f}ms wake={mist['wake_rmse']:.4f} parted={mist['parted_rmse']:.3f}/{mist['closed_rmse']:.3f} haze={mist['volume_against_plain_haze_rmse']:.4f} push={blast['probe_push_mps']:.1f}m/s storm={storm['storm_psnr_db']:.1f}dB (calm {storm['calm_again_psnr_db']:.1f}) wet={rain['probe_wetness']:.2f} "
       f"snow={snow['probe_snow_m']:.2f}m trail={snow['trail_rmse']:.4f} validation=0/0")

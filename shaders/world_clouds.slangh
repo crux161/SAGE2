@@ -1,0 +1,152 @@
+// SPDX-License-Identifier: Apache-2.0
+// M9 clouds: where they are, how thick, and how light passes through them. One layer above the highest terrain.
+// Its shapes come from two baked noise volumes that repeat, laid over the world at whole fractions of kCloudPeriod,
+// so that neither a new render origin nor a long drift shows. Positions are relative to the render origin.
+#ifndef SAGE2_WORLD_CLOUDS
+#define SAGE2_WORLD_CLOUDS
+
+static const float kCloudPeriod = 49152.0; // metres after which the sky repeats; kCloudPeriod in engine/src/render/clouds.hpp
+static const float kCloudPi = 3.14159265359;
+
+// Where the sky's table is black, at night, the sky keeps this glow; the same as in lighting_eval.slang and lighting_svgf.slang.
+float3 night_sky(float3 sky, float3 dir) {
+    return dot(sky, sky) < 1e-6 ? lerp(float3(0.28, 0.34, 0.48), float3(0.05, 0.11, 0.28), pow(saturate(dir.y * 0.5 + 0.5), 0.6)) : sky;
+}
+// Under a closed cover even the open horizon turns grey.
+float3 cloud_grey(float3 c, float cover) {
+    float l = dot(c, float3(0.2126, 0.7152, 0.0722));
+    return lerp(c, l * float3(0.92, 0.97, 1.02) * 0.62, smoothstep(0.45, 1.0, cover));
+}
+
+#ifndef CLOUD_READER
+struct CloudUniforms { // CloudUniforms in engine/src/render/clouds.hpp
+    float4 eye;         // w = how the ground curves away: 1 / (2 x radius of the planet)
+    float4 forward;     // w = place of the first step, 0 .. 1
+    float4 across;      // from the middle to the right edge at depth 1
+    float4 down;        // from the middle to the lower edge at depth 1
+    float4 eye_was;     // last frame, in this frame's origin and with the clouds' own way taken off; w = 1 if there is one
+    float4 forward_was;
+    float4 across_was;  // dot(point - eye_was, this) / depth = place across the picture, -1 .. 1
+    float4 down_was;
+    float4 jitter;      // xy = place in the pixel, z = share of the new frame
+    float4 sun;         // direction towards it, w = share of the sky covered
+    float4 light;       // rgb = sun's irradiance, w = extinction per metre in the thickest parts
+    float4 layer;       // y of the lower and the upper side, 1 / thickness, rain
+    float4 drift;       // xz = added to a position before the noise is looked up, y = the same for the small shapes, w = how readily the noise makes clouds, see cloud_amount()
+    float4 shadow;      // corner of the shadow map on the lower side (x, z), metres per texel, light left far away
+    uint4  size;        // width and height of the picture, side of the shadow map, 1 = there are clouds
+};
+
+[[vk::binding(0, 0)]] ConstantBuffer<CloudUniforms> cloud;
+[[vk::binding(1, 0)]] Texture3D<float4> cloud_shape;   // r = billows, g = smooth hills
+[[vk::binding(2, 0)]] Texture3D<float4> cloud_detail;  // r = small billows
+[[vk::binding(3, 0)]] SamplerState cloud_wrapped;
+[[vk::binding(4, 0)]] SamplerState cloud_clamped;
+
+// The sun low over the horizon would draw shadows without end; they stop growing here. The same in world_common.slangh.
+float3 cloud_sun(float3 l) { return normalize(float3(l.x, max(l.y, 0.10), l.z)); }
+
+// How much cloud there is, 0 .. 1; p.y is relative to the origin, `up` its height in the layer, 0 .. 1.
+float cloud_at(float3 p, float up, bool fine) {
+    float cover = cloud.drift.w;
+    if (up <= 0.0 || up >= 1.0 || cover <= 0.0) return 0.0;
+    float3 q = float3(p.x + cloud.drift.x, up / cloud.layer.z, p.z + cloud.drift.z);
+    // Wide patches of more and of fewer clouds.
+    float wide = cloud_shape.SampleLevel(cloud_wrapped, float3(q.xz / kCloudPeriod, 0.25), 0.0).g * 0.5
+               + cloud_shape.SampleLevel(cloud_wrapped, float3(q.xz * (3.0 / kCloudPeriod), 0.60), 0.0).g * 0.5;
+    float here = saturate(cover + (smoothstep(0.32, 0.68, wide) - 0.5) * 1.5 * min(cover, 1.0 - cover));
+    // Flat below, round above; a closed cover fills the layer more evenly.
+    float form = smoothstep(0.0, 0.10, up) * (1.0 - smoothstep(lerp(0.25, 0.70, here), 1.0, up));
+    float need = lerp(0.86, 0.12, pow(here, 0.75)); // what the billows must exceed
+    float body = cloud_shape.SampleLevel(cloud_wrapped, q.xzy * (8.0 / kCloudPeriod), 0.0).r;
+    float d = saturate((body * (0.45 + 0.55 * form) - need) / (1.0 - need)) * smoothstep(0.0, 0.25, form);
+    if (d <= 0.0 || !fine) return saturate(d * 3.0);
+    float small = cloud_detail.SampleLevel(cloud_wrapped, float3(q.x, q.z, q.y + cloud.drift.y) * (64.0 / kCloudPeriod), 0.0).r;
+    float worn = (1.0 - small) * 0.34 * (1.0 - 0.6 * here) * lerp(1.0, 0.45, up); // frayed below, firm above
+    return saturate(saturate((d - worn) / (1.0 - worn)) * 3.0);
+}
+float cloud_height(float3 eye, float3 dir, float t) { return (eye.y + dir.y * t + cloud.eye.w * dot(dir.xz, dir.xz) * t * t - cloud.layer.x) * cloud.layer.z; }
+
+// Distance to the level `above` metres over the eye (below it if negative), or -1. The ground curves away as t^2 / 2R.
+float cloud_reach(float above, float climb, float bend) {
+    float q = climb * climb + 4.0 * bend * above;
+    if (above >= 0.0) return 2.0 * above / max(climb + sqrt(q), 1e-9);
+    return climb >= 0.0 || q < 0.0 ? -1.0 : 2.0 * above / (climb - sqrt(q));
+}
+// Where a ray is inside the layer. Seen from below, rays at and under the horizon count as level ones.
+bool cloud_span(float3 eye, inout float3 dir, out float t0, out float t1) {
+    float lo = cloud.layer.x - eye.y, hi = cloud.layer.y - eye.y;
+    t0 = 0.0; t1 = 0.0;
+    if (lo > 0.0) dir.y = max(dir.y, 0.0);
+    float bend = cloud.eye.w * dot(dir.xz, dir.xz);
+    if (lo > 0.0) { t0 = cloud_reach(lo, dir.y, bend); t1 = cloud_reach(hi, dir.y, bend); }
+    else if (hi < 0.0) { t0 = cloud_reach(hi, dir.y, bend); t1 = cloud_reach(lo, dir.y, bend); if (t0 < 0.0) return false; if (t1 < 0.0) t1 = t0 + 20000.0; }
+    else { t1 = cloud_reach(hi, dir.y, bend); float down = cloud_reach(lo, dir.y, bend); if (down > 0.0) t1 = min(t1, down); }
+    t1 = min(t1, t0 + 20000.0);
+    return t1 > t0;
+}
+// Optical depth from p towards the sun; the steps grow, because what is near matters most.
+float cloud_depth_to_sun(float3 p, float up, float3 l) {
+    static const float kReach[6] = { 0.0, 50.0, 140.0, 300.0, 600.0, 1100.0 };
+    float sum = 0.0;
+    [unroll] for (int i = 0; i < 5; ++i) {
+        float t = (kReach[i] + kReach[i + 1]) * 0.5, u = up + l.y * t * cloud.layer.z;
+        if (u >= 1.0) break;
+        sum += cloud_at(p + l * t, u, i < 2) * (kReach[i + 1] - kReach[i]);
+    }
+    return sum * cloud.light.w;
+}
+// Light left on a straight way through the whole layer; `from` lies on its lower side.
+float cloud_through(float3 from, float3 l, uint steps, float first) {
+    float len = 1.0 / (cloud.layer.z * l.y), step = len / float(steps), sum = 0.0;
+    for (uint i = 0u; i < steps; ++i) {
+        float t = (float(i) + first) * step;
+        sum += cloud_at(from + l * t, l.y * t * cloud.layer.z, true);
+        if (sum * step * cloud.light.w > 12.0) break;
+    }
+    return exp(-sum * step * cloud.light.w);
+}
+float cloud_lobe(float c, float g) { float k = 1.0 + g * g - 2.0 * g * c; return (1.0 - g * g) / (4.0 * kCloudPi * k * sqrt(k)); }
+
+struct CloudSky { float3 above, around, haze; }; // light from overhead, from the horizon, and the colour far clouds melt into
+// rgb = light the clouds send along the ray, a = share of what lies behind that is still seen; where = distance to them.
+float4 cloud_march(float3 eye, float3 dir, CloudSky sky, uint steps, float first, out float where) {
+    float t0, t1;
+    where = 20000.0;
+    if (cloud.size.w == 0u || !cloud_span(eye, dir, t0, t1)) return float4(0.0, 0.0, 0.0, 1.0);
+    where = t0;
+    // Very far away a pixel holds many clouds: their average, without noise.
+    float far = smoothstep(30000.0, 60000.0, t0), left = 1.0, near_left = 1.0, weight = 0.0, sum_t = 0.0;
+    float3 sum = 0.0, l = cloud_sun(cloud.sun.xyz);
+    float3 strained = lerp(cloud.light.rgb, dot(cloud.light.rgb, float3(0.2126, 0.7152, 0.0722)) * float3(0.95, 1.0, 1.06), 0.8)
+                    * (max(cloud.sun.y, 0.0) * lerp(0.022, 0.060, cloud.sun.w) * (1.0 - 0.4 * cloud.layer.w));
+    if (far < 1.0) {
+        float c = dot(dir, cloud.sun.xyz), step = (t1 - t0) / float(steps);
+        // Light that was scattered often comes from everywhere and gets deeper: three orders, each weaker, rounder and less dimmed.
+        float3 lobes = float3(lerp(cloud_lobe(c, -0.20), cloud_lobe(c, 0.78), 0.55), lerp(cloud_lobe(c, -0.10), cloud_lobe(c, 0.39), 0.55), cloud_lobe(c, 0.1));
+        for (uint i = 0u; i < steps && left > 0.01; ++i) {
+            float t = t0 + (float(i) + first) * step, up = cloud_height(eye, dir, t);
+            float3 p = eye + dir * t;
+            float d = cloud_at(p, up, t < 25000.0);
+            if (d <= 0.0) continue;
+            float tau = d * cloud.light.w * step, passed = exp(-tau), s = cloud_depth_to_sun(p, up, l);
+            float direct = dot(lobes, float3(exp(-s), 0.62 * exp(-s * 0.35), 0.42 * exp(-s * 0.09)));
+            float roof = exp(-(1.0 - up) * cloud.sun.w * (1.1 + 1.6 * cloud.layer.w));
+            // From all sides: the sky, and sunlight that has lost its direction on the way down through the layer.
+            float3 round = sky.above * ((0.15 + 0.65 * roof) * lerp(0.55, 1.0, up)) + sky.around * (0.22 * roof)
+                         + strained * (0.6 + 0.8 * up);
+            round *= lerp(1.30, 0.72, d); // thick parts are the dark ones
+            float share = left * (1.0 - passed);
+            sum += share * (cloud.light.rgb * (direct * 1.9) + round);
+            sum_t += share * t; weight += share;
+            left *= passed;
+        }
+        if (weight > 1e-4) where = sum_t / weight;
+        left = saturate((left - 0.01) * (1.0 / 0.99)); // where the walk ends early nothing is seen, not even the sun
+    }
+    float seen = exp(-where / 45000.0) * (1.0 - far);
+    float open = lerp(left, 1.0 - cloud.sun.w, far);
+    return float4(sum * seen + sky.haze * ((1.0 - open) - (1.0 - left) * seen), open);
+}
+#endif // CLOUD_READER
+#endif

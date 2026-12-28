@@ -11,6 +11,7 @@
 #include "air_grid.hpp"
 #include "atmosphere.hpp"
 #include "bloom.hpp"
+#include "clouds.hpp"
 #include "ground_pages.hpp"
 #include "hybrid_lighting.hpp"
 #include "visbuf_pipeline.hpp"
@@ -28,6 +29,7 @@ struct WorldShadersSpv {
     VisBufShadersSpv visbuf;
     LightingShadersSpv lighting;
     BloomShadersSpv bloom;
+    CloudShadersSpv clouds;
 };
 
 // A scene entity drawn inside the world. rows are relative to the render origin.
@@ -77,7 +79,7 @@ public:
     WorldRenderer& operator=(const WorldRenderer&) = delete;
 
     [[nodiscard]] bool initialize(VkDevice device, const VolkDeviceTable* d, VmaAllocator allocator, VkPipelineCache cache,
-                                  const WorldShadersSpv& spv, core::JobSystem* jobs, std::uint32_t page_budget);
+                                  const WorldShadersSpv& spv, core::JobSystem* jobs, std::uint32_t page_budget, std::uint32_t sky_width, std::uint32_t sky_height);
     void destroy() noexcept;
     [[nodiscard]] std::uint32_t page_budget() const noexcept { return page_budget_; }
 
@@ -136,6 +138,7 @@ private:
     void record_air(RenderGraph& rg, GraphResourceId state);
     void plan_fog(const Frame& frame, world::WorldPos eye, world::WorldPos origin, world::WorldPos moved, math::Vec3 sun);
     void record_fog(RenderGraph& rg, GraphResourceId csm, GraphResourceId sky);
+    [[nodiscard]] bool plan_clouds(const Frame& frame, world::WorldPos eye, world::WorldPos origin, world::WorldPos moved, math::Vec3 sun, const float* sunlight);
     void plan_fields(const Frame& frame, world::WorldPos eye, world::WorldPos origin);
     void record_fields(RenderGraph& rg);
     [[nodiscard]] bool cook_meshes();
@@ -249,6 +252,7 @@ private:
     VisBufPipeline visbuf_;
     HybridLightingPipeline lighting_;
     Bloom bloom_;
+    Clouds clouds_;
     VisBufPipeline::ExternalGeometry geometry_{};
     HybridLightingPipeline::WorldInputs light_inputs_{};
     GraphResourceId rg_pool_{}, rg_instances_{}, rg_args_{}, rg_cards_{};

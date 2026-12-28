@@ -13,7 +13,7 @@
 #define SAGE2_FIELDS_ABI_H
 #include "sage2_abi.h"
 #include "sage2_world_abi.h"
-#define SAGE2_FIELDS_ABI_VERSION UINT32_C(1)
+#define SAGE2_FIELDS_ABI_VERSION UINT32_C(2) /* 2: clouds */
 #define SAGE2_FIELDS_MAX_IMPULSES UINT32_C(64)
 
 /* What the game asks the weather to become. */
@@ -26,6 +26,8 @@ typedef struct Sage2WeatherTarget {
     float temperature_c;       /* -60 .. 60 */
     float transition_s;        /* 0 .. 86400, time to get there; 0 = at the next tick */
     float mist;                /* 0 .. 1, ground mist: 0 = none, 1 = some 40 m of sight, far less in the lowest half metre */
+    float clouds;              /* 0 .. 1, share of the sky they cover; rain brings its own */
+    uint32_t reserved;         /* 0 */
 } Sage2WeatherTarget;
 
 typedef struct Sage2WeatherState {
@@ -39,6 +41,8 @@ typedef struct Sage2WeatherState {
     float ice;                 /* 0 .. 1 */
     float transition_left_s;
     float mist;
+    float clouds;
+    uint32_t reserved;         /* 0 */
     Sage2WeatherTarget target;
 } Sage2WeatherState;
 
@@ -65,6 +69,8 @@ typedef struct Sage2FieldImpulse {
 typedef struct Sage2FieldSettings {
     uint32_t cosmetic_fields;  /* 1 = GPU clipmaps drive the picture, 0 = mean wind and weather only */
     uint32_t plain_haze;       /* 0 = the lit fog volume, 1 = distance haze alone: cheaper, without mist, shafts or glow */
+    uint32_t clear_sky;        /* 1 = draw no clouds and no shadows of them, whatever the weather */
+    uint32_t reserved;         /* 0 */
 } Sage2FieldSettings;
 
 typedef struct Sage2FieldStats {
@@ -104,8 +110,8 @@ extern "C" {
 SAGE2_EXPORT Sage2Result SAGE2_CDECL sage2_get_fields_api(uint32_t abi_version, uint32_t struct_size,
                                                           Sage2FieldsApi* out_api) noexcept;
 }
-static_assert(sizeof(Sage2WeatherTarget) == 32, "Sage2WeatherTarget layout");
-static_assert(sizeof(Sage2WeatherState) == 104, "Sage2WeatherState layout");
+static_assert(sizeof(Sage2WeatherTarget) == 40, "Sage2WeatherTarget layout");
+static_assert(sizeof(Sage2WeatherState) == 120, "Sage2WeatherState layout");
 static_assert(sizeof(Sage2FieldSample) == 32, "Sage2FieldSample layout");
 static_assert(sizeof(Sage2FieldImpulse) == 64, "Sage2FieldImpulse layout");
 static_assert(sizeof(Sage2FieldStats) == 96, "Sage2FieldStats layout");
@@ -113,8 +119,8 @@ static_assert(sizeof(Sage2FieldsApi) == 80, "Sage2FieldsApi layout");
 #else
 SAGE2_EXPORT Sage2Result SAGE2_CDECL sage2_get_fields_api(uint32_t abi_version, uint32_t struct_size,
                                                           Sage2FieldsApi* out_api);
-_Static_assert(sizeof(Sage2WeatherTarget) == 32, "Sage2WeatherTarget layout");
-_Static_assert(sizeof(Sage2WeatherState) == 104, "Sage2WeatherState layout");
+_Static_assert(sizeof(Sage2WeatherTarget) == 40, "Sage2WeatherTarget layout");
+_Static_assert(sizeof(Sage2WeatherState) == 120, "Sage2WeatherState layout");
 _Static_assert(sizeof(Sage2FieldSample) == 32, "Sage2FieldSample layout");
 _Static_assert(sizeof(Sage2FieldImpulse) == 64, "Sage2FieldImpulse layout");
 _Static_assert(sizeof(Sage2FieldStats) == 96, "Sage2FieldStats layout");

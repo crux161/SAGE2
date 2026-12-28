@@ -5,7 +5,7 @@ namespace Sage2.Bindings;
 
 public static class FieldsAbiConstants
 {
-    public const uint AbiVersion = 1;
+    public const uint AbiVersion = 2;
     public const uint MaxImpulses = 64;
 }
 
@@ -20,6 +20,8 @@ public struct Sage2WeatherTarget
     public float temperature_c;
     public float transition_s;
     public float mist;
+    public float clouds;
+    public uint reserved;
 }
 
 [StructLayout(LayoutKind.Sequential)]
@@ -40,6 +42,8 @@ public struct Sage2WeatherState
     public float ice;
     public float transition_left_s;
     public float mist;
+    public float clouds;
+    public uint reserved;
     public Sage2WeatherTarget target;
 }
 
@@ -73,6 +77,8 @@ public struct Sage2FieldSettings
 {
     public uint cosmetic_fields;
     public uint plain_haze;
+    public uint clear_sky;
+    public uint reserved;
 }
 
 [StructLayout(LayoutKind.Sequential)]

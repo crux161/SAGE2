@@ -111,7 +111,8 @@ void svgf_temporal_main(uint3 tid : SV_DispatchThreadID) {
     float alpha = max(ubo.params1.z, 1.0 / hlen);
 
     float3 out_d = lerp(hd.rgb, rd.rgb, alpha);
-    float3 out_s = lerp(hs.rgb, rs.rgb, max(alpha, 0.22)); // Specular reacts faster to reduce reflection lag
+    bool water = dot(wn.xyz, wn.xyz) < 0.5; // its waves move on, so what was reflected here a moment ago is wrong now
+    float3 out_s = lerp(hs.rgb, rs.rgb, max(alpha, water ? 0.6 : 0.22)); // Specular reacts faster to reduce reflection lag
     float m1 = lerp(hm.x, l_cur, alpha);
     float m2 = lerp(hm.y, l_cur * l_cur, alpha);
     float var = max(0.0, m2 - m1 * m1);
@@ -180,6 +181,15 @@ float3 apply_height_fog(float3 color, float3 dir, float from, float distance) {
     float t = exp(-fog_depth(ubo.cam_pos_time.y + dir.y * from, dir.y, distance - from));
     return color * t + lit * (1.0 - t);
 }
+// Below the surface everything drowns in the colour of the water.
+float3 apply_water(float3 color, float3 dir, float distance) {
+    float3 eye = ubo.cam_pos_time.xyz;
+    if (sea.shore_size.w == 0u || eye.y > ws.sea.x + sea.shore.w || eye.y > ws.sea.x + sea_height(eye.xz, sea_local(eye.xz), 0.05)) return color;
+    float3 left = exp(-float3(0.300, 0.070, 0.052) * distance), sun = normalize(ubo.sun_dir_intensity.xyz);
+    float down = max(ws.sea.x - eye.y, 0.0);
+    float3 light = (ws.sun_color.rgb * max(sun.y, 0.0) * ws.cloud_layer.z + 1.2) * float3(0.010, 0.070, 0.085) * (0.6 + 0.4 * dir.y) * exp(-float3(0.300, 0.070, 0.052) * down);
+    return color * left + light * (1.0 - left);
+}
 // The volume near the camera, plain haze from its far end on.
 float3 apply_fog(float3 color, float3 dir, float2 uv, float distance) {
     if (ws.fog_volume.w < 0.5) return apply_height_fog(color, dir, 0.0, distance);
@@ -244,7 +254,7 @@ void svgf_atrous_main(uint3 tid : SV_DispatchThreadID) {
                 float wz = exp(-abs(z0 - qw.w) / max(0.15 * z0, 0.25) * 1.5);
                 float wl = exp(-abs(l0 - luma(qd.rgb)) / sig);
                 float wd = kw * wn * wz * wl;
-                float ws = kw * wn * wz * exp(-abs(c_nrm.w - qn.w) * 12.0);
+                float ws = kw * (c_alb.a < -0.1 && c_alb.a > -0.5 ? pow(wn, 24.0) : wn) * wz * exp(-abs(c_nrm.w - qn.w) * 12.0); // reflections in water follow every ripple
                 acc_d += qd.rgb * wd; ws_d += wd;
                 acc_s += qs.rgb * ws; ws_s += ws;
             }
@@ -273,7 +283,7 @@ void svgf_atrous_main(uint3 tid : SV_DispatchThreadID) {
         if (sun_cos > 0.9994) sky += float3(1.0, 0.78, 0.45) * 16.0;
 #endif
 #ifdef SAGE2_WORLD
-        sky = apply_fog(sky, ray_d, uv, kFogReach);
+        sky = apply_water(apply_fog(sky, ray_d, uv, kFogReach), ray_d, kFogReach);
 #endif
         if (dbg == 5u) sky = float3(0.05, 0.05, 0.08);
         a_out_lit[tid.xy] = float4(sky, 0.0);
@@ -296,6 +306,7 @@ void svgf_atrous_main(uint3 tid : SV_DispatchThreadID) {
         float3 to_surface = c_wld.xyz - ubo.cam_pos_time.xyz;
         float4 over = clouds_before(ubo.cam_pos_time.xyz, c_wld.xyz, uv, a_sampler);
         out_col = apply_fog(out_col * over.a + over.rgb, normalize(to_surface), uv, length(to_surface));
+        out_col = apply_water(out_col, normalize(to_surface), length(to_surface));
 #else
         float slice_z = saturate(c_wld.w / 96.0);
         float4 aerial = a_atmo_aerial.SampleLevel(a_sampler, float3(uv, slice_z), 0.0);

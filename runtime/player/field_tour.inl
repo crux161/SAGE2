@@ -9,8 +9,9 @@ struct FieldTour {
     [[nodiscard]] Sage2WeatherState weather() const { Sage2WeatherState w{}; s.check(s.fields.weather_state_get(s.engine, &w), "weather"); return w; }
     [[nodiscard]] Sage2FieldStats stats() const { Sage2FieldStats f{}; s.check(s.fields.stats_get(s.engine, &f), "field stats"); return f; }
     [[nodiscard]] Sage2FieldSample sample(const Sage2WorldPosition& p) const { Sage2FieldSample f{}; s.check(s.fields.sample(s.engine, &p, &f), "field sample"); return f; }
+    float heading{25.0f}; // where the wind blows to
     void target(float speed, float rain, float celsius, float mist = 0.0f, float clouds = 0.0f) const {
-        const Sage2WeatherTarget t{speed, 25.0f, 0.7f, 0.6f, rain, celsius, 0.0f, mist, clouds, 0u};
+        const Sage2WeatherTarget t{speed, heading, 0.7f, 0.6f, rain, celsius, 0.0f, mist, clouds, 0u};
         s.check(s.fields.weather_target_set(s.engine, &t), "weather target");
     }
     void advance(float seconds) const { s.check(s.fields.weather_advance(s.engine, seconds), "advance"); }
@@ -42,8 +43,9 @@ void surface_finish(const FieldTour& f, Json& j) {
     auto& tour = f.tour;
     const auto three = [&](const char* name, auto set, const char* pass, double seconds, Json& out) {
         std::vector<std::uint8_t> seen[3];
-        std::string passes[2];
+        const auto moment = f.weather();
         for (int i = 0; i < 3; ++i) {
+            tour.session.check(tour.session.fields.weather_state_set(tour.session.engine, &moment), "weather"); // the same waves and gusts
             set(i != 1);
             f.draw(48);
             tour.passes.clear();
@@ -56,7 +58,7 @@ void surface_finish(const FieldTour& f, Json& j) {
         out.num("rmse", changed); out.num("again_rmse", again);
         return std::pair{std::move(seen[0]), std::move(seen[1])};
     };
-    tour.place({"bay", 480.0, 4.0, 170.0, 80.0f, 4.0f});
+    tour.place({"bay", 480.0, 6.0, 170.0, 80.0f, 26.0f, false}); // over the water, which stays below the picture
     (void)tour.settle(25.0, 40);
     Json rock;
     (void)three("cliff", [&](bool on) { tour.rock_relief(on); }, "M7GBufferMotion", 0.0, rock);
@@ -84,6 +86,56 @@ void surface_finish(const FieldTour& f, Json& j) {
 }
 
 // Clouds over the coast: none, some, a closed cover, and some that are not drawn. The view is half sky, half land.
+// The same water in a breeze, in a gale and from below, and a beach that the surf runs up.
+void sea_and_shore(const FieldTour& steady, Json& j) {
+    auto f = steady;
+    auto& tour = f.tour;
+    const auto& s = tour.session;
+    const auto before = f.weather();
+    f.heading = 290.0f; // towards the land, so that the waves come in from the open bay
+    const auto look = [&](double x, double y, double z, float yaw, float pitch) { tour.place({"sea", x, y, z, yaw, pitch, false}); (void)tour.settle(25.0, 40); };
+    const auto blow = [&](float speed) { f.target(speed, 0.0f, 14.0f, 0.0f, 0.0f); f.advance(0.1f); f.draw(90); };
+    const auto white = [&](const std::vector<std::uint8_t>& p) { // of the lower half: bright and without colour, under a blue sky
+        std::uint64_t n = 0, all = 0;
+        for (std::size_t i = p.size() / 6 * 3; i + 2 < p.size(); i += 3, ++all) { const int lo = std::min({p[i], p[i + 1], p[i + 2]}), hi = std::max({p[i], p[i + 1], p[i + 2]}); n += lo > 150 && lo * 100 > hi * 86; }
+        return static_cast<double>(n) / static_cast<double>(all);
+    };
+    const auto runs = [&] { f.draw(4); tour.passes.clear(); for (int i = 0; i < 8; ++i) { (void)tour.draw(); (void)tour.sample_passes(); } return tour.passes.contains("WorldSea"); };
+    Json c;
+    look(900.0, 7.0, 500.0, 262.0f, -8.0f); // away from the glitter of the sun
+    blow(4.0f);
+    c.raw("solved_at_sea", runs() ? "true" : "false");
+    const auto calm = f.shot("sea_calm");
+    f.draw(45);
+    float moved{}; (void)tour.psnr(calm, f.shot("sea_calm"), &moved);
+    c.num("moved_rmse", moved);
+    Sage2WaterSample water{};
+    double calm_swing = 0.0, storm_swing = 0.0;
+    const auto swing = [&] { // trough to crest over a stretch of water
+        double lo = 1e9, hi = -1e9;
+        for (int i = 0; i < 400; ++i) { const Sage2WorldPosition p{900.0 + i, 0.0, 600.0}; s.check(s.fields.water_sample(s.engine, &p, &water), "water"); lo = std::min(lo, water.height); hi = std::max(hi, water.height); }
+        return hi - lo;
+    };
+    calm_swing = swing();
+    blow(20.0f);
+    storm_swing = swing();
+    const auto storm = f.shot("sea_storm");
+    c.num("white_calm", white(calm)); c.num("white_storm", white(storm)); c.num("swing_calm", calm_swing); c.num("swing_storm", storm_swing);
+    blow(9.0f);
+    look(480.0, 2.4, 118.0, 75.0f, -6.0f);
+    (void)f.shot("sea_beach");
+    look(480.0, -2.5, 185.0, 80.0f, -5.0f);
+    const auto under = f.shot("sea_under");
+    double red = 0.0, green = 0.0;
+    for (std::size_t i = 0; i + 2 < under.size(); i += 3) { red += under[i]; green += under[i + 1]; }
+    c.num("under_red_to_green", red / std::max(green, 1.0));
+    tour.eye.y = 6000.0; // too high to see a wave
+    c.raw("solved_from_afar", runs() ? "true" : "false");
+    j.raw("sea", c.done());
+    s.check(s.fields.weather_state_set(s.engine, &before), "state");
+    f.draw(48);
+}
+
 void sky_with_clouds(const FieldTour& f, Json& j) {
     auto& tour = f.tour;
     const auto& s = tour.session;
@@ -144,6 +196,7 @@ void field_self_test(Tour& tour, const std::filesystem::path& dir) {
     f.target(4.0f, 0.0f, 14.0f); f.advance(0.1f); // a clear sky until the clouds have their turn
     surface_finish(f, j);
     sky_with_clouds(f, j);
+    sea_and_shore(f, j);
     const Station meadow{"meadow", 900.0, 2.6, -70.0, 30.0f, -9.0f};
     tour.place(meadow);
     (void)tour.settle(25.0, 40);

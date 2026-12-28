@@ -489,7 +489,8 @@ void shade_world(uint2 px, float2 uv, float4 w_data, float4 alb_m, float4 nrm_r,
     float3 albedo = alb_m.rgb;
     float metal = max(alb_m.a, 0.0), rough = clamp(nrm_r.w, 0.04, 0.98), puddle = max(mot_p.w, 0.0);
     float3 N = normalize(nrm_r.xyz), V = normalize(ubo.cam_pos_time.xyz - wp);
-    float3 F0 = lerp(0.04, albedo, metal);
+    bool water = !leaf && alb_m.a < -0.1;
+    float3 F0 = water ? 0.02 : lerp(0.04, albedo, metal);
     uint rng = pcg_hash(px.x + px.y * 8192u + ubo.counts.w * 16777619u);
     bool rt_on = ubo.flags0.x != 0u;
     float3 T, B; build_onb(N, T, B);
@@ -511,6 +512,11 @@ void shade_world(uint2 px, float2 uv, float4 w_data, float4 alb_m, float4 nrm_r,
     if (leaf) { // light through thin leaves: wrapped, warmer, strongest looking into the sun
         float through = saturate(-ndl * 0.6 + 0.4) * (0.35 + 0.65 * pow(saturate(dot(-V, L)), 3.0));
         diff_irr += float3(1.15, 1.10, 0.55) * sun * (through * sun_vis * 0.65 / kPi);
+    }
+
+    if (water) { // sunlight that comes through the thin top of a wave towards the eye
+        float crest = saturate((wp.y - ws.sea.x) * 0.9), against = saturate(dot(-V, L) * 0.5 + 0.5);
+        diff_irr += float3(0.8, 1.15, 0.95) * sun * (sun_vis * crest * pow(against, 4.0) * saturate(0.9 - 0.6 * N.y + (1.0 - abs(dot(N, V))) * 0.5) * 1.6);
     }
 
     float lamp_vis = sun_vis, lamp_n = 1.0;
@@ -569,7 +575,7 @@ void shade_world(uint2 px, float2 uv, float4 w_data, float4 alb_m, float4 nrm_r,
     float nv = max(dot(N, V), 1e-4);
     float3 F = F0 + (max(1.0 - rough, F0) - F0) * pow(1.0 - nv, 5.0);
     F = lerp(F, saturate(F * 1.85 + 0.08), puddle);
-    float3 refl = world_sky(R) * lerp(1.0, 0.35, rough);
+    float3 refl = world_sky(R) * lerp(1.0, water ? 0.9 : 0.35, rough);
     float grounded = lerp(1.0, saturate(1.0 + R.y * 1.6), rough);
     if (rt_on && ubo.flags1.w != 0u && rough < 0.45) {
         float3 rt, rb; build_onb(R, rt, rb);

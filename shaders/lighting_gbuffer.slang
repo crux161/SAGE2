@@ -581,18 +581,36 @@ void world_marks(float3 wp, float user_rain, inout Surface s) {
         if (!leaf) s.metal *= 1.0 - cover;
     }
 }
-// Analytic sea: a plane, travelling swell, depth absorption and shoreline foam.
-float3 sea_normal(float2 p, float t, float view_z) {
-    float2 g = 0.0;
-    static const float4 waves[5] = { float4(1, 2, 0.16, 1.1), float4(3, 1, 0.12, 1.5), float4(5, -3, 0.075, 2.1), float4(-7, 11, 0.050, 2.9), float4(17, 9, 0.034, 3.8) };
-    [unroll] for (int i = 0; i < 5; ++i) {
-        float2 k = waves[i].xy * (6.28318530718 * 4.0 / 256.0);
-        g += normalize(k) * (cos(dot(k, p) + t * waves[i].w) * waves[i].z * 0.42);
+// Water over whatever lies behind it: `s` is that on the way in and the water on the way out. `behind` = metres of ray to it.
+void sea_material(float3 ray_d, float3 sp, float t, float behind, float3 bottom, bool has_bottom, bool under, float pixel, float3 sun, inout Surface s) {
+    SeaLocal l = sea_local(sp.xz);
+    float glance = max(abs(ray_d.y), 0.02), foot = t * pixel, still = smoothstep(sea.draw.y, sea.draw.z, t);
+    SeaSurface q = sea_surface(sp.xz, l, normalize(ray_d.xz + 1e-6), foot, min(1.0 / glance, 24.0));
+    float3 n = normalize(float3(-q.slope.x, 1.0, -q.slope.y));
+    if (under) { // the sky through the surface from below
+        s.albedo = float3(0.10, 0.27, 0.30); s.n = -n; s.rough = 0.35; s.metal = 0.0; s.puddle = 0.0;
+        return;
     }
-    float f = detail_fade(view_z, 0.8);
-    float2 drift = float2(t * 0.35, t * 0.22);
-    g += (float2(wnoise(p + drift, 512), wnoise(p.yx - drift, 512)) - 0.5) * 0.30 * f;
-    return normalize(float3(-g.x, 1.0, -g.y) * float3(rcp(1.0 + view_z * 0.0012), 1.0, rcp(1.0 + view_z * 0.0012)));
+    float facing = dot(n, -ray_d);
+    if (facing < 0.03) n = normalize(n - ray_d * (0.03 - facing)); // a slope that is an average may look away
+    // Light goes down to the ground and up to the eye: Beer and Lambert's law over both ways.
+    float deep = has_bottom ? max(sp.y - bottom.y, 0.0) : 60.0;
+    float up = min(behind, deep / sqrt(1.0 - (1.0 - glance * glance) * 0.5625)), down = deep / sqrt(1.0 - (1.0 - sun.y * sun.y) * 0.5625);
+    float3 left = exp(-float3(0.300, 0.070, 0.052) * (up + down));
+    if (has_bottom && deep < 12.0) s.albedo *= lerp(1.0, sea_caustic(bottom.xz + sun.xz * (0.75 * deep), l, deep, foot), saturate(1.25 - deep * 0.18) * exp(-0.12 * deep) * saturate(s.n.y * 1.6 - 0.6)) * (1.0 - 0.35 * saturate(deep * 4.0)); // and wet ground is darker
+    float3 body = s.albedo * left + float3(0.0042, 0.0290, 0.0370) * (1.0 - left);
+    // Foam: the share of white is known, noise says where it is.
+    float2 drift = sp.xz + float2(ws.sea.y * 0.25, -ws.sea.y * 0.18);
+    float fine = detail_fade(t, 0.35), lace = lerp(0.5, wfbm(drift.yx, 900), detail_fade(t, 0.08));
+    float grain = saturate((wfbm(drift, 160) * 0.68 + lace * 0.32 - 0.24) * 1.95);
+    float share = saturate(q.white * 0.85 + q.wash * 0.95);
+    float foam = lerp(share * 0.7, smoothstep(1.0 - share, 1.12 - share * 0.5, grain) * saturate(share * 6.0), fine);
+    if (has_bottom) foam = max(foam, smoothstep(0.10, 0.02, deep) * smoothstep(0.45, 0.75, grain) * saturate(l.tall * 5.0) * 0.8 * fine); // the last of a wave on the sand
+    s.albedo = lerp(body, float3(0.76, 0.80, 0.82), foam);
+    s.n = normalize(lerp(n, float3(0.0, 1.0, 0.0), foam * 0.3));
+    s.rough = lerp(clamp(pow(q.rough, 0.25), 0.07, 0.55), 0.80, foam);
+    s.metal = foam > 0.5 ? 0.0 : -0.25; s.puddle = 0.0; // -0.25 = water, see lighting_eval.slang;
+    if (foam <= 0.5) s.n *= 0.5;                        // and a short normal tells the same to the temporal filter, which has no albedo
 }
 #endif
 
@@ -690,26 +708,15 @@ void gbuffer_main(uint3 tid : SV_DispatchThreadID) {
     // What real surfaces reflect, a little inside the limits so that half floats cannot round out of them.
     // Leaves (-1) are left alone: their colour includes the shade of the crown.
     if (hit && s.metal <= 0.0 && s.metal > -0.5) s.albedo = clamp(s.albedo, 0.0252, 0.8490);
-    float t_sea = ray_d.y < -1e-5 ? (ws.sea.x - ray_o.y) / ray_d.y : -1.0;
-    if (t_sea > 0.0 && (!hit || t_sea < dot(wp - ray_o, ray_d))) {
+    float t_sea, t_solid = hit ? dot(wp - ray_o, ray_d) : 1e9, pixel = 2.0 / (lubo.screen_params.y * abs(vubo.proj_r[1].y));
+    bool under;
+    if (sea_meet(ray_o, ray_d, t_solid, ws.sea.x, pixel, t_sea, under)) {
         float3 sp = ray_o + ray_d * t_sea;
-        float ground = -1e6, foam = 0.0;
-        float depth = hit ? sp.y - wp.y : 60.0;
-        float path = hit ? length(wp - sp) : 200.0;
-        float3 deep = float3(0.006, 0.030, 0.042);
-        float3 trans = exp(-float3(0.42, 0.115, 0.085) * path);
-        float n = wfbm(sp.xz + float2(ws.sea.y * 0.4, -ws.sea.y * 0.3), 180);
-        float lap = 0.5 + 0.5 * sin(ws.sea.y * 0.7 + wfbm(sp.xz, 20) * 14.0);
-        foam = smoothstep(0.9 + lap * 1.3, 0.0, depth) * smoothstep(0.34, 0.60, n + 0.12);
-        foam = max(foam, smoothstep(0.66, 0.80, n) * 0.35 * smoothstep(400.0, 40.0, t_sea));
-        s.albedo = lerp(deep + s.albedo * trans * 0.85, float3(0.80, 0.84, 0.86), saturate(foam));
-        s.n = sea_normal(sp.xz, ws.sea.y, t_sea);
-        s.rough = lerp(lerp(0.07, 0.24, saturate(t_sea * 0.0008)), 0.75, saturate(foam));
-        s.metal = 0.0; s.puddle = 0.0;
+        sea_material(ray_d, sp, t_sea, t_solid - t_sea, wp, hit, under, pixel, normalize(lubo.sun_dir_intensity.xyz), s);
         wp = sp; hit = true;
     } else if (hit) {
         // A dark swash band ties the beach to the water.
-        float wet = smoothstep(2.4, 0.4, wp.y - ws.sea.x) * step(ws.sea.x - 0.5, wp.y);
+        float top = 0.35 + 0.9 * sea.energy.w, wet = smoothstep(top, top * 0.35, wp.y - ws.sea.x) * step(ws.sea.x - sea.shore.w, wp.y);
         s.albedo *= 1.0 - 0.42 * wet; s.rough = lerp(s.rough, lerp(0.65, 0.34, smoothstep(0.45, 0.80, s.n.y)), wet); // steep rock sheds the water
         world_marks(wp, lubo.params0.x, s);
     }

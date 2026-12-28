@@ -521,6 +521,43 @@ Result<void> PhysicsWorld::step(Scene& scene, float fixed_dt, GroundReady ground
     return {};
 }
 
+void PhysicsWorld::float_bodies(float dt, double top, WaterAt water, void* user) {
+    if (!std::isfinite(dt) || dt <= 0.0f || dt > 0.25f) return;
+    constexpr float kDensity = 1025.0f;
+    const auto& locks = impl_->system.GetBodyLockInterfaceNoLock(); // between steps nothing else touches the bodies
+    const JPH::Vec3 gravity = impl_->system.GetGravity();
+    std::vector<JPH::BodyID> wake; // light bodies the water has reached in their sleep
+    for (const auto& [ent, bid] : impl_->entity_to_body) {
+        const auto mot = impl_->entity_motion.find(ent);
+        if (mot == impl_->entity_motion.end() || mot->second != SAGE2_MOTION_DYNAMIC || impl_->held.contains(ent)) continue;
+        JPH::BodyLockWrite lock(locks, bid);
+        if (!lock.Succeeded()) continue;
+        JPH::Body& body = lock.GetBody();
+        const JPH::AABox box = body.GetWorldSpaceBounds();
+        if (double{box.mMin.GetY()} >= top || body.IsSensor()) continue;
+        const float lift = kDensity * body.GetShape()->GetVolume() * body.GetMotionProperties()->GetInverseMass();
+        if (!body.IsActive() && lift <= 1.0f) continue; // lies on the bottom
+        // The surface under the whole body is one plane, through the middles of the sides of its outline.
+        const JPH::RVec3 at = body.GetCenterOfMassPosition();
+        const JPH::Vec3 half = box.GetExtent();
+        const double hx = std::max(half.GetX(), 0.05f), hz = std::max(half.GetZ(), 0.05f);
+        const WaterSurface mid = water(user, at.GetX(), at.GetZ());
+        if (!mid.water) continue;
+        if (!body.IsActive()) { if (double{box.mMin.GetY()} < mid.height) wake.push_back(bid); continue; }
+        JPH::Vec3 normal(mid.normal.x, mid.normal.y, mid.normal.z);
+        double height = mid.height;
+        if (hx > 0.75 || hz > 0.75) { // small ones ride on the slope where they are
+            const double e = water(user, at.GetX() + hx, at.GetZ()).height, w = water(user, at.GetX() - hx, at.GetZ()).height;
+            const double s = water(user, at.GetX(), at.GetZ() + hz).height, n = water(user, at.GetX(), at.GetZ() - hz).height;
+            height = (e + w + s + n + mid.height) * 0.2;
+            normal = JPH::Vec3(static_cast<float>((w - e) / (2.0 * hx)), 1.0f, static_cast<float>((n - s) / (2.0 * hz))).Normalized();
+        }
+        (void)body.ApplyBuoyancyImpulse(JPH::RVec3(at.GetX(), height, at.GetZ()), normal, lift, 0.5f, 0.05f,
+                                        JPH::Vec3(mid.velocity.x, mid.velocity.y, mid.velocity.z), gravity, dt);
+    }
+    for (const auto& bid : wake) impl_->system.GetBodyInterfaceNoLock().ActivateBody(bid);
+}
+
 void PhysicsWorld::set_ground_friction(float scale) noexcept { impl_->ground_friction = scale; }
 
 struct PhysicsWorld::StaticShape {

@@ -5,7 +5,7 @@ namespace Sage2.Bindings;
 
 public static class FieldsAbiConstants
 {
-    public const uint AbiVersion = 2;
+    public const uint AbiVersion = 3;
     public const uint MaxImpulses = 64;
 }
 
@@ -44,6 +44,8 @@ public struct Sage2WeatherState
     public float mist;
     public float clouds;
     public uint reserved;
+    public float sea_wind_x;
+    public float sea_wind_z;
     public Sage2WeatherTarget target;
 }
 
@@ -56,6 +58,18 @@ public struct Sage2FieldSample
     public float snow_depth_m;
     public float ice;
     public float friction_scale;
+}
+
+[StructLayout(LayoutKind.Sequential)]
+public struct Sage2WaterSample
+{
+    public double height;
+    public float depth_m;
+    public float openness;
+    public Sage2Vec3 normal;
+    public Sage2Vec3 velocity;
+    public uint water;
+    public uint reserved;
 }
 
 [StructLayout(LayoutKind.Sequential)]
@@ -113,4 +127,5 @@ public unsafe struct Sage2FieldsApi
     public delegate* unmanaged[Cdecl]<ulong, Sage2FieldSettings*, int> settings_get;
     public delegate* unmanaged[Cdecl]<ulong, Sage2FieldSettings*, int> settings_set;
     public delegate* unmanaged[Cdecl]<ulong, Sage2FieldStats*, int> stats_get;
+    public delegate* unmanaged[Cdecl]<ulong, Sage2WorldPosition*, Sage2WaterSample*, int> water_sample;
 }

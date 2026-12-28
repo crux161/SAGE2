@@ -164,6 +164,12 @@ if(SAGE2_SLANGC)
         "world_cloud_sky|world_clouds|cloud_sky_main|compute|"
         "world_cloud_dome|world_clouds|cloud_dome_main|compute|"
         "world_cloud_view|world_clouds|cloud_view_main|compute|"
+        "world_sea_rows|world_ocean|sea_rows_main|compute|"
+        "world_sea_columns|world_ocean|sea_columns_main|compute|"
+        "world_sea_surface|world_ocean|sea_surface_main|compute|"
+        "world_sea_slopes|world_ocean|sea_slopes_main|compute|"
+        "world_sea_texels|world_ocean|sea_texels_main|compute|"
+        "sea_test|sea_test|sea_test_main|compute|"
         "bloom_take|bloom|bloom_take_main|compute|"
         "bloom_shrink|bloom|bloom_shrink_main|compute|"
         "bloom_grow|bloom|bloom_grow_main|compute|"
@@ -192,7 +198,7 @@ if(SAGE2_SLANGC)
                 -entry ${entry} -stage ${stage} -fvk-use-entrypoint-name -o "${spv}"
             COMMAND "${SAGE2_SPIRV_VAL}" --target-env vulkan1.3 "${spv}"
             DEPENDS "${PROJECT_SOURCE_DIR}/shaders/${source}.slang" "${PROJECT_SOURCE_DIR}/shaders/world_common.slangh" "${PROJECT_SOURCE_DIR}/shaders/world_fields.slangh" "${PROJECT_SOURCE_DIR}/shaders/world_fog.slangh"
-                "${PROJECT_SOURCE_DIR}/shaders/world_mist.slangh" "${PROJECT_SOURCE_DIR}/shaders/world_air.slangh" "${PROJECT_SOURCE_DIR}/shaders/world_clouds.slangh"
+                "${PROJECT_SOURCE_DIR}/shaders/world_mist.slangh" "${PROJECT_SOURCE_DIR}/shaders/world_air.slangh" "${PROJECT_SOURCE_DIR}/shaders/world_clouds.slangh" "${PROJECT_SOURCE_DIR}/shaders/world_ocean.slangh"
                 "${PROJECT_SOURCE_DIR}/shaders/terrain_material.slangh" VERBATIM)
         list(APPEND SAGE2_WORLD_EMBEDS --extra "${name}_${stage}=${spv}")
         list(APPEND SAGE2_WORLD_SPV "${spv}")

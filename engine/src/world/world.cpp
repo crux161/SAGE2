@@ -345,6 +345,7 @@ bool World::read_index(const std::string& path) {
 Result<std::unique_ptr<World>> World::open(const std::string& path, core::JobSystem* jobs, ColliderSink* physics, NodeSink* sink) {
     std::unique_ptr<World> world{new World{Generator{0}, jobs, physics, sink}};
     if (!world->read_index(path)) return std::unexpected(SAGE2_ERROR_NOT_FOUND);
+    world->shore_ = ShoreMap::build(world->generator_, jobs);
     return world;
 }
 World::~World() {
@@ -852,7 +853,9 @@ bool World::ground_ready(WorldPos p) const noexcept {
             if (nodes_[r.first_child + c].bounds.distance(p) < 12.0 && !state_[r.first_child + c].collider) return false;
     }
     const auto cell = ground_cells_[ground_cell(p.x, p.z)];
-    return cell != UINT32_MAX && state_[cell].collider != 0;
+    if (cell != UINT32_MAX) return state_[cell].collider != 0;
+    // Far from the route no ground is ever fine enough to stand on. At sea the water carries bodies there; what sinks stops short of the bed.
+    return !shore_.empty() && p.y > kSeaLevel + double{shore_.ground(p.x, p.z)} + 2.0 && shore_.ground(p.x, p.z) < -3.0f;
 }
 
 // ---- Queries ------------------------------------------------------------------------

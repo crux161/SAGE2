@@ -51,6 +51,17 @@ void weather() {
         sky.set_target(target(4.0f, 0.0f, 14.0f, 0.0f)); sky.advance(1.0f); CHECK(cloud_cover(sky.weather()) == 0.0f);
     }
 
+    // The sea answers the wind late: a set wind raises it at once, a rising one within minutes.
+    {
+        FieldBus sea;
+        const auto felt = [&] { return std::hypot(sea.weather().sea_wind_x, sea.weather().sea_wind_z); };
+        CHECK(std::abs(felt() - 4.0f) < 1e-3f);
+        sea.set_target(target(12.0f, 0.0f, 14.0f, 0.0f)); sea.advance(kDt); CHECK(std::abs(felt() - 12.0f) < 1e-3f);
+        sea.set_target(target(20.0f, 0.0f, 14.0f, 1.0f)); sea.advance(60.0f); CHECK(felt() > 14.0f && felt() < 17.0f);
+        sea.advance(1200.0f); CHECK(std::abs(felt() - 20.0f) < 0.05f);
+        auto odd = sea.weather(); odd.sea_wind_x = NAN; CHECK(!valid(odd));
+    }
+
     // The same rain falls as snow in the cold and melts to water when it warms up.
     bus.set_target(target(10.0f, 1.0f, -6.0f, 0.0f));
     bus.advance(900.0f);

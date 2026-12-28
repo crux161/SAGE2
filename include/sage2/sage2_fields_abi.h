@@ -13,7 +13,7 @@
 #define SAGE2_FIELDS_ABI_H
 #include "sage2_abi.h"
 #include "sage2_world_abi.h"
-#define SAGE2_FIELDS_ABI_VERSION UINT32_C(2) /* 2: clouds */
+#define SAGE2_FIELDS_ABI_VERSION UINT32_C(3) /* 2: clouds; 3: the sea */
 #define SAGE2_FIELDS_MAX_IMPULSES UINT32_C(64)
 
 /* What the game asks the weather to become. */
@@ -24,7 +24,7 @@ typedef struct Sage2WeatherTarget {
     float turbulence;          /* 0 .. 1, small eddies */
     float rain;                /* 0 .. 1; it falls as snow below 1 degree */
     float temperature_c;       /* -60 .. 60 */
-    float transition_s;        /* 0 .. 86400, time to get there; 0 = at the next tick */
+    float transition_s;        /* 0 .. 86400, time to get there; 0 = at the next tick, and the sea with it */
     float mist;                /* 0 .. 1, ground mist: 0 = none, 1 = some 40 m of sight, far less in the lowest half metre */
     float clouds;              /* 0 .. 1, share of the sky they cover; rain brings its own */
     uint32_t reserved;         /* 0 */
@@ -43,6 +43,7 @@ typedef struct Sage2WeatherState {
     float mist;
     float clouds;
     uint32_t reserved;         /* 0 */
+    float sea_wind_x, sea_wind_z; /* the wind that the sea has answered to, m/s: waves follow a change within minutes */
     Sage2WeatherTarget target;
 } Sage2WeatherState;
 
@@ -51,6 +52,17 @@ typedef struct Sage2FieldSample {
     float wetness, standing_water, snow_depth_m, ice;
     float friction_scale;      /* what Jolt multiplies the friction of the streamed ground by */
 } Sage2FieldSample;
+
+/* The surface of the sea of the open world above or below a point. */
+typedef struct Sage2WaterSample {
+    double height;             /* world y of the surface, waves included */
+    float depth_m;             /* water between the surface and the generated ground, below zero where the ground is dry */
+    float openness;            /* 0 .. 1, how much of the open sea's waves arrive here */
+    Sage2Vec3 normal;
+    Sage2Vec3 velocity;        /* m/s of the water at the surface */
+    uint32_t water;            /* 1 = there is water at (x, z); 0 = dry land, or no world with a sea is open */
+    uint32_t reserved;
+} Sage2WaterSample;
 
 /* A push on the air, with an optional mark on the ground below it. Anything that keeps moving
  * sends one per tick. */
@@ -103,6 +115,8 @@ typedef struct Sage2FieldsApi {
     Sage2Result (SAGE2_CDECL *settings_get)(Sage2Engine, Sage2FieldSettings*);
     Sage2Result (SAGE2_CDECL *settings_set)(Sage2Engine, const Sage2FieldSettings*);
     Sage2Result (SAGE2_CDECL *stats_get)(Sage2Engine, Sage2FieldStats*);
+    /* Authoritative, like `sample`: bodies float on the same surface. Reads x and z of the position. */
+    Sage2Result (SAGE2_CDECL *water_sample)(Sage2Engine, const Sage2WorldPosition*, Sage2WaterSample*);
 } Sage2FieldsApi;
 
 #ifdef __cplusplus
@@ -111,19 +125,21 @@ SAGE2_EXPORT Sage2Result SAGE2_CDECL sage2_get_fields_api(uint32_t abi_version, 
                                                           Sage2FieldsApi* out_api) noexcept;
 }
 static_assert(sizeof(Sage2WeatherTarget) == 40, "Sage2WeatherTarget layout");
-static_assert(sizeof(Sage2WeatherState) == 120, "Sage2WeatherState layout");
+static_assert(sizeof(Sage2WeatherState) == 128, "Sage2WeatherState layout");
 static_assert(sizeof(Sage2FieldSample) == 32, "Sage2FieldSample layout");
+static_assert(sizeof(Sage2WaterSample) == 48, "Sage2WaterSample layout");
 static_assert(sizeof(Sage2FieldImpulse) == 64, "Sage2FieldImpulse layout");
 static_assert(sizeof(Sage2FieldStats) == 96, "Sage2FieldStats layout");
-static_assert(sizeof(Sage2FieldsApi) == 80, "Sage2FieldsApi layout");
+static_assert(sizeof(Sage2FieldsApi) == 88, "Sage2FieldsApi layout");
 #else
 SAGE2_EXPORT Sage2Result SAGE2_CDECL sage2_get_fields_api(uint32_t abi_version, uint32_t struct_size,
                                                           Sage2FieldsApi* out_api);
 _Static_assert(sizeof(Sage2WeatherTarget) == 40, "Sage2WeatherTarget layout");
-_Static_assert(sizeof(Sage2WeatherState) == 120, "Sage2WeatherState layout");
+_Static_assert(sizeof(Sage2WeatherState) == 128, "Sage2WeatherState layout");
 _Static_assert(sizeof(Sage2FieldSample) == 32, "Sage2FieldSample layout");
+_Static_assert(sizeof(Sage2WaterSample) == 48, "Sage2WaterSample layout");
 _Static_assert(sizeof(Sage2FieldImpulse) == 64, "Sage2FieldImpulse layout");
 _Static_assert(sizeof(Sage2FieldStats) == 96, "Sage2FieldStats layout");
-_Static_assert(sizeof(Sage2FieldsApi) == 80, "Sage2FieldsApi layout");
+_Static_assert(sizeof(Sage2FieldsApi) == 88, "Sage2FieldsApi layout");
 #endif
 #endif

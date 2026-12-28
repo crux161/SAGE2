@@ -511,6 +511,10 @@ to the massive, vertical, multi-biome open-world architecture required by
    - **Mid-field:** Player-centered GPU Compute **Conservative 2.5D Shallow Water Equations (SWE)** clipmap reacting to terrain bathymetry, shore run-up, rivers, and Jolt bodies.
    - **Near-field:** **Proximity-Activated GPU Narrow-Band FLIP / PBF** volumetric liquid bubble that spawns/activates only around active focus radii via mass-conserving SWE ↔ particle exchange and hibernates cleanly (zero idle GPU cost) when out of range.
    - Volumetric Beer-Lambert depth extinction, subsurface wave scattering, caustics, and RT-OFF/RT-ON reflections.
+   - [x] Far field: the sea as three FFT cascades that follow the weather, turned towards the beach and calmed by depth and shelter, with surf, whitecaps, depth colour, light through crests, caustics and a view from below. Bodies float on the same waves without a GPU; [report](evidence/M9-OCEAN-2026-12-27.md).
+   - [ ] Far field, still open: digging or building at the shore changes the waves, waves cast shadows, and SAGE·Lab has a control for the wind over the sea.
+   - [ ] Mid field: shallow water around the player, for rivers, wakes and water that flows over the ground.
+   - [ ] Near field: particles close to the player, exchanged with the mid field, and none when nobody is near.
    - [ ] Planar reflection for the one calm water level in view, with ray tracing off: the mirrored view is drawn at reduced resolution, clipped at the water and disturbed by its waves. Only runs when such water is visible; elsewhere screen-space reflections stay. Mirrors in rooms remain [OPT.1](#opt1--portals-mirrors-and-3d-skyboxes-p6).
 4. **GPU XPBD Cloth, Strand Hair & Interactive Foliage:**
    - Unified **Vulkan Compute XPBD Solver** for garments, capes, banners, ropes, and hair guide-strands with Jolt capsule collision, aerodynamic wind drag, and automatic distance LOD/sleep.

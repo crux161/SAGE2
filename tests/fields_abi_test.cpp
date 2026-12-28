@@ -24,6 +24,8 @@ int main() {
     // Only physics ticks and advance() move the weather.
     CHECK(gameplay.physics_step(one, 1.0f / 60.0f) == SAGE2_OK);
     CHECK(gameplay.physics_step(one, -1.0f) != SAGE2_OK);
+    Sage2WaterSample dry{}; const Sage2WorldPosition origin{};
+    CHECK(fields.water_sample(one, &origin, &dry) == SAGE2_OK && dry.water == 0u && dry.normal.y == 1.0f); // no world, no sea
     CHECK(fields.weather_state_get(one, &a) == SAGE2_OK && std::abs(a.time_s - 1.0 / 60.0) < 1e-6);
     CHECK(fields.weather_advance(one, 86401.0f) == SAGE2_ERROR_ARGUMENT && fields.weather_advance(one, NAN) == SAGE2_ERROR_ARGUMENT);
 

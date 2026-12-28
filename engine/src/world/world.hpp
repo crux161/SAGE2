@@ -5,6 +5,7 @@
 #include "../render/color_lut.hpp"
 #include "async_io.hpp"
 #include "generator.hpp"
+#include "ocean.hpp"
 #include "../core/jobs.hpp"
 #include <atomic>
 #include <deque>
@@ -91,6 +92,7 @@ public:
     [[nodiscard]] bool raycast_ground(WorldPos from, math::Vec3 direction, float max_distance, GroundHit& out) const;
 
     [[nodiscard]] const Generator& generator() const noexcept { return generator_; }
+    [[nodiscard]] const ShoreMap& shore() const noexcept { return shore_; }
     [[nodiscard]] WorldPos render_origin() const noexcept { return origin_; }
     [[nodiscard]] std::span<const DrawItem> draw_list() const noexcept { return draw_; }
     [[nodiscard]] std::uint64_t draw_revision() const noexcept { return draw_revision_; }
@@ -149,6 +151,7 @@ private:
     [[nodiscard]] static bool touches(const NodeDesc& n, const Sage2WorldOverride& o) noexcept;
 
     Generator generator_;
+    ShoreMap shore_; // of the generated ground
     core::JobSystem* jobs_{};
     ColliderSink* physics_{};
     NodeSink* sink_{};

@@ -650,7 +650,7 @@ int run_world_tour(int argc, char** argv) {
     double speed = 120.0;
     std::string shots, fx;
     double mist = 0.0, sun = 1000.0;
-    double clouds = -1.0, rain = 0.0; // below zero: the weather the engine starts with
+    double wind = -1.0, heading = 30.0, clouds = -1.0, rain = 0.0; // below zero: the weather the engine starts with
     bool plain_haze = false, clear_sky = false, runner = false, bare = false, plain_rock = false, no_bloom = false;
     std::filesystem::path captures = "captures/m8", file, biomes;
     bool direct_ground = false; // no virtual texture: every pixel works out the ground
@@ -669,6 +669,8 @@ int run_world_tour(int argc, char** argv) {
         else if (arg == "--mist" && more) mist = std::clamp(std::strtod(argv[++i], nullptr), 0.0, 1.0);
         else if (arg == "--plain-haze") plain_haze = true;
         else if (arg == "--clouds" && more) clouds = std::clamp(std::strtod(argv[++i], nullptr), 0.0, 1.0);
+        else if (arg == "--wind" && more) wind = std::clamp(std::strtod(argv[++i], nullptr), 0.0, 40.0);
+        else if (arg == "--wind-heading" && more) heading = std::clamp(std::strtod(argv[++i], nullptr), -720.0, 720.0);
         else if (arg == "--rain" && more) rain = std::clamp(std::strtod(argv[++i], nullptr), 0.0, 1.0);
         else if (arg == "--clear-sky") clear_sky = true;
         else if (arg == "--runner") runner = true;
@@ -708,9 +710,10 @@ int run_world_tour(int argc, char** argv) {
             tour.session.check(tour.session.world.settings_set(tour.session.engine, &look), "world settings");
         }
         if (!fx.empty()) sage2::window::enable_fx(tour.session, fx);
-        if (mist > 0.0 || clouds >= 0.0 || rain > 0.0) {
-            const FieldTour field{tour, tour.session, captures};
-            field.target(4.0f, static_cast<float>(rain), 14.0f, static_cast<float>(mist), static_cast<float>(clouds >= 0.0 ? clouds : 0.35));
+        if (mist > 0.0 || clouds >= 0.0 || rain > 0.0 || wind >= 0.0) {
+            FieldTour field{tour, tour.session, captures};
+            field.heading = static_cast<float>(heading);
+            field.target(static_cast<float>(wind >= 0.0 ? wind : 4.0), static_cast<float>(rain), 14.0f, static_cast<float>(mist), static_cast<float>(clouds >= 0.0 ? clouds : 0.35));
             field.advance(rain > 0.0 ? 60.0f : 0.1f);
         }
         if (plain_rock) tour.rock_relief(false);

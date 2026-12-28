@@ -1,0 +1,176 @@
+// SPDX-License-Identifier: Apache-2.0
+// M9 water, far field: the sea's surface for whoever draws it. The same model as engine/src/world/ocean.cpp, which explains
+// it and which bodies float on; what both must agree on is marked there. Positions are relative to the render origin.
+#ifndef SAGE2_WORLD_OCEAN
+#define SAGE2_WORLD_OCEAN
+static const uint kSeaSide = 128u, kSeaRates = 65u, kSeaMips = 7u;
+static const uint kSeaMipTexels = 21844u; // 128^2 + 64^2 + ... + 2^2
+
+struct SeaUniforms { // SeaUniforms in engine/src/render/ocean.hpp
+    float4 wind, swell, energy; // SeaModel in engine/src/world/ocean.hpp
+    float4 open_wind[2], open_swell[2];
+    float4 foam;
+    float4 place[3];   // of the origin within each cascade (shares), 1 / its extent, its nodes per metre
+    float4 shore;      // corner of the shore map from the origin (x, z), nodes per metre, no water is further from the sea level
+    uint4  shore_size; // nodes along x and z, the sea's clock, 1 = there is a shore map
+    float4 surf;       // share of a wave that has begun, waves per second, place of the origin in the noise (cells of 48 m)
+    uint4  surf_count; // waves begun, waves until they repeat
+    float4 draw;       // foam left from the last frame, metres where the waves begin to and do flatten into one plane
+};
+struct ShoreCell { float ground, travel, travel_x, travel_z; uint open0, open1; };
+
+float sea_smooth(float v) { v = saturate(v); return v * v * (3.0 - 2.0 * v); }
+// ---- Shared with engine/src/world/ocean.cpp, line for line ---------------------------
+uint sea_hash(int x, int z, uint seed) {
+    uint h = uint(x) * 374761393u + uint(z) * 668265263u + seed * 3266489917u;
+    h = (h ^ (h >> 13)) * 1274126177u;
+    h = (h ^ (h >> 16)) * 2654435769u;
+    return h ^ (h >> 15);
+}
+float surf_noise(float2 p, uint seed) {
+    float2 b = floor(p), f = p - b, u = f * f * (3.0 - 2.0 * f);
+    int2 c = int2(b);
+    float4 v;
+    [unroll] for (int i = 0; i < 4; ++i) v[i] = float(sea_hash((c.x + (i & 1)) & 255, (c.y + (i >> 1)) & 255, seed) & 1023u) * (1.0 / 1023.0);
+    return lerp(lerp(v.x, v.y, u.x), lerp(v.z, v.w, u.x), u.y);
+}
+struct Surf { float height, slope, crest; };
+Surf surf_wave(float turn, float tall, float shallow) {
+    float f = turn - floor(turn), front = lerp(0.34, 0.13, shallow);
+    bool rising = f < front;
+    float v = rising ? f / front : (1.0 - f) / (1.0 - front);
+    float p = v * v * (3.0 - 2.0 * v), dp = 6.0 * v * (1.0 - v) * (rising ? 1.0 / front : -1.0 / (1.0 - front));
+    Surf s; s.height = tall * p; s.slope = tall * dp; s.crest = rising ? sea_smooth(v * 2.0 - 1.0) : v;
+    return s;
+}
+// ---- End of the shared part ----------------------------------------------------------
+#endif
+
+#if defined(SEA_READER) && !defined(SAGE2_WORLD_OCEAN_READER) // the including file declares sea, sea_shore, sea_waves, sea_foam and sea_sampler
+#define SAGE2_WORLD_OCEAN_READER
+struct SeaLocal { // what the shore map says about a place
+    float ground, travel; float2 climb; // m from the sea level; s to the waterline and its change per metre
+    float3 weight;                      // of the three cascades
+    float tall;                         // of the surf, trough to crest
+};
+SeaLocal sea_local(float2 xz) {
+    SeaLocal l; l.ground = -60.0; l.travel = 0.0; l.climb = 0.0; l.weight = float3(0.0, 0.0, 1.0); l.tall = 0.0;
+    if (sea.shore_size.w == 0u) return l;
+    float2 p = clamp((xz - sea.shore.xy) * sea.shore.z, 0.0, float2(sea.shore_size.xy - 1u) - 0.001);
+    float2 b = floor(p), f = p - b;
+    uint at = uint(b.y) * sea.shore_size.x + uint(b.x);
+    float4 part = float4((1.0 - f.x) * (1.0 - f.y), f.x * (1.0 - f.y), (1.0 - f.x) * f.y, f.x * f.y);
+    float4 ground = 0.0, open0 = 0.0, open1 = 0.0;
+    [unroll] for (uint i = 0u; i < 4u; ++i) {
+        ShoreCell c = sea_shore[at + (i & 1u) + (i >> 1u) * sea.shore_size.x];
+        ground += float4(c.ground, c.travel, c.travel_x, c.travel_z) * part[i];
+        open0 += float4(uint4(c.open0, c.open0 >> 8, c.open0 >> 16, c.open0 >> 24) & 255u) * (part[i] / 255.0);
+        open1 += float4(uint4(c.open1, c.open1 >> 8, c.open1 >> 16, c.open1 >> 24) & 255u) * (part[i] / 255.0);
+    }
+    l.ground = ground.x; l.travel = ground.y; l.climb = ground.zw;
+    float wind = dot(open0, sea.open_wind[0]) + dot(open1, sea.open_wind[1]), swell = dot(open0, sea.open_swell[0]) + dot(open1, sea.open_swell[1]);
+    float depth = -l.ground;
+    l.weight.x = sea_smooth((depth - 0.5) / 13.5) * lerp(swell, wind, sea.energy.z);
+    float young = wind / (wind + (1.0 - wind) * 0.25 + 1e-6);
+    l.weight.y = sea_smooth((depth - 0.1) / 2.4) * young;
+    l.weight.z = 0.35 + 0.65 * young;
+    float height = 4.0 * sqrt(sea.energy.x * wind * wind + sea.energy.y * swell * swell);
+    float left = 0.35 * sea_smooth(height * 8.0) * (0.30 + height);
+    l.tall = min(depth > 0.0 ? left + 0.78 * depth : left * max(1.0 + depth / sea.energy.w, 0.0), 1.2 * height) * (1.0 - sea_smooth((depth - 2.0) / 10.0));
+    return l;
+}
+Surf sea_surf(float2 xz, SeaLocal l) {
+    float2 n = sea.surf.zw + xz * (1.0 / 48.0);
+    float turn = sea.surf.x + l.travel * sea.surf.y + 0.7 * surf_noise(n, 21u);
+    uint which = uint(int(sea.surf_count.x + sea.surf_count.y * 8u) + int(floor(turn))) % sea.surf_count.y;
+    Surf s = surf_wave(turn, l.tall * (0.45 + 0.75 * surf_noise(n * 2.0, 64u + which)), 1.0 - sea_smooth(-l.ground * 0.25));
+    s.height -= 0.30 * l.tall;
+    return s;
+}
+float3 sea_place(uint c, float2 xz) { return float3(sea.place[c].xy + xz * sea.place[c].z, float(c)); }
+// Height above the sea level, for a picture element of `foot` metres.
+float sea_height(float2 xz, SeaLocal l, float foot) {
+    float h = l.tall > 0.0 ? sea_surf(xz, l).height : 0.0;
+    [unroll] for (uint c = 0u; c < 3u; ++c) {
+        float lod = log2(max(foot * sea.place[c].w, 1e-3));
+        if (l.weight[c] > 0.0 && lod < 6.0) h += sea_waves.SampleLevel(sea_sampler, sea_place(c, xz), max(lod, 0.0)).x * l.weight[c];
+    }
+    return h;
+}
+struct SeaSurface {
+    float height; float2 slope; // the slope that can be seen,
+    float rough;                // and the variance of what is too fine for that
+    float white, wash;          // 0 .. 1: whitecaps, broken surf
+};
+// `along` is the direction of view on the plane: far water is seen at a glancing angle, so it is averaged over a long strip.
+SeaSurface sea_surface(float2 xz, SeaLocal l, float2 along, float foot, float longer) {
+    SeaSurface s; s.height = 0.0; s.slope = 0.0; s.rough = sea.foam.w * l.weight.z; s.white = 0.0; s.wash = 0.0;
+    float2 across = float2(-along.y, along.x);
+    [unroll] for (uint c = 0u; c < 3u; ++c) {
+        float w = l.weight[c];
+        if (w <= 0.0) continue;
+        float3 p = sea_place(c, xz);
+        float2 dx = across * (foot * sea.place[c].z), dy = along * (foot * longer * sea.place[c].z);
+        float4 a = sea_waves.SampleGrad(sea_sampler, p, dx, dy);
+        s.height += a.x * w; s.slope += a.yz * w; s.rough += max(a.w - dot(a.yz, a.yz), 0.0) * w * w;
+        s.white += sea_foam.SampleGrad(sea_sampler, p, dx, dy).y * w;
+    }
+    if (l.tall > 0.02) {
+        Surf f = sea_surf(xz, l);
+        s.height += f.height; s.slope += l.climb * (f.slope * sea.surf.y);
+        float breaks = sea_smooth((l.tall / max(-l.ground, 0.05) - 0.45) * 2.5) * saturate(l.tall * 4.0);
+        s.wash = f.crest * breaks;
+    }
+    s.white = saturate(s.white);
+    return s;
+}
+// How much sunlight the waves above gather at a point `under` metres below the surface.
+float sea_caustic(float2 xz, SeaLocal l, float under, float foot) {
+    float bend = 0.0;
+    [unroll] for (uint c = 1u; c < 3u; ++c) { // the narrow waves gather light closer to the surface
+        float blur = max(foot, under * 0.02) * sea.place[c].w;
+        bend += (sea_foam.SampleLevel(sea_sampler, sea_place(c, xz), log2(max(blur, 1.0))).x) * l.weight[c] * (c == 1u ? 1.3 : 7.0);
+    }
+    return clamp(1.0 / max(1.0 + 0.25 * min(under, 6.0) * bend, 0.22), 0.45, 3.2);
+}
+// Where a ray meets the surface before t_max; `under` = it comes from below.
+bool sea_meet(float3 ro, float3 rd, float t_max, float level, float pixel, out float t, out bool under) {
+    float reach = sea.shore_size.w != 0u ? sea.shore.w : 0.0;
+    t = 0.0; under = false;
+    float eye = ro.y - level;
+    float still = abs(rd.y) > 1e-6 ? -eye / rd.y : -1.0; // where it meets the still water
+    if (reach <= 0.0 || (still > sea.draw.z && eye > 0.0)) { t = still; under = eye < 0.0; return still > 0.0 && still < t_max; }
+    if (abs(eye) > reach) {
+        if (eye * rd.y >= 0.0) return false;
+        t = (abs(eye) - reach) / abs(rd.y);
+    }
+    float last = min(t_max, sea.draw.z);
+    if (t >= last) return false;
+    if (abs(rd.y) > 1e-6) last = min(last, (sign(rd.y) * reach - eye) / rd.y);
+    float went = t, above = 0.0, gap = 0.0;
+    float run = length(rd.xz);
+    [loop] for (int i = 0; i < 40; ++i) {
+        float3 p = ro + rd * t;
+        float flatten = 1.0 - smoothstep(sea.draw.y, sea.draw.z, t);
+        float h = flatten > 0.0 ? sea_height(p.xz, sea_local(p.xz), t * pixel) * flatten : 0.0;
+        gap = p.y - level - h;
+        if (i == 0) { under = gap < 0.0; if (abs(gap) < 1e-4) return true; }
+        else if ((gap < 0.0) != under) { // between the last two points: halve towards it
+            float a = went, b = t, ga = above, gb = gap;
+            [unroll] for (int k = 0; k < 3; ++k) {
+                float m = clamp(a + (b - a) * ga / (ga - gb), a + (b - a) * 0.05, b - (b - a) * 0.05);
+                float3 q = ro + rd * m;
+                float g = q.y - level - sea_height(q.xz, sea_local(q.xz), m * pixel) * flatten;
+                if ((g < 0.0) != under) { b = m; gb = g; } else { a = m; ga = g; }
+            }
+            t = a + (b - a) * ga / (ga - gb);
+            return true;
+        }
+        if (t >= last) break;
+        went = t; above = gap;
+        t = min(t + max(abs(gap) / (abs(rd.y) + 0.45 * run), 0.05 + t * 0.004), last);
+    }
+    if (t < last) { t = went; return gap * rd.y < 0.0; } // out of steps while skimming the crests: here is close enough
+    return abs(gap) < 0.1 && t < t_max;                  // almost along the surface
+}
+#endif

@@ -11,6 +11,7 @@
 #define CLOUD_READER
 #include "world_clouds.slangh"
 #endif
+#include "world_ocean.slangh"
 
 struct WorldUniforms {
     float4 delta_aerial;   // xyz = this origin - previous origin, w = aerial range (m)
@@ -157,6 +158,14 @@ float3 foliage_albedo(uint species, float tint, float shade, float height, bool 
 [[vk::binding(17, 1)]] Texture2D<float> cloud_shadow_map;  // sunlight left below them
 [[vk::binding(18, 1)]] Texture2D<float4> cloudy_sky;       // the sky with its clouds, by direction
 [[vk::binding(19, 1)]] Texture2D<float4> cloudy_dome;      // the same, averaged over some 40 degrees
+
+[[vk::binding(20, 1)]] ConstantBuffer<SeaUniforms> sea;      // M9 water, see world_ocean.slangh
+[[vk::binding(21, 1)]] StructuredBuffer<ShoreCell> sea_shore;
+[[vk::binding(22, 1)]] Texture2DArray<float4> sea_waves;   // by cascade: height, slopes, their squares
+[[vk::binding(23, 1)]] Texture2DArray<float4> sea_foam;    // how the surface folds (0 = at rest), whitecaps
+[[vk::binding(24, 1)]] SamplerState sea_sampler;
+#define SEA_READER
+#include "world_ocean.slangh"
 
 float2 sky_place(float3 d) { return float2(0.5 + atan2(d.z, d.x) * 0.15915494309, saturate(0.5 - asin(clamp(d.y, -1.0, 1.0)) * 0.31830988618)); }
 

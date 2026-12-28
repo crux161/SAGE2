@@ -9,11 +9,26 @@ extension, never private C++ engine headers. It adopts the engine instance into
 `QVulkanInstance` and uses `surfaceForWindow()` rather than a raw `winId()`.
 SQLite persistence/cooking and the real asset database begin in M2.
 
+## Startup
+
+The splash is on by default. Open **Preferences…** from the application menu
+on macOS or **Edit** elsewhere. Under **Startup**, clear **Show the splash
+screen when SAGE·Lab starts** and click **OK**. This takes effect at the
+next launch and leaves workspace layouts alone.
+
+The editor embeds the finished Bloodshot still
+[`SAGE-Lab-Splash.png`](../../resources/images/SAGE-Lab-Splash.png).
+It needs no external artwork, media player or sound. The version comes
+from the SAGE2 build. Device and Vulkan details appear once the graphics
+session is available. Percentages mark startup stages, with no timed hold
+before the first rendered frame. Self-tests and import reports skip the splash.
+
 ## Layout
 
 | File | Role |
 | --- | --- |
 | `main.cpp` | Main window: engine session, viewport, workspaces, undo, menus |
+| `startup.*` | Startup splash and Preferences dialog |
 | `panels.*` | Outliner, Inspector, Content Browser, Content Library, Console, Renderer stats, Sculpt shelf/tools |
 | `world_panel.*`, `world_map.cpp` | World panel (file, navigation, override brushes, settings) and the partition map with streaming statistics |
 | `world_self_test.inl` | Scripted `--m8-self-test` that drives the World workspace through its own widgets |

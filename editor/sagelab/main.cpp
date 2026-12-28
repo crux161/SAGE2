@@ -9,6 +9,7 @@
 #include "../../runtime/player/script_host.hpp"
 #endif
 #include "panels.hpp"
+#include "startup.hpp"
 #include "theme.hpp"
 #include "widgets.hpp"
 #include "world_panel.hpp"
@@ -106,6 +107,11 @@ constexpr const char* kWorkspaceNames[] = {"Layout", "Look-Dev", "Sculpt", "Worl
 constexpr int kWorkspaces = 4;
 constexpr const char* kSettingsVersion = "layout/v1";
 
+QString graphicsDescription(const Sage2GraphicsInfo& info) {
+    return QString("%1  ·  Vulkan %2.%3").arg(QString::fromUtf8(info.device_name))
+        .arg(info.api_version >> 22).arg((info.api_version >> 12) & 1023);
+}
+
 bool same(const Pose& a, const Pose& b) {
     return a.position.x == b.position.x && a.position.y == b.position.y && a.position.z == b.position.z &&
            a.rotation.x == b.rotation.x && a.rotation.y == b.rotation.y && a.rotation.z == b.rotation.z &&
@@ -120,6 +126,8 @@ public:
         : test_{test}, lookdevTest_{lookdevTest}, m2Test_{m2Test}, m3Test_{m3Test}, m4Test_{m4Test}, m5Test_{m5Test}, m6Test_{m6Test}, m7Test_{m7Test}, m8Test_{m8Test}, captures_{std::move(captures)},
           gltfPath_{std::move(gltfPath)}, hdrPath_{std::move(hdrPath)}, fontPath_{std::move(fontPath)},
           loader_{QStringLiteral(SAGE2_VULKAN_LIBRARY)} {
+        if (!automated() && !QCoreApplication::arguments().contains("--import-report"))
+            splash_ = StartupSplash::begin();
         setWindowTitle(QStringLiteral("SAGE·Lab"));
         resize(1440, 900);
         setDockOptions(AllowNestedDocks | AllowTabbedDocks | AnimatedDocks);
@@ -132,6 +140,7 @@ public:
         buildChrome();
         connectPanels();
 
+        if (splash_) splash_->advance(22, tr("Starting the engine…"));
         session_ = std::make_unique<Session>(&engine_log, this, 65536, 16384);
         if (!loader_.load()) throw std::runtime_error(loader_.errorString().toStdString());
         auto proc = loader_.resolve("vkGetInstanceProcAddr");
@@ -142,6 +151,7 @@ public:
         constexpr std::array candidates{"VK_KHR_surface", "VK_EXT_metal_surface", "VK_MVK_macos_surface",
             "VK_KHR_win32_surface", "VK_KHR_xcb_surface", "VK_KHR_xlib_surface", "VK_KHR_wayland_surface"};
         for (auto name : candidates) if (available.contains(name)) extensions.push_back(name);
+        if (splash_) splash_->advance(36, tr("Initializing Vulkan…"));
         session_->create(reinterpret_cast<std::uint64_t>(proc), extensions, test_ || lookdevTest_ || m2Test_ || m3Test_ || m4Test_ || m5Test_ || m6Test_ || m7Test_ || m8Test_ || projectTest_ || QCoreApplication::arguments().contains("--import-report"));
         instance_.setFlags(QVulkanInstance::NoDebugOutputRedirect);
         instance_.setVkInstance(reinterpret_cast<VkInstance>(session_->info().instance));
@@ -149,10 +159,16 @@ public:
         make_viewport();
         const std::string message = "SAGE·Lab connected through C11 ABI · SQLite editor AssetDB · Jolt + C# M2";
         session_->check(session_->core.log(session_->engine, SAGE2_LOG_INFO, {message.data(), static_cast<std::uint32_t>(message.size()), 0}), "C11 log");
+        if (splash_) {
+            splash_->setGraphics(graphicsDescription(session_->info()));
+            splash_->advance(58, tr("Opening the asset library…"));
+        }
         initAssetDatabase();
         connectProject();
 
+        if (splash_) splash_->advance(70, tr("Restoring the workspace…"));
         restoreLayout();
+        if (splash_) splash_->advance(78, tr("Preparing the viewport…"));
         fpsClock_.start();
         connect(&timer_, &QTimer::timeout, this, [this] { tick(); });
         timer_.start(16);
@@ -595,6 +611,7 @@ private:
         edit->addAction(icon(Glyph::Duplicate), "Duplicate", QKeySequence(Qt::CTRL | Qt::Key_D), this, [this] { duplicateSelected(); });
         edit->addAction("Rename", QKeySequence(Qt::Key_F2), this, [this] { outliner_->beginRename(); });
         edit->addAction(icon(Glyph::Trash), "Delete", QKeySequence::Delete, this, [this] { removeSelected(); });
+        addPreferences(*edit, *this);
 
         auto scene = menuBar()->addMenu("&Scene");
         scene->addAction(icon(Glyph::LookDev, theme::accentHi), "Load M1 Look-Dev Showcase", this, [this] { loadShowcaseScene(); });
@@ -3137,7 +3154,7 @@ private:
         resolution_->setText(QString("%1 × %2").arg(size.width()).arg(size.height()));
         drawPill_->set(theme::material, QString("%1 draws").arg(frame.draw_count));
         fpsLabel_->setText(fps_ > 0 ? QString("%1 fps · %2 ms").arg(fps_, 0, 'f', 0).arg(1000.0 / fps_, 0, 'f', 1) : QString());
-        device_->setText(QString("%1  ·  Vulkan %2.%3").arg(QString::fromUtf8(info.device_name)).arg(info.api_version >> 22).arg((info.api_version >> 12) & 1023));
+        device_->setText(graphicsDescription(info));
         if (!info.validation_enabled) validation_->set(theme::textFaint, "Validation off");
         else if (info.validation_errors) validation_->set(theme::error, QString("%1 validation errors").arg(info.validation_errors));
         else if (info.validation_warnings) validation_->set(theme::warning, QString("%1 validation warnings").arg(info.validation_warnings));
@@ -3247,6 +3264,7 @@ private:
             const bool unseen = automated() && !test_ && viewport_->isVisible() && !isMinimized() && (attached_ || hiddenClock_.elapsed() > 500);
             stage_ = (viewport_->isExposed() ? kSeen : 0u) | (attached_ ? kAttached : 0u);
             if (!viewport_->isExposed() && !unseen) {
+                if (splash_ && (isMinimized() || hiddenClock_.elapsed() > 2000)) splash_.reset();
                 if (attached_) {
                     Sage2GraphicsFrame frame{};
                     session_->check(session_->graphics.draw(session_->engine, 0, 0, 0, &frame), "Qt hidden suspension");
@@ -3265,6 +3283,7 @@ private:
                 snapshots();
                 if (!test_ && !showcaseBooted_) {
                     showcaseBooted_ = true;
+                    if (splash_) splash_->advance(88, tr("Loading the scene…"));
                     if (m7Test_) {
                         session_->check(session_->lighting.build_firelit_courtyard_showcase(session_->engine, 20u), "M7 Qt build firelit courtyard");
                         Sage2RenderSettings rs{};
@@ -3283,6 +3302,7 @@ private:
                         if (session_->lookdev.settings_get(session_->engine, &rs) == SAGE2_OK) renderSettings_->setSettings(rs);
                     } else if (m2Test_ || m3Test_) loadGlassDragonShowcase();
                     else loadShowcaseScene();
+                    if (splash_) splash_->advance(96, tr("Rendering the first frame…"));
                     if (const auto path = argument("--project"); !path.isEmpty()) QTimer::singleShot(0, this, [this, path] { openProject(path); });
                 }
             }
@@ -3725,6 +3745,10 @@ private:
             instance_.presentQueued(viewport_);
             if (status == SAGE2_GRAPHICS_SURFACE_LOST) { replace_viewport(); return; }
             session_->check(status, "Qt draw");
+            if (splash_ && !frame.skipped) {
+                splash_->advance(100, tr("Ready"));
+                splash_.reset();
+            }
             if (lookdevTest_ && !frame.skipped) {
                 Sage2LookDevStats st{};
                 if (session_->lookdev.stats_get(session_->engine, &st) == SAGE2_OK) lookdevFrameMs_.push_back(st.last_frame_ms);
@@ -3813,6 +3837,7 @@ private:
 #include "world_self_test.inl"
 
     void shutdown() noexcept {
+        splash_.reset();
         if (!session_) return;
         timer_.stop();
         importer_.finished={}; importer_.diagnostic={}; importer_.cancel();
@@ -3847,6 +3872,7 @@ private:
     }
 
     // State.
+    std::unique_ptr<StartupSplash> splash_;
     bool test_{}, lookdevTest_{}, m2Test_{}, m3Test_{}, m4Test_{}, m5Test_{}, m6Test_{}, m7Test_{}, m8Test_{}, attached_{}, captureRequested_{}, layoutReady_{}, showcaseBooted_{}, rightMouseHeld_{};
     bool playing_{}, hudEnabled_{};
     // Standalone project.

@@ -1996,14 +1996,18 @@ Result<void> Renderer::ensure_world_renderer() {
     s.drop_world_renderer();
     if (!s.device_features_first_instance) return s.fail("The streamed world needs drawIndirectFirstInstance", VK_ERROR_FEATURE_NOT_PRESENT, SAGE2_GRAPHICS_UNSUPPORTED);
     const render::WorldShadersSpv spv{
-        world_reset_compute, world_expand_compute, world_args_compute, world_shadow_cull_compute, world_ground_page_compute, world_field_wind_compute, world_field_marks_compute,
+        world_reset_compute, world_expand_compute, world_args_compute, world_shadow_cull_compute, world_ground_page_compute, world_field_wind_compute, world_field_marks_compute, world_fog_scatter_compute, world_fog_integrate_compute,
+        world_air_move_compute, world_air_gather_compute, world_air_solve_compute, world_air_settle_compute,
         world_shadow_vertex, world_card_vertex, world_card_fragment, world_card_shadow_vertex, world_card_shadow_fragment,
         {visbuf_clear_compute, world_visbuf_cull_pass1_compute, visbuf_prep_pass2_compute, world_visbuf_cull_pass2_compute,
          visbuf_hw_vertex, visbuf_hw_fragment, visbuf_sw_raster_compute, visbuf_hiz_compute, visbuf_shade_compute},
         {world_lighting_gbuffer_compute, world_lighting_eval_compute,
-         world_lighting_svgf_temporal_compute, world_lighting_svgf_atrous_compute, lighting_taa_compute}};
+         world_lighting_svgf_temporal_compute, world_lighting_svgf_atrous_compute, lighting_taa_compute},
+        {bloom_take_compute, bloom_shrink_compute, bloom_grow_compute, bloom_give_compute},
+        {world_cloud_shape_compute, world_cloud_detail_compute, world_cloud_shadow_compute, world_cloud_sky_compute, world_cloud_dome_compute, world_cloud_view_compute},
+        {world_sea_rows_compute, world_sea_columns_compute, world_sea_surface_compute, world_sea_slopes_compute, world_sea_texels_compute}};
     auto next = std::make_unique<render::WorldRenderer>();
-    if (!next->initialize(s.device, &s.d, s.allocator, s.pipeline_cache, spv, s.world->jobs(), budget))
+    if (!next->initialize(s.device, &s.d, s.allocator, s.pipeline_cache, spv, s.world->jobs(), budget, kAtmoSkyWidth, kAtmoSkyHeight))
         return s.fail("initialize M8 world renderer");
     s.world_renderer = std::move(next);
     s.world->set_sink(s.world_renderer.get());
@@ -3003,6 +3007,7 @@ Result<void> Renderer::draw_visbuf(Assets& assets, Scene& scene, std::uint32_t i
         render::WorldRenderer::Frame wf{};
         wf.world = s.world; wf.fields = s.fields; wf.lights = s.lighting.lights(); wf.camera = &cam; wf.look = &s.world_look; wf.lighting = &light; wf.scene = world_meshes;
         wf.staging = &s.staging_ring; wf.serial = s.submission_serial + 1u; wf.width = rw; wf.height = rh; wf.exposure_ev = exposure;
+        wf.bloom_gain = s.post_settings.bloom_intensity; wf.bloom_knee = s.post_settings.bloom_threshold;
         wf.post = post_id; wf.sky = atmo_sky_id; wf.aerial = atmo_aerial_id;
         wf.post_view = s.post_view; wf.sky_view = s.atmo_sky_view; wf.aerial_view = s.atmo_aerial_view; wf.sampler = s.atmo_clamp_sampler;
         vbr = s.world_renderer->record(rg, wf);

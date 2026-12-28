@@ -627,6 +627,8 @@ internal static unsafe class Program {
         Emit("offset.Sage2WeatherTarget.rain", (ulong)((byte*)&vWeatherTarget.rain - (byte*)&vWeatherTarget));
         Emit("offset.Sage2WeatherTarget.temperature_c", (ulong)((byte*)&vWeatherTarget.temperature_c - (byte*)&vWeatherTarget));
         Emit("offset.Sage2WeatherTarget.transition_s", (ulong)((byte*)&vWeatherTarget.transition_s - (byte*)&vWeatherTarget));
+        Emit("offset.Sage2WeatherTarget.mist", (ulong)((byte*)&vWeatherTarget.mist - (byte*)&vWeatherTarget));
+        Emit("offset.Sage2WeatherTarget.clouds", (ulong)((byte*)&vWeatherTarget.clouds - (byte*)&vWeatherTarget));
         Emit("offset.Sage2WeatherTarget.reserved", (ulong)((byte*)&vWeatherTarget.reserved - (byte*)&vWeatherTarget));
         Emit("size.Sage2WeatherState", (ulong)sizeof(Sage2WeatherState)); Emit("align.Sage2WeatherState", Align<Sage2WeatherState>());
         Sage2WeatherState vWeatherState = default;
@@ -644,7 +646,11 @@ internal static unsafe class Program {
         Emit("offset.Sage2WeatherState.snow_depth_m", (ulong)((byte*)&vWeatherState.snow_depth_m - (byte*)&vWeatherState));
         Emit("offset.Sage2WeatherState.ice", (ulong)((byte*)&vWeatherState.ice - (byte*)&vWeatherState));
         Emit("offset.Sage2WeatherState.transition_left_s", (ulong)((byte*)&vWeatherState.transition_left_s - (byte*)&vWeatherState));
+        Emit("offset.Sage2WeatherState.mist", (ulong)((byte*)&vWeatherState.mist - (byte*)&vWeatherState));
+        Emit("offset.Sage2WeatherState.clouds", (ulong)((byte*)&vWeatherState.clouds - (byte*)&vWeatherState));
         Emit("offset.Sage2WeatherState.reserved", (ulong)((byte*)&vWeatherState.reserved - (byte*)&vWeatherState));
+        Emit("offset.Sage2WeatherState.sea_wind_x", (ulong)((byte*)&vWeatherState.sea_wind_x - (byte*)&vWeatherState));
+        Emit("offset.Sage2WeatherState.sea_wind_z", (ulong)((byte*)&vWeatherState.sea_wind_z - (byte*)&vWeatherState));
         Emit("offset.Sage2WeatherState.target", (ulong)((byte*)&vWeatherState.target - (byte*)&vWeatherState));
         Emit("size.Sage2FieldSample", (ulong)sizeof(Sage2FieldSample)); Emit("align.Sage2FieldSample", Align<Sage2FieldSample>());
         Sage2FieldSample vFieldSample = default;
@@ -668,6 +674,8 @@ internal static unsafe class Program {
         Emit("size.Sage2FieldSettings", (ulong)sizeof(Sage2FieldSettings)); Emit("align.Sage2FieldSettings", Align<Sage2FieldSettings>());
         Sage2FieldSettings vFieldSettings = default;
         Emit("offset.Sage2FieldSettings.cosmetic_fields", (ulong)((byte*)&vFieldSettings.cosmetic_fields - (byte*)&vFieldSettings));
+        Emit("offset.Sage2FieldSettings.plain_haze", (ulong)((byte*)&vFieldSettings.plain_haze - (byte*)&vFieldSettings));
+        Emit("offset.Sage2FieldSettings.clear_sky", (ulong)((byte*)&vFieldSettings.clear_sky - (byte*)&vFieldSettings));
         Emit("offset.Sage2FieldSettings.reserved", (ulong)((byte*)&vFieldSettings.reserved - (byte*)&vFieldSettings));
         Emit("size.Sage2FieldStats", (ulong)sizeof(Sage2FieldStats)); Emit("align.Sage2FieldStats", Align<Sage2FieldStats>());
         Sage2FieldStats vFieldStats = default;
@@ -697,6 +705,16 @@ internal static unsafe class Program {
         Emit("offset.Sage2FieldsApi.settings_get", (ulong)((byte*)&vFieldsApi.settings_get - (byte*)&vFieldsApi));
         Emit("offset.Sage2FieldsApi.settings_set", (ulong)((byte*)&vFieldsApi.settings_set - (byte*)&vFieldsApi));
         Emit("offset.Sage2FieldsApi.stats_get", (ulong)((byte*)&vFieldsApi.stats_get - (byte*)&vFieldsApi));
+        Emit("offset.Sage2FieldsApi.water_sample", (ulong)((byte*)&vFieldsApi.water_sample - (byte*)&vFieldsApi));
+        Emit("size.Sage2WaterSample", (ulong)sizeof(Sage2WaterSample)); Emit("align.Sage2WaterSample", Align<Sage2WaterSample>());
+        Sage2WaterSample vWaterSample = default;
+        Emit("offset.Sage2WaterSample.height", (ulong)((byte*)&vWaterSample.height - (byte*)&vWaterSample));
+        Emit("offset.Sage2WaterSample.depth_m", (ulong)((byte*)&vWaterSample.depth_m - (byte*)&vWaterSample));
+        Emit("offset.Sage2WaterSample.openness", (ulong)((byte*)&vWaterSample.openness - (byte*)&vWaterSample));
+        Emit("offset.Sage2WaterSample.normal", (ulong)((byte*)&vWaterSample.normal - (byte*)&vWaterSample));
+        Emit("offset.Sage2WaterSample.velocity", (ulong)((byte*)&vWaterSample.velocity - (byte*)&vWaterSample));
+        Emit("offset.Sage2WaterSample.water", (ulong)((byte*)&vWaterSample.water - (byte*)&vWaterSample));
+        Emit("offset.Sage2WaterSample.reserved", (ulong)((byte*)&vWaterSample.reserved - (byte*)&vWaterSample));
         Emit("constant.fields_version", FieldsAbiConstants.AbiVersion);
         Emit("size.Sage2SceneNode",(ulong)sizeof(Sage2SceneNode)); Emit("align.Sage2SceneNode",Align<Sage2SceneNode>());
         Sage2SceneNode vSage2SceneNode=default;

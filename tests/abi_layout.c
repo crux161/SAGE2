@@ -558,6 +558,8 @@ int main(void) {
     printf("offset.Sage2WeatherTarget.rain\t%zu\n", offsetof(Sage2WeatherTarget, rain));
     printf("offset.Sage2WeatherTarget.temperature_c\t%zu\n", offsetof(Sage2WeatherTarget, temperature_c));
     printf("offset.Sage2WeatherTarget.transition_s\t%zu\n", offsetof(Sage2WeatherTarget, transition_s));
+    printf("offset.Sage2WeatherTarget.mist\t%zu\n", offsetof(Sage2WeatherTarget, mist));
+    printf("offset.Sage2WeatherTarget.clouds\t%zu\n", offsetof(Sage2WeatherTarget, clouds));
     printf("offset.Sage2WeatherTarget.reserved\t%zu\n", offsetof(Sage2WeatherTarget, reserved));
     printf("size.Sage2WeatherState\t%zu\nalign.Sage2WeatherState\t%zu\n", sizeof(Sage2WeatherState), _Alignof(Sage2WeatherState));
     printf("offset.Sage2WeatherState.time_s\t%zu\n", offsetof(Sage2WeatherState, time_s));
@@ -574,7 +576,11 @@ int main(void) {
     printf("offset.Sage2WeatherState.snow_depth_m\t%zu\n", offsetof(Sage2WeatherState, snow_depth_m));
     printf("offset.Sage2WeatherState.ice\t%zu\n", offsetof(Sage2WeatherState, ice));
     printf("offset.Sage2WeatherState.transition_left_s\t%zu\n", offsetof(Sage2WeatherState, transition_left_s));
+    printf("offset.Sage2WeatherState.mist\t%zu\n", offsetof(Sage2WeatherState, mist));
+    printf("offset.Sage2WeatherState.clouds\t%zu\n", offsetof(Sage2WeatherState, clouds));
     printf("offset.Sage2WeatherState.reserved\t%zu\n", offsetof(Sage2WeatherState, reserved));
+    printf("offset.Sage2WeatherState.sea_wind_x\t%zu\n", offsetof(Sage2WeatherState, sea_wind_x));
+    printf("offset.Sage2WeatherState.sea_wind_z\t%zu\n", offsetof(Sage2WeatherState, sea_wind_z));
     printf("offset.Sage2WeatherState.target\t%zu\n", offsetof(Sage2WeatherState, target));
     printf("size.Sage2FieldSample\t%zu\nalign.Sage2FieldSample\t%zu\n", sizeof(Sage2FieldSample), _Alignof(Sage2FieldSample));
     printf("offset.Sage2FieldSample.wind\t%zu\n", offsetof(Sage2FieldSample, wind));
@@ -595,6 +601,8 @@ int main(void) {
     printf("offset.Sage2FieldImpulse.reserved\t%zu\n", offsetof(Sage2FieldImpulse, reserved));
     printf("size.Sage2FieldSettings\t%zu\nalign.Sage2FieldSettings\t%zu\n", sizeof(Sage2FieldSettings), _Alignof(Sage2FieldSettings));
     printf("offset.Sage2FieldSettings.cosmetic_fields\t%zu\n", offsetof(Sage2FieldSettings, cosmetic_fields));
+    printf("offset.Sage2FieldSettings.plain_haze\t%zu\n", offsetof(Sage2FieldSettings, plain_haze));
+    printf("offset.Sage2FieldSettings.clear_sky\t%zu\n", offsetof(Sage2FieldSettings, clear_sky));
     printf("offset.Sage2FieldSettings.reserved\t%zu\n", offsetof(Sage2FieldSettings, reserved));
     printf("size.Sage2FieldStats\t%zu\nalign.Sage2FieldStats\t%zu\n", sizeof(Sage2FieldStats), _Alignof(Sage2FieldStats));
     printf("offset.Sage2FieldStats.ticks\t%zu\n", offsetof(Sage2FieldStats, ticks));
@@ -622,6 +630,15 @@ int main(void) {
     printf("offset.Sage2FieldsApi.settings_get\t%zu\n", offsetof(Sage2FieldsApi, settings_get));
     printf("offset.Sage2FieldsApi.settings_set\t%zu\n", offsetof(Sage2FieldsApi, settings_set));
     printf("offset.Sage2FieldsApi.stats_get\t%zu\n", offsetof(Sage2FieldsApi, stats_get));
+    printf("offset.Sage2FieldsApi.water_sample\t%zu\n", offsetof(Sage2FieldsApi, water_sample));
+    printf("size.Sage2WaterSample\t%zu\nalign.Sage2WaterSample\t%zu\n", sizeof(Sage2WaterSample), _Alignof(Sage2WaterSample));
+    printf("offset.Sage2WaterSample.height\t%zu\n", offsetof(Sage2WaterSample, height));
+    printf("offset.Sage2WaterSample.depth_m\t%zu\n", offsetof(Sage2WaterSample, depth_m));
+    printf("offset.Sage2WaterSample.openness\t%zu\n", offsetof(Sage2WaterSample, openness));
+    printf("offset.Sage2WaterSample.normal\t%zu\n", offsetof(Sage2WaterSample, normal));
+    printf("offset.Sage2WaterSample.velocity\t%zu\n", offsetof(Sage2WaterSample, velocity));
+    printf("offset.Sage2WaterSample.water\t%zu\n", offsetof(Sage2WaterSample, water));
+    printf("offset.Sage2WaterSample.reserved\t%zu\n", offsetof(Sage2WaterSample, reserved));
     printf("constant.fields_version\t%u\n", SAGE2_FIELDS_ABI_VERSION);
     printf("size.Sage2SceneNode\t%zu\nalign.Sage2SceneNode\t%zu\n",sizeof(Sage2SceneNode),_Alignof(Sage2SceneNode));
     printf("offset.Sage2SceneNode.entity\t%zu\n",offsetof(Sage2SceneNode,entity));

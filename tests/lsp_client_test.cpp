@@ -141,9 +141,10 @@ int main(int argc, char** argv) {
         client.setDiagnosticDelay(5);
         client.setPolicy({10, 50, 2, 60000});
         QMap<QString, QStringList> shown;
-        int published = 0, ready = 0;
+        QMap<QString, int> published;
+        int ready = 0;
         client.diagnostics = [&](const QString& uri, const QList<LspDiagnostic>& list) {
-            ++published;
+            ++published[uri];
             shown[uri].clear();
             for (const auto& d : list) shown[uri] << QString("%1:%2 %3").arg(d.range.start.line).arg(d.range.start.character).arg(d.code);
         };
@@ -212,10 +213,11 @@ int main(int argc, char** argv) {
         client.change(a, "ALWAYS BAD");
         CHECK(wait([&] { return stale.value.has_value(); }) && stale.error.contains("changed"));
         CHECK(shows(a, (QStringList{"0:2 PUSHED", "0:7 BAD"}))); // one provider never answers; the other still counts
-        const auto quiet = published;
+        const auto quiet = published; // the last round may still be coming in for the other files
         QElapsedTimer clock;
         clock.start();
-        CHECK(wait([&] { return clock.elapsed() > 1200; }) && published <= quiet + 1); // and it is not asked for ever
+        CHECK(wait([&] { return clock.elapsed() > 1200; }) && published[a] == quiet[a]); // and it is not asked for ever
+        for (const auto& uri : published.keys()) CHECK(published[uri] <= quiet[uri] + 1);
 
         client.saved(a);
         client.close(b);

@@ -84,8 +84,7 @@ float3 wind_at(WindParams w, float3 p, float height) {
 
 // Air at a point: xyz = m/s with impulses, w = heat. Levels lie one above the other in the texture's
 // depth; sampling stays half a cell inside each, and the outer eighth of a level fades into the next.
-float4 field_air(FieldUniforms f, Texture3D<float4> air, SamplerState clamped, float3 p) {
-    float4 calm = float4(f.wind.x, 0.0, f.wind.y, 0.0);
+float4 clip_air(FieldUniforms f, Texture3D<float4> air, SamplerState clamped, float3 p, float4 calm) {
     if (f.info.y == 0u) return calm;
     static const float3 side = float3(float(kWindSide), float(kWindTall), float(kWindSide));
     float4 sum = 0.0; float left = 1.0;
@@ -99,6 +98,9 @@ float4 field_air(FieldUniforms f, Texture3D<float4> air, SamplerState clamped, f
         left -= share;
     }
     return sum + calm * left;
+}
+float4 field_air(FieldUniforms f, Texture3D<float4> air, SamplerState clamped, float3 p) {
+    return clip_air(f, air, clamped, p, float4(f.wind.x, 0.0, f.wind.y, 0.0));
 }
 // Marks on the ground: wetness, snow depth (m), scorch, press. The texture wraps, so a window can move without a copy.
 float4 field_marks(FieldUniforms f, Texture2DArray<float4> marks, SamplerState wrapped, float2 xz) {

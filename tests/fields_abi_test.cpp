@@ -24,16 +24,18 @@ int main() {
     // Only physics ticks and advance() move the weather.
     CHECK(gameplay.physics_step(one, 1.0f / 60.0f) == SAGE2_OK);
     CHECK(gameplay.physics_step(one, -1.0f) != SAGE2_OK);
+    Sage2WaterSample dry{}; const Sage2WorldPosition origin{};
+    CHECK(fields.water_sample(one, &origin, &dry) == SAGE2_OK && dry.water == 0u && dry.normal.y == 1.0f); // no world, no sea
     CHECK(fields.weather_state_get(one, &a) == SAGE2_OK && std::abs(a.time_s - 1.0 / 60.0) < 1e-6);
     CHECK(fields.weather_advance(one, 86401.0f) == SAGE2_ERROR_ARGUMENT && fields.weather_advance(one, NAN) == SAGE2_ERROR_ARGUMENT);
 
     // A replica that is given the state and the same ticks stays identical.
-    const Sage2WeatherTarget storm{22.0f, 200.0f, 0.8f, 0.7f, 1.0f, 9.0f, 8.0f, 0u};
+    const Sage2WeatherTarget storm{22.0f, 200.0f, 0.8f, 0.7f, 1.0f, 9.0f, 8.0f, 0.6f, 0.7f, 0u};
     CHECK(fields.weather_target_set(one, &storm) == SAGE2_OK && fields.weather_advance(one, 3.0f) == SAGE2_OK);
     CHECK(fields.weather_state_get(one, &a) == SAGE2_OK && fields.weather_state_set(two, &a) == SAGE2_OK);
     for (int i = 0; i < 1200; ++i) CHECK(gameplay.physics_step(one, 1.0f / 60.0f) == SAGE2_OK && gameplay.physics_step(two, 1.0f / 60.0f) == SAGE2_OK);
     CHECK(fields.weather_state_get(one, &a) == SAGE2_OK && fields.weather_state_get(two, &b) == SAGE2_OK && std::memcmp(&a, &b, sizeof a) == 0);
-    CHECK(a.wetness > 0.8f && std::abs(std::hypot(a.wind_x, a.wind_z) - 22.0f) < 1e-3f);
+    CHECK(a.wetness > 0.8f && std::abs(a.mist - 0.6f) < 1e-3f && std::abs(std::hypot(a.wind_x, a.wind_z) - 22.0f) < 1e-3f);
 
     // Bad values are refused and change nothing.
     auto bad = storm; bad.wind_speed_mps = 61.0f;
@@ -59,7 +61,11 @@ int main() {
     CHECK(fields.settings_get(one, &settings) == SAGE2_OK && settings.cosmetic_fields == 1);
     settings.cosmetic_fields = 2;
     CHECK(fields.settings_set(one, &settings) == SAGE2_ERROR_ARGUMENT);
-    settings.cosmetic_fields = 0;
+    settings.cosmetic_fields = 0; settings.plain_haze = 2;
+    CHECK(fields.settings_set(one, &settings) == SAGE2_ERROR_ARGUMENT);
+    settings.plain_haze = 1; settings.clear_sky = 2;
+    CHECK(fields.settings_set(one, &settings) == SAGE2_ERROR_ARGUMENT);
+    settings.clear_sky = 1;
     CHECK(fields.settings_set(one, &settings) == SAGE2_OK);
     CHECK(core.destroy(one) == SAGE2_OK && core.destroy(two) == SAGE2_OK);
     std::puts("fields ABI ok");

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // M9 field bus in the streamed world, included by world_tour.cpp.
-//   --m9-self-test   one meadow through calm, a blast, storm, rain and snow; tools/check_m9_player.py judges it
+//   --m9-self-test   clouds over a coast, one meadow through calm, a blast, mist, storm, rain and snow; tools/check_m9_player.py judges it
 struct FieldTour {
     Tour& tour;
     const Session& s;
@@ -9,14 +9,15 @@ struct FieldTour {
     [[nodiscard]] Sage2WeatherState weather() const { Sage2WeatherState w{}; s.check(s.fields.weather_state_get(s.engine, &w), "weather"); return w; }
     [[nodiscard]] Sage2FieldStats stats() const { Sage2FieldStats f{}; s.check(s.fields.stats_get(s.engine, &f), "field stats"); return f; }
     [[nodiscard]] Sage2FieldSample sample(const Sage2WorldPosition& p) const { Sage2FieldSample f{}; s.check(s.fields.sample(s.engine, &p, &f), "field sample"); return f; }
-    void target(float speed, float rain, float celsius) const {
-        const Sage2WeatherTarget t{speed, 25.0f, 0.7f, 0.6f, rain, celsius, 0.0f, 0u};
+    float heading{25.0f}; // where the wind blows to
+    void target(float speed, float rain, float celsius, float mist = 0.0f, float clouds = 0.0f) const {
+        const Sage2WeatherTarget t{speed, heading, 0.7f, 0.6f, rain, celsius, 0.0f, mist, clouds, 0u};
         s.check(s.fields.weather_target_set(s.engine, &t), "weather target");
     }
     void advance(float seconds) const { s.check(s.fields.weather_advance(s.engine, seconds), "advance"); }
     void impulse(const Sage2FieldImpulse& i) const { s.check(s.fields.impulses_add(s.engine, &i, 1), "impulse"); }
     void draw(int frames) const { for (int i = 0; i < frames; ++i) (void)tour.draw(); }
-    void fields(bool on) const { const Sage2FieldSettings f{on ? 1u : 0u, 0u}; s.check(s.fields.settings_set(s.engine, &f), "field settings"); }
+    void fields(bool on, bool plain_haze = false) const { const Sage2FieldSettings f{on ? 1u : 0u, plain_haze ? 1u : 0u, 0u, 0u}; s.check(s.fields.settings_set(s.engine, &f), "field settings"); }
     std::vector<std::uint8_t> shot(const char* name) const { return tour.shoot(dir / (std::string{"m9_"} + name + ".ppm")); }
     [[nodiscard]] Sage2WorldPosition ahead(double metres, double above) const {
         const double yaw = static_cast<double>(tour.yaw) * kPi / 180.0;
@@ -24,18 +25,181 @@ struct FieldTour {
         p.y = tour.sample(p.x, 5000.0, p.z).height + above;
         return p;
     }
+    void cross(bool runs = true) const { // someone runs across the view at 6 m/s, 7 m ahead
+        const double yaw = static_cast<double>(tour.yaw) * kPi / 180.0;
+        for (int i = 0; i < 128; ++i) {
+            const double side = -6.0 + i * 0.1;
+            auto body = ahead(7.0, 0.0);
+            body.x += std::cos(yaw) * side; body.z += std::sin(yaw) * side; body.y = tour.sample(body.x, 5000.0, body.z).height + 0.9;
+            if (runs) impulse({body, {static_cast<float>(std::cos(yaw)) * 6.0f, 0, static_cast<float>(std::sin(yaw)) * 6.0f}, 0, 0, 0.9f, 0, 0, 0, 0u});
+            (void)tour.draw();
+        }
+    }
 };
 double wind_gap(const Sage2Vec3& a, const Sage2Vec3& b) { return std::hypot(static_cast<double>(a.x - b.x), static_cast<double>(a.y - b.y), static_cast<double>(a.z - b.z)); }
+
+// How cliffs catch the light, and what a lantern does to the dark around it: each with the feature, without, and with it again.
+void surface_finish(const FieldTour& f, Json& j) {
+    auto& tour = f.tour;
+    const auto three = [&](const char* name, auto set, const char* pass, double seconds, Json& out) {
+        std::vector<std::uint8_t> seen[3];
+        const auto moment = f.weather();
+        for (int i = 0; i < 3; ++i) {
+            tour.session.check(tour.session.fields.weather_state_set(tour.session.engine, &moment), "weather"); // the same waves and gusts
+            set(i != 1);
+            f.draw(48);
+            tour.passes.clear();
+            for (int k = 0; k < 40; ++k) { (void)tour.draw(); (void)tour.sample_passes(); }
+            if (i < 2) { const auto& ms = tour.passes[pass]; out.num(i ? "ms_without" : "ms_with", ms.empty() ? 0.0f : percentile(ms, 0.5)); (void)f.shot((std::string{name} + (i ? "_off" : "")).c_str()); }
+            seen[i] = tour.mean(seconds);
+        }
+        float changed{}, again{};
+        (void)tour.psnr(seen[0], seen[1], &changed); (void)tour.psnr(seen[0], seen[2], &again);
+        out.num("rmse", changed); out.num("again_rmse", again);
+        return std::pair{std::move(seen[0]), std::move(seen[1])};
+    };
+    tour.place({"bay", 480.0, 6.0, 170.0, 80.0f, 26.0f, false}); // over the water, which stays below the picture
+    (void)tour.settle(25.0, 40);
+    Json rock;
+    (void)three("cliff", [&](bool on) { tour.rock_relief(on); }, "M7GBufferMotion", 0.0, rock);
+    j.raw("relief", rock.done());
+
+    Sage2WorldSettings look{}; Sage2AtmosphereSettings sky{};
+    const auto& s = tour.session;
+    s.check(s.world.settings_get(s.engine, &look), "world settings"); s.check(s.atmosphere.settings_get(s.engine, &sky), "atmosphere");
+    Sage2WorldSettings bare = look; // plants sway against the sky, which alone would pass for a difference
+    bare.foliage_density = 0.0f;
+    s.check(s.world.settings_set(s.engine, &bare), "world settings");
+    tour.hour(-2.0f);
+    tour.place({"lantern", 294.3, 22.7, 74.9, 122.0f, 2.0f, false});
+    (void)tour.settle(25.0, 40);
+    Json lamp;
+    const float gain = tour.bloom(0.0f);
+    const auto [with, without] = three("lantern", [&](bool on) { (void)tour.bloom(on ? gain : 0.0f); }, "WorldBloom", 3.0, lamp);
+    std::uint64_t white = 0, lighter = 0, darker = 0; // paper that shines; pixels around that the glow lifts, and that it dims
+    for (std::size_t i = 0; i < with.size(); i += 3) {
+        white += without[i] > 200; lighter += with[i] >= without[i] + 4; darker += with[i] + 4 <= without[i];
+    }
+    lamp.num("gain", gain); lamp.count("shining", white); lamp.count("lighter", lighter); lamp.count("darker", darker);
+    j.raw("bloom", lamp.done());
+    s.check(s.world.settings_set(s.engine, &look), "world settings"); s.check(s.atmosphere.settings_set(s.engine, &sky), "atmosphere");
+}
+
+// Clouds over the coast: none, some, a closed cover, and some that are not drawn. The view is half sky, half land.
+// The same water in a breeze, in a gale and from below, and a beach that the surf runs up.
+void sea_and_shore(const FieldTour& steady, Json& j) {
+    auto f = steady;
+    auto& tour = f.tour;
+    const auto& s = tour.session;
+    const auto before = f.weather();
+    f.heading = 290.0f; // towards the land, so that the waves come in from the open bay
+    const auto look = [&](double x, double y, double z, float yaw, float pitch) { tour.place({"sea", x, y, z, yaw, pitch, false}); (void)tour.settle(25.0, 40); };
+    const auto blow = [&](float speed) { f.target(speed, 0.0f, 14.0f, 0.0f, 0.0f); f.advance(0.1f); f.draw(90); };
+    const auto white = [&](const std::vector<std::uint8_t>& p) { // of the lower half: bright and without colour, under a blue sky
+        std::uint64_t n = 0, all = 0;
+        for (std::size_t i = p.size() / 6 * 3; i + 2 < p.size(); i += 3, ++all) { const int lo = std::min({p[i], p[i + 1], p[i + 2]}), hi = std::max({p[i], p[i + 1], p[i + 2]}); n += lo > 150 && lo * 100 > hi * 86; }
+        return static_cast<double>(n) / static_cast<double>(all);
+    };
+    const auto runs = [&] { f.draw(4); tour.passes.clear(); for (int i = 0; i < 8; ++i) { (void)tour.draw(); (void)tour.sample_passes(); } return tour.passes.contains("WorldSea"); };
+    Json c;
+    look(900.0, 7.0, 500.0, 262.0f, -8.0f); // away from the glitter of the sun
+    blow(4.0f);
+    c.raw("solved_at_sea", runs() ? "true" : "false");
+    const auto calm = f.shot("sea_calm");
+    f.draw(45);
+    float moved{}; (void)tour.psnr(calm, f.shot("sea_calm"), &moved);
+    c.num("moved_rmse", moved);
+    Sage2WaterSample water{};
+    double calm_swing = 0.0, storm_swing = 0.0;
+    const auto swing = [&] { // trough to crest over a stretch of water
+        double lo = 1e9, hi = -1e9;
+        for (int i = 0; i < 400; ++i) { const Sage2WorldPosition p{900.0 + i, 0.0, 600.0}; s.check(s.fields.water_sample(s.engine, &p, &water), "water"); lo = std::min(lo, water.height); hi = std::max(hi, water.height); }
+        return hi - lo;
+    };
+    calm_swing = swing();
+    blow(20.0f);
+    storm_swing = swing();
+    const auto storm = f.shot("sea_storm");
+    c.num("white_calm", white(calm)); c.num("white_storm", white(storm)); c.num("swing_calm", calm_swing); c.num("swing_storm", storm_swing);
+    blow(9.0f);
+    look(480.0, 2.4, 118.0, 75.0f, -6.0f);
+    (void)f.shot("sea_beach");
+    look(480.0, -2.5, 185.0, 80.0f, -5.0f);
+    const auto under = f.shot("sea_under");
+    double red = 0.0, green = 0.0;
+    for (std::size_t i = 0; i + 2 < under.size(); i += 3) { red += under[i]; green += under[i + 1]; }
+    c.num("under_red_to_green", red / std::max(green, 1.0));
+    tour.eye.y = 6000.0; // too high to see a wave
+    c.raw("solved_from_afar", runs() ? "true" : "false");
+    j.raw("sea", c.done());
+    s.check(s.fields.weather_state_set(s.engine, &before), "state");
+    f.draw(48);
+}
+
+void sky_with_clouds(const FieldTour& f, Json& j) {
+    auto& tour = f.tour;
+    const auto& s = tour.session;
+    const auto before = f.weather(); // the later steps judge mist, which drifts with the clock
+    tour.place({"coast", 900.0, 40.0, -70.0, 90.0f, 0.0f});
+    const auto cover = [&](float share) { f.target(4.0f, 0.0f, 14.0f, 0.0f, share); f.advance(0.1f); f.draw(48); };
+    const auto timed = [&](Json& out, const char* name) {
+        tour.passes.clear();
+        for (int i = 0; i < 60; ++i) { (void)tour.draw(); (void)tour.sample_passes(); }
+        out.raw(name, pass_json(tour.passes));
+    };
+    const auto light = [&](const std::vector<std::uint8_t>& p, bool land) { // average of the lowest or the highest third
+        const std::size_t third = p.size() / 9 * 3, from = land ? p.size() - third : 0;
+        double sum = 0.0;
+        for (std::size_t i = from; i < from + third; ++i) sum += p[i];
+        return sum / static_cast<double>(third);
+    };
+    Json c;
+    cover(0.0f);
+    (void)tour.settle(25.0, 60);
+    timed(c, "passes_clear");
+    const auto clear = tour.mean(1.0), again = tour.mean(1.0);
+    cover(0.45f);
+    timed(c, "passes_clouds");
+    (void)f.shot("clouds");
+    const auto some = tour.mean(1.0);
+    std::uint64_t shaded = 0, sunny = 0; // of the land, against the same picture without clouds
+    for (std::size_t i = some.size() - some.size() / 9 * 3; i + 2 < some.size(); i += 3) {
+        const int bare = clear[i] + clear[i + 1] + clear[i + 2], now = some[i] + some[i + 1] + some[i + 2];
+        shaded += now * 100 < bare * 85; sunny += now * 100 > bare * 93;
+    }
+    f.advance(60.0f); f.draw(48); // the wind carries them on
+    const auto later = tour.mean(1.0);
+    const Sage2FieldSettings hidden{1u, 0u, 1u, 0u};
+    s.check(s.fields.settings_set(s.engine, &hidden), "field settings"); f.draw(48);
+    const auto off = tour.mean(1.0);
+    f.fields(true);
+    cover(1.0f);
+    timed(c, "passes_closed");
+    (void)f.shot("overcast");
+    const auto closed = tour.mean(1.0);
+    const auto gap = [&](const char* name, const std::vector<std::uint8_t>& a, const std::vector<std::uint8_t>& b) { float rmse{}; (void)tour.psnr(a, b, &rmse); c.num(name, rmse); };
+    gap("again_rmse", clear, again); gap("clouds_rmse", clear, some); gap("drift_rmse", some, later); gap("hidden_rmse", clear, off); gap("closed_rmse", clear, closed);
+    c.num("land_clear", light(clear, true)); c.num("land_closed", light(closed, true)); c.num("sky_clear", light(clear, false)); c.num("sky_closed", light(closed, false));
+    const auto land = static_cast<double>(some.size() / 9);
+    c.num("land_shaded", static_cast<double>(shaded) / land); c.num("land_sunny", static_cast<double>(sunny) / land);
+    j.raw("clouds", c.done());
+    s.check(s.fields.weather_state_set(s.engine, &before), "state");
+    f.draw(48);
+}
 
 void field_self_test(Tour& tour, const std::filesystem::path& dir) {
     FieldTour f{tour, tour.session, dir};
     const auto& s = tour.session;
     std::filesystem::create_directories(dir);
     const auto start = Clock::now();
+    Json j;
+    f.target(4.0f, 0.0f, 14.0f); f.advance(0.1f); // a clear sky until the clouds have their turn
+    surface_finish(f, j);
+    sky_with_clouds(f, j);
+    sea_and_shore(f, j);
     const Station meadow{"meadow", 900.0, 2.6, -70.0, 30.0f, -9.0f};
     tour.place(meadow);
     (void)tour.settle(25.0, 40);
-    Json j;
 
     // 1. The clipmap at the camera against the authoritative wind, while the camera moves and the weather blows.
     f.target(14.0f, 0.0f, 14.0f);
@@ -102,12 +266,54 @@ void field_self_test(Tour& tour, const std::filesystem::path& dir) {
       b.raw("weather_unchanged", std::memcmp(&state_before, &held, sizeof state_before) == 0 && std::memcmp(&feel_before, &feel_after, sizeof feel_before) == 0 ? "true" : "false");
       j.raw("blast", b.done()); }
 
-    // 5. Rain, long enough for puddles.
+    // 5. Mist, and a blast in it. Every picture starts from the same weather, so that only the blast differs.
+    Sage2WorldSettings grown{}, bare{};
+    s.check(s.world.settings_get(s.engine, &grown), "world settings");
+    bare = grown; bare.foliage_density = 0.0f; // plants sway from one picture to the next, which hides what the haze does
+    s.check(s.world.settings_set(s.engine, &bare), "bare world");
+    f.fields(true, true);
+    (void)tour.settle(20.0, 64, 1.0);
+    const auto plain = tour.mean(), plain_again = tour.mean();
+    f.fields(true); f.draw(64);
+    const auto volume = tour.mean();
+    s.check(s.world.settings_set(s.engine, &grown), "grown world");
+    (void)tour.settle(20.0, 32, 1.0);
+    f.target(3.0f, 0.0f, 14.0f, 0.5f); f.advance(1.0f); f.draw(60);
+    const auto misty = f.weather();
+    const auto still = [&](const char* name, bool blast) {
+        s.check(s.fields.weather_state_set(s.engine, &misty), "state");
+        if (blast) f.impulse({f.ahead(9.0, 0.6), {0, 0, 0}, 45.0f, 14.0f, 16.0f, 0.5f, 1.0f, 0.0f, 0u});
+        f.draw(32); // whole rounds of the picture's jitter
+        return f.shot(name);
+    };
+    const auto whole = still("mist", false), parted = still("mist_parted", true);
+    f.draw(600);
+    const auto closed = still("mist_closed", false);
+    // The wake of someone running, again without plants: they sway in it too, which alone would pass for a wake.
+    s.check(s.world.settings_set(s.engine, &bare), "bare world");
+    (void)tour.settle(20.0, 64, 1.0);
+    const auto crossing = [&](const char* name, bool runs) {
+        s.check(s.fields.weather_state_set(s.engine, &misty), "state");
+        f.cross(runs);
+        return f.shot(name);
+    };
+    f.draw(300);
+    const auto alone = crossing("mist_alone", false), again = crossing("mist_again", false), wake = crossing("mist_wake", true);
+    s.check(s.world.settings_set(s.engine, &grown), "grown world");
+    (void)tour.settle(20.0, 32, 1.0);
+    tour.passes.clear();
+    for (int i = 0; i < 60; ++i) { (void)tour.draw(); (void)tour.sample_passes(); }
+    { Json m; float e{}; (void)tour.psnr(alone, wake, &e); m.num("wake_rmse", e); (void)tour.psnr(alone, again, &e); m.num("no_wake_rmse", e); float a{}, b{}, c{}, d{}; (void)tour.psnr(whole, parted, &a); (void)tour.psnr(whole, closed, &b); (void)tour.psnr(volume, plain, &c); (void)tour.psnr(plain_again, plain, &d);
+      float veil{}; (void)tour.psnr(calm, whole, &veil);
+      m.num("mist", f.weather().mist); m.num("veil_rmse", veil); m.num("parted_rmse", a); m.num("closed_rmse", b); m.num("volume_against_plain_haze_rmse", c); m.num("plain_haze_again_rmse", d); m.raw("passes", pass_json(tour.passes)); j.raw("mist", m.done()); }
+    f.target(4.0f, 0.0f, 14.0f); f.advance(1.0f);
+
+    // 6. Rain, long enough for puddles.
     f.target(9.0f, 1.0f, 12.0f); f.advance(180.0f); f.draw(1200); // the marks follow in some seconds
     (void)f.shot("rain");
     { const auto w = f.weather(); const auto p = f.stats(); Json r; r.num("wetness", w.wetness); r.num("standing_water", w.standing_water); r.num("probe_wetness", p.probe_wetness); r.num("friction", f.sample(tour.eye).friction_scale); j.raw("rain", r.done()); }
 
-    // 6. Snow, and a trail trodden through it. The camera leaves and returns: cells that were out of the window start from the weather.
+    // 7. Snow, and a trail trodden through it. The camera leaves and returns: cells that were out of the window start from the weather.
     f.target(6.0f, 1.0f, -8.0f); f.advance(1500.0f);
     tour.eye.x += 3000.0; (void)tour.draw(); tour.place(meadow);
     (void)tour.settle(20.0, 60, 1.0);

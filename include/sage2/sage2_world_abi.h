@@ -63,7 +63,8 @@ typedef struct Sage2WorldSettings {
     uint32_t vram_page_budget;       /* 64 KiB pages reserved for streamed nodes */
     uint32_t biome_atmosphere;       /* 1 = blend sky, haze and grade per biome */
     uint32_t terrain_sun_shadows;    /* long-range heightfield shadows (both RT modes) */
-    uint32_t terrain_direct;         /* 1 = shade the ground from scratch in every pixel, 0 = from cached pages */
+    uint32_t terrain_direct;         /* bits: 1 = shade the ground from scratch in every pixel, not from cached pages;
+                                        2 = rock faces without relief, to compare */
 } Sage2WorldSettings;
 
 typedef struct Sage2WorldStats {

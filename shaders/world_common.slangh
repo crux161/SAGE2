@@ -6,6 +6,12 @@
 #ifndef SAGE2_WORLD_COMMON
 #define SAGE2_WORLD_COMMON
 #include "world_fields.slangh"
+#include "world_fog.slangh"
+#ifndef SAGE2_WORLD_CLOUDS
+#define CLOUD_READER
+#include "world_clouds.slangh"
+#endif
+#include "world_ocean.slangh"
 
 struct WorldUniforms {
     float4 delta_aerial;   // xyz = this origin - previous origin, w = aerial range (m)
@@ -18,7 +24,10 @@ struct WorldUniforms {
     float4 biome;          // coast, forest, mountain, city at the camera
     float4 fog;            // height fog: density (1/m), 1 / falloff height, base height (y)
     int4   ground[9];      // per ground page level: xy = this origin's page modulo 32, zw = the camera's page from this origin
-    float4 ground_info;    // x = level bias, y = frame, z = 1 to use the pages
+    float4 ground_info;    // x = level bias, y = frame, z = 1 to use the pages, w = relief of rock faces
+    float4 fog_volume;     // depth where its layers begin to grow, where it ends, log(end / begin), 1 = use it
+    float4 cloud_layer;    // y of the lower and upper side, light left far away, 1 = there are clouds
+    float4 cloud_shadow;   // corner of the shadow map on the lower side (x, z), 1 / its extent, share of the sky covered
 };
 
 struct WorldCard {
@@ -52,6 +61,23 @@ float wnoise(float2 p, int cells_per_256) {
 float wfbm(float2 p, int cells) {
     return wnoise(p, cells) * 0.5 + wnoise(p + 37.0, cells * 2) * 0.27 + wnoise(p + 91.0, cells * 4) * 0.15 + wnoise(p + 13.0, cells * 8) * 0.08;
 }
+// The same noise with its change per metre along x and y: (value, d/dx, d/dy).
+float3 wnoise_sloped(float2 p, int cells_per_256) {
+    float scale = float(cells_per_256) * (1.0 / 256.0);
+    p *= scale;
+    float2 i = floor(p), f = p - i, u = f * f * (3.0 - 2.0 * f), du = 6.0 * f * (1.0 - f) * scale;
+    int2 c = int2(i);
+    float a = wfrac_hash(c, cells_per_256), b = wfrac_hash(c + int2(1, 0), cells_per_256);
+    float d = wfrac_hash(c + int2(0, 1), cells_per_256), e = wfrac_hash(c + int2(1, 1), cells_per_256);
+    return float3(lerp(lerp(a, b, u.x), lerp(d, e, u.x), u.y), lerp(b - a, e - d, u.y) * du.x, lerp(d - a, e - b, u.x) * du.y);
+}
+float3 wfbm_sloped(float2 p, int cells) {
+    return wnoise_sloped(p, cells) * 0.5 + wnoise_sloped(p + 37.0, cells * 2) * 0.27 + wnoise_sloped(p + 91.0, cells * 4) * 0.15 + wnoise_sloped(p + 13.0, cells * 8) * 0.08;
+}
+
+// Paper with a flame behind it shines by itself. The G-buffer has the strength in place of the puddle, below zero;
+// the colour is the paper's own times this.
+static const float3 kFlame = float3(1.28, 0.80, 0.42);
 
 // Cards turn about the vertical axis; two baked elevations cover ground and air.
 void card_basis(float3 to_eye, out float3 right, out float3 up, out float3 facing, out uint row) {
@@ -127,6 +153,41 @@ float3 foliage_albedo(uint species, float tint, float shade, float height, bool 
 [[vk::binding(12, 1)]] ConstantBuffer<FieldUniforms> fields; // M9 field bus
 [[vk::binding(13, 1)]] Texture2DArray<float4> field_marks_map;
 [[vk::binding(14, 1)]] SamplerState field_marks_sampler;
+[[vk::binding(15, 1)]] Texture3D<float4> fog_sums; // M9 fog volume, see world_fog.slangh
+[[vk::binding(16, 1)]] Texture2D<float4> cloud_view;       // M9 clouds of the picture: light, and what is still seen behind them
+[[vk::binding(17, 1)]] Texture2D<float> cloud_shadow_map;  // sunlight left below them
+[[vk::binding(18, 1)]] Texture2D<float4> cloudy_sky;       // the sky with its clouds, by direction
+[[vk::binding(19, 1)]] Texture2D<float4> cloudy_dome;      // the same, averaged over some 40 degrees
+
+[[vk::binding(20, 1)]] ConstantBuffer<SeaUniforms> sea;      // M9 water, see world_ocean.slangh
+[[vk::binding(21, 1)]] StructuredBuffer<ShoreCell> sea_shore;
+[[vk::binding(22, 1)]] Texture2DArray<float4> sea_waves;   // by cascade: height, slopes, their squares
+[[vk::binding(23, 1)]] Texture2DArray<float4> sea_foam;    // how the surface folds (0 = at rest), whitecaps
+[[vk::binding(24, 1)]] SamplerState sea_sampler;
+#define SEA_READER
+#include "world_ocean.slangh"
+
+float2 sky_place(float3 d) { return float2(0.5 + atan2(d.z, d.x) * 0.15915494309, saturate(0.5 - asin(clamp(d.y, -1.0, 1.0)) * 0.31830988618)); }
+
+// Sunlight left at a point, l towards the sun.
+float cloud_shadow(float3 p, float3 l) {
+    if (ws.cloud_layer.w < 0.5 || p.y >= ws.cloud_layer.y) return 1.0;
+    l = normalize(float3(l.x, max(l.y, 0.10), l.z)); // cloud_sun() in world_clouds.slangh
+    float2 uv = (p.xz + l.xz * ((ws.cloud_layer.x - p.y) / l.y) - ws.cloud_shadow.xy) * ws.cloud_shadow.z;
+    float2 edge = min(uv, 1.0 - uv);
+    float left = lerp(ws.cloud_layer.z, cloud_shadow_map.SampleLevel(ground_sampler, uv, 0.0), saturate(min(edge.x, edge.y) * 12.0));
+    return p.y <= ws.cloud_layer.x ? left : lerp(left, 1.0, (p.y - ws.cloud_layer.x) / (ws.cloud_layer.y - ws.cloud_layer.x));
+}
+// The clouds between the eye and a point: only from above or inside the layer, or for ground that reaches into it.
+float4 clouds_before(float3 eye, float3 p, float2 uv, SamplerState clamped) {
+    float lo = ws.cloud_layer.x, hi = ws.cloud_layer.y;
+    if (ws.cloud_layer.w < 0.5 || max(eye.y, p.y) <= lo) return float4(0.0, 0.0, 0.0, 1.0);
+    float a = clamp(eye.y, lo, hi), b = clamp(p.y, lo, hi);
+    float share = saturate(abs(b - a) / max(p.y < eye.y ? a - lo : hi - a, 1.0));
+    float4 c = cloud_view.SampleLevel(clamped, uv, 0.0);
+    float left = pow(max(c.a, 1e-4), share);
+    return float4(c.rgb * (c.a < 0.999 ? (1.0 - left) / (1.0 - c.a) : share), left);
+}
 
 static const float kSurfTexel[3] = { 1.0, 4.0, 16.0 };
 

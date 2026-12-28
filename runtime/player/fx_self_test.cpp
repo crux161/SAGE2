@@ -570,6 +570,8 @@ struct Test {
         view = {"sky", 330.0, 200.0, 100.0f, 38.0f};
         eye = {330.0, 220.0, 75.0};
         lens_deg = 14.0f; // a slow gradient, where steps are wide enough to see
+        const Sage2FieldSettings no_clouds{1u, 0u, 1u, 0u};
+        ses.check(ses.fields.settings_set(engine, &no_clouds), "clear sky");
         for (int i = 0; i < 60; ++i) (void)s.draw();
         const double undithered = s.shoot("fx_world_sky_undithered").contours();
         still_air(true);

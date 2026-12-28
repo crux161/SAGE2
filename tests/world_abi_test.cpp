@@ -206,6 +206,68 @@ int main(int argc, char** argv) {
         ok(world.sample_surface(engine, &head, &under), "ground after return");
         check(std::abs(later.position.y - under.height - 0.25) < 0.35, "and rests on the ground again after the return");
     }
+    // M9: on the sea a crate and a raft float with the waves, and a stone sinks.
+    {
+        Sage2FieldsApi fields{};
+        ok(sage2_get_fields_api(SAGE2_FIELDS_ABI_VERSION, sizeof fields, &fields), "fields API");
+        Sage2WeatherState calm{};
+        ok(fields.weather_state_get(engine, &calm), "weather");
+        auto rough = calm; rough.sea_wind_x = 0.0f; rough.sea_wind_z = -9.0f;
+        ok(fields.weather_state_set(engine, &rough), "a rough sea");
+        Sage2WaterSample water{}, again{};
+        ok(fields.water_sample(engine, &ground, &water), "water on the road");
+        check(water.water == 0 && water.depth_m <= 0.0f, "the road is dry");
+        const Sage2WorldPosition nowhere{NAN, 0, 0};
+        check(fields.water_sample(engine, &nowhere, &water) == SAGE2_ERROR_ARGUMENT && fields.water_sample(engine, &ground, nullptr) == SAGE2_ERROR_ARGUMENT, "bad questions are refused");
+        for (const bool far : {false, true}) { // near the road the bed is solid; further out only the water carries anything
+            Sage2WorldPosition deep{}; float best = 0;
+            for (double x = far ? -2000 : 0; x < (far ? -1000 : 3000); x += 50) for (double z = far ? 2000 : 200; z < (far ? 3000 : 1000); z += 50) {
+                const Sage2WorldPosition p{x, 0, z};
+                ok(fields.water_sample(engine, &p, &water), "water");
+                if (water.depth_m > 12.0f && water.openness > best) { best = water.openness; deep = {x, water.height, z}; }
+            }
+            check(best > 0.5f, "there is open water");
+            const Sage2WorldPosition over{deep.x, deep.y + 6.0, deep.z};
+            ok(world.camera_set(engine, &over, &lens), "to the sea");
+            settle();
+            struct Thing { Sage2Entity id; Sage2Vec3 half; float mass; double off, most; } things[3] = {{{}, {0.4f, 0.4f, 0.4f}, 256.0f, 0, 0}, {{}, {2.0f, 0.3f, 2.0f}, 2880.0f, 0, 0}, {{}, {0.3f, 0.3f, 0.3f}, 560.0f, 0, 0}};
+            for (int i = 0; i < 3; ++i) {
+                ok(core.entity_create(engine, &things[i].id), "thing");
+                Sage2WorldTransform put{}; put.position = {deep.x + i * 8.0, deep.y + 1.5, deep.z}; put.rotation.w = 1.0f; put.scale = {1, 1, 1};
+                ok(world.entity_transform_set(engine, things[i].id, &put), "place thing");
+                Sage2PhysicsBodyDesc b{};
+                b.shape_type = SAGE2_SHAPE_BOX; b.motion_type = SAGE2_MOTION_DYNAMIC; b.half_extents = things[i].half; b.mass = things[i].mass; b.friction = 0.5f;
+                ok(gp.physics_body_add(engine, things[i].id, &b), "thing body");
+            }
+            double low = 1e9, high = -1e9;
+            double bed = 0; // y
+            for (int i = 0; i < 1800; ++i) {
+                ok(gp.physics_step(engine, 1.0f / 60.0f), "float");
+                if (i < 300) continue;
+                for (auto& t : things) {
+                    Sage2WorldTransform now{};
+                    ok(world.entity_transform_get(engine, t.id, &now), "thing position");
+                    ok(fields.water_sample(engine, &now.position, &water), "water at the thing");
+                    const double off = now.position.y - water.height;
+                    if (&t == &things[2]) { t.off = now.position.y; const Sage2WorldPosition above{now.position.x, now.position.y + 1.0, now.position.z}; if (i == 1799) { ok(world.sample_surface(engine, &above, &sample), "bed"); bed = sample.height; } continue; }
+                    t.off += off / 1500.0; t.most = std::max(t.most, std::abs(off));
+                    if (&t == things) { low = std::min(low, now.position.y); high = std::max(high, now.position.y); }
+                }
+            }
+            std::printf("sea at %.0f, %.0f, open %.2f; crate %+.3f m from the surface (at most %.2f), riding %.2f m up and down; raft %+.3f (%.2f); stone %.2f m above the bed at %.1f m\n",
+                        deep.x, deep.z, static_cast<double>(best), things[0].off, things[0].most, high - low, things[1].off, things[1].most, things[2].off - bed, bed);
+            check(std::abs(things[0].off - 0.01) < 0.10 && things[0].most < 0.6, "the crate floats with half of it under water");
+            check(std::abs(things[1].off - 0.124) < 0.12 && things[1].most < 0.8, "the raft floats higher");
+            check(high - low > 0.3, "the waves lift the crate");
+            check(things[2].off - bed > 0.1 && things[2].off - bed < (far ? 4.0 : 0.7), "the stone sinks to the bed and stays there");
+            ok(fields.water_sample(engine, &deep, &water), "water once"); ok(fields.water_sample(engine, &deep, &again), "water twice");
+            check(std::memcmp(&water, &again, sizeof water) == 0, "the same answer twice");
+            for (auto& t : things) { ok(gp.physics_body_remove(engine, t.id), "remove thing"); ok(core.entity_destroy(engine, t.id), "destroy thing"); }
+        }
+        ok(fields.weather_state_set(engine, &calm), "calm again");
+        ok(world.camera_set(engine, &eye, &lens), "back to the road");
+        settle();
+    }
     // The road can be crossed: a ball dropped over a bridge deck stays on it.
     {
         double best = 0; Sage2WorldPosition deck{};

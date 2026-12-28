@@ -43,6 +43,7 @@ using OverrideSet = std::vector<Override>;
 
 // Prop meshes known to both the generator (placement) and renderer (geometry).
 enum PropMesh : std::uint32_t {
+    // The lanterns' numbers are also in shaders/lighting_gbuffer.slang.
     kPropRoof, kPropPillar, kPropWall, kPropBridge, kPropLantern, kPropPier,
     kPropRockA, kPropRockB, kPropRockC, kPropPlatform, kPropFacade,
     kPropParapet, kPropGate, kPropShrine, kPropFinial,

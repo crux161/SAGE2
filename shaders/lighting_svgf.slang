@@ -111,7 +111,8 @@ void svgf_temporal_main(uint3 tid : SV_DispatchThreadID) {
     float alpha = max(ubo.params1.z, 1.0 / hlen);
 
     float3 out_d = lerp(hd.rgb, rd.rgb, alpha);
-    float3 out_s = lerp(hs.rgb, rs.rgb, max(alpha, 0.22)); // Specular reacts faster to reduce reflection lag
+    bool water = dot(wn.xyz, wn.xyz) < 0.5; // its waves move on, so what was reflected here a moment ago is wrong now
+    float3 out_s = lerp(hs.rgb, rs.rgb, max(alpha, water ? 0.6 : 0.22)); // Specular reacts faster to reduce reflection lag
     float m1 = lerp(hm.x, l_cur, alpha);
     float m2 = lerp(hm.y, l_cur * l_cur, alpha);
     float var = max(0.0, m2 - m1 * m1);
@@ -171,13 +172,32 @@ float fog_depth(float height, float dir_y, float distance) { // height_fog_depth
     return ws.fog.x * distance * mean;
 }
 // Haze takes the colour of the sky at the horizon behind it, so distance and sky meet without a seam.
-float3 apply_height_fog(float3 color, float3 dir, float distance) {
-    if (ws.fog.x <= 0.0) return color;
-    float3 behind = sample_sky_a(normalize(float3(dir.x, max(dir.y, 0.0) + 0.03, dir.z)));
+float3 apply_height_fog(float3 color, float3 dir, float from, float distance) {
+    if (ws.fog.x <= 0.0 || distance <= from) return color;
+    // Of the clear sky: single clouds at the horizon would leave streaks.
+    float3 behind = cloud_grey(sample_sky_a(normalize(float3(dir.x, max(dir.y, 0.0) + 0.03, dir.z))), ws.cloud_shadow.w);
     float toward = saturate(dot(dir, normalize(ubo.sun_dir_intensity.xyz)));
-    float3 lit = min(behind, 6.0) + ws.sun_color.rgb * 0.02 * pow(toward, 8.0);
-    float t = exp(-fog_depth(ubo.cam_pos_time.y, dir.y, distance));
+    float3 lit = min(behind, 6.0) + ws.sun_color.rgb * (0.02 * ws.cloud_layer.z) * pow(toward, 8.0);
+    float t = exp(-fog_depth(ubo.cam_pos_time.y + dir.y * from, dir.y, distance - from));
     return color * t + lit * (1.0 - t);
+}
+// Below the surface everything drowns in the colour of the water.
+float3 apply_water(float3 color, float3 dir, float distance) {
+    float3 eye = ubo.cam_pos_time.xyz;
+    if (sea.shore_size.w == 0u || eye.y > ws.sea.x + sea.shore.w || eye.y > ws.sea.x + sea_height(eye.xz, sea_local(eye.xz), 0.05)) return color;
+    float3 left = exp(-float3(0.300, 0.070, 0.052) * distance), sun = normalize(ubo.sun_dir_intensity.xyz);
+    float down = max(ws.sea.x - eye.y, 0.0);
+    float3 light = (ws.sun_color.rgb * max(sun.y, 0.0) * ws.cloud_layer.z + 1.2) * float3(0.010, 0.070, 0.085) * (0.6 + 0.4 * dir.y) * exp(-float3(0.300, 0.070, 0.052) * down);
+    return color * left + light * (1.0 - left);
+}
+// The volume near the camera, plain haze from its far end on.
+float3 apply_fog(float3 color, float3 dir, float2 uv, float distance) {
+    if (ws.fog_volume.w < 0.5) return apply_height_fog(color, dir, 0.0, distance);
+    float along = max(dot(dir, -ubo.view_r[2].xyz), 0.05);
+    color = apply_height_fog(color, dir, ws.fog_volume.y / along, distance);
+    FogDepth d; d.begin = ws.fog_volume.x; d.end = ws.fog_volume.y; d.ratio = ws.fog_volume.z;
+    float4 between = fog_between(fog_sums, a_sampler, d, uv, distance * along);
+    return color * (1.0 - between.a) + between.rgb;
 }
 #endif
 
@@ -234,7 +254,7 @@ void svgf_atrous_main(uint3 tid : SV_DispatchThreadID) {
                 float wz = exp(-abs(z0 - qw.w) / max(0.15 * z0, 0.25) * 1.5);
                 float wl = exp(-abs(l0 - luma(qd.rgb)) / sig);
                 float wd = kw * wn * wz * wl;
-                float ws = kw * wn * wz * exp(-abs(c_nrm.w - qn.w) * 12.0);
+                float ws = kw * (c_alb.a < -0.1 && c_alb.a > -0.5 ? pow(wn, 24.0) : wn) * wz * exp(-abs(c_nrm.w - qn.w) * 12.0); // reflections in water follow every ripple
                 acc_d += qd.rgb * wd; ws_d += wd;
                 acc_s += qs.rgb * ws; ws_s += ws;
             }
@@ -258,11 +278,12 @@ void svgf_atrous_main(uint3 tid : SV_DispatchThreadID) {
         float sun_cos = dot(ray_d, normalize(ubo.sun_dir_intensity.xyz));
 #ifdef SAGE2_WORLD
         sky = min(sky, 12.0) + ws.sun_color.rgb * (smoothstep(0.99992, 0.99996, sun_cos) * 6.0 + pow(saturate(sun_cos), 1400.0) * 0.35);
+        if (ws.cloud_layer.w > 0.5) { float4 c = cloud_view.SampleLevel(a_sampler, uv, 0.0); sky = sky * c.a + c.rgb; }
 #else
         if (sun_cos > 0.9994) sky += float3(1.0, 0.78, 0.45) * 16.0;
 #endif
 #ifdef SAGE2_WORLD
-        sky = apply_height_fog(sky, ray_d, kFogReach);
+        sky = apply_water(apply_fog(sky, ray_d, uv, kFogReach), ray_d, kFogReach);
 #endif
         if (dbg == 5u) sky = float3(0.05, 0.05, 0.08);
         a_out_lit[tid.xy] = float4(sky, 0.0);
@@ -273,14 +294,19 @@ void svgf_atrous_main(uint3 tid : SV_DispatchThreadID) {
     if (dbg == 0u) {
         // Re-modulate denoised diffuse irradiance by crisp full-res G-Buffer albedo + add denoised specular!
         out_col = f_diff * c_alb.rgb + f_spec;
+#ifdef SAGE2_WORLD
+        out_col += c_alb.rgb * kFlame * (max(-c_mot.w, 0.0) * ubo.params0.y); // with the strength of all fire
+#endif
         // Apply M4 Hillaire 3D Aerial Perspective!
 #ifdef SAGE2_WORLD
         float range_t = length(c_wld.xyz - ubo.cam_pos_time.xyz) / ws.delta_aerial.w;
         float4 aerial = a_atmo_aerial.SampleLevel(a_sampler, float3(uv, saturate(range_t)), 0.0);
         aerial = lerp(float4(0.0, 0.0, 0.0, 1.0), aerial, saturate(range_t * 64.0)); // froxel 0 is not zero distance
-        out_col = out_col * aerial.a + aerial.rgb;
+        out_col = out_col * aerial.a + cloud_grey(aerial.rgb, ws.cloud_shadow.w);
         float3 to_surface = c_wld.xyz - ubo.cam_pos_time.xyz;
-        out_col = apply_height_fog(out_col, normalize(to_surface), length(to_surface));
+        float4 over = clouds_before(ubo.cam_pos_time.xyz, c_wld.xyz, uv, a_sampler);
+        out_col = apply_fog(out_col * over.a + over.rgb, normalize(to_surface), uv, length(to_surface));
+        out_col = apply_water(out_col, normalize(to_surface), length(to_surface));
 #else
         float slice_z = saturate(c_wld.w / 96.0);
         float4 aerial = a_atmo_aerial.SampleLevel(a_sampler, float3(uv, slice_z), 0.0);

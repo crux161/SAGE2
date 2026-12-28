@@ -1,0 +1,15 @@
+// SPDX-License-Identifier: Apache-2.0
+// M9 air grid: 48 x 16 x 48 m of air around the camera in cells of half a metre. It holds what differs from the
+// wind of the field bus, so undisturbed air is all zeros.
+#ifndef SAGE2_WORLD_AIR
+#define SAGE2_WORLD_AIR
+
+static const int3 kAirCells = int3(96, 32, 96);
+
+// How much of a reader's answer comes from the grid: all of it inside, none at the sides and the top. The bottom is
+// mostly underground and fades only where the land falls away beneath it. `g` is in cells.
+float air_share(float3 g) {
+    float3 e = min(g, float3(kAirCells) - g);
+    return saturate(min(min(e.x, e.z) * (1.0 / 12.0), min(g.y * 0.5, (float(kAirCells.y) - g.y) * (1.0 / 6.0))));
+}
+#endif

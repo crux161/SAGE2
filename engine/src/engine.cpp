@@ -104,6 +104,7 @@ struct Engine {
     std::unique_ptr<world::World> world;
     world::WorldPos world_camera{};
     world::FieldBus fields;             // M9; the renderer keeps a pointer to it
+    world::Sea sea;                     // M9; the surface that bodies float on
     Sage2Camera world_lens{};           // used headless; the renderer owns the live one
     std::chrono::steady_clock::time_point world_drawn{};
     Sage2InputState input{};
@@ -680,6 +681,12 @@ Sage2Result SAGE2_CDECL gp_physics_step(Sage2Engine token, float fixed_dt) noexc
         const auto ready = [](const void* user, const PrecisePosition& p) noexcept { return static_cast<const world::World*>(user)->ground_ready({p.x, p.y, p.z}); };
         // The ground is as wet as the last tick left it; the weather moves on only if the bodies did.
         engine.physics.set_ground_friction(world::friction_scale(engine.fields.weather()));
+        if (engine.world && !engine.world->shore().empty())
+            engine.physics.float_bodies(fixed_dt, world::kSeaLevel + double{engine.sea.model(engine.world->shore(), engine.fields.weather()).reach}, [](void* user, double x, double z) {
+                auto& e = *static_cast<Engine*>(user);
+                const auto p = e.sea.sample(e.world->shore(), e.fields.weather(), x, z);
+                return PhysicsWorld::WaterSurface{p.height, p.normal, p.velocity, p.depth > 0.0f};
+            }, &engine);
         auto stepped = engine.physics.step(engine.scene, fixed_dt, engine.world ? +ready : nullptr, engine.world.get());
         if (stepped) engine.fields.step(fixed_dt);
         return stepped;
@@ -1681,12 +1688,24 @@ Sage2Result SAGE2_CDECL fd_settings_get(Sage2Engine token, Sage2FieldSettings* o
     return access(token, [&](Engine& engine) -> Result<void> { *out = engine.fields.settings(); return {}; });
 }
 Sage2Result SAGE2_CDECL fd_settings_set(Sage2Engine token, const Sage2FieldSettings* value) noexcept {
-    if (!value || value->cosmetic_fields > 1u || value->reserved) return SAGE2_ERROR_ARGUMENT;
+    if (!value || value->cosmetic_fields > 1u || value->plain_haze > 1u || value->clear_sky > 1u || value->reserved != 0u) return SAGE2_ERROR_ARGUMENT;
     return access(token, [&](Engine& engine) -> Result<void> { engine.fields.set_settings(*value); return {}; });
 }
 Sage2Result SAGE2_CDECL fd_stats_get(Sage2Engine token, Sage2FieldStats* out) noexcept {
     if (!out) return SAGE2_ERROR_ARGUMENT;
     return access(token, [&](Engine& engine) -> Result<void> { *out = engine.fields.stats(); return {}; });
+}
+
+Sage2Result SAGE2_CDECL fd_water_sample(Sage2Engine token, const Sage2WorldPosition* p, Sage2WaterSample* out) noexcept {
+    if (!p || !out || !(std::abs(p->x) < 1e9 && std::abs(p->y) < 1e9 && std::abs(p->z) < 1e9)) return SAGE2_ERROR_ARGUMENT;
+    return access(token, [&](Engine& engine) -> Result<void> {
+        *out = {};
+        out->normal.y = 1.0f;
+        if (!engine.world || engine.world->shore().empty()) return {};
+        const auto s = engine.sea.sample(engine.world->shore(), engine.fields.weather(), p->x, p->z);
+        *out = {s.height, s.depth, s.open, {s.normal.x, s.normal.y, s.normal.z}, {s.velocity.x, s.velocity.y, s.velocity.z}, s.depth > 0.0f ? 1u : 0u, 0u};
+        return {};
+    });
 }
 
 // ---- M8 streamed 64-bit world --------------------------------------------------
@@ -1709,6 +1728,7 @@ Sage2Result SAGE2_CDECL wd_open(Sage2Engine token, Sage2StringView path) noexcep
         if (!opened) return std::unexpected(opened.error()); // a world that was already open stays open
         engine.close_world();
         engine.world = std::move(*opened);
+        engine.sea.forget();
         const auto start = engine.world->generator().route_point(0.0);
         engine.world_camera = {start.x, start.y + 2.0, start.z};
         engine.world_drawn = std::chrono::steady_clock::now();
@@ -1995,7 +2015,7 @@ Sage2Result SAGE2_CDECL sage2_get_fields_api(uint32_t version, uint32_t size, Sa
     *output = Sage2FieldsApi{
         SAGE2_FIELDS_ABI_VERSION, sizeof(Sage2FieldsApi),
         sage2::fd_target_set, sage2::fd_state_get, sage2::fd_state_set, sage2::fd_advance, sage2::fd_sample,
-        sage2::fd_impulses_add, sage2::fd_settings_get, sage2::fd_settings_set, sage2::fd_stats_get,
+        sage2::fd_impulses_add, sage2::fd_settings_get, sage2::fd_settings_set, sage2::fd_stats_get, sage2::fd_water_sample,
     };
     return SAGE2_OK;
 }

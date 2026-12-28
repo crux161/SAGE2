@@ -27,6 +27,7 @@ struct WindParams {
 [[nodiscard]] bool valid(const Sage2WeatherTarget& t) noexcept;
 [[nodiscard]] bool valid(const Sage2WeatherState& s) noexcept;
 [[nodiscard]] bool valid(const Sage2FieldImpulse& i) noexcept;
+[[nodiscard]] float cloud_cover(const Sage2WeatherState& s) noexcept; // 0 .. 1; it does not rain from a clear sky
 [[nodiscard]] float friction_scale(const Sage2WeatherState& s) noexcept; // exactly 1 on dry ground
 void tick(Sage2WeatherState& s, float dt) noexcept;
 
@@ -50,6 +51,7 @@ public:
     void frame(float dt) noexcept;
     void expire(float dt) noexcept; // after the frame has used the sources
     [[nodiscard]] WindParams visual_wind() const noexcept { return wind_params(state_, drift_x_, drift_z_, time_); }
+    [[nodiscard]] std::array<double, 2> visual_drift() const noexcept { return {drift_x_, drift_z_}; } // metres, x and z
     [[nodiscard]] double visual_time() const noexcept { return time_; }
     [[nodiscard]] std::span<const Source> sources() const noexcept { return {sources_.data(), count_}; }
     [[nodiscard]] const Sage2FieldSettings& settings() const noexcept { return settings_; }
@@ -60,7 +62,7 @@ public:
 
 private:
     Sage2WeatherState state_{};
-    Sage2FieldSettings settings_{1u, 0u};
+    Sage2FieldSettings settings_{1u, 0u, 0u, 0u};
     Sage2FieldStats stats_{};
     std::array<Source, SAGE2_FIELDS_MAX_IMPULSES> sources_{};
     std::uint32_t count_{};

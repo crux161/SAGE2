@@ -67,10 +67,14 @@
 #include <QWindow>
 #include <algorithm>
 #include <array>
+#include <atomic>
+#include <chrono>
 #include <cmath>
+#include <cstdlib>
 #include <map>
 #include <memory>
 #include <optional>
+#include <thread>
 #include <tuple>
 
 using sage2::window::Session;
@@ -152,8 +156,13 @@ public:
         fpsClock_.start();
         connect(&timer_, &QTimer::timeout, this, [this] { tick(); });
         timer_.start(16);
+        if (automated()) watch();
     }
-    ~Lab() override { shutdown(); }
+    ~Lab() override {
+        shutdown();
+        done_ = true;
+        if (watchdog_.joinable()) watchdog_.join();
+    }
 
     void requestBlendImport(QString path,QString report={},bool bundle=false) {
         importReport_=std::move(report);
@@ -3190,9 +3199,28 @@ private:
         if (worldOpen_) updateWorldCrumb();
     }
 
+    // A self-test that stands still says where, instead of running silently into the time limit of its caller.
+    static constexpr unsigned kSeen = 1, kAttached = 2, kClosed = 4;
+    void watch() {
+        watchdog_ = std::thread([this] {
+            unsigned last = ~0u, tenths = 0;
+            while (!done_) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(100));
+                if (const unsigned now = progress_; now != last) { last = now; tenths = 0; continue; }
+                if (++tenths < 900) continue; // one step of a self-test never takes this long
+                const unsigned stage = stage_;
+                std::fprintf(stderr, "SAGE Lab: the self-test stood still for 90 s after tick %u: window %s, viewport %s%s\n", last,
+                    stage & kSeen ? "visible" : "not visible", stage & kAttached ? "attached" : "not attached",
+                    stage & kClosed ? ", closed but still running" : "");
+                std::fflush(stderr);
+                std::_Exit(3);
+            }
+        });
+    }
+
     void tick() {
         try {
-            ++ticks_;
+            progress_ = ++ticks_;
             if (test_ && ticks_ == 15) {
                 // Property editor → C11 transform, then undo restores the original.
                 inspector_->positionField(0)->setValue(.125);
@@ -3212,15 +3240,21 @@ private:
             if (test_ && ticks_ == 60) showMinimized();
             if (test_ && ticks_ == 67) showNormal();
             if (test_ && ticks_ == 90) replace_viewport();
-            // Another window may cover this one while the world self-test runs: it draws all the same.
-            if (!viewport_->isExposed() && !((m8Test_ || projectTest_) && attached_ && !isMinimized())) {
+            // Someone at the machine may hide this window while a self-test runs ("Hide Others" is enough): it draws all
+            // the same. Only --self-test does not, since pausing out of sight is what it looks at.
+            if (viewport_->isExposed()) hiddenClock_.invalidate();
+            else if (!hiddenClock_.isValid()) hiddenClock_.start();
+            const bool unseen = automated() && !test_ && viewport_->isVisible() && !isMinimized() && (attached_ || hiddenClock_.elapsed() > 500);
+            stage_ = (viewport_->isExposed() ? kSeen : 0u) | (attached_ ? kAttached : 0u);
+            if (!viewport_->isExposed() && !unseen) {
                 if (attached_) {
                     Sage2GraphicsFrame frame{};
                     session_->check(session_->graphics.draw(session_->engine, 0, 0, 0, &frame), "Qt hidden suspension");
                     ++suspended_;
                     playClock_.restart(); // Play pauses while nothing can be drawn
                 }
-                if (test_ && ticks_ > 400) throw std::runtime_error("Qt window failed to expose");
+                if (automated() && hiddenClock_.elapsed() > 20000)
+                    throw std::runtime_error("The self-test waited 20 s for its window to appear: is it hidden, minimized or the screen locked?");
                 return;
             }
             if (!attached_) {
@@ -3807,7 +3841,9 @@ private:
         saveLayout();
         undo_.clear(); // commands must not reach an engine that is gone
         shutdown();
+        stage_ |= kClosed;
         QMainWindow::closeEvent(e);
+        if (automated()) QCoreApplication::exit(0); // whatever other window may still be open
     }
 
     // State.
@@ -3866,7 +3902,10 @@ private:
     QTimer timer_;
     unsigned ticks_{}, suspended_{};
     int created_{}, importedGltf_{};
-    QElapsedTimer fpsClock_;
+    std::atomic<unsigned> progress_{}, stage_{}; // read by watchdog_
+    std::atomic<bool> done_{};
+    std::thread watchdog_;
+    QElapsedTimer fpsClock_, hiddenClock_; // hiddenClock_ runs while the viewport cannot be seen
     int fpsFrames_{};
     double fps_{};
 

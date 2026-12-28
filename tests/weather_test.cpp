@@ -12,7 +12,7 @@ using sage2::math::Vec3;
 
 namespace {
 bool same(const Sage2WeatherState& a, const Sage2WeatherState& b) { return std::memcmp(&a, &b, sizeof a) == 0; }
-Sage2WeatherTarget target(float speed, float rain, float celsius, float seconds) { return {speed, 30.0f, 0.5f, 0.5f, rain, celsius, seconds, 0u}; }
+Sage2WeatherTarget target(float speed, float rain, float celsius, float seconds) { return {speed, 30.0f, 0.5f, 0.5f, rain, celsius, seconds, 0.0f, 0.0f, 0u}; }
 constexpr float kDt = 1.0f / 60.0f;
 
 void weather() {
@@ -39,6 +39,29 @@ void weather() {
     bus.advance(3600.0f);
     CHECK(bus.weather().wetness == 0.0f && bus.weather().standing_water == 0.0f && friction_scale(bus.weather()) == 1.0f);
 
+    // Clouds come with the weather, and rain never falls from a clear sky.
+    {
+        FieldBus sky;
+        auto grey = target(4.0f, 0.0f, 14.0f, 10.0f); grey.clouds = 0.8f;
+        const float before = cloud_cover(sky.weather());
+        sky.set_target(grey); sky.advance(5.0f);
+        CHECK(std::abs(cloud_cover(sky.weather()) - 0.5f * (before + 0.8f)) < 0.01f);
+        sky.advance(6.0f); CHECK(cloud_cover(sky.weather()) == 0.8f);
+        sky.set_target(target(4.0f, 1.0f, 14.0f, 0.0f)); sky.advance(1.0f); CHECK(sky.weather().clouds == 0.0f && cloud_cover(sky.weather()) > 0.95f);
+        sky.set_target(target(4.0f, 0.0f, 14.0f, 0.0f)); sky.advance(1.0f); CHECK(cloud_cover(sky.weather()) == 0.0f);
+    }
+
+    // The sea answers the wind late: a set wind raises it at once, a rising one within minutes.
+    {
+        FieldBus sea;
+        const auto felt = [&] { return std::hypot(sea.weather().sea_wind_x, sea.weather().sea_wind_z); };
+        CHECK(std::abs(felt() - 4.0f) < 1e-3f);
+        sea.set_target(target(12.0f, 0.0f, 14.0f, 0.0f)); sea.advance(kDt); CHECK(std::abs(felt() - 12.0f) < 1e-3f);
+        sea.set_target(target(20.0f, 0.0f, 14.0f, 1.0f)); sea.advance(60.0f); CHECK(felt() > 14.0f && felt() < 17.0f);
+        sea.advance(1200.0f); CHECK(std::abs(felt() - 20.0f) < 0.05f);
+        auto odd = sea.weather(); odd.sea_wind_x = NAN; CHECK(!valid(odd));
+    }
+
     // The same rain falls as snow in the cold and melts to water when it warms up.
     bus.set_target(target(10.0f, 1.0f, -6.0f, 0.0f));
     bus.advance(900.0f);
@@ -57,7 +80,7 @@ void weather() {
     std::uniform_real_distribution<float> u{0.0f, 1.0f};
     FieldBus a, b;
     for (int round = 0; round < 60; ++round) {
-        const Sage2WeatherTarget t{u(random) * 60.0f, u(random) * 1440.0f - 720.0f, u(random), u(random), u(random) < 0.5f ? 0.0f : u(random), u(random) * 60.0f - 25.0f, u(random) * 40.0f, 0u};
+        const Sage2WeatherTarget t{u(random) * 60.0f, u(random) * 1440.0f - 720.0f, u(random), u(random), u(random) < 0.5f ? 0.0f : u(random), u(random) * 60.0f - 25.0f, u(random) * 40.0f, u(random), u(random), 0u};
         CHECK(valid(t));
         a.set_target(t);
         for (int i = 0; i < 400; ++i) a.step(kDt);
@@ -68,6 +91,9 @@ void weather() {
         CHECK(f >= 0.1f && f <= 1.0f);
     }
     auto bad = target(4, 0, 14, 0); bad.rain = NAN; CHECK(!valid(bad));
+    bad = target(4, 0, 14, 0); bad.mist = 1.1f; CHECK(!valid(bad));
+    bad = target(4, 0, 14, 0); bad.clouds = -0.1f; CHECK(!valid(bad));
+    bad = target(4, 0, 14, 0); bad.reserved = 1u; CHECK(!valid(bad));
     auto state = a.weather(); state.wetness = 1.5f; CHECK(!valid(state));
     state = a.weather(); state.drift_x = NAN; CHECK(!valid(state));
 }

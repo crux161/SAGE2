@@ -2,7 +2,7 @@
 
 **Direction:** [SEED.md](../SEED.md), [ADR 0001](decisions/0001-sage2-architecture.md), [ADR 0002](decisions/0002-hybrid-gpu-driven-architecture.md), and [notes/thoughts.md](../notes/thoughts.md). **Ratified:** 2026-12-22.
 **Current delivery:** Milestones 0 to 7 complete on macOS arm64, and the M8 exit gate passed with follow-ups open (bootstrap, M0.1 C++23 core/C11 ABI, M0.2 dual-mode C# host, M0.3 Vulkan 1.3+ player & redesigned SAGE·Lab Qt6 shell, M1 Laura-inspired Vulkan 1.3+ compute path tracer + Look-Dev showcase, M2 Gameplay & Authoring Loop with Roslyn SourceGen/SQLite AssetDB/Jolt/MarbleCourse, M3 Viewport Ray-Picking, 3D Gizmo, Selection Outlines & Playable Native AOT SDL3 Runtime, M4 Physical Atmosphere LUTs, RMF Spline Geometry & GPU Vector HUD, and M5 Work-Stealing JobSystem, Parallel EnTT Phases, Production Vulkan 1.3+ Render Graph, Hardware GPU Profiler & C11 Telemetry ABI — 50/50 `m03` CTests + 13/13 ASan/UBSan + 13/13 ThreadSanitizer passing; Linux/Windows native host execution pending). M6, M7 and M8 are summarised in the table below.
-**Next task:** **M9 — Unified World Field Bus, Reactive Fog, Water & XPBD Cloth/Hair**. The field bus works ([evidence](evidence/M9-FIELD-BUS-2026-12-25.md)); reactive fog is next. LAB.1 to LAB.3 have passed ([evidence](evidence/LAB.3-2026-12-27.md)). Other work whose entry conditions are met is listed under [work that can run beside M9](#work-that-can-run-beside-m9). Linux and Windows qualification waits for the RTX 2080 Ti test machine. See [M8 acceptance evidence](evidence/M8-2026-12-23.md).
+**Next task:** **M9 — Unified World Field Bus, Reactive Fog, Water & XPBD Cloth/Hair**. The field bus works ([evidence](evidence/M9-FIELD-BUS-2026-12-25.md)); so does the fog volume with ground mist ([evidence](evidence/M9-FOG-VOLUME-2026-12-27.md)). The air grid that lets mist flow around bodies and buildings works too ([evidence](evidence/M9-AIR-GRID-2026-12-27.md)), as do relief on rocks and bloom ([evidence](evidence/M9-ROCK-RELIEF-BLOOM-2026-12-27.md)), and clouds with their shadows ([evidence](evidence/M9-CLOUDS-2026-12-27.md)); water is next. LAB.1 to LAB.3 have passed ([evidence](evidence/LAB.3-2026-12-27.md)). Other work whose entry conditions are met is listed under [work that can run beside M9](#work-that-can-run-beside-m9). Linux and Windows qualification waits for the RTX 2080 Ti test machine. See [M8 acceptance evidence](evidence/M8-2026-12-23.md).
 
 SAGE v1 remains a frozen C99 reference baseline. SAGE2 is a C++23 engine with
 C#/.NET 10 gameplay, a pure C11 ABI, exclusive Vulkan 1.3+, and the Qt6 Widgets
@@ -30,10 +30,10 @@ evidence rather than unchecked feature breadth.
 | M6 — GPU-driven Visibility Buffer, virtualized geometry & micro-displacement | Passed on macOS arm64, 2026-12-22 | Cluster-DAG 64 KiB page cooker, two-pass Hi-Z culling, hybrid visibility buffer, VRAM page eviction, compute micro-displacement, clustered decals; 20M-triangle courtyard; [report](evidence/M6-2026-12-22.md) |
 | M7 — toggleable hybrid lighting, shadows, temporal pipeline & RT GI | Passed on macOS arm64, 2026-12-22 *(correction: its cascaded shadow maps were computed but never drawn; see the M8 report)* | 70/70 CTests; clustered lights, GTAO/SSGI/SSR/DDGI with RT off, compute-BVH shadows, reflections and GI with RT on, SVGF, TAA, ACEScg, path-tracer reference; [report](evidence/M7-2026-12-22.md) |
 | M8 — 64-bit large-world 3D partition, async I/O & biome PCG | Exit gate passed on macOS arm64, 2026-12-23; follow-ups open | 101/101 CTests, 22/22 ASan/UBSan, 22/22 TSan; 10.6 km flight across five biomes, streaming p99 0.73 ms, no hitches, 2,270 of 2,600 pages; [report](evidence/M8-2026-12-23.md). ReShade FX added alongside; [report](evidence/RESHADE-FX-2026-12-23.md). Open-world look Phase 1 done, 102/102, 23/23, 23/23; [report](evidence/OPEN-WORLD-LOOK-2026-12-23.md). Phase 2 done, 103/103, 24/24, 24/24; [report](evidence/OPEN-WORLD-LOOK-PHASE2-2026-12-24.md) |
-| M9 — unified world field bus, reactive fog, 3-tier water & XPBD cloth/hair | In progress; first slice done on macOS arm64, 2026-12-25 | Shared 3D Wind/Velocity & Surface Wetness/Snow clipmaps, Temporal Froxel fog + local GPU Eulerian velocity advection + volumetric clouds, 3-tier water (FFT Ocean + GPU SWE shoreline + proximity-activated GPU FLIP bubble), GPU XPBD cloth & strand hair + Marschner/sheen shading. Field bus: 114/114 CTests, 28/28 ASan/UBSan, 28/28 TSan; [report](evidence/M9-FIELD-BUS-2026-12-25.md) |
+| M9 — unified world field bus, reactive fog, 3-tier water & XPBD cloth/hair | In progress; field bus, fog volume, air grid, rock relief, bloom and clouds done on macOS arm64, 2026-12-27 | Shared 3D Wind/Velocity & Surface Wetness/Snow clipmaps, Temporal Froxel fog + local GPU Eulerian velocity advection + volumetric clouds, 3-tier water (FFT Ocean + GPU SWE shoreline + proximity-activated GPU FLIP bubble), GPU XPBD cloth & strand hair + Marschner/sheen shading. Field bus: 114/114 CTests, 28/28 ASan/UBSan, 28/28 TSan; [report](evidence/M9-FIELD-BUS-2026-12-25.md). Fog volume: [report](evidence/M9-FOG-VOLUME-2026-12-27.md). Air grid: [report](evidence/M9-AIR-GRID-2026-12-27.md). Clouds: [report](evidence/M9-CLOUDS-2026-12-27.md) |
 | M10 — gameplay foundation, characters, animation, spatial audio, GPU VFX & 3D crowd AI | Planned; gates M10.1–M10.6 | Crash reporter, console and input map; character controller, volumes and spatial queries; GPU skeletal skinning + IK + Motion Matching + Jolt active ragdoll; spatial 3D audio + occlusion + FDN reverb + stems; modular GPU compute VFX, render-to-texture and HDR output; tiled + 3D volumetric navmesh, perception & tiered crowd/battlefield LOD |
 | M11 — production authoring scale, DDC, prefabs, saves, in-game UI, DCC & packaging | Planned; gates M11.1–M11.8 | Content-addressed DDC and `sage2_cli`, nested prefabs/variants + One-File-Per-Actor world layering in SAGE·Lab, versioned atomic saves and travel, in-game UI and localization, OpenUSD/Alembic/Blender live-link, project export to a finished application, installers for each platform, offline PSO precompile manifests & zero-stutter Native AOT release |
-| LAB — SAGE·Lab workbench (runs beside M9–M11) | In progress; LAB.1 ([report](evidence/LAB.1-2026-12-25.md)), LAB.2 ([report](evidence/LAB.2-2026-12-25.md)) and LAB.3 ([report](evidence/LAB.3-2026-12-27.md)) passed on macOS arm64, 2026-12-27 | Gates LAB.1–LAB.13: standalone project format, C# metadata bridge, language server, code editor, project wizard and templates, 2D support, version control, Radicle, C# and C++ debugging, media tools, user-project build providers and virtual devices |
+| LAB — SAGE·Lab workbench (runs beside M9–M11) | In progress; LAB.1 ([report](evidence/LAB.1-2026-12-25.md)), LAB.2 ([report](evidence/LAB.2-2026-12-25.md)) and LAB.3 ([report](evidence/LAB.3-2026-12-27.md)) passed on macOS arm64, 2026-12-27 | Gates LAB.1–LAB.17: standalone project format, C# metadata bridge, language server, code editor, project wizard and templates, 2D support, version control, Radicle, C# and C++ debugging, media tools, user-project build providers, virtual devices, play while editing, move timeline, practice mode and stage editor |
 | [CPU render workers](#cpu-render-workers) | Planned, CPU.0–CPU.3 | Headless Vulkan rendering with VROOOM, multicore scheduling, image checks and restartable jobs |
 | [Shared multiplayer](#net--shared-multiplayer) | NET.0 and NET.1 passed locally on macOS arm64. NET.2–NET.5 planned | Optional Tubular module, deterministic simulated link, SAGE and SAGE2 bindings, local discovery, peer and dedicated play. Crunch is conditional. |
 | OPT — optional modules | Not scheduled; OPT.1–OPT.2 | Portals, mirrors and 3D skyboxes; royalty-free video playback |
@@ -42,7 +42,7 @@ evidence rather than unchecked feature breadth.
 
 ### Work that can run beside M9
 
-M9 reactive fog stays first. The items below have met their entry conditions and touch none of its code. The three probes are small on purpose: each decides whether the rest of its track is worth building.
+The rest of M9's reactive fog stays first. The items below have met their entry conditions and touch none of its code. The three probes are small on purpose: each decides whether the rest of its track is worth building.
 
 | Item | Kind | What it settles |
 | --- | --- | --- |
@@ -502,17 +502,33 @@ to the massive, vertical, multi-biome open-world architecture required by
 2. **Reactive Volumetric Atmosphere & Clouds:**
    - Upgrade M4's 32³ Aerial LUT into a **Camera-Frustum Temporal Froxel Volumetric Fog** volume (`160×90×128+`) coupled to VSM/CSM shadows, dynamic fire/local lights, and Hillaire multi-scattering sky gradients.
    - Inject a bounded **Player-Centered GPU 3D Eulerian Velocity/Density Grid** so character movement, weapons, and fire physically swirl and part the fog; add temporal quarter-res volumetric clouds with ground shadows.
-   - [ ] Compare empty space, a homogeneous slab and a moving thin fog bank with the [volume fixtures](REFERENCE_PROJECTS_PROPOSAL.md). Check transmission against the analytic result. Trial interval skipping only if the sparse case saves ≥25% of samples with ≤0.01 absolute error and no missed occupied interval.
+   - [x] Fog volume with ground mist, sun shadows, sky and local lights, thinned by blasts and moving bodies; [report](evidence/M9-FOG-VOLUME-2026-12-27.md).
+   - [x] Compare empty space, a homogeneous slab and a moving thin fog bank with the [volume fixtures](REFERENCE_PROJECTS_PROPOSAL.md). Check transmission against the analytic result. Interval skipping met its rule (≥25% of samples saved, ≤0.01 absolute error, no missed occupied interval) but is not used, because the world's haze leaves no block empty.
+   - [x] Eulerian velocity/density grid around the player with a pressure solve, so that fog swirls and flows around obstacles; [report](evidence/M9-AIR-GRID-2026-12-27.md). Still to show: flow around a building in the streamed world, and firelight in moving mist.
+   - [x] Quarter-resolution volumetric clouds with ground shadows, tied to the weather; [report](evidence/M9-CLOUDS-2026-12-27.md).
 3. **3-Tier Proximity-Activated Volumetric Water:**
    - **Far-field:** GPU Compute **FFT Spectral Ocean Cascades** with shoreline SDF wave refraction/damping and Jolt buoyancy sampling.
    - **Mid-field:** Player-centered GPU Compute **Conservative 2.5D Shallow Water Equations (SWE)** clipmap reacting to terrain bathymetry, shore run-up, rivers, and Jolt bodies.
    - **Near-field:** **Proximity-Activated GPU Narrow-Band FLIP / PBF** volumetric liquid bubble that spawns/activates only around active focus radii via mass-conserving SWE ↔ particle exchange and hibernates cleanly (zero idle GPU cost) when out of range.
    - Volumetric Beer-Lambert depth extinction, subsurface wave scattering, caustics, and RT-OFF/RT-ON reflections.
+   - [x] Far field: the sea as three FFT cascades that follow the weather, turned towards the beach and calmed by depth and shelter, with surf, whitecaps, depth colour, light through crests, caustics and a view from below. Bodies float on the same waves without a GPU; [report](evidence/M9-OCEAN-2026-12-27.md).
+   - [ ] Far field, still open: digging or building at the shore changes the waves, waves cast shadows, and SAGE·Lab has a control for the wind over the sea.
+   - [ ] Mid field: shallow water around the player, for rivers, wakes and water that flows over the ground.
+   - [ ] Near field: particles close to the player, exchanged with the mid field, and none when nobody is near.
+   - [ ] Planar reflection for the one calm water level in view, with ray tracing off: the mirrored view is drawn at reduced resolution, clipped at the water and disturbed by its waves. Only runs when such water is visible; elsewhere screen-space reflections stay. Mirrors in rooms remain [OPT.1](#opt1--portals-mirrors-and-3d-skyboxes-p6).
 4. **GPU XPBD Cloth, Strand Hair & Interactive Foliage:**
    - Unified **Vulkan Compute XPBD Solver** for garments, capes, banners, ropes, and hair guide-strands with Jolt capsule collision, aerodynamic wind drag, and automatic distance LOD/sleep.
    - **Marschner/Chiang Dual-Scattering Hair BSDF** (close-range strands → mid/far cards), **Charlie Sheen woven fabric BSDF**, and **Interactive Foliage** (pivot-baked hierarchical wind + player-contact bend-away with damped spring recovery).
+5. **Surface and Picture Finish** (checked against the code on 2026-12-27):
+   - Already in the streamed world: tiling procedural noise for ground, rock, wood, gusts and mist; GTAO; ACES filmic tone mapping, selectable beside the default AgX.
+   - [x] Emissive bloom in the streamed world: multi-level, energy-conserving, before tone mapping, with SAGE·Lab's Bloom Gain and Bloom Knee. Lantern paper now shines by itself; [report](evidence/M9-ROCK-RELIEF-BLOOM-2026-12-27.md).
+   - [x] Relief on rocks and cliffs: ledges, beds, joints and grain tilt the normal on all three axes and fade with distance; [report](evidence/M9-ROCK-RELIEF-BLOOM-2026-12-27.md). Outlines stay smooth, and ledges cast no shadows.
+   - [ ] Tangent-space normal, occlusion and roughness maps from glTF materials in the visibility-buffer renderer. Today only the path tracer reads normal maps.
+   - [ ] Sun shadows whose edges widen with distance from the object that casts them (blocker search in the cascades). Today the edge is soft but about equally wide everywhere.
+   - [ ] Subsurface scattering for wax, paper lanterns, jade, snow and skin: wrapped and back light by thickness for all, screen-space diffusion for skin before [M10.3](#gate-m103--animation-motion-matching-and-active-ragdoll). Today only leaves let light through.
+   - [ ] Reference stills for each of these with the feature on and off, and its measured GPU cost.
 
-**Exit:** Single showcase traversing rocky shoreline → misty lantern-lit street → windy tower bridge proving: shoreline waves interact with terrain, near-player volumetric FLIP splashes activate and hibernate cleanly on proximity, fog visibly swirls around movement and firelight, and cloth/hair/foliage respond coherently to the same wind and contact impulses within desktop frame budgets.
+**Exit:** Single showcase traversing rocky shoreline → misty lantern-lit street → windy tower bridge proving: shoreline waves interact with terrain, near-player volumetric FLIP splashes activate and hibernate cleanly on proximity, fog visibly swirls around movement and firelight, cloth/hair/foliage respond coherently to the same wind and contact impulses, and lanterns bloom, rocks show relief and still water mirrors the scene, within desktop frame budgets.
 
 ### M10 — Gameplay Foundation, Characters, Animation, Spatial Audio, GPU VFX & 3D Crowd AI
 
@@ -731,7 +747,7 @@ Delta patches, automatic updates and store uploads are not part of this gate.
 
 **Goal:** an author creates a project outside this repository, writes and debugs C# in SAGE·Lab or in an editor of their choice, keeps it under version control, and can build and launch it on a selected native or virtual device.
 
-This track merges the [C# language server and templates proposal](CSHARP_LSP_AND_TEMPLATES_ROADMAP.md) (gates L0–L5) and the [project and IDE proposal](SAGELAB_PROJECT_IDE_PROPOSAL.md) (gates W0–W6), which overlap. It runs beside M9–M11. Only three engine gates wait directly for it: M11.1 (LAB.5), M11.3 and M11.4 (LAB.6). If time is short, M9–M11 go first.
+This track merges the [C# language server and templates proposal](CSHARP_LSP_AND_TEMPLATES_ROADMAP.md) (gates L0–L5) and the [project and IDE proposal](SAGELAB_PROJECT_IDE_PROPOSAL.md) (gates W0–W6), which overlap. It runs beside M9–M11. Only three engine gates wait directly for it: M11.1 (LAB.5), M11.3 and M11.4 (LAB.6). LAB.14 to LAB.17 wait for engine gates instead: M10.1 to M10.3 and M11.4. If time is short, M9–M11 go first.
 
 **Rules for every LAB gate:** the evidence rules above apply. Nothing from this track enters `engine/` or the shipped player, except the small engine additions named in LAB.6. External tools run as separate processes, are pinned by hash when we supply them, and may crash without losing editor work. Git is never bundled. No secret is written to disk. External editors keep working on the same project files.
 
@@ -750,6 +766,12 @@ This track merges the [C# language server and templates proposal](CSHARP_LSP_AND
 | LAB.11 | Tubular and Oski media tools | A released Oski tool | W6 |
 | LAB.12 | User-project .NET, CMake and Bazel providers | LAB.1, LAB.2 | Build B0–B1 |
 | LAB.13 | Device profiles, guest deployment and execution | LAB.1, compatible bundle for D1 | Devices D0–D2 |
+| LAB.14 | Play while editing: tick stepping, autosave, project check | LAB.4, M10.1 | Action editor |
+| LAB.15 | Move timeline, body boxes and follow-ups | LAB.14, M10.2, M10.3 | Action editor |
+| LAB.16 | Practice mode and frame data | LAB.15 | Action editor |
+| LAB.17 | Stage editor: zones, walls, start points | LAB.14, M10.2, M11.4 | Action editor |
+
+"Action editor" means the features seen on 2026-12-27 in four screenshots of an editor for 3D fighting games. They were taken over as ideas: no code, file format, icon or character comes from it.
 
 ### Gate LAB.1 — standalone project format
 
@@ -905,6 +927,65 @@ Templates:
 - [ ] **D2.** On Linux compare libvirt-managed QEMU/KVM against a crosvm profile using the same guest protocol. Qualify a second provider and report cold boot, ready time, memory and transfer latency. Adopt crosvm for a profile only if it measurably improves start-up or resource use. Reserve Icicle for a future board-specific workload.
 
 **Exit:** select, launch, inspect and reset a device from Lab and the CLI. Report headless and graphical capabilities independently. Graphical qualification requires an actual SAGE2 window, guest Vulkan feature checks, input and captured output. A host-side render worker cannot supply that evidence.
+
+### Gate LAB.14 — play while editing
+
+**Entry:** LAB.4 (save–build–reload) and M10.1 (input map and recorded commands). Today SAGE·Lab can only start and stop Play, and the gizmos are off while it runs.
+
+- [ ] The running game and the open files sit side by side as tabs. Play, pause, one tick, slow motion and "run to tick" are in one bar.
+- [ ] Changes reach the running game. Values and assets apply on the next tick; a script change goes through hot reload; a change that needs a fresh start replays the recorded commands up to the same tick. The bar always says which of the three happened.
+- [ ] Edits to files are kept after Play. What the game itself moved is put back, and one command keeps a selected object where it is.
+- [ ] Autosave to a recovery copy, never over the author's file, with the time in the status bar and an offer to restore after a crash.
+- [ ] **Check Project:** missing files, broken links between assets, scenes and states, values out of range. A click opens the place. `sage2_cli check` reports the same list.
+- [ ] One search box for commands, assets, entities and, from LAB.15, moves: grouped, filtered while typing, usable without the mouse.
+- [ ] Viewport overlays for colliders, triggers, facing and start points, each switchable, in edit and in Play.
+- [ ] Input history: device input, the resulting command and its tick.
+- [ ] A template chooses which large tool buttons and panels are shown first; the author can change and reset that.
+
+**Exit:** a CTest plays the marble course, pauses, steps ten ticks, changes a value and a script, and arrives at the same checkpoint as an uninterrupted run with those values from the start. A killed editor restores the last autosave. A project with six planted errors reports exactly those six in SAGE·Lab and on the command line.
+
+### Gate LAB.15 — move timeline, body boxes and follow-ups
+
+**Entry:** LAB.14; spatial queries and typed states from M10.2; skinned clips from M10.3. Sound and effect tracks join when M10.4 and M10.5 exist.
+
+Useful for any game with melee, dodges or tools, not only for fighting games.
+
+- [ ] A move is a readable text file in the project: clip, length in ticks, command, boxes, events and follow-ups. States and commands have their own files. The schema is versioned and documented.
+- [ ] `Sage2.Actions`, an optional C# package, runs moves on fixed ticks. It uses the public engine interface only, allocates nothing per tick, and behaves the same in CoreCLR and Native AOT.
+- [ ] Timeline in ticks with tracks for animation, boxes, movement, effects, sound and camera: scrub, zoom, trim, snap, copy and undo. The viewport shows the pose at the cursor.
+- [ ] Attack, body, push and guard boxes (box, sphere, capsule) attached to bones, active over ranges of ticks, edited with the gizmos and coloured by kind.
+- [ ] Commands as directions and buttons with hold, charge and input buffer, shown as symbols that follow the connected controller and taken from the M10.1 input map.
+- [ ] Follow-ups: from which tick, on hit, on guard or on miss, into which move. A Branches page draws them as a graph and marks moves that cannot be reached or left.
+- [ ] Ready-made movement, guard, hit, down and get-up states that a new character starts with, kept apart from the author's own.
+- [ ] Template `3d-arena-duel` with two characters whose models and clips may be redistributed.
+
+**Exit:** a three-move combo is built in SAGE·Lab without writing code. Its replay hits on the same ticks in SAGE·Lab, in the CoreCLR player and in the Native AOT player at 30, 60 and 144 Hz. Moving a box by one tick changes the result as the timeline predicts. Undo returns byte-identical files.
+
+### Gate LAB.16 — practice mode and frame data
+
+**Entry:** LAB.15.
+
+- [ ] Live table for both characters: current move and tick, start-up / active / total, advantage, contact, hit stop, combo count and recovery. It is measured from the running game, and compared with what the files promise.
+- [ ] The partner can stand, crouch, jump, guard, copy the player or be played by a second controller.
+- [ ] Record inputs into numbered slots and play them back. Let the partner answer with a slot after a hit, after guarding or after getting up, with a delay in ticks.
+- [ ] Notes on what went wrong: input too early by so many ticks, follow-up window missed, out of reach.
+- [ ] Start from the move being edited, reset to a chosen distance with one key, and export the table as CSV.
+- [ ] Recordings are project files, so that a combo can run as a CTest.
+
+**Exit:** for ten moves the measured numbers equal those worked out by hand. A recorded combo passes as a CTest, and fails with a message naming the move and tick after that move is made two ticks slower.
+
+### Gate LAB.17 — stage editor
+
+**Entry:** LAB.14; volumes from M10.2; the four views of M11.4. Zones and stages are ordinary entities of the M8 world, not a second scene format.
+
+- [ ] Draw zones and walls in the 3D or the top view; drag corners and edges, or type sizes in metres. Snap to a chosen grid, 0.25 m by default.
+- [ ] A zone carries any number of effects that are added and removed separately: damage at an interval, push, slow, light, fog (through the M9 field bus), sound, out of bounds, or a C# handler. Each says when it acts: always, while someone is inside, on entering or on leaving.
+- [ ] Walls with reactions, bounds of the playing area, and start points for each player.
+- [ ] Hide everything above a chosen height, show the floor plane and the model's edges, frame the start points.
+- [ ] Moving parts of a stage on the LAB.15 timeline, scrubbed in the viewport.
+- [ ] **Test Here:** play from the start points or from the camera, and return to the same view.
+
+**Exit:** a walled stage with a damaging floor, a fog zone and a moving part is drawn from an empty scene without code. The damage ticks as set, the 3D and top views agree to a millimetre, everything can be undone, and the exported player shows the same stage. Names in Korean, Japanese and Chinese are displayed and saved correctly.
 
 ## CPU render workers
 

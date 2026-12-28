@@ -42,6 +42,10 @@ public:
     // Dynamic bodies wait, with their velocity, until it does instead of falling through.
     using GroundReady = bool (*)(const void* user, const PrecisePosition& position) noexcept;
     [[nodiscard]] Result<void> step(Scene& scene, float fixed_dt, GroundReady ground_ready = nullptr, const void* user = nullptr);
+    // Dynamic bodies in water are lifted and dragged before the next step. The surface may be asked for only while this runs.
+    struct WaterSurface { double height{}; math::Vec3 normal{0, 1, 0}, velocity{}; bool water{}; };
+    using WaterAt = WaterSurface (*)(void* user, double x, double z);
+    void float_bodies(float fixed_dt, double top, WaterAt water, void* user); // `top`: no water stands higher
     [[nodiscard]] std::uint32_t drain_contacts(std::span<Sage2ContactEvent> out);
     // --- M8 streamed world statics (double-precision placement) ---
     struct StaticShape; // opaque, reference counted, safe to build on any thread

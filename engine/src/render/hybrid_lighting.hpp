@@ -266,7 +266,7 @@ public:
         VkDescriptorSet set{};
         const float (*cascades)[4][4]{};
         float origin_delta[3]{};
-        GraphResourceId rg_csm{}, rg_cards{}, rg_instances{}, rg_ground_color{}, rg_ground_tilt{}, rg_ground_marks{}, rg_field_marks{};
+        GraphResourceId rg_csm{}, rg_cards{}, rg_instances{}, rg_ground_color{}, rg_ground_tilt{}, rg_ground_marks{}, rg_field_marks{}, rg_fog{}, rg_cloud_view{}, rg_cloud_shadow{}, rg_cloudy_sky{}, rg_cloudy_dome{}, rg_sea_waves{}, rg_sea_foam{}, rg_sea_shore{};
     };
     bool initialize_gpu(VkDevice device, const VolkDeviceTable* d, VmaAllocator allocator,
                         VkPipelineCache pipeline_cache, const LightingShadersSpv& spv,
@@ -275,6 +275,8 @@ public:
     // View distance in .w (0 = sky) at render resolution, for passes added after record_passes.
     [[nodiscard]] VkImageView distance_view() const noexcept { return gbuf_world_.view; }
     [[nodiscard]] GraphResourceId rg_distance() const noexcept { return rg_distance_; }
+    // Local lights and their cluster grid, filled by record_passes: lights, headers, indices.
+    [[nodiscard]] std::array<VkBuffer, 3> light_buffers() const noexcept { return {lights_buf_.buffer, light_headers_buf_.buffer, light_indices_buf_.buffer}; }
     void destroy_gpu() noexcept;
 
     struct ExternalVisBufInputs {

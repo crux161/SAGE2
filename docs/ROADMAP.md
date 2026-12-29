@@ -2,7 +2,7 @@
 
 **Direction:** [SEED.md](../SEED.md), [ADR 0001](decisions/0001-sage2-architecture.md), [ADR 0002](decisions/0002-hybrid-gpu-driven-architecture.md), and [notes/thoughts.md](../notes/thoughts.md). **Ratified:** 2026-12-22.
 **Current delivery:** Milestones 0 to 7 complete on macOS arm64, and the M8 exit gate passed with follow-ups open (bootstrap, M0.1 C++23 core/C11 ABI, M0.2 dual-mode C# host, M0.3 Vulkan 1.3+ player & redesigned SAGE·Lab Qt6 shell, M1 Laura-inspired Vulkan 1.3+ compute path tracer + Look-Dev showcase, M2 Gameplay & Authoring Loop with Roslyn SourceGen/SQLite AssetDB/Jolt/MarbleCourse, M3 Viewport Ray-Picking, 3D Gizmo, Selection Outlines & Playable Native AOT SDL3 Runtime, M4 Physical Atmosphere LUTs, RMF Spline Geometry & GPU Vector HUD, and M5 Work-Stealing JobSystem, Parallel EnTT Phases, Production Vulkan 1.3+ Render Graph, Hardware GPU Profiler & C11 Telemetry ABI — 50/50 `m03` CTests + 13/13 ASan/UBSan + 13/13 ThreadSanitizer passing; Linux/Windows native host execution pending). M6, M7 and M8 are summarised in the table below.
-**Next task:** **M9 — Unified World Field Bus, Reactive Fog, Water & XPBD Cloth/Hair**. The field bus works ([evidence](evidence/M9-FIELD-BUS-2026-12-25.md)); so does the fog volume with ground mist ([evidence](evidence/M9-FOG-VOLUME-2026-12-27.md)). The air grid that lets mist flow around bodies and buildings works too ([evidence](evidence/M9-AIR-GRID-2026-12-27.md)), as do relief on rocks and bloom ([evidence](evidence/M9-ROCK-RELIEF-BLOOM-2026-12-27.md)), and clouds with their shadows ([evidence](evidence/M9-CLOUDS-2026-12-27.md)). The sea ([evidence](evidence/M9-OCEAN-2026-12-27.md)) and rivers with shallow water around the player ([evidence](evidence/M9-SHALLOW-WATER-2026-12-27.md)) work, and so does water thrown up close to the player ([evidence](evidence/M9-NEAR-FIELD-2026-12-28.md)). Banners, curtains and ropes hang in the wind ([evidence](evidence/M9-CLOTH-2026-12-28.md)), river beds hold sorted gravel, boulders and driftwood ([evidence](evidence/M9-RIVER-BEDS-2026-12-28.md)), rivers wind through pools and riffles ([evidence](evidence/M9-RIVER-SHAPE-2026-12-28.md)), and reeds, pondweed, roots and algae grow in and beside them ([evidence](evidence/M9-WATER-PLANTS-2026-12-28.md)). Planar reflection is still open. LAB.1 to LAB.3 have passed ([evidence](evidence/LAB.3-2026-12-27.md)). Other work whose entry conditions are met is listed under [work that can run beside M9](#work-that-can-run-beside-m9). Linux and Windows qualification waits for the RTX 2080 Ti test machine. See [M8 acceptance evidence](evidence/M8-2026-12-23.md).
+**Next task:** **M9 — Unified World Field Bus, Reactive Fog, Water & XPBD Cloth/Hair**. The field bus works ([evidence](evidence/M9-FIELD-BUS-2026-12-25.md)); so does the fog volume with ground mist ([evidence](evidence/M9-FOG-VOLUME-2026-12-27.md)). The air grid that lets mist flow around bodies and buildings works too ([evidence](evidence/M9-AIR-GRID-2026-12-27.md)), as do relief on rocks and bloom ([evidence](evidence/M9-ROCK-RELIEF-BLOOM-2026-12-27.md)), and clouds with their shadows ([evidence](evidence/M9-CLOUDS-2026-12-27.md)). The sea ([evidence](evidence/M9-OCEAN-2026-12-27.md)) and rivers with shallow water around the player ([evidence](evidence/M9-SHALLOW-WATER-2026-12-27.md)) work, and so does water thrown up close to the player ([evidence](evidence/M9-NEAR-FIELD-2026-12-28.md)). Banners, curtains and ropes hang in the wind ([evidence](evidence/M9-CLOTH-2026-12-28.md)), river beds hold sorted gravel, boulders and driftwood ([evidence](evidence/M9-RIVER-BEDS-2026-12-28.md)), rivers wind through pools and riffles ([evidence](evidence/M9-RIVER-SHAPE-2026-12-28.md)), and reeds, pondweed, roots and algae grow in and beside them ([evidence](evidence/M9-WATER-PLANTS-2026-12-28.md)). Each water has its own colour, turns brown in floods and where someone wades, and bends the view ([evidence](evidence/M9-WATER-LOOK-2026-12-28.md)). Planar reflection is still open. LAB.1 to LAB.3 have passed ([evidence](evidence/LAB.3-2026-12-27.md)). Other work whose entry conditions are met is listed under [work that can run beside M9](#work-that-can-run-beside-m9). Linux and Windows qualification waits for the RTX 2080 Ti test machine. See [M8 acceptance evidence](evidence/M8-2026-12-23.md).
 
 SAGE v1 remains a frozen C99 reference baseline. SAGE2 is a C++23 engine with
 C#/.NET 10 gameplay, a pure C11 ABI, exclusive Vulkan 1.3+, and the Qt6 Widgets
@@ -30,7 +30,7 @@ evidence rather than unchecked feature breadth.
 | M6 — GPU-driven Visibility Buffer, virtualized geometry & micro-displacement | Passed on macOS arm64, 2026-12-22 | Cluster-DAG 64 KiB page cooker, two-pass Hi-Z culling, hybrid visibility buffer, VRAM page eviction, compute micro-displacement, clustered decals; 20M-triangle courtyard; [report](evidence/M6-2026-12-22.md) |
 | M7 — toggleable hybrid lighting, shadows, temporal pipeline & RT GI | Passed on macOS arm64, 2026-12-22 *(correction: its cascaded shadow maps were computed but never drawn; see the M8 report)* | 70/70 CTests; clustered lights, GTAO/SSGI/SSR/DDGI with RT off, compute-BVH shadows, reflections and GI with RT on, SVGF, TAA, ACEScg, path-tracer reference; [report](evidence/M7-2026-12-22.md) |
 | M8 — 64-bit large-world 3D partition, async I/O & biome PCG | Exit gate passed on macOS arm64, 2026-12-23; follow-ups open | 101/101 CTests, 22/22 ASan/UBSan, 22/22 TSan; 10.6 km flight across five biomes, streaming p99 0.73 ms, no hitches, 2,270 of 2,600 pages; [report](evidence/M8-2026-12-23.md). ReShade FX added alongside; [report](evidence/RESHADE-FX-2026-12-23.md). Open-world look Phase 1 done, 102/102, 23/23, 23/23; [report](evidence/OPEN-WORLD-LOOK-2026-12-23.md). Phase 2 done, 103/103, 24/24, 24/24; [report](evidence/OPEN-WORLD-LOOK-PHASE2-2026-12-24.md) |
-| M9 — unified world field bus, reactive fog, 3-tier water & XPBD cloth/hair | In progress; field bus, fog volume, air grid, rock relief, bloom, clouds, sea, shallow water, a first near field of it, cloth, river beds, winding rivers, and water plants done on macOS arm64, 2026-12-28 | Shared 3D Wind/Velocity & Surface Wetness/Snow clipmaps, Temporal Froxel fog + local GPU Eulerian velocity advection + volumetric clouds, 3-tier water (FFT Ocean + GPU SWE shoreline + proximity-activated GPU FLIP bubble), GPU XPBD cloth & strand hair + Marschner/sheen shading. Field bus: 114/114 CTests, 28/28 ASan/UBSan, 28/28 TSan; [report](evidence/M9-FIELD-BUS-2026-12-25.md). Fog volume: [report](evidence/M9-FOG-VOLUME-2026-12-27.md). Air grid: [report](evidence/M9-AIR-GRID-2026-12-27.md). Clouds: [report](evidence/M9-CLOUDS-2026-12-27.md). Sea: [report](evidence/M9-OCEAN-2026-12-27.md). Rivers and shallow water: [report](evidence/M9-SHALLOW-WATER-2026-12-27.md). Spray: [report](evidence/M9-NEAR-FIELD-2026-12-28.md). Cloth: [report](evidence/M9-CLOTH-2026-12-28.md). River beds: [report](evidence/M9-RIVER-BEDS-2026-12-28.md). Winding rivers: [report](evidence/M9-RIVER-SHAPE-2026-12-28.md). Water plants: [report](evidence/M9-WATER-PLANTS-2026-12-28.md) |
+| M9 — unified world field bus, reactive fog, 3-tier water & XPBD cloth/hair | In progress; field bus, fog volume, air grid, rock relief, bloom, clouds, sea, shallow water, a first near field of it, cloth, river beds, winding rivers, water plants, and water with its own colour done on macOS arm64, 2026-12-28 | Shared 3D Wind/Velocity & Surface Wetness/Snow clipmaps, Temporal Froxel fog + local GPU Eulerian velocity advection + volumetric clouds, 3-tier water (FFT Ocean + GPU SWE shoreline + proximity-activated GPU FLIP bubble), GPU XPBD cloth & strand hair + Marschner/sheen shading. Field bus: 114/114 CTests, 28/28 ASan/UBSan, 28/28 TSan; [report](evidence/M9-FIELD-BUS-2026-12-25.md). Fog volume: [report](evidence/M9-FOG-VOLUME-2026-12-27.md). Air grid: [report](evidence/M9-AIR-GRID-2026-12-27.md). Clouds: [report](evidence/M9-CLOUDS-2026-12-27.md). Sea: [report](evidence/M9-OCEAN-2026-12-27.md). Rivers and shallow water: [report](evidence/M9-SHALLOW-WATER-2026-12-27.md). Spray: [report](evidence/M9-NEAR-FIELD-2026-12-28.md). Cloth: [report](evidence/M9-CLOTH-2026-12-28.md). River beds: [report](evidence/M9-RIVER-BEDS-2026-12-28.md). Winding rivers: [report](evidence/M9-RIVER-SHAPE-2026-12-28.md). Water plants: [report](evidence/M9-WATER-PLANTS-2026-12-28.md). Water colour, mud and the bent view: [report](evidence/M9-WATER-LOOK-2026-12-28.md) |
 | M10 — gameplay foundation, characters, animation, spatial audio, GPU VFX & 3D crowd AI | Planned; gates M10.1–M10.6 | Crash reporter, console and input map; character controller, volumes and spatial queries; GPU skeletal skinning + IK + Motion Matching + Jolt active ragdoll; spatial 3D audio + occlusion + FDN reverb + stems; modular GPU compute VFX, render-to-texture and HDR output; tiled + 3D volumetric navmesh, perception & tiered crowd/battlefield LOD |
 | M11 — production authoring scale, DDC, prefabs, saves, in-game UI, DCC & packaging | Planned; gates M11.1–M11.8 | Content-addressed DDC and `sage2_cli`, nested prefabs/variants + One-File-Per-Actor world layering in SAGE·Lab, versioned atomic saves and travel, in-game UI and localization, OpenUSD/Alembic/Blender live-link, project export to a finished application, installers for each platform, offline PSO precompile manifests & zero-stutter Native AOT release |
 | [M12 — living world](#m12--living-world-growth-farming-wildlife-and-disasters) | Planned; gates M12.1–M12.3 | Seasons, plants with a lifecycle and farming; fish, insects, birds and land animals; floods, storms, landslides, fire and earthquakes |
@@ -38,10 +38,25 @@ evidence rather than unchecked feature breadth.
 | LAB — SAGE·Lab workbench (runs beside M9–M11) | In progress; LAB.1 ([report](evidence/LAB.1-2026-12-25.md)), LAB.2 ([report](evidence/LAB.2-2026-12-25.md)) and LAB.3 ([report](evidence/LAB.3-2026-12-27.md)) passed on macOS arm64, 2026-12-27 | Gates LAB.1–LAB.18: standalone project format, C# metadata bridge, language server, code editor, project wizard and templates, 2D support, version control, Radicle, C# and C++ debugging, media tools, user-project build providers, virtual devices, play while editing, move timeline, practice mode, stage editor and control by outside programs |
 | [CPU render workers](#cpu-render-workers) | Planned, CPU.0–CPU.3 | Headless Vulkan rendering with VROOOM, multicore scheduling, image checks and restartable jobs |
 | [Shared multiplayer](#net--shared-multiplayer) | NET.0 and NET.1 passed locally on macOS arm64. NET.2–NET.5 planned | Optional Tubular module, deterministic simulated link, SAGE and SAGE2 bindings, local discovery, peer and dedicated play. Crunch is conditional. |
-| [QA — checks that miss less](#qa--checks-that-miss-less) | Planned, QA.1 | An unexpected error fails any test, small picture faults are caught, no test without a label, no editor code inside the player, one format for timings |
+| [QA — checks that miss less](#qa--checks-that-miss-less) | Planned, QA.1 to QA.3 | An unexpected error fails any test, small picture faults are caught, no test without a label, no editor code inside the player, one format for timings; a developer mode that collects evidence on any machine; barriers and memory proven on graphics cards of their own |
+| [MAC — Vulkan drivers on the Mac](#mac--vulkan-drivers-on-the-mac) | Planned, MAC.1–MAC.3 | KosmicKrisp beside MoltenVK, then as the default on Apple silicon if the evidence allows it |
 | OPT — optional modules | Not scheduled; OPT.1–OPT.2 | Portals, mirrors and 3D skyboxes; royalty-free video playback |
 
 **Independent game.** [NOISE COMPLAINT](../projects/NoiseComplaint/ROADMAP.md) owns its own release sequence and acceptance evidence. Its offline road and driving work can start immediately. Its network milestones consume the library gates below. No engine milestone depends on shipping the game.
+
+### Key point of interest: what a Mac cannot show
+
+**Every "Passed on macOS arm64" in this file leaves three things open: Vulkan barriers, reuse of memory, and the way to video memory.** SAGE2 has so far only run on Apple silicon, which forgives mistakes there that a graphics card from NVIDIA or AMD does not.
+
+| Apple silicon | A separate graphics card | What we know of SAGE2, 2026-12-28 |
+| --- | --- | --- |
+| Metal can track resources by itself and wait where Vulkan code forgot to | A missing barrier gives wrong pictures, flicker or a lost device, often only on some cards | **One such mistake is confirmed.** When a short-lived resource takes over the memory of another, the render graph does not wait for the last use. The Mac shows nothing; synchronization validation reports a write-after-write hazard. The frames recorded for M5 to M7 reuse no memory, so it lies dormant there; later frames were not recorded |
+| | | The engine turns synchronization validation on, but the nine GPU tests with a device of their own do not. Forced on in all nine on 2026-12-28, it reported nothing: none of them has a case that would |
+| Processor and GPU share one memory. KosmicKrisp offers a single type of it | Video memory is separate. What lies in system memory is read over PCIe | The visibility buffer's instance, cluster and page tables are written in place by the processor and read by the GPU every frame. Free here, perhaps slow there |
+| Some 18 GB may be used as video memory | 8 to 12 GB are common, 11 GB on the RTX 2080 Ti | Nothing asks for the memory budget. The engine knows what it has allocated, not what is left |
+| One queue family | Extra queues for compute and for copying | SAGE2 opens such queues and sends nothing to them. No code hands a resource from one to another |
+
+Gate [QA.3](#gate-qa3--explicit-vulkan-on-discrete-cards) covers this. Its first half needs only the Mac and should be done **before more GPU passes are added**; its second half waits for the test machine. Windows and Linux builds are not exported ([M11.6](#gate-m116--project-export-includes-p15)) before it has passed. MoltenVK is not a way out either: Khronos has deprecated it, see [MAC](#mac--vulkan-drivers-on-the-mac).
 
 ### Work that can run beside M9
 
@@ -52,6 +67,9 @@ The rest of M9's reactive fog stays first. The items below have met their entry 
 | [LAB.4](#gate-lab4--code-editor-and-savebuildreload) | Next LAB gate | Code editor on the LAB.3 language server client |
 | [M10.1](#gate-m101--crash-reporter-console-and-input-map-p1-p2) crash reporter | Early part of an M10 gate | Usable reports from every later test run |
 | [QA.1](#gate-qa1--errors-pictures-labels-and-symbols) | Test tools | Whether today's tests pass over errors that nobody looked for |
+| [QA.2](#gate-qa2--developer-mode-and-evidence-runs) | Test tools | How SAGE2 holds up in long runs, on machines and drivers that a working session does not reach |
+| [QA.3](#gate-qa3--explicit-vulkan-on-discrete-cards), first half | Correctness | Which barrier and memory mistakes the Mac has hidden so far. One is known |
+| [MAC.1](#gate-mac1--either-driver) | Driver | Whether SAGE2 runs on KosmicKrisp, now that Khronos has deprecated MoltenVK |
 | [CPU.0](#cpu-render-workers) | Probe, needs a Linux host | Whether VROOOM can draw one correct SAGE2 frame. No queue is built before this passes |
 | [LAB.12](#gate-lab12--user-project-build-providers) step B0 | Probe | One build plan shared by SAGE·Lab and `sage2_cli`, with today's .NET builds unchanged |
 | [LAB.13](#gate-lab13--virtual-device-manager) step D0 | Probe | Whether a disposable guest starts, stops and recovers reliably |
@@ -162,7 +180,7 @@ architecture contracts.
 | Geometry & Displacement | Offline `meshoptimizer` Cluster-DAG 64 KiB pages, Two-Pass GPU Hi-Z culling, HW + Compute micro-triangle Visibility Buffer, GPU residency feedback & VRAM page eviction, adaptive compute micro-displacement (no fixed-function `TCS`/`TES` tessellation in core pipeline) |
 | Unified World Sim | Shared GPU 3D Wind/Velocity & Surface Wetness/Snow clipmaps coupling temporal froxel fog + local fluid advection, 3-tier proximity-activated water, GPU XPBD cloth/hair, reactive foliage, and PBR/physics/audio responses (M9) |
 | Co-Op Readiness | Authoritative gameplay simulation strictly separated from cosmetic client-local GPU simulation; multi-source streaming foci; persistent GUID authority tags; no engine networking stack built in M5–M11. Optional game-side providers use the NET track |
-| Target Hardware | Active M5–M11 design center: Desktop Vulkan 1.3+ (Linux/Windows discrete GPUs + Apple Silicon MoltenVK dev parity). KUMO lies dormant until its GPU/framebuffer stack matures beyond v1's 128 MiB bring-up cap |
+| Target Hardware | Active M5–M11 design center: Desktop Vulkan 1.3+ (Linux/Windows discrete GPUs + Apple Silicon for development, which [cannot show everything](#key-point-of-interest-what-a-mac-cannot-show)). KUMO lies dormant until its GPU/framebuffer stack matures beyond v1's 128 MiB bring-up cap |
 | Shader tools | Slang (`slangc` + `spirv-val --target-env vulkan1.3`) as primary compilation & hot-reload path; offline PSO precompile manifests in M11 |
 | Editor | MPL-2.0, dynamically linked Qt6 Core/Gui/Widgets only; engine access strictly through C11; adopted `QVulkanInstance`/`surfaceForWindow()`. Language servers, debuggers, version control and media tools run as separate processes and are never linked. QScintilla (GPLv3) is banned |
 | Dependency policy | Consume local pinned source snapshots; no configure-time downloads. External tool versions and actual redistribution notices are recorded at the gate that uses them |
@@ -499,18 +517,18 @@ to the massive, vertical, multi-biome open-world architecture required by
 
 **Goal:** Unify atmosphere, water, cloth, hair, and vegetation into one reactive physical world ([notes/thoughts.md](../notes/thoughts.md) §3, §4, §7).
 
-**Progress:** `███████░░░░░░░░░░░░░` **14 of 40** lines below done, 2026-12-28. The lines differ much in size, so this counts steps and not effort.
+**Progress:** `████████░░░░░░░░░░░░` **15 of 40** lines below done, 2026-12-28. The lines differ much in size, so this counts steps and not effort.
 
 | Part | | Done |
 | --- | --- | --- |
 | Field bus | `██░░░░░░░░` | 1 of 4 |
 | Fog, mist and clouds | `████████░░` | 4 of 5 |
-| Water | `███░░░░░░░` | 6 of 19 |
+| Water | `████░░░░░░` | 7 of 19 |
 | Cloth, hair and plants | `██░░░░░░░░` | 1 of 5 |
 | Surfaces and picture | `███░░░░░░░` | 2 of 6 |
 | Showcase | `░░░░░░░░░░` | 0 of 1 |
 
-**In work:** nothing. Next: "Each water its own look", the last open line on what lies in and around rivers (added 2026-12-28), because the water simulation has outrun its surroundings.
+**In work:** nothing. What lies in and around rivers (added 2026-12-28) is done. Next: "Planar reflection for the one calm water level in view", the last open line on how water looks.
 
 1. **Unified World Field Bus (Cosmetic GPU Clipmaps + Authoritative Weather State):**
    - Shared **3D Wind/Velocity & Impulse Clipmap** (ambient wind + curl turbulence + moving entity/explosion/fire impulses) and **Surface Wetness/Snow/Heat Clipmap** driving PBR porosity/roughness, Jolt friction, and all simulation passes below.
@@ -549,7 +567,7 @@ to the massive, vertical, multi-biome open-world architecture required by
    - [x] River beds with something in them: gravel, cobbles and boulders as large as the river's floods could move, bars on alternate sides and on the inside of bends, driftwood on the bars; [report](evidence/M9-RIVER-BEDS-2026-12-28.md).
    - [x] Rivers that vary: they wind, are 0.70 to 1.45 times their mean width, and run through deep pools on the outside of bends and shallow riffles with broken water; [report](evidence/M9-RIVER-SHAPE-2026-12-28.md).
    - [x] Water plants and wet banks: reeds, pondweed that bends with the current, algae on stones, roots at the edge, and dark wet ground beside the water; [report](evidence/M9-WATER-PLANTS-2026-12-28.md).
-   - [ ] Each water its own look: clear, green or muddy, and stirred up by floods and feet. The view bends where it enters the water. Today the sea and every river share one colour, and the ground below is seen along a straight ray.
+   - [x] Each water its own look: clear, green or brown by the biome file, browner in a flood, and stirred up where someone wades. The view bends where it enters the water; [report](evidence/M9-WATER-LOOK-2026-12-28.md).
    - [ ] Planar reflection for the one calm water level in view, with ray tracing off: the mirrored view is drawn at reduced resolution, clipped at the water and disturbed by its waves. Only runs when such water is visible; elsewhere screen-space reflections stay. Mirrors in rooms remain [OPT.1](#opt1--portals-mirrors-and-3d-skyboxes-p6).
 4. **GPU XPBD Cloth, Strand Hair & Interactive Foliage:**
    - Unified **Vulkan Compute XPBD Solver** for garments, capes, banners, ropes, and hair guide-strands with Jolt capsule collision, aerodynamic wind drag, and automatic distance LOD/sleep.
@@ -725,7 +743,7 @@ to the massive, vertical, multi-biome open-world architecture required by
 
 #### Gate M11.6 — project export (includes P15)
 
-**Entry:** M11.1 (and through it LAB.5).
+**Entry:** M11.1 (and through it LAB.5). For macOS also [MAC.3](#gate-mac3--the-switch); for Windows and Linux also [QA.3](#gate-qa3--explicit-vulkan-on-discrete-cards).
 
 **Today:** the player only runs built-in modes and MarbleCourse, takes its game library and manifest as arguments, and looks for effects and the Vulkan library at paths fixed when it was built. It cannot be copied to another computer.
 
@@ -737,9 +755,11 @@ to the massive, vertical, multi-biome open-world architecture required by
 
 | Platform | Result | Files beside the executable |
 | --- | --- | --- |
-| macOS | `<Name>.app` | Engine and game libraries, MoltenVK and Vulkan loader, packs, icon, notices |
+| macOS 26 or later, Apple silicon | `<Name>.app` | Engine and game libraries, KosmicKrisp and the Vulkan loader, packs, icon, notices |
 | Windows | `<Name>.exe` with icon and version details | Engine and game libraries, Microsoft C++ runtime if needed, packs, notices |
 | Linux | `<name>` with desktop entry and icon | Engine and game libraries, packs, notices |
+
+MoltenVK is not shipped. An application for older macOS or Intel Macs would need it, and that is only built if the project decides to support them. Windows and Linux use the driver of the graphics card, which is never bundled; the application checks its version and features at start.
 
 - [ ] Check before building: missing start scene, broken references, scripts that do not build, missing platform files. Every scene to be shipped is loaded once without a window. Each finding has a fixed code, the same in SAGE·Lab, in `sage2_cli export --validate` and in its JSON output.
 - [ ] Build in a temporary folder and start the finished application there for 300 frames without a window, before signing and again after it. Only if it runs without an error does it replace the previous export.
@@ -1174,6 +1194,83 @@ Test tools, not engine features. This may run beside M9 and is worth doing early
 - [ ] One JSON format for timings (mean, 95th and 99th percentile, per GPU pass) from the player and SAGE·Lab, and a tool that compares two of them. The players' own reports are the starting point.
 
 **Exit:** each check is shown to catch a planted fault: a stray error, a wrong 8 × 8 tile in a 640 × 360 picture, a test without a label, an uncalled function and an SQLite symbol in the map. Whatever the checks then find in today's tests is fixed or listed.
+
+### Gate QA.2 — developer mode and evidence runs
+
+**Entry:** none. **Design:** [DEV_MODE_PLAN.md](DEV_MODE_PLAN.md).
+
+**Today:** evidence comes from self tests in the build folder of one Mac, and long runs hold up the work. How SAGE2 behaves after an hour is not known.
+
+- [ ] A build preset `dev`: optimised, with debug symbols and assertions, and `SAGE2_DEV_MODE`. A test shows that a normal release contains none of it.
+- [ ] `sage2_player --collect RUN` with the runs `quick`, `timing` and `soak`, described in text files. It writes `run.json`, `timeline.csv`, `log.txt` and pictures as it goes, so that a crash or a freeze loses at most a second. The next start marks such a run as broken off.
+- [ ] A run starts at 1280 × 720 and stops by itself after three frames in a row above 250 ms, when memory runs short, or when the device is lost.
+- [ ] Driver name and version in `Sage2GraphicsInfo`, and in every run.
+- [ ] `tools/check_evidence.py` judges one run with the limits of today's tests, and compares two.
+- [ ] A **Developer** menu in SAGE·Lab, in that build only: start a run in a process of its own with a chosen driver, length and size, show what the driver offers, open the folder, pack a run.
+- [ ] A folder that can be copied to another computer and run there, with nothing from the build machine in it.
+
+**Rules:** nothing is uploaded. A run holds no user or computer name, serial number or foreign path. A collected run counts for a gate only after it was judged here, and never if its source was changed.
+
+**Exit:** a one-hour `soak` started from the menu on the Mac is judged in the repository. A run that is killed half way is readable and marked. A planted slow frame, memory leak and validation message are each reported. The copied folder completes `quick` on a second computer. Windows and Linux count once they have run there.
+
+### Gate QA.3 — explicit Vulkan on discrete cards
+
+**Entry:** none for the first half; the RTX 2080 Ti machine for the second. **Why:** [what a Mac cannot show](#key-point-of-interest-what-a-mac-cannot-show).
+
+*On the Mac, before more GPU passes are added:*
+
+- [ ] A resource that takes over memory in the render graph waits for the last use of that memory, for images and for buffers. The confirmed case becomes a test that fails today.
+- [ ] Synchronization validation is on in every GPU test, and a test with a planted missing barrier proves that it is.
+- [ ] Barriers recorded by hand outside the graph are listed. Each moves into the graph or has a test.
+- [ ] A developer build fills reused memory with a loud pattern first, so that nothing can live off what was there before.
+- [ ] Validation on the GPU itself, for resources that shaders choose by index. It needs KosmicKrisp ([MAC.1](#gate-mac1--either-driver)).
+- [ ] A list of all buffers that the GPU reads each frame, with size and kind of memory. The large ones move to video memory with a copy, the rest are justified.
+- [ ] The memory budget is asked for and obeyed: `VK_EXT_memory_budget`, with a limit that can be set lower. The M8 flight holds with 6 GB in all, without a failed allocation.
+- [ ] The extra compute and copy queues are either used, with the hand-over of resources written and tested, or no longer opened.
+
+*On the RTX 2080 Ti, Windows and Linux:*
+
+- [ ] All suites, with synchronization validation, and `quick`, `timing` and `soak` of [QA.2](#gate-qa2--developer-mode-and-evidence-runs). Pictures are compared with the Mac's.
+- [ ] Time spent on copies to video memory and on reads over PCIe during the M8 flight, and what happens when video memory runs out.
+
+*On an AMD card:* the same. There is no such machine yet, so AMD is unproven and is called that.
+
+**Exit:** both halves pass on NVIDIA under Windows and Linux with no validation message, and each fault found there is traced to why the Mac did not show it. Until then no milestone counts as passed beyond macOS arm64.
+
+## MAC — Vulkan drivers on the Mac
+
+**Plan and facts:** [KOSMICKRISP_PLAN.md](KOSMICKRISP_PLAN.md). Khronos deprecated MoltenVK in 2026 and recommends KosmicKrisp, a conformant Vulkan 1.4 driver for Apple silicon with macOS 26 or later. May run beside M9. There is no second renderer: both are Vulkan 1.3 or later.
+
+### Gate MAC.1 — either driver
+
+**Entry:** none.
+
+- [ ] `SAGE2_MAC_DRIVER` chooses MoltenVK or KosmicKrisp for a build and its tests, and the player can be started with either. MoltenVK stays the default.
+- [ ] KosmicKrisp is taken from the LunarG Vulkan SDK 1.4.370, which is installed on the development Mac. Version, source revision and hash are pinned beside MoltenVK's, and the SDK's place is a setting, never a fixed path.
+- [ ] The sampler LOD bias of ReShade effects, and every other difference, follows from what the driver offers and not from the operating system.
+- [ ] The nine GPU tests share one helper that creates the device.
+- [ ] The Vulkan headers move to a version without `VK_KHR_portability_subset`, and SAGE2 still builds and runs on MoltenVK.
+
+**Exit:** the GPU tests have run on each driver, one after the other, and every failure on KosmicKrisp is listed with its cause.
+
+### Gate MAC.2 — evidence on both drivers
+
+**Entry:** MAC.1; the first five lines of QA.2.
+
+- [ ] `quick`, `timing` and a one-hour `soak` on each driver, collected by the developer mode, then `compare`.
+- [ ] Shown whether KosmicKrisp's times for single passes are real. If so, the tests judge them.
+
+**Exit:** on KosmicKrisp every GPU test passes with today's limits; no validation message, lost device or freeze; pictures agree or each difference is explained; the median frame is at most 5 % and the 99th percentile at most 10 % slower than on MoltenVK; memory does not grow during the hour; a start with an empty shader cache takes at most 1.5 times as long. Otherwise MoltenVK stays, and this gate is repeated with the next version.
+
+### Gate MAC.3 — the switch
+
+**Entry:** MAC.2.
+
+- [ ] KosmicKrisp is the default on Apple silicon with macOS 26 or later. MoltenVK stays in the repository as a second opinion and for older macOS, and is no longer what shipped applications rest on.
+- [ ] Decision record, and SEED, README, BOOTSTRAP and the setup script name both drivers.
+- [ ] The export of [M11.6](#gate-m116--project-export-includes-p15) carries the driver that the application needs, with its notices.
+
+**Exit:** all suites pass on the new default, and an application starts on a Mac that has no Vulkan SDK. If M11.6 is not there yet, that last check moves to its exit.
 
 ## CPU render workers
 

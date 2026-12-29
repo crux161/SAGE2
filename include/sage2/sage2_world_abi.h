@@ -64,7 +64,8 @@ typedef struct Sage2WorldSettings {
     uint32_t biome_atmosphere;       /* 1 = blend sky, haze and grade per biome */
     uint32_t terrain_sun_shadows;    /* long-range heightfield shadows (both RT modes) */
     uint32_t terrain_direct;         /* bits: 1 = shade the ground from scratch in every pixel, not from cached pages;
-                                        2 = rock faces without relief, to compare */
+                                        2 = rock faces without relief, 4 = calm water without a mirrored view
+                                        of its own (2 and 4 are there to compare) */
 } Sage2WorldSettings;
 
 typedef struct Sage2WorldStats {

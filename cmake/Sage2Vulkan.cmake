@@ -146,6 +146,13 @@ if(SAGE2_SLANGC)
         "world_cloth|world_geometry|world_cloth_vertex|vertex|"
         "world_cloth|world_geometry|world_cloth_fragment|fragment|"
         "world_cloth_shadow|world_geometry|world_cloth_shadow_vertex|vertex|"
+        "world_mirror_cull|world_geometry|world_mirror_cull_main|compute|-DSTAGE_COMPUTE"
+        "world_mirror|world_geometry|world_mirror_vertex|vertex|"
+        "world_mirror|world_geometry|world_mirror_fragment|fragment|"
+        "world_mirror_card|world_geometry|world_mirror_card_vertex|vertex|"
+        "world_mirror_card|world_geometry|world_mirror_card_fragment|fragment|"
+        "world_mirror_cloth|world_geometry|world_mirror_cloth_vertex|vertex|"
+        "world_mirror_shade|world_mirror|mirror_shade_main|compute|"
         "world_visbuf_cull_pass1|visbuf_cull|cull_pass1_main|compute|-DSAGE2_WORLD"
         "world_visbuf_cull_pass2|visbuf_cull|cull_pass2_main|compute|-DSAGE2_WORLD"
         "world_lighting_gbuffer|lighting_gbuffer|gbuffer_main|compute|-DSAGE2_WORLD"
@@ -239,7 +246,7 @@ if(SAGE2_SLANGC)
             COMMAND "${SAGE2_SPIRV_VAL}" --target-env vulkan1.3 "${spv}"
             DEPENDS "${PROJECT_SOURCE_DIR}/shaders/${source}.slang" "${PROJECT_SOURCE_DIR}/shaders/world_common.slangh" "${PROJECT_SOURCE_DIR}/shaders/world_fields.slangh" "${PROJECT_SOURCE_DIR}/shaders/world_fog.slangh"
                 "${PROJECT_SOURCE_DIR}/shaders/world_mist.slangh" "${PROJECT_SOURCE_DIR}/shaders/world_air.slangh" "${PROJECT_SOURCE_DIR}/shaders/world_clouds.slangh" "${PROJECT_SOURCE_DIR}/shaders/world_ocean.slangh" "${PROJECT_SOURCE_DIR}/shaders/world_near.slangh" "${PROJECT_SOURCE_DIR}/shaders/world_cloth.slangh"
-                "${PROJECT_SOURCE_DIR}/shaders/terrain_material.slangh" VERBATIM)
+                "${PROJECT_SOURCE_DIR}/shaders/terrain_material.slangh" "${PROJECT_SOURCE_DIR}/shaders/world_pass.slangh" "${PROJECT_SOURCE_DIR}/shaders/prop_colors.slangh" VERBATIM)
         list(APPEND SAGE2_WORLD_EMBEDS --extra "${name}_${stage}=${spv}")
         list(APPEND SAGE2_WORLD_SPV "${spv}")
     endforeach()

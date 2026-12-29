@@ -32,6 +32,7 @@ struct WorldUniforms {
     float4 fog_volume;     // depth where its layers begin to grow, where it ends, log(end / begin), 1 = use it
     float4 cloud_layer;    // y of the lower and upper side, light left far away, 1 = there are clouds
     float4 cloud_shadow;   // corner of the shadow map on the lower side (x, z), 1 / its extent, share of the sky covered
+    float4 mirror;         // calm water: its y, how much of its mirrored view shows (0 = there is none), farthest that a surface may lie from that y (m), 1 = report what water is seen
 };
 
 struct WorldCard {
@@ -41,6 +42,9 @@ struct WorldCard {
     float  lean_x;
     float  lean_z;
 };
+
+static const float kMirrorGuard = 0.88; // the mirrored view of calm water reaches beyond the screen by 1 / this: waves look past its edge
+static const uint kMirrorBins = 128u;   // half metres below the eye in water_seen; engine/src/render/water_mirror.hpp
 
 static const uint kCardTile = 128u;
 static const uint kCardMips = 6u;
@@ -177,6 +181,9 @@ float3 foliage_albedo(uint species, float tint, float shade, float height, bool 
 [[vk::binding(29, 1)]] Texture2DArray<float4> near_pictures;
 [[vk::binding(30, 1)]] StructuredBuffer<ClothRecord> cloths;     // M9 cloth, see world_cloth.slangh
 [[vk::binding(31, 1)]] StructuredBuffer<ClothShown> cloth_shown;
+[[vk::binding(32, 1)]] Texture2D<float4> mirror_light;    // M9 calm water: the mirrored view times what it covers, and that share (world_mirror.slang)
+[[vk::binding(33, 1)]] Texture2D<float> mirror_distance;  // how far it is from the camera (m), 0 = sky
+[[vk::binding(34, 1)]] RWStructuredBuffer<uint> water_seen; // per bin: samples of water, then the sums of their places in the bin, then the farthest (1/16 m)
 #define NEAR_RIVERS
 #define NEAR_READER
 #include "world_near.slangh"
@@ -287,6 +294,28 @@ bool surf_trace(float3 ro, float3 rd, float t_max, out float t_hit) {
         t += step_len;
     }
     return false;
+}
+// Mountains shade valleys kilometres away: march the streamed height clipmap.
+float terrain_shadow(float3 wp, float3 l, float start) {
+    if (ws.sea.z < 0.5) return 1.0;
+    float t = start, vis = 1.0, step_len = max(start * 0.35, 6.0);
+    for (int i = 0; i < 22 && t < 3600.0; ++i) {
+        float3 p = wp + l * t;
+        float h;
+        if (!surf_height(p.xz, t < 180.0 ? 0u : t < 900.0 ? 1u : 2u, h)) break;
+        float gap = p.y - h;
+        vis = min(vis, saturate(0.5 + gap / (t * 0.018)));
+        if (vis <= 0.0) return 0.0;
+        step_len = max(step_len * 1.16, gap * 0.35);
+        t += step_len;
+    }
+    return vis;
+}
+float fog_column(float h) { return h <= 0.0 ? h : (1.0 - exp(-h * ws.fog.y)) / ws.fog.y; }
+float fog_depth(float height, float dir_y, float distance) { // height_fog_depth() in atmosphere.hpp
+    float a = height - ws.fog.z, b = a + dir_y * distance;
+    float mean = abs(b - a) * ws.fog.y > 0.05 ? (fog_column(b) - fog_column(a)) / (b - a) : exp(-max(0.5 * (a + b), 0.0) * ws.fog.y);
+    return ws.fog.x * distance * mean;
 }
 #endif
 #endif

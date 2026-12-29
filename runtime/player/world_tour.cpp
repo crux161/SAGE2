@@ -5,7 +5,7 @@
 //   --m9-self-test     weather and field bus (field_tour.inl)
 //   --mist 0..1        ground mist; --plain-haze turns the fog volume off; --sun DEGREES sets the hour
 //   --runner           someone runs across every shot, 7 m ahead; --bare leaves the plants out
-//   --plain-rock       rock faces without relief; --no-bloom without bloom (to compare)
+//   --plain-rock       rock faces without relief; --no-bloom without bloom; --plain-water calm water without its mirrored view (to compare)
 //   --world-shots FILE "name x y z yaw pitch [rt]" per line; a y of "+h" is metres above the ground
 #include "../common/mac_restore.hpp"
 #include "../common/window_support.hpp"
@@ -92,6 +92,12 @@ struct Tour {
         Sage2WorldSettings w{};
         session.check(session.world.settings_get(session.engine, &w), "world settings");
         w.terrain_direct = on ? w.terrain_direct & ~2u : w.terrain_direct | 2u;
+        session.check(session.world.settings_set(session.engine, &w), "world settings");
+    }
+    void water_mirror(bool on) const {
+        Sage2WorldSettings w{};
+        session.check(session.world.settings_get(session.engine, &w), "world settings");
+        w.terrain_direct = on ? w.terrain_direct & ~4u : w.terrain_direct | 4u;
         session.check(session.world.settings_set(session.engine, &w), "world settings");
     }
     float bloom(float gain) const { // returns the gain that was set before
@@ -651,17 +657,56 @@ void run_shots(Tour& tour, const std::string& list, const std::filesystem::path&
         }
     }
 }
+// Walks along a river and looks from side to side, so that water comes into view and leaves it, and times every frame:
+// with mirrored water and without in turn. NAME x z yaw height of the bank.
+void run_pace(Tour& tour, const Station& bank) {
+    constexpr int kFrames = 240;
+    for (int lap = 0; lap < 4; ++lap) {
+        const bool mirrored = lap % 2 == 0;
+        tour.water_mirror(mirrored);
+        std::vector<float> wall, gpu;
+        std::vector<int> mirror;
+        const auto at = [&](int i) {
+            const double t = i / 60.0, yaw = bank.yaw * kPi / 180.0;
+            tour.eye = {bank.x + std::sin(yaw + 1.2) * t * 2.0, bank.height, bank.z - std::cos(yaw + 1.2) * t * 2.0};
+            tour.yaw = bank.yaw + static_cast<float>(std::sin(t * 1.8) * 25.0); tour.pitch = 8.0f - static_cast<float>(std::cos(t * 1.8) * 22.0);
+        };
+        at(0); tour.rt(false);
+        const auto arrived = Clock::now();
+        const int waited = tour.settle(lap ? 4.0 : 20.0, lap ? 20 : 60, lap ? 0.0 : 3.5);
+        std::printf("PACE %s lap %d settled after %d frames, %.1f s\n", bank.name.c_str(), lap, waited, since(arrived)); (void)std::fflush(stdout);
+        for (int i = 0; i < kFrames; ++i) {
+            at(i);
+            const auto begin = Clock::now();
+            (void)tour.draw();
+            wall.push_back(static_cast<float>(since(begin) * 1000.0));
+            tour.passes.clear(); gpu.push_back(tour.sample_passes()); // of the frame before
+            mirror.push_back(tour.passes.contains("WorldMirrorRaster"));
+        }
+        int over = 0, hitches = 0, turns = 0;
+        for (std::size_t i = 0; i < wall.size(); ++i) { over += wall[i] > 16.7f; hitches += wall[i] > 33.3f; turns += i && mirror[i] != mirror[i - 1]; }
+        std::printf("PACE %s lap %d mirror %s: wall median %.2f p95 %.2f p99 %.2f worst %.2f ms, over 16.7: %d, over 33.3: %d of %d; gpu median %.2f p99 %.2f; mirrored frames %d, turned on or off %d times\n", bank.name.c_str(), lap, mirrored ? "on " : "off",
+            static_cast<double>(percentile(wall, 0.5)), static_cast<double>(percentile(wall, 0.95)), static_cast<double>(percentile(wall, 0.99)), static_cast<double>(percentile(wall, 1.0)), over, hitches, kFrames,
+            static_cast<double>(percentile(gpu, 0.5)), static_cast<double>(percentile(gpu, 0.99)), static_cast<int>(std::ranges::count(mirror, 1)), turns);
+        std::vector<int> order(wall.size());
+        for (std::size_t i = 0; i < order.size(); ++i) order[i] = static_cast<int>(i);
+        std::ranges::sort(order, [&](int a, int b) { return wall[static_cast<std::size_t>(a)] > wall[static_cast<std::size_t>(b)]; });
+        for (int k = 0; k < 6; ++k) { const auto i = static_cast<std::size_t>(order[static_cast<std::size_t>(k)]); std::printf("  slow frame %zu: wall %.2f gpu %.2f mirrored %d\n", i, static_cast<double>(wall[i]), static_cast<double>(i + 1 < gpu.size() ? gpu[i + 1] : 0.0f), i + 1 < mirror.size() ? mirror[i + 1] : -1); }
+        (void)std::fflush(stdout);
+    }
+    tour.water_mirror(true);
+}
 } // namespace
 
 int run_world_tour(int argc, char** argv) {
-    bool test = false, field_test = false, only_streams = false, only_splashes = false, only_banners = false, cook = false, validation = false;
+    bool test = false, field_test = false, only_streams = false, only_splashes = false, only_banners = false, only_mirrors = false, cook = false, validation = false;
     int width = 1280, height = 720;
     double speed = 120.0;
     std::string shots, fx;
     double mist = 0.0, sun = 1000.0;
     double wind = -1.0, heading = 30.0, clouds = -1.0, rain = 0.0; // below zero: the weather the engine starts with
-    bool plain_haze = false, clear_sky = false, runner = false, bare = false, plain_rock = false, no_bloom = false;
-    int timed = 0;
+    bool plain_haze = false, clear_sky = false, runner = false, bare = false, plain_rock = false, plain_water = false, no_bloom = false, pace = false;
+    int timed = 0, first = 0;
     std::filesystem::path captures = "captures/m8", file, biomes;
     bool direct_ground = false; // no virtual texture: every pixel works out the ground
     for (int i = 1; i < argc; ++i) {
@@ -671,6 +716,7 @@ int run_world_tour(int argc, char** argv) {
         else if (arg == "--m9-self-test") field_test = validation = true;
         else if (arg == "--only-splashes") only_splashes = true; // water thrown up, alone
         else if (arg == "--only-banners") only_banners = true;   // cloth, alone
+        else if (arg == "--only-mirrors") only_mirrors = true;   // calm water, alone
         else if (arg == "--only-streams") only_streams = true; // the river and the poured water of --m9-self-test alone
         else if (arg == "--cook") cook = true;
         else if (arg == "--biomes" && more) { biomes = argv[++i]; cook = true; }
@@ -690,7 +736,10 @@ int run_world_tour(int argc, char** argv) {
         else if (arg == "--timed" && more) timed = std::clamp(static_cast<int>(std::strtol(argv[++i], nullptr, 10)), 0, 2000); // frames to time in each shot
         else if (arg == "--bare") bare = true;
         else if (arg == "--plain-rock") plain_rock = true;
+        else if (arg == "--plain-water") plain_water = true;
         else if (arg == "--no-bloom") no_bloom = true;
+        else if (arg == "--first-frames" && more) first = std::clamp(static_cast<int>(std::strtol(argv[++i], nullptr, 10)), 1, 10000); // draws so many and leaves
+        else if (arg == "--pace") pace = true; // frame times beside a river, with mirrored water and without
         else if (arg == "--sun" && more) sun = std::clamp(std::strtod(argv[++i], nullptr), -20.0, 90.0);
         else if (arg == "--world-file" && more) file = argv[++i];
         else if (arg == "--capture-dir" && more) captures = argv[++i];
@@ -733,11 +782,14 @@ int run_world_tour(int argc, char** argv) {
             field.advance(rain > 0.0 ? 60.0f : 0.1f);
         }
         if (plain_rock) tour.rock_relief(false);
+        if (plain_water) tour.water_mirror(false);
         if (no_bloom) (void)tour.bloom(0.0f);
         if (plain_haze || clear_sky) { const Sage2FieldSettings f{1u, plain_haze ? 1u : 0u, clear_sky ? 1u : 0u, 0u}; tour.session.check(tour.session.fields.settings_set(tour.session.engine, &f), "field settings"); }
         if (sun <= 90.0) tour.hour(static_cast<float>(sun));
         if (test) self_test(tour, captures, cooked, speed);
-        else if (field_test) field_self_test(tour, captures, only_streams, only_splashes, only_banners);
+        else if (field_test) field_self_test(tour, captures, only_streams, only_splashes, only_banners, only_mirrors);
+        else if (first > 0) { tour.place({"start", 3176.0, 11.6, 250.0, 60.0f, 0.0f, false}); for (int i = 0; i < first; ++i) (void)tour.draw(); std::printf("FIRST %d frames\n", first); }
+        else if (pace) run_pace(tour, {"bank", 3176.0, 11.6, 250.0, 60.0f, 0.0f, false});
         else if (!shots.empty()) run_shots(tour, shots, captures, runner, timed);
         else fly(tour);
     } catch (const std::exception& e) { std::fprintf(stderr, "world tour: %s\n", e.what()); result = 1; }

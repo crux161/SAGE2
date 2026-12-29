@@ -15,6 +15,7 @@
 #include "ocean.hpp"
 #include "near_water.hpp"
 #include "hangings.hpp"
+#include "water_mirror.hpp"
 #include "ground_pages.hpp"
 #include "hybrid_lighting.hpp"
 #include "visbuf_pipeline.hpp"
@@ -37,6 +38,7 @@ struct WorldShadersSpv {
     NearWaterShadersSpv near_water;
     ClothShadersSpv cloth;
     std::span<const std::uint32_t> cloth_vs, cloth_fs, cloth_shadow_vs;
+    MirrorShadersSpv mirror;
     VkFormat blended{}; // of the picture, if things can be blended into it
 };
 
@@ -151,6 +153,8 @@ private:
     void plan_cloth(const Frame& frame, world::WorldPos eye, world::WorldPos origin);
     [[nodiscard]] bool in_cascade(std::uint32_t cascade, math::Vec3 middle, float reach) const noexcept; // from the render origin
     [[nodiscard]] bool plan_clouds(const Frame& frame, world::WorldPos eye, world::WorldPos origin, world::WorldPos moved, math::Vec3 sun, const float* sunlight);
+    [[nodiscard]] bool plan_mirror(const Frame& frame, world::WorldPos eye);
+    void record_mirror(RenderGraph& rg, GraphResourceId visible, GraphResourceId csm, GraphResourceId sky);
     void plan_fields(const Frame& frame, world::WorldPos eye, world::WorldPos origin);
     void record_fields(RenderGraph& rg);
     [[nodiscard]] bool cook_meshes();
@@ -231,11 +235,12 @@ private:
     VkDescriptorPool pool_desc_{};
     VkDescriptorSet set_{}, light_set_{};
     VkPipelineLayout layout_{};
-    VkPipeline reset_{}, expand_{}, args_pipe_{}, shadow_cull_{}, shadow_{}, card_{}, card_shadow_{}, cloth_draw_{}, cloth_shadow_{};
+    VkPipeline reset_{}, expand_{}, args_pipe_{}, shadow_cull_{}, shadow_{}, card_{}, card_shadow_{}, cloth_draw_{}, cloth_shadow_{}, mirror_cull_{}, mirror_draw_{}, mirror_card_{}, mirror_cloth_{};
 
     std::vector<std::uint32_t> free_slots_;
     Ranges cluster_ranges_, prop_ranges_, foliage_ranges_, static_ranges_;
     std::vector<NodeGpu> nodes_;
+    std::vector<std::uint8_t> mirror_finer_; // per node of this frame's draw list: the mirrored view draws its children instead
     std::vector<Upload> uploads_, recorded_; // recorded_ waits for proof that its frame was submitted
     std::vector<Held> held_, recorded_held_;
     std::shared_ptr<StagingPages> staging_pages_;
@@ -268,6 +273,11 @@ private:
     Ocean ocean_;
     NearWater near_;
     Cloth cloth_;
+    WaterMirror mirror_;
+    CalmWater calm_;
+    Buf water_seen_;           // written by the lighting pass, read after the frame
+    double seen_from_{};       // height of the eye in the last frame
+    std::uint32_t seen_of_{};  // samples it took, 0 = none
     std::vector<ClothItem> cloths_, cloths_near_; // what hangs around the camera, and the nearest of it
     std::vector<std::pair<double, std::uint32_t>> cloth_order_;
     std::vector<ClothBodyNow> cloth_bodies_;

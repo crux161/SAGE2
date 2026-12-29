@@ -1,0 +1,18 @@
+// SPDX-License-Identifier: Apache-2.0
+// Materials of the carved props by the id in their uv.x, for the G-buffer and for the mirrored view of calm water.
+#ifndef SAGE2_PROP_COLORS
+#define SAGE2_PROP_COLORS
+static const float4 kSculptedColor[34] = { // linear albedo, roughness; id 0 takes the instance palette
+    float4(0.0, 0.0, 0.0, 0.42), float4(0.330, 0.318, 0.298, 0.86), float4(0.130, 0.083, 0.052, 0.66),
+    float4(0.360, 0.255, 0.120, 0.40), float4(0.780, 0.620, 0.380, 0.70), float4(0.560, 0.520, 0.440, 0.90),
+    float4(0.066, 0.082, 0.098, 0.46), float4(0.028, 0.025, 0.027, 0.30), float4(0.300, 0.285, 0.265, 0.88),
+    float4(0.092, 0.120, 0.036, 0.94), float4(0.070, 0.058, 0.045, 0.95), // turf, hearting
+    float4(0.150, 0.146, 0.138, 0.88), float4(0.158, 0.136, 0.108, 0.88), float4(0.116, 0.126, 0.098, 0.90), float4(0.098, 0.101, 0.104, 0.86), // fieldstone
+    float4(0.092, 0.056, 0.038, 0.92), float4(0.170, 0.102, 0.056, 0.84), float4(0.200, 0.142, 0.086, 0.74), float4(0.050, 0.078, 0.034, 0.96), // bark, heartwood, polypore, moss
+    float4(0.120, 0.120, 0.108, 0.90), // mossy stone
+    float4(0.185, 0.176, 0.160, 0.90), float4(0.560, 0.535, 0.480, 0.88), float4(0.060, 0.050, 0.044, 0.78), float4(0.200, 0.165, 0.125, 0.82), // masonry, whitewash, charred and weathered boards
+    float4(0.074, 0.084, 0.094, 0.52), float4(0.105, 0.072, 0.050, 0.70), float4(0.080, 0.058, 0.046, 0.55), float4(0.330, 0.060, 0.040, 0.62), // roof tile, lattice, iron, crimson
+    float4(0.780, 0.540, 0.190, 0.36), float4(0.900, 0.640, 0.330, 0.60), float4(0.500, 0.478, 0.430, 0.86), float4(0.150, 0.146, 0.142, 0.90), // gold, lit paper, rows of windows, ashlar
+    float4(0.200, 0.192, 0.178, 0.74), float4(0.330, 0.305, 0.270, 0.86) }; // stone rounded by a river, driftwood
+static const uint kMeshLantern = 4u, kMeshJoyato = 18u; // PropMesh in engine/src/world/generator.hpp
+#endif

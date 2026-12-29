@@ -165,12 +165,6 @@ float3 sample_sky_a(float3 dir) {
 
 #ifdef SAGE2_WORLD
 static const float kFogReach = 20000.0; // sky rays end here; the farthest terrain is nearer
-float fog_column(float h) { return h <= 0.0 ? h : (1.0 - exp(-h * ws.fog.y)) / ws.fog.y; }
-float fog_depth(float height, float dir_y, float distance) { // height_fog_depth() in atmosphere.hpp
-    float a = height - ws.fog.z, b = a + dir_y * distance;
-    float mean = abs(b - a) * ws.fog.y > 0.05 ? (fog_column(b) - fog_column(a)) / (b - a) : exp(-max(0.5 * (a + b), 0.0) * ws.fog.y);
-    return ws.fog.x * distance * mean;
-}
 // Haze takes the colour of the sky at the horizon behind it, so distance and sky meet without a seam.
 float3 apply_height_fog(float3 color, float3 dir, float from, float distance) {
     if (ws.fog.x <= 0.0 || distance <= from) return color;

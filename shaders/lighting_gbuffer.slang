@@ -276,6 +276,7 @@ float detail_fade(float view_z, float feature_m) { // 1 while a feature spans mo
 }
 #define ROCK_RELIEF ws.ground_info.w
 #include "terrain_material.slangh"
+#include "prop_colors.slangh"
 
 // The ground from its virtual texture (ground_pages.hpp). Pages hold what the material works out where the ground
 // is nearly level: albedo as square roots with roughness, and the slope that its detail adds to the normal.
@@ -406,21 +407,9 @@ void building_material(uint id, float3 op, float3 ln, float broad, float fine, f
 // Sculpted props: uv = (material, grain axis), constant over each solid part.
 // The ids are MATERIALS in tools/bake_world_props.py.
 Surface sculpted_material(GpuVisInstance inst, float3 op, float3 n, float3 ln, float2 uv, float view_z) {
-    static const float4 kMaterial[34] = { // linear albedo, roughness; id 0 takes the instance palette
-        float4(0.0, 0.0, 0.0, 0.42), float4(0.330, 0.318, 0.298, 0.86), float4(0.130, 0.083, 0.052, 0.66),
-        float4(0.360, 0.255, 0.120, 0.40), float4(0.780, 0.620, 0.380, 0.70), float4(0.560, 0.520, 0.440, 0.90),
-        float4(0.066, 0.082, 0.098, 0.46), float4(0.028, 0.025, 0.027, 0.30), float4(0.300, 0.285, 0.265, 0.88),
-        float4(0.092, 0.120, 0.036, 0.94), float4(0.070, 0.058, 0.045, 0.95), // turf, hearting
-        float4(0.150, 0.146, 0.138, 0.88), float4(0.158, 0.136, 0.108, 0.88), float4(0.116, 0.126, 0.098, 0.90), float4(0.098, 0.101, 0.104, 0.86), // fieldstone
-        float4(0.092, 0.056, 0.038, 0.92), float4(0.170, 0.102, 0.056, 0.84), float4(0.200, 0.142, 0.086, 0.74), float4(0.050, 0.078, 0.034, 0.96), // bark, heartwood, polypore, moss
-        float4(0.120, 0.120, 0.108, 0.90), // mossy stone
-        float4(0.185, 0.176, 0.160, 0.90), float4(0.560, 0.535, 0.480, 0.88), float4(0.060, 0.050, 0.044, 0.78), float4(0.200, 0.165, 0.125, 0.82), // masonry, whitewash, charred and weathered boards
-        float4(0.074, 0.084, 0.094, 0.52), float4(0.105, 0.072, 0.050, 0.70), float4(0.080, 0.058, 0.046, 0.55), float4(0.330, 0.060, 0.040, 0.62), // roof tile, lattice, iron, crimson
-        float4(0.780, 0.540, 0.190, 0.36), float4(0.900, 0.640, 0.330, 0.60), float4(0.500, 0.478, 0.430, 0.86), float4(0.150, 0.146, 0.142, 0.90), // gold, lit paper, rows of windows, ashlar
-        float4(0.200, 0.192, 0.178, 0.74), float4(0.330, 0.305, 0.270, 0.86) }; // stone rounded by a river, driftwood
     Surface s; s.metal = 0.0; s.puddle = 0.0; s.n = n;
     uint id = min(uint(uv.x + 0.5), 33u), axis = min(uint(uv.y + 0.5), 2u);
-    float4 m = kMaterial[id];
+    float4 m = kSculptedColor[id];
     if (id == 0u) m = inst.base_color;
     float3 w = pow(abs(ln), 4.0); w /= max(w.x + w.y + w.z, 1e-4);
     float broad = w.x * fbm2(op.zy * 0.9) + w.y * fbm2(op.xz * 0.9) + w.z * fbm2(op.xy * 0.9);
@@ -510,7 +499,6 @@ void river_stained(float3 wp, float3 wn, float view_z, bool wood, inout Surface 
     s.albedo = lerp(s.albedo, kSlimeColor * lerp(0.65, 1.40, lerp(0.5, wfbm(wp.xz + wp.y, 1400), detail_fade(view_z, 0.08))), d.slime * (wood ? 0.45 : 0.90));
     s.albedo *= 1.0 - 0.25 * d.wet; s.rough = lerp(s.rough, 0.34, d.wet * 0.8);
 }
-static const uint kMeshLantern = 4u, kMeshJoyato = 18u; // PropMesh in engine/src/world/generator.hpp
 Surface prop_material(GpuVisInstance inst, float3 wp, float3 wn, float3 lp, float3 ln, float2 uv, float view_z, Splat splat) {
     uint style = uint(inst.mat_extra.z);
     Surface s; s.metal = 0.0; s.puddle = 0.0; s.n = wn;

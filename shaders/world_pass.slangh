@@ -1,0 +1,36 @@
+// SPDX-License-Identifier: Apache-2.0
+// What the passes that lay out and draw the world's geometry share: world_geometry.slang and world_mirror.slang.
+#ifndef SAGE2_WORLD_PASS
+#define SAGE2_WORLD_PASS
+#include "world_common.slangh"
+
+struct VisBufUniforms {
+    float4 view_r[4]; float4 proj_r[4]; float4 vp_r[4]; float4 inv_vp_r[4];
+    float4 frustum_planes[6];
+    float4 cam_pos_fov; float4 screen_params; float4 lod_and_disp; float4 decal_depth; float4 sun_dir_intensity;
+    uint4 flags0; uint4 flags1; uint4 counts; uint4 frame_info;
+};
+struct GpuVisInstance {
+    float4 model_r0, model_r1, model_r2, base_color, mat_extra;
+    uint cluster_first, cluster_count, radius_bits; float max_scale;
+};
+struct WorldPass {
+    float4 csm_vp_r[3][4];
+    float4 sun_dir;            // w = time
+    float4 foliage;            // x mesh distance, y far distance, z grass distance, w density
+    float4 card_extent[kSpecies];
+    uint4 limits;              // x = CPU instances, y = max instances, z = max cards, w = max shadow clusters per cascade
+    float4 shadow;             // x = shadow distance, y = LOD threshold (px)
+    float4 mirror;             // M9 calm water: its y, how far away it is seen at most (m; 0 = no mirrored view is drawn), largest error there (px of the whole picture), strength of indirect light
+};
+
+float4 mul_rows(float4 r[4], float4 v) { return float4(dot(r[0], v), dot(r[1], v), dot(r[2], v), dot(r[3], v)); }
+
+// The mirrored view is the picture of the world turned over at the water, seen by the same camera: what a flat surface
+// shows at a place of the screen lies at that place of the view.
+float3 mirrored(float3 p, float level) { return float3(p.x, 2.0 * level - p.y, p.z); }
+// Kinds of surface in the alpha of its colours.
+static const float kMirrorPlain = 1.0 / 255.0, kMirrorGround = 2.0 / 255.0, kMirrorIsland = 3.0 / 255.0, kMirrorLeaf = 4.0 / 255.0, kMirrorRock = 5.0 / 255.0;
+static const float kMirrorClip = 0.03;  // the view begins this far under the water, so that no gap opens at the shore (m)
+static const float kMirrorGlow = 40.0; // strength of what shines by itself at alpha 1 of its normals
+#endif

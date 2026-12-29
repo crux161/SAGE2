@@ -1673,6 +1673,8 @@ Sage2Result HybridLightingPipeline::record_passes(RenderGraph& rg,
     (void)rg.use(p_eval, rg_rs, GraphAccess::ComputeStorageWrite);
     if (world_) for (const auto id : {world_->rg_cloud_shadow, world_->rg_cloudy_sky, world_->rg_cloudy_dome}) (void)rg.use(p_eval, id, GraphAccess::ComputeSampledRead);
     if (world_) (void)rg.use(p_eval, world_->rg_csm, GraphAccess::DepthSampledComputeRead);
+    if (world_) for (const auto id : {world_->rg_mirror_light, world_->rg_mirror_distance}) (void)rg.use(p_eval, id, GraphAccess::ComputeSampledRead);
+    if (world_) (void)rg.use(p_eval, world_->rg_water_seen, GraphAccess::BufferStorageReadWrite);
 
     // Pass C: Lobe-Demodulated SVGF Temporal Accumulation + Variance Estimation
     const auto p_svgf_t = rg.add_pass("M7SvgfTemporal", GraphPassKind::Compute, GraphQueueKind::Graphics,

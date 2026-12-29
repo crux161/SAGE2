@@ -428,7 +428,8 @@ set_tests_properties(m9.river-beds PROPERTIES LABELS m9 TIMEOUT 1800)
 add_executable(weather_test weather_test.cpp "${PROJECT_SOURCE_DIR}/engine/src/world/weather.cpp")
 add_executable(fields_abi_test fields_abi_test.cpp)
 target_link_libraries(fields_abi_test PRIVATE SAGE2::Engine)
-set(SAGE2_M9_TESTS weather_test fields_abi_test)
+add_executable(calm_water_test calm_water_test.cpp)
+set(SAGE2_M9_TESTS weather_test fields_abi_test calm_water_test)
 # The sea that bodies feel, with the generator its shore map is read from.
 add_library(sea_world OBJECT "${PROJECT_SOURCE_DIR}/engine/src/world/ocean.cpp"
     "${PROJECT_SOURCE_DIR}/engine/src/world/generator.cpp" "${PROJECT_SOURCE_DIR}/engine/src/world/biome_graph.cpp" "${PROJECT_SOURCE_DIR}/engine/src/world/river.cpp" "${PROJECT_SOURCE_DIR}/engine/src/world/river_flow.cpp" "${PROJECT_SOURCE_DIR}/engine/src/world/city.cpp" "${PROJECT_SOURCE_DIR}/engine/src/render/color_lut.cpp" "${PROJECT_SOURCE_DIR}/engine/src/world/terrain_maps.cpp"
@@ -452,6 +453,7 @@ list(APPEND SAGE2_M9_TESTS hangings_test)
 add_test(NAME m9.hangings COMMAND hangings_test)
 add_test(NAME m9.sea COMMAND sea_test)
 add_test(NAME m9.rivers COMMAND river_flow_test)
+add_test(NAME m9.calm-water COMMAND calm_water_test)
 add_test(NAME m9.weather COMMAND weather_test)
 add_test(NAME m9.fields-abi COMMAND fields_abi_test)
 if(SAGE2_BUILD_GRAPHICS AND SAGE2_SLANGC)
@@ -534,7 +536,7 @@ if(TARGET finish_vk_test AND NOT MSVC) # engine sources and Vulkan structs, afte
     target_compile_options(ocean_vk_test PRIVATE -Wno-missing-field-initializers -Wno-unused-parameter -Wno-unused-variable -Wno-unused-private-field)
     target_compile_options(clouds_vk_test PRIVATE -Wno-missing-field-initializers -Wno-unused-parameter -Wno-unused-variable -Wno-unused-private-field)
 endif()
-set_tests_properties(m9.weather m9.fields-abi m9.sea m9.hangings PROPERTIES LABELS m9 TIMEOUT 120)
+set_tests_properties(m9.calm-water m9.weather m9.fields-abi m9.sea m9.hangings PROPERTIES LABELS m9 TIMEOUT 120)
 set_tests_properties(m9.rivers PROPERTIES LABELS m9 TIMEOUT 600) # three worlds, also under the sanitizers
 
 # M7 Toggleable Hybrid Lighting, Shadows, Temporal Pipeline (SVGF + TAA/TAAU) & RT GI tests
@@ -596,6 +598,11 @@ if(SAGE2_BUILD_GRAPHICS)
             --player "$<TARGET_FILE:sage2_player>"
             --output "${PROJECT_BINARY_DIR}/captures/m9-sdl")
     set_tests_properties(m9.player-fields PROPERTIES LABELS m9 ENVIRONMENT "${SAGE2_WINDOW_ENV}" TIMEOUT 600 RUN_SERIAL TRUE)
+    add_test(NAME m9.player-start
+        COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tools/check_player_start.py"
+            --player "$<TARGET_FILE:sage2_player>"
+            --output "${PROJECT_BINARY_DIR}/captures/m9-start")
+    set_tests_properties(m9.player-start PROPERTIES LABELS m9 ENVIRONMENT "${SAGE2_WINDOW_ENV}" TIMEOUT 600 RUN_SERIAL TRUE)
 endif()
 
 if(SAGE2_BUILD_GRAPHICS AND SAGE2_BUILD_EDITOR)

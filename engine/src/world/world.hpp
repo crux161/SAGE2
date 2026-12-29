@@ -67,6 +67,8 @@ struct GroundHit { WorldPos position; math::Vec3 normal{}; float distance{}; };
 
 class World {
 public:
+    // Whether the children of a node take its place in a view from there that needs only `share` of the picture's detail.
+    [[nodiscard]] bool refined_from(std::uint32_t node, const WorldPos& eye, double share) const noexcept { return nodes_[node].bounds.distance(eye) < refine_distance(nodes_[node]) * share; }
     [[nodiscard]] static Result<std::unique_ptr<World>> open(const std::string& path, core::JobSystem* jobs, ColliderSink* physics, NodeSink* sink);
     ~World();
     World(const World&) = delete;

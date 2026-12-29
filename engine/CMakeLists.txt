@@ -1,4 +1,4 @@
-add_library(sage2_engine SHARED src/engine.cpp src/physics.cpp src/core/jobs.cpp src/render/render_graph.cpp src/render/cluster_dag.cpp src/render/visbuf_pipeline.cpp src/render/hybrid_lighting.cpp src/render/world_renderer.cpp src/render/bloom.cpp src/render/clouds.cpp src/render/ocean.cpp src/render/near_water.cpp src/render/near_spray.cpp src/render/cloth.cpp src/render/hangings.cpp src/render/ground_pages.cpp
+add_library(sage2_engine SHARED src/engine.cpp src/physics.cpp src/core/jobs.cpp src/render/render_graph.cpp src/render/cluster_dag.cpp src/render/visbuf_pipeline.cpp src/render/hybrid_lighting.cpp src/render/world_renderer.cpp src/render/bloom.cpp src/render/clouds.cpp src/render/ocean.cpp src/render/near_water.cpp src/render/near_spray.cpp src/render/cloth.cpp src/render/hangings.cpp src/render/water_mirror.cpp src/render/ground_pages.cpp
     src/world/lz4_block.cpp src/world/async_io.cpp src/world/terrain_maps.cpp src/world/erosion.cpp src/world/growth.cpp src/world/flora.cpp src/world/biome_graph.cpp src/world/river.cpp src/world/river_flow.cpp src/world/city.cpp src/render/color_lut.cpp src/world/generator.cpp src/world/prop_blob.cpp src/world/world.cpp src/world/weather.cpp src/world/ocean.cpp)
 include("${PROJECT_SOURCE_DIR}/cmake/Sage2WorldAssets.cmake")
 sage2_use_world_assets(sage2_engine)
@@ -95,7 +95,7 @@ if(SAGE2_BUILD_GRAPHICS)
         PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
     if(NOT MSVC)
         target_compile_options(sage2_engine PRIVATE -Wno-missing-field-initializers)
-        set_source_files_properties(src/engine.cpp src/render/renderer.cpp src/render/render_graph.cpp src/render/visbuf_pipeline.cpp src/render/hybrid_lighting.cpp src/render/world_renderer.cpp src/render/bloom.cpp src/render/clouds.cpp src/render/ocean.cpp src/render/near_water.cpp src/render/near_spray.cpp src/render/cloth.cpp src/render/hangings.cpp PROPERTIES COMPILE_OPTIONS "-Wno-unused-parameter;-Wno-unused-variable;-Wno-unused-private-field;-Wno-nullability-completeness;-Wno-nullability-extension")
+        set_source_files_properties(src/engine.cpp src/render/renderer.cpp src/render/render_graph.cpp src/render/visbuf_pipeline.cpp src/render/hybrid_lighting.cpp src/render/world_renderer.cpp src/render/bloom.cpp src/render/clouds.cpp src/render/ocean.cpp src/render/near_water.cpp src/render/near_spray.cpp src/render/cloth.cpp src/render/hangings.cpp src/render/water_mirror.cpp PROPERTIES COMPILE_OPTIONS "-Wno-unused-parameter;-Wno-unused-variable;-Wno-unused-private-field;-Wno-nullability-completeness;-Wno-nullability-extension")
         set_source_files_properties(${SAGE2_VENDOR_INGEST_SOURCES} src/render/ingest.cpp
             PROPERTIES COMPILE_OPTIONS "-w;-include;cstdlib")
     else()

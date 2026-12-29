@@ -2013,6 +2013,7 @@ Result<void> Renderer::ensure_world_renderer() {
          {world_spray_born_compute, world_spray_args_compute, world_spray_clear_compute, world_spray_step_compute, world_spray_link_compute, world_spray_press_compute,
           world_spray_shift_compute, world_spray_settle_compute, world_spray_land_compute, world_spray_light_compute, world_spray_vertex, world_spray_fragment}},
         {world_cloth_begin_compute, world_cloth_step_compute, world_cloth_finish_compute}, world_cloth_vertex, world_cloth_fragment, world_cloth_shadow_vertex,
+        {world_mirror_cull_compute, world_mirror_vertex, world_mirror_fragment, world_mirror_card_vertex, world_mirror_card_fragment, world_mirror_cloth_vertex, world_mirror_shade_compute},
         s.rgba32f_blend ? VK_FORMAT_R32G32B32A32_SFLOAT : VK_FORMAT_UNDEFINED};
     auto next = std::make_unique<render::WorldRenderer>();
     if (!next->initialize(s.device, &s.d, s.allocator, s.pipeline_cache, spv, s.world->jobs(), budget, kAtmoSkyWidth, kAtmoSkyHeight))

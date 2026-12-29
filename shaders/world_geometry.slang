@@ -2,18 +2,9 @@
 // M8 GPU-driven world expansion: streamed prop and foliage points become
 // visibility-buffer instances (near) or impostor cards (far), cascades get their
 // own cluster lists, and both rasterise with no per-object CPU work.
-#include "world_common.slangh"
+#include "world_pass.slangh"
+#include "prop_colors.slangh"
 
-struct VisBufUniforms {
-    float4 view_r[4]; float4 proj_r[4]; float4 vp_r[4]; float4 inv_vp_r[4];
-    float4 frustum_planes[6];
-    float4 cam_pos_fov; float4 screen_params; float4 lod_and_disp; float4 decal_depth; float4 sun_dir_intensity;
-    uint4 flags0; uint4 flags1; uint4 counts; uint4 frame_info;
-};
-struct GpuVisInstance {
-    float4 model_r0, model_r1, model_r2, base_color, mat_extra;
-    uint cluster_first, cluster_count, radius_bits; float max_scale;
-};
 struct GpuClusterDesc {
     float4 sphere, parent_sphere, cone;
     float cluster_error, parent_error;
@@ -25,21 +16,12 @@ struct WorldChunk { uint batch; uint offset; };
 struct PropInstance { float px, py, pz, yaw, sx, sy, sz, pitch; uint mesh, palette, style, seed; };
 struct FoliagePoint { uint xz; float y; uint packed; uint traits; }; // engine/src/world/flora.hpp
 struct WorldMesh { uint cluster_first, cluster_count; float radius; uint pad; };
-struct WorldPass {
-    float4 csm_vp_r[3][4];
-    float4 sun_dir;            // w = time
-    float4 foliage;            // x mesh distance, y far distance, z grass distance, w density
-    float4 card_extent[kSpecies];
-    uint4 limits;              // x = CPU instances, y = max instances, z = max cards, w = max shadow clusters per cascade
-    float4 shadow;             // x = shadow distance, y = LOD threshold (px)
-};
 struct WorldPush { uint cascade; uint pad0; uint pad1; uint pad2; };
 [[vk::push_constant]] ConstantBuffer<WorldPush> push;
 
 [[vk::binding(0, 0)]] ConstantBuffer<VisBufUniforms> ubo;
 [[vk::binding(1, 0)]] ConstantBuffer<WorldPass> wp;
 
-float4 mul_rows(float4 r[4], float4 v) { return float4(dot(r[0], v), dot(r[1], v), dot(r[2], v), dot(r[3], v)); }
 float4 mul_cascade(uint c, float4 v) {
     return float4(dot(wp.csm_vp_r[c][0], v), dot(wp.csm_vp_r[c][1], v), dot(wp.csm_vp_r[c][2], v), dot(wp.csm_vp_r[c][3], v));
 }
@@ -56,7 +38,8 @@ float3 transform_point(GpuVisInstance inst, float3 p) {
 [[vk::binding(6, 0)]] StructuredBuffer<WorldMesh> meshes;
 [[vk::binding(7, 0)]] RWStructuredBuffer<GpuVisInstance> instances;
 // [0..2] cull dispatch, [3] raw instances, [4..7] camera cards draw, [8..11] shadow cards draw,
-// [12..23] cascade cluster draws, [24] near trees, [25] grass, [26] props
+// [12..23] cascade cluster draws, [24] near trees, [25] grass, [26] props, [27..30] cluster draw of the mirrored view,
+// [32..39] what the fields hold at the camera, [40..43] draw of the cards that only the mirrored view has: `cards` behind the first limits.z
 [[vk::binding(8, 0)]] RWStructuredBuffer<uint> args;
 [[vk::binding(9, 0)]] RWStructuredBuffer<WorldCard> cards;
 [[vk::binding(10, 0)]] RWStructuredBuffer<WorldCard> shadow_cards;
@@ -75,6 +58,10 @@ float3 transform_point(GpuVisInstance inst, float3 p) {
 #define NEAR_RIVERS
 #include "world_near.slangh"
 
+static const uint kMirrorCards = 8192u; // engine/src/render/water_mirror.hpp
+// Plants that are smaller than this in the mirrored view are cards there, though the picture itself has their geometry.
+bool mirror_card(float half_size, float dist) { return half_size * ubo.cam_pos_fov.w * ubo.screen_params.y * 0.25 < 110.0 * dist; }
+static const float kMirrorGrass = 30.0; // m: beyond that, ground cover is too small in the mirrored view to be drawn
 static const uint kMeshTree = 58u, kMeshCount = kMeshTree + kSpecies; // meshes[lod * kMeshCount + mesh]; props carry two coarse proxies
 static const uint kMeshCobbles = 53u; // kPropRiverCobbles and the shingle after it: half buried, their shade hardly leaves them
 static const uint kMeshRubble = 19u; // kPropIshigaki and the corner after it: podium stones
@@ -86,6 +73,16 @@ bool in_frustum(float3 c, float r) {
     [unroll] for (uint i = 0u; i < 6u; ++i) if (dot(ubo.frustum_planes[i].xyz, c) + ubo.frustum_planes[i].w < -r) return false;
     return true;
 }
+// What calm water mirrors: the turned over world within the picture, which reaches a little beyond the screen.
+bool in_mirror(float3 c, float r) {
+    float top = c.y + r - wp.mirror.x, eye = ubo.cam_pos_fov.y - wp.mirror.x;
+    if (wp.mirror.y == 0.0 || top < 0.0) return false;
+    // The way to it from the turned over eye crosses the level of the water. Where that is beyond all water, land is in between.
+    if ((length(c.xz - ubo.cam_pos_fov.xz) - r) * eye > wp.mirror.y * (eye + top)) return false;
+    float3 m = mirrored(c, wp.mirror.x);
+    return in_frustum(m, r + 0.08 * length(m - ubo.cam_pos_fov.xyz));
+}
+bool in_picture(float3 c, float r) { return in_frustum(c, r) || in_mirror(c, r); }
 // Shadow casters off screen still matter: keep anything that can reach the cascades.
 bool casts_into_view(float3 c, float r) {
     float3 d = c - ubo.cam_pos_fov.xyz;
@@ -121,7 +118,7 @@ void expand_prop(WorldBatch b, uint i) {
     float px = r * ubo.cam_pos_fov.w * ubo.screen_params.y / max(dist - r, 0.5);
     if (px < 1.6) return;
     if (px < 26.0) m = meshes[(px < 8.0 ? 2u : 1u) * kMeshCount + mesh];
-    if (!in_frustum(pos, r) && !casts_into_view(pos, r)) return;
+    if (!in_picture(pos, r) && !casts_into_view(pos, r)) return;
     float cy = cos(p.yaw), sy = sin(p.yaw), cp = cos(p.pitch), sp = sin(p.pitch);
     GpuVisInstance o;
     if (p.style == 5u || p.style == 0u || p.style == 10u) { // spline masonry pitches along its length (X), rotation Y * Z
@@ -204,7 +201,7 @@ void expand_foliage(WorldBatch b, uint i) {
     // A tree keeps the lean it grew with; packed over +-kMaxLean.
     float2 lean = bend
                 + (float2(float((f.traits >> 16) & 255u), float(f.traits >> 24)) * (2.0 / 255.0) - 1.0) * 0.35;
-    bool visible = in_frustum(centre, half_size * 1.45);
+    bool visible = ground ? in_frustum(centre, half_size * 1.45) || (dist < kMirrorGrass && in_mirror(centre, half_size * 1.45)) : in_picture(centre, half_size * 1.45);
     if (ground) {
         float reach = wp.foliage.z * (0.55 + 0.45 * jitter);
         if (dist > reach || !visible) return;
@@ -225,6 +222,10 @@ void expand_foliage(WorldBatch b, uint i) {
             if (slot < wp.limits.z) shadow_cards[slot] = card;
         }
         card.species_tint &= 0xFF00FFFFu;
+        if (near_mesh && wp.mirror.y != 0.0 && mirror_card(half_size, dist) && in_mirror(centre, half_size * 1.45)) {
+            uint slot; InterlockedAdd(args[41], 1u, slot);
+            if (slot < kMirrorCards) cards[wp.limits.z + slot] = card;
+        }
         if (!near_mesh) {
             if (!visible) return;
             uint slot; InterlockedAdd(args[5], 1u, slot);
@@ -255,6 +256,8 @@ void world_reset_main() {
     args[1] = 1u; args[2] = 1u; args[3] = wp.limits.x;
     args[4] = 6u; args[8] = 6u;
     for (uint c = 0u; c < 3u; ++c) { args[12u + c * 4u] = 372u; args[15u + c * 4u] = c * wp.limits.w; }
+    args[27] = 372u; args[30] = 3u * wp.limits.w;
+    args[40] = 6u; args[41] = 0u; args[42] = 0u; args[43] = wp.limits.z;
 }
 [shader("compute")]
 [numthreads(64, 1, 1)]
@@ -271,6 +274,7 @@ void world_args_main() {
     args[0] = min(args[3], wp.limits.y);
     args[5] = min(args[5], wp.limits.z);
     args[9] = min(args[9], wp.limits.z);
+    args[41] = min(args[41], kMirrorCards);
     // What the fields hold at the camera, for Sage2FieldStats.
     float4 air = field_air(fields, field_air_map, field_air_sampler, fields.eye.xyz);
     float4 marks = field_marks(fields, field_marks_map, field_marks_sampler, fields.eye.xz);
@@ -317,6 +321,39 @@ void world_shadow_cull_main(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadI
         if (slot >= wp.limits.w) { InterlockedAdd(args[13u + cas * 4u], 0xFFFFFFFFu); continue; }
         GpuVisibleCluster v; v.instance_id = gid.x; v.cluster_id = id; v.physical_slot = slot_page; v.flags = 0u;
         shadow_visible[cas * wp.limits.w + slot] = v;
+    }
+}
+// The clusters of the mirrored view: as cull_pass1_main in visbuf_cull.slang, with coarser meshes for its smaller picture.
+float mirror_error(float error, float3 c, float r) { return error * ubo.cam_pos_fov.w * ubo.screen_params.y * 0.5 / max(length(c - ubo.cam_pos_fov.xyz) - r, 0.15); }
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void world_mirror_cull_main(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID) {
+    GpuVisInstance inst = instances[gid.x];
+    float bound = asfloat(inst.radius_bits);
+    float3 at = float3(inst.model_r0.w, inst.model_r1.w, inst.model_r2.w);
+    if (inst.mat_extra.z >= 16.0 && inst.mat_extra.y < 0.5) { // ground cover; pondweed lies under the water
+        if (inst.mat_extra.z > 24.5 || length(at - ubo.cam_pos_fov.xyz) > kMirrorGrass) return;
+    } else if (inst.mat_extra.z >= 16.0) {
+        uint species = uint(inst.mat_extra.z) - 16u;
+        float scale = inst.base_color.b;
+        if (mirror_card(wp.card_extent[species].x * scale, length(at - ubo.cam_pos_fov.xyz))) return;
+    }
+    if (bound > 0.0 && (!in_mirror(at, bound) || mirror_error(bound, mirrored(at, wp.mirror.x), bound) < 5.0)) return; // nothing narrower than five of its pixels: a far town is thousands of pieces
+    if (inst.mat_extra.z == 8.0) inst.cluster_count = uint(inst.base_color.r); // which tiles of the ground this view draws is for build_instances() to say
+    for (uint ci = gtid.x; ci < inst.cluster_count; ci += 64u) {
+        uint id = inst.cluster_first + ci;
+        GpuClusterDesc c = clusters[id];
+        float3 cc = transform_point(inst, c.sphere.xyz);
+        float cr = c.sphere.w * inst.max_scale;
+        if (!in_mirror(cc, cr)) continue;
+        if (c.parent_error < 1e20 && mirror_error(c.parent_error * inst.max_scale, mirrored(transform_point(inst, c.parent_sphere.xyz), wp.mirror.x), c.parent_sphere.w * inst.max_scale) <= wp.mirror.z) continue;
+        if (mirror_error(c.cluster_error * inst.max_scale, mirrored(cc, wp.mirror.x), cr) > wp.mirror.z) continue;
+        uint slot_page = page_table[c.page_id];
+        if (slot_page == 0xFFFFFFFFu) continue;
+        uint slot; InterlockedAdd(args[28], 1u, slot);
+        if (slot >= wp.limits.w) { InterlockedAdd(args[28], 0xFFFFFFFFu); continue; }
+        GpuVisibleCluster v; v.instance_id = gid.x; v.cluster_id = id; v.physical_slot = slot_page; v.flags = 0u;
+        shadow_visible[3u * wp.limits.w + slot] = v;
     }
 }
 #else
@@ -438,6 +475,104 @@ float4 world_cloth_fragment(ClothOut i) : SV_Target0 {
 ShadowOut world_cloth_shadow_vertex(uint vid : SV_VertexID, uint slot : SV_VulkanInstanceID) {
     ShadowOut o; o.pos = mul_cascade(push.cascade, float4(cloth_point(slot, vid), 1.0));
     o.pos.z = min(o.pos.z, 1.0);
+    return o;
+}
+
+// ---- M9 calm water: the world turned over at its level, as colours, normals and depth. world_mirror.slang lights it.
+float4 mirror_place(float3 p) {
+    float4 h = mul_rows(ubo.vp_r, float4(mirrored(p, wp.mirror.x), 1.0));
+    h.xy *= kMirrorGuard;
+    return h;
+}
+struct MirrorOut {
+    float4 pos : SV_Position;
+    [[vk::location(0)]] float3 color : COLOR0; // square root of the albedo
+    [[vk::location(1)]] float3 normal : NORMAL0;
+    [[vk::location(2)]] float height : TEXCOORD0;
+    [[vk::location(3)]] nointerpolation float2 kind : TEXCOORD1; // kMirror..., glow
+};
+struct MirrorTexel { float4 color : SV_Target0; float4 normal : SV_Target1; };
+float3 towards_mirror(float3 n, float3 p) { return dot(n, mirrored(ubo.cam_pos_fov.xyz, wp.mirror.x) - p) < 0.0 ? -n : n; }
+[shader("vertex")]
+MirrorOut world_mirror_vertex(uint vid : SV_VertexID, uint iid : SV_VulkanInstanceID) {
+    MirrorOut o; o.pos = float4(2.0, 2.0, 0.0, 1.0); o.color = 0.0; o.normal = float3(0.0, 1.0, 0.0); o.height = 0.0; o.kind = 0.0;
+    GpuVisibleCluster vc = shadow_visible[iid];
+    GpuClusterDesc c = clusters[vc.cluster_id];
+    uint tri = vid / 3u;
+    if (tri >= ((c.counts_and_lod >> 8) & 255u)) return o;
+    uint base = vc.physical_slot * 16384u;
+    uint v = (pool[base + c.tri_word_off + tri] >> ((vid - tri * 3u) * 8u)) & 255u;
+    uint a = base + c.vertex_word_off + v * 8u;
+    GpuVisInstance inst = instances[vc.instance_id];
+    float3 p = transform_point(inst, float3(asfloat(pool[a]), asfloat(pool[a + 1u]), asfloat(pool[a + 2u])));
+    float3 ln = float3(asfloat(pool[a + 4u]), asfloat(pool[a + 5u]), asfloat(pool[a + 6u]));
+    float2 uv = float2(asfloat(pool[a + 3u]), asfloat(pool[a + 7u]));
+    float3 n = normalize(float3(dot(inst.model_r0.xyz, ln), dot(inst.model_r1.xyz, ln), dot(inst.model_r2.xyz, ln)));
+    uint style = uint(inst.mat_extra.z);
+    float3 albedo = inst.base_color.rgb;
+    o.kind = float2(kMirrorPlain, 0.0);
+    if (style == 8u) o.kind.x = inst.mat_extra.w > 0.5 ? kMirrorIsland : kMirrorGround;
+    else if (style == 9u) { albedo *= 0.92; o.kind.x = kMirrorRock; }
+    else if (style == 10u) {
+        uint id = min(uint(uv.x + 0.5), 33u), mesh = uint(inst.mat_extra.y + 0.5) - 2u;
+        if (id != 0u) albedo = kSculptedColor[id].rgb;
+        if (id == 29u) o.kind.y = 12.0 / kMirrorGlow;
+        else if (id == 4u && (mesh == kMeshLantern || mesh == kMeshJoyato)) o.kind.y = 16.0 / kMirrorGlow;
+    } else if (style >= 16u) {
+        bool bark = uv.y < 0.0;
+        albedo = foliage_albedo(style - 16u, inst.base_color.r, uv.x, saturate(uv.y), bark, n.y, inst.base_color.g);
+        if (!bark) o.kind.x = kMirrorLeaf;
+        n = towards_mirror(n, p);
+    }
+    o.color = sqrt(saturate(albedo)); o.normal = n; o.height = p.y;
+    o.pos = mirror_place(p);
+    return o;
+}
+[shader("vertex")]
+MirrorOut world_mirror_cloth_vertex(uint vid : SV_VertexID, uint slot : SV_VulkanInstanceID) {
+    uint i = cloth_corner(cloths[slot].info.z, vid / 3u, vid % 3u);
+    float3 p = cloth_point(slot, vid);
+    MirrorOut o; o.pos = mirror_place(p); o.height = p.y; o.kind = float2(kMirrorPlain, 0.0);
+    o.color = sqrt(saturate(cloths[slot].color.rgb));
+    o.normal = i == 0xffffffffu ? float3(0.0, 1.0, 0.0) : towards_mirror(unpack_unit(cloth_shown[slot * kClothNodes + i].normal), p);
+    return o;
+}
+[shader("fragment")]
+MirrorTexel world_mirror_fragment(MirrorOut i) {
+    if (i.height < wp.mirror.x - kMirrorClip) discard;
+    MirrorTexel t; t.color = float4(i.color, i.kind.x); t.normal = float4(normalize(i.normal) * 0.5 + 0.5, i.kind.y);
+    return t;
+}
+struct MirrorCardOut {
+    float4 pos : SV_Position;
+    [[vk::location(0)]] float2 uv : TEXCOORD0;
+    [[vk::location(1)]] float height : TEXCOORD1;
+    [[vk::location(2)]] nointerpolation uint view_base : TEXCOORD2;
+    [[vk::location(3)]] nointerpolation uint id : TEXCOORD3;
+    [[vk::location(4)]] nointerpolation float px : TEXCOORD4;
+};
+[shader("vertex")]
+MirrorCardOut world_mirror_card_vertex(uint vid : SV_VertexID, uint iid : SV_VulkanInstanceID) {
+    WorldCard c = cards[iid];
+    float3 to_eye = mirrored(ubo.cam_pos_fov.xyz, wp.mirror.x) - (c.pos_scale.xyz + float3(0.0, wp.card_extent[c.species_tint & 255u].y * c.pos_scale.w, 0.0));
+    float3 world;
+    CardOut k = card_vertex(c, vid, iid, to_eye, world);
+    MirrorCardOut o; o.uv = k.uv; o.view_base = k.view_base; o.id = iid; o.height = world.y; o.pos = mirror_place(world);
+    o.px = k.px * ubo.cam_pos_fov.w * ubo.screen_params.y * 0.5 / max(length(to_eye), 1.0); // of the smaller picture
+    return o;
+}
+[shader("fragment")]
+MirrorTexel world_mirror_card_fragment(MirrorCardOut i) {
+    if (i.height < wp.mirror.x - kMirrorClip) discard;
+    uint t = card_atlas[card_texel_index(i.view_base, i.uv, i.px)];
+    if ((t >> 24) < 96u) discard;
+    WorldCard c = cards[i.id];
+    float3 on = oct_unpack8(t & 0xFFFFu);
+    float cy = cos(c.yaw), sy = sin(c.yaw);
+    float3 n = normalize(float3(cy * on.x + sy * on.z, on.y, -sy * on.x + cy * on.z));
+    bool bark = (t & 0x800000u) != 0u;
+    float3 albedo = foliage_albedo(c.species_tint & 255u, float((c.species_tint >> 8) & 255u) * (1.0 / 255.0), float((t >> 16) & 127u) * (1.0 / 127.0), 0.7, bark, n.y, float(c.species_tint >> 24) * (1.0 / 255.0));
+    MirrorTexel o; o.color = float4(sqrt(saturate(albedo)), bark ? kMirrorPlain : kMirrorLeaf); o.normal = float4(n * 0.5 + 0.5, 0.0);
     return o;
 }
 #endif

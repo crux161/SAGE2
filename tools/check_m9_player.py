@@ -19,7 +19,7 @@ def expect(ok: bool, message: str) -> None:
 
 
 args.output.mkdir(parents=True, exist_ok=True)
-names = [f"m9_{n}.ppm" for n in ("cliff", "cliff_off", "lantern", "lantern_off", "clouds", "overcast", "sea_calm", "sea_storm", "sea_beach", "river", "river_wake", "river_wade", "pool_calm", "pool_wade", "pool_after", "pool_flood", "poured_before", "poured", "poured_after", "splash_before", "splash_early", "splash", "splash_late", "splash_after", "splash_blast", "banner_calm", "banner_body", "banner_after", "banner_blast", "banner_rested", "banner_wind", "banner_city", "calm", "fields_off", "blast", "scorched", "mist", "mist_parted", "mist_closed", "mist_alone", "mist_again", "mist_wake", "storm", "rain", "snow", "trail")]
+names = [f"m9_{n}.ppm" for n in ("cliff", "cliff_off", "mirror", "mirror_only", "mirror_off", "lantern", "lantern_off", "clouds", "overcast", "sea_calm", "sea_storm", "sea_beach", "river", "river_wake", "river_wade", "pool_calm", "pool_wade", "pool_after", "pool_flood", "poured_before", "poured", "poured_after", "splash_before", "splash_early", "splash", "splash_late", "splash_after", "splash_blast", "banner_calm", "banner_body", "banner_after", "banner_blast", "banner_rested", "banner_wind", "banner_city", "calm", "fields_off", "blast", "scorched", "mist", "mist_parted", "mist_closed", "mist_alone", "mist_again", "mist_wake", "storm", "rain", "snow", "trail")]
 result_json = args.output / "m9_player_result.json"
 for stale in [result_json, *(args.output / n for n in names)]:
     stale.unlink(missing_ok=True)  # evidence must come from this run
@@ -76,6 +76,12 @@ expect(cloth["asleep"] and cloth["awake"] and cloth["asleep_again"], f"cloth doe
 expect(cloth["body_rmse"] > 2.0 * cloth["calm_rmse"] and cloth["after_body_rmse"] < 0.6 * cloth["body_rmse"], f"the curtain does not give way to what passes, or stays pushed aside: {cloth}")
 expect(cloth["blast_rmse"] > 2.0 * cloth["calm_rmse"] and cloth["rested_rmse"] < 0.6 * cloth["blast_rmse"], f"a blast does not lift the curtain, or it does not fall back: {cloth}")
 expect(cloth["flies_rmse"] > 1.4 * cloth["calm_rmse"], f"the curtain hangs still in the wind: {cloth}")
+
+mirrors = steps["mirrors"]
+expect(mirrors["at_water"] and mirrors["back"], f"calm water does not get its mirrored view: {mirrors}")
+expect(not (mirrors["switched_off"] or mirrors["with_rays"] or mirrors["looking_up"]), f"the mirrored view is drawn where nobody sees it: {mirrors}")
+expect(mirrors["likeness"] > 0.5 and mirrors["likeness"] > mirrors["likeness_off"] + 0.25, f"the water does not show what stands behind it: {mirrors}")
+expect(mirrors["at_water_ms"] < 4.0, f"the mirrored view takes {mirrors['at_water_ms']:.2f} ms")
 
 sea = steps["sea"]
 expect(sea["solved_at_sea"] and not sea["solved_from_afar"], f"the waves are not solved where they are seen, or are where they are not: {sea}")

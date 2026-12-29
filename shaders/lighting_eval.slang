@@ -444,27 +444,46 @@ float csm_shadow(float3 wp, float3 n, float rot, out float weight) {
     }
     return 1.0;
 }
-// Mountains shade valleys kilometres away: march the streamed height clipmap.
-float terrain_shadow(float3 wp, float3 l, float start) {
-    if (ws.sea.z < 0.5) return 1.0;
-    float t = start, vis = 1.0, step_len = max(start * 0.35, 6.0);
-    for (int i = 0; i < 22 && t < 3600.0; ++i) {
-        float3 p = wp + l * t;
-        float h;
-        if (!surf_height(p.xz, t < 180.0 ? 0u : t < 900.0 ? 1u : 2u, h)) break;
-        float gap = p.y - h;
-        vis = min(vis, saturate(0.5 + gap / (t * 0.018)));
-        if (vis <= 0.0) return 0.0;
-        step_len = max(step_len * 1.16, gap * 0.35);
-        t += step_len;
-    }
-    return vis;
-}
 float3 shade_world_hit(float3 p, float3 n, float3 albedo, float3 emissive, float3 l) {
     float w, vis = csm_shadow(p, n, 0.7, w);
     float sunlit = cloud_shadow(p, l);
     vis = lerp(1.0, vis, w) * sunlit;
     return emissive + albedo * (1.0 / kPi) * (ws.sun_color.rgb * max(dot(n, l), 0.0) * vis + sky_irradiance(n, l, sunlit) * 0.6);
+}
+// Calm water: what its mirrored view shows along a ray that leaves the water at p. The view was drawn for a flat surface at
+// one level; the ray has the bend of the waves and starts where the water really is. a = how much of the answer to take.
+float4 water_mirror(float3 p, float3 r, float2 uv) {
+    float take = ws.mirror.y * (1.0 - smoothstep(0.45, 1.0, abs(p.y - ws.mirror.x) / ws.mirror.z));
+    if (take <= 0.0) return 0.0;
+    r = normalize(float3(r.x, max(r.y, 0.004), r.z));
+    float3 eye = ubo.cam_pos_time.xyz;
+    uint2 size; mirror_distance.GetDimensions(size.x, size.y);
+    float2 at = (uv * 2.0 - 1.0) * kMirrorGuard * 0.5 + 0.5;
+    float far = mirror_distance.Load(int3(at * float2(size), 0));
+    float t = far > 0.0 ? max(far - length(p - eye), 0.05) : 300.0;
+    [unroll] for (int i = 0; i < 3; ++i) { // where the ray is at that distance, and what the view has there
+        float3 q = p + r * t;
+        float4 h = mul_rows(ubo.vp_r, float4(q.x, 2.0 * ws.mirror.x - q.y, q.z, 1.0));
+        if (h.w <= 0.05) return 0.0;
+        at = h.xy / h.w * kMirrorGuard * 0.5 + 0.5;
+        if (any(at < 0.0) || any(at > 1.0)) return 0.0;
+        far = mirror_distance.Load(int3(min(uint2(at * float2(size)), size - 1u), 0));
+        float3 to = float3(q.x, 2.0 * ws.mirror.x - q.y, q.z) - eye;
+        float3 seen = eye + to * (far / max(length(to), 1e-3));
+        t = far > 0.0 ? max(dot(float3(seen.x, 2.0 * ws.mirror.x - seen.y, seen.z) - p, r), 0.05) : max(t, 300.0);
+    }
+    float4 c = mirror_light.SampleLevel(linear_sampler, at, 0.0);
+    float2 edge = min(at, 1.0 - at);
+    return c * (take * saturate(min(edge.x, edge.y) * 40.0));
+}
+// Tells the CPU at what heights water is seen, and how far away: every eighth pixel both ways.
+void report_water(uint2 px, float3 p) {
+    if (any((px & 7u) != 4u) || ws.mirror.w == 0.0) return;
+    float down = (ubo.cam_pos_time.y - p.y) * 2.0;
+    if (down < 0.0 || down >= float(kMirrorBins)) return;
+    InterlockedAdd(water_seen[uint(down)], 1u);
+    InterlockedAdd(water_seen[kMirrorBins + uint(down)], uint(frac(down) * 1024.0));
+    InterlockedMax(water_seen[kMirrorBins * 2u + uint(down)], uint(min(length(p.xz - ubo.cam_pos_time.xz), 60000.0) * 16.0));
 }
 // Nearest of the proxy boxes (buildings, crowns, rocks) and the streamed heightfield.
 bool world_trace(float3 ro, float3 rd, float t_max, float3 l, out float3 radiance) {
@@ -585,10 +604,15 @@ void shade_world(uint2 px, float2 uv, float4 w_data, float4 alb_m, float4 nrm_r,
         if (dot(d, N) < 0.02) d = R;
         float3 rad;
         refl = world_trace(wp + N * 0.08, d, 260.0, L, rad) ? rad : world_sky(d);
-    } else if (ubo.flags1.x != 0u && rough < 0.45) {
-        float conf;
-        float3 ssr = eval_hiz_ssr(wp, R, rough, conf);
-        refl = lerp(refl, min(ssr, 12.0), conf);
+    } else if (rough < 0.45) {
+        float4 seen = 0.0;
+        if (water) { report_water(px, wp); if (ws.mirror.y > 0.0) seen = water_mirror(wp, R, uv); }
+        if (ubo.flags1.x != 0u && seen.a < 0.98) { // the screen has the small things that the mirrored view leaves out
+            float conf;
+            float3 ssr = eval_hiz_ssr(wp, R, rough, conf);
+            refl = lerp(refl, min(ssr, 12.0), conf);
+        }
+        refl = refl * (1.0 - seen.a) + seen.rgb;
     }
     spec_rad += refl * F * ao * grounded * (leaf ? 0.25 : 1.0);
 

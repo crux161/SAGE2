@@ -417,13 +417,77 @@ void sky_with_clouds(const FieldTour& f, Json& j) {
     f.draw(48);
 }
 
-void field_self_test(Tour& tour, const std::filesystem::path& dir, bool only_streams = false, bool only_splashes = false, bool only_banners = false) {
+// Calm water before a forest: what it reflects has to be the picture above it, turned over; and the view for that is only
+// drawn where such water is seen and rays are not traced.
+void mirrors(const FieldTour& f, Json& j) {
+    auto& tour = f.tour;
+    const auto& s = tour.session;
+    const auto before = f.weather();
+    Sage2LightingSettings usual{}, bare{};
+    s.check(s.lighting.settings_get(s.engine, &usual), "lighting");
+    bare = usual; bare.debug_mode = 4u; // only what surfaces reflect
+    const auto light = [&](const Sage2LightingSettings& l) { s.check(s.lighting.settings_set(s.engine, &l), "lighting"); };
+    Json m;
+    const auto drawn = [&](const char* name) { // GPU ms of its passes, median of 40 frames
+        f.draw(60);
+        tour.passes.clear();
+        for (int i = 0; i < 40; ++i) { (void)tour.draw(); (void)tour.sample_passes(); }
+        double sum = 0.0;
+        std::size_t frames = 0;
+        for (const char* pass : {"WorldMirrorCull", "WorldMirrorRaster", "WorldMirrorLight"}) if (const auto& t = tour.passes[pass]; !t.empty()) { sum += percentile(t, 0.5); frames = std::max(frames, t.size()); }
+        m.num((std::string{name} + "_ms").c_str(), sum);
+        return frames > 0;
+    };
+    f.target(0.0f, 0.0f, 14.0f, 0.0f, 0.0f); f.advance(0.1f);
+    const Station bank{"mirror_bank", 3176.0, 11.6, 250.0, 60.0f, 0.0f, false};
+    tour.place(bank); (void)tour.settle(25.0, 40);
+    m.raw("at_water", drawn("at_water") ? "true" : "false");
+    (void)f.shot("mirror");
+    const auto scene = tour.mean();
+    std::vector<std::uint8_t> water[2];
+    light(bare); f.draw(30); water[0] = tour.mean(); (void)f.shot("mirror_only");
+    light(usual); tour.water_mirror(false); m.raw("switched_off", drawn("switched_off") ? "true" : "false"); (void)f.shot("mirror_off");
+    light(bare); f.draw(30); water[1] = tour.mean();
+    light(usual); tour.water_mirror(true);
+    // The far bank stands some metres higher over the mirrored eye than over the real one: look for the shift, then compare blocks of 16 x 8 pixels.
+    const auto likeness = [&](const std::vector<std::uint8_t>& below, int& shift) {
+        const int w = static_cast<int>(tour.width), h = static_cast<int>(tour.height), across = w / 16, down = 15;
+        const auto block = [&](const std::vector<std::uint8_t>& image, int x, int y) {
+            double sum = 0.0;
+            for (int b = 0; b < 8; ++b) for (int a = 0; a < 16; ++a) { const auto i = static_cast<std::size_t>((y + b) * w + x + a) * 3; sum += 0.3 * image[i] + 0.6 * image[i + 1] + 0.1 * image[i + 2]; }
+            return sum;
+        };
+        double best = -1.0;
+        for (int d = 0; d <= 160; d += 4) {
+            double x = 0, y = 0, xx = 0, yy = 0, xy = 0, n = 0;
+            for (int row = 0; row < down; ++row) for (int col = 0; col < across; ++col) {
+                const int up = h / 2 - 80 - row * 8, low = h / 2 + 72 + row * 8 + d;
+                if (up < 0 || low + 8 > h) continue;
+                const double a = block(scene, col * 16, up), b = block(below, col * 16, low);
+                x += a; y += b; xx += a * a; yy += b * b; xy += a * b; ++n;
+            }
+            if (n < across * 8) continue;
+            const double like = (n * xy - x * y) / std::sqrt(std::max((n * xx - x * x) * (n * yy - y * y), 1e-9));
+            if (like > best) { best = like; shift = d; }
+        }
+        return best;
+    };
+    int shift[2]{};
+    m.num("likeness", likeness(water[0], shift[0])); m.num("likeness_off", likeness(water[1], shift[1])); m.count("shift_px", static_cast<std::uint64_t>(shift[0]));
+    tour.rt(true); m.raw("with_rays", drawn("with_rays") ? "true" : "false"); tour.rt(false);
+    tour.pitch = 70.0f; m.raw("looking_up", drawn("looking_up") ? "true" : "false");
+    tour.pitch = 0.0f; m.raw("back", drawn("back") ? "true" : "false");
+    s.check(s.fields.weather_state_set(s.engine, &before), "weather");
+    j.raw("mirrors", m.done());
+}
+void field_self_test(Tour& tour, const std::filesystem::path& dir, bool only_streams = false, bool only_splashes = false, bool only_banners = false, bool only_mirrors = false) {
     FieldTour f{tour, tour.session, dir};
     const auto& s = tour.session;
     std::filesystem::create_directories(dir);
     const auto start = Clock::now();
     Json j;
     f.target(4.0f, 0.0f, 14.0f); f.advance(0.1f); // a clear sky until the clouds have their turn
+    if (only_mirrors) { mirrors(f, j); std::printf("%s\n", j.done().c_str()); return; }
     if (only_banners) { banners(f, j); std::printf("%s\n", j.done().c_str()); return; }
     if (only_splashes) { splashes(f, j); std::printf("%s\n", j.done().c_str()); return; }
     if (only_streams) { streams(f, j); std::printf("%s\n", j.done().c_str()); return; }
@@ -433,6 +497,7 @@ void field_self_test(Tour& tour, const std::filesystem::path& dir, bool only_str
     streams(f, j);
     splashes(f, j);
     banners(f, j);
+    mirrors(f, j);
     const Station meadow{"meadow", 900.0, 2.6, -70.0, 30.0f, -9.0f};
     tour.place(meadow);
     (void)tour.settle(25.0, 40);

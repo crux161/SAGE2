@@ -32,12 +32,12 @@ border {
 # and smaller bumps would bury its gullies.
 # Rivers are cut into the blended landform and leave their beds alone afterwards.
 river mist {       # from the forest hills under the road to the bay
-    width = 22; depth = 1.6; banks = 92;
+    width = 22; depth = 1.6; banks = 92; silt = 0.05; algae = 0.45; # slow, shaded water: green
     point = 3060, -1480, 41; point = 2940, -1200, 35; point = 2836, -760, 27; point = 2905, -330, 20;
     point = 3050, 0, 14; point = 3185, 310, 9; point = 3252, 700, 4; point = 3190, 1080, 0.5; point = 3120, 1290, -2.5;
 }
 river gorge {      # out of the mountains, below the seaward side of the city, into the islands' mist
-    width = 18; depth = 1.4; banks = 74;
+    width = 18; depth = 1.4; banks = 74; # clear mountain water
     point = 6850, 400, 152; point = 7000, 335, 122; point = 7180, 250, 115; point = 7480, 185, 109;
     point = 7760, 165, 103; point = 8060, 205, 96; point = 8420, 300, 82; point = 8850, 360, 52;
     point = 9100, 405, 38; point = 9400, 470, 32; point = 10000, 620, 20;

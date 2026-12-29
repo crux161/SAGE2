@@ -660,8 +660,25 @@ float foam_web(float2 p, float t) {
     float a = 1.0 - abs(2.0 * wfbm(p, 300) - 1.0) * 2.4, b = lerp(0.6, 1.0 - abs(2.0 * wfbm(p.yx + 5.0, 1000) - 1.0) * 2.0, detail_fade(t, 0.07));
     return saturate(a * 0.62 + b * 0.38);
 }
-// Water over whatever lies behind it: `s` is that on the way in and the water on the way out. `behind` = metres of ray to it.
-void sea_material(float3 ray_d, float3 sp, float t, float behind, float3 bottom, bool has_bottom, bool under, float pixel, float3 sun, inout Surface s) {
+// What water does to light: how much it takes per metre, and the colour it sends back where it is too deep to see the ground.
+// Each river has its own water (RiverDesc); rain that stands on the land clouds it, and so does whoever treads on its bed.
+struct WaterBody { float3 dim, glow; };
+WaterBody water_body(RiverHere river, float own, float mud) {
+    WaterBody w; w.dim = float3(0.300, 0.070, 0.052); w.glow = float3(0.0042, 0.0290, 0.0370); // the sea
+    float silt = mud * 1.2;
+    if (own > 0.0) {
+        float flood = saturate(fields.weather.y * 1.5), algae = river.algae * (1.0 - 0.6 * flood);
+        w.dim = lerp(w.dim, float3(0.260, 0.062, 0.070) + algae * float3(0.24, 0.10, 0.36), own);
+        w.glow = lerp(w.glow, lerp(float3(0.0050, 0.0240, 0.0230), float3(0.0230, 0.0400, 0.0095), algae), own);
+        silt += own * (river.silt + 0.7 * flood);
+    }
+    w.dim += silt * float3(1.1, 1.5, 2.3);
+    w.glow = lerp(w.glow, float3(0.135, 0.094, 0.052), 1.0 - exp(-3.5 * silt));
+    return w;
+}
+// The water's surface where a ray meets it. `over_bed` = metres of water there, as far as is known.
+struct WaterFace { SeaLocal l; SeaSurface q; RiverHere river; float3 n; float2 ride_a, ride_b; float ride, own, speed, waves, foot, glance, mud; };
+WaterFace water_face(float3 ray_d, float3 sp, float t, float over_bed, float pixel) {
     SeaLocal l = sea_local(sp.xz);
     float glance = max(abs(ray_d.y), 0.02), foot = t * pixel, still = smoothstep(sea.draw.y, sea.draw.z, t);
     SeaSurface q = sea_surface(sp.xz, l, normalize(ray_d.xz + 1e-6), foot, min(1.0 / glance, 24.0));
@@ -669,7 +686,6 @@ void sea_material(float3 ray_d, float3 sp, float t, float behind, float3 bottom,
     RiverHere river = river_at(sp.xz);
     float in_grid = near_share(sp.xz);
     WaterLevel level = water_level(sp.xz, river, in_grid);
-    float over_bed = has_bottom ? max(sp.y - bottom.y, 0.0) : 1.0;
     WaterHere here = water_here(sp.xz, over_bed, river, in_grid);
     float own = 1.0 - level.waves, speed = length(here.flow);
     float2 ride_a = sp.xz, ride_b = sp.xz; float ride = 0.0;
@@ -688,7 +704,17 @@ void sea_material(float3 ray_d, float3 sp, float t, float behind, float3 bottom,
         q.rough = lerp(q.rough, 0.0006 + 0.010 * (1.0 - seen), own);
     }
     q.white *= level.waves; q.wash = q.wash * level.waves + here.foam;
-    float3 n = normalize(float3(-q.slope.x, 1.0, -q.slope.y));
+    WaterFace f;
+    f.l = l; f.q = q; f.river = river; f.n = normalize(float3(-q.slope.x, 1.0, -q.slope.y)); f.ride_a = ride_a; f.ride_b = ride_b; f.ride = ride;
+    f.own = own; f.speed = speed; f.waves = level.waves; f.foot = foot; f.glance = glance; f.mud = here.mud;
+    return f;
+}
+// Water over whatever lies behind it: `s` is that on the way in and the water on the way out. `behind` = metres of ray to it.
+void water_material(WaterFace f, float3 ray_d, float3 sp, float t, float behind, float3 bottom, bool has_bottom, bool under, float3 sun, inout Surface s) {
+    SeaLocal l = f.l; SeaSurface q = f.q;
+    float own = f.own, speed = f.speed, foot = f.foot, glance = f.glance;
+    float2 ride_a = f.ride_a, ride_b = f.ride_b; float ride = f.ride;
+    float3 n = f.n;
     if (under) { // the sky through the surface from below
         s.albedo = float3(0.10, 0.27, 0.30); s.n = -n; s.rough = 0.35; s.metal = 0.0; s.puddle = 0.0;
         return;
@@ -698,9 +724,10 @@ void sea_material(float3 ray_d, float3 sp, float t, float behind, float3 bottom,
     // Light goes down to the ground and up to the eye: Beer and Lambert's law over both ways.
     float deep = has_bottom ? max(sp.y - bottom.y, 0.0) : 60.0;
     float up = min(behind, deep / sqrt(1.0 - (1.0 - glance * glance) * 0.5625)), down = deep / sqrt(1.0 - (1.0 - sun.y * sun.y) * 0.5625);
-    float3 left = exp(-float3(0.300, 0.070, 0.052) * (up + down));
+    WaterBody w = water_body(f.river, own, f.mud);
+    float3 left = exp(-w.dim * (up + down));
     if (has_bottom && deep < 12.0) s.albedo *= lerp(1.0, sea_caustic(bottom.xz + sun.xz * (0.75 * deep), l, deep, foot), saturate(1.25 - deep * 0.18) * exp(-0.12 * deep) * saturate(s.n.y * 1.6 - 0.6)) * (1.0 - 0.35 * saturate(deep * 4.0)); // and wet ground is darker
-    float3 body = s.albedo * left + float3(0.0042, 0.0290, 0.0370) * (1.0 - left);
+    float3 body = s.albedo * left + w.glow * (1.0 - left);
     // Foam: the share of white is known, noise says where it is.
     float share = saturate(q.white * 0.85 + q.wash * 0.95), fine = detail_fade(t, 0.35), grain = 0.0;
     if (fine > 0.0 && (share > 0.0 || (has_bottom && deep < 0.10))) { // the noise is dear, and most water has no foam
@@ -712,7 +739,7 @@ void sea_material(float3 ray_d, float3 sp, float t, float behind, float3 bottom,
         if (own > 0.0) grain = lerp(grain, lerp(foam_web(ride_a, t), foam_web(ride_b, t), ride), own);
     }
     float foam = lerp(share * 0.7, smoothstep(1.0 - share, 1.12 - share * 0.5, grain) * saturate(share * 6.0), fine);
-    if (has_bottom) foam = max(foam, smoothstep(0.10, 0.02, deep) * smoothstep(0.45, 0.75, grain) * saturate(l.tall * 5.0) * level.waves * 0.8 * fine); // the last of a wave on the sand
+    if (has_bottom) foam = max(foam, smoothstep(0.10, 0.02, deep) * smoothstep(0.45, 0.75, grain) * saturate(l.tall * 5.0) * f.waves * 0.8 * fine); // the last of a wave on the sand
     s.albedo = lerp(body, float3(0.76, 0.80, 0.82), foam);
     s.n = normalize(lerp(n, float3(0.0, 1.0, 0.0), foam * 0.3));
     s.rough = lerp(clamp(pow(q.rough, 0.25), 0.07, 0.55), 0.80, foam);
@@ -762,6 +789,73 @@ float3 world_ray(float2 ndc) {
     float2 slope = float2((ndc.x + vubo.proj_r[0].z) / vubo.proj_r[0].x, (ndc.y + vubo.proj_r[1].z) / vubo.proj_r[1].y);
     return normalize(vubo.view_r[0].xyz * slope.x + vubo.view_r[1].xyz * slope.y - vubo.view_r[2].xyz);
 }
+float2 world_unray(float3 d) { // the picture's point that looks along d
+    float3 v = float3(dot(vubo.view_r[0].xyz, d), dot(vubo.view_r[1].xyz, d), max(-dot(vubo.view_r[2].xyz, d), 1e-4));
+    return float2(v.x / v.z * vubo.proj_r[0].x - vubo.proj_r[0].z, v.y / v.z * vubo.proj_r[1].y - vubo.proj_r[1].z);
+}
+uint vis_at(int2 at) { // what is drawn at a pixel, 0 = nothing
+    float hw = hw_depth_tex.Load(int3(at, 0)).x;
+    uint index = uint(at.y) * uint(lubo.screen_params.x) + uint(at.x), sw = sw_depth_buf[index];
+    if (sw != 0u && asfloat(sw) > hw) return sw_vis_buf[index];
+    uint4 b = uint4(round(saturate(hw_vis_tex.Load(int3(at, 0))) * 255.0));
+    return hw > 0.0 ? b.x | (b.y << 8) | (b.z << 16) | (b.w << 24) : 0u;
+}
+bool vis_is_mesh(uint id) { return id != 0u && (id & kClothMask) != kClothBit && (id & 0xC0000000u) != 0x40000000u; }
+// The point of a drawn triangle on a ray from the eye.
+struct MeshPoint { uint instance; float3 wp, wn, lp, ln; float2 uv; };
+MeshPoint mesh_point(uint vis_id, float3 ray_o, float3 ray_d) {
+    MeshPoint m;
+    bool is_sw = (vis_id & 0x80000000u) != 0u;
+    uint packed_id = vis_id & 0x7FFFFFFFu;
+    uint vis_slot = (packed_id >> 7) - 1u;
+    GpuVisibleCluster vc = is_sw ? sw_visible[vis_slot] : hw_visible[vis_slot];
+    GpuVisInstance inst = instances[vc.instance_id];
+    GpuClusterDesc c = clusters[vc.cluster_id];
+    uint packed_tri = vram_page_pool[vc.physical_slot * kPageWords + c.tri_word_off + (packed_id & 0x7Fu)];
+    float3 lp0, ln0, lp1, ln1, lp2, ln2; float2 uv0, uv1, uv2;
+    fetch_vertex(vc.physical_slot, c.vertex_word_off, packed_tri & 0xFFu, lp0, ln0, uv0);
+    fetch_vertex(vc.physical_slot, c.vertex_word_off, (packed_tri >> 8) & 0xFFu, lp1, ln1, uv1);
+    fetch_vertex(vc.physical_slot, c.vertex_word_off, (packed_tri >> 16) & 0xFFu, lp2, ln2, uv2);
+    float3 w0 = transform_point(inst, lp0) - ray_o, w1 = transform_point(inst, lp1) - ray_o, w2 = transform_point(inst, lp2) - ray_o;
+    float3 e1 = w1 - w0, e2 = w2 - w0, hv = cross(ray_d, e2);
+    float det = dot(e1, hv), b1 = 0.3333, b2 = 0.3333;
+    if (abs(det) > 1e-9) {
+        float3 qv = cross(-w0, e1);
+        b1 = saturate(dot(-w0, hv) / det); b2 = saturate(dot(ray_d, qv) / det);
+        float bs = b1 + b2; if (bs > 1.0) { b1 /= bs; b2 /= bs; }
+    }
+    float b0 = max(0.0, 1.0 - b1 - b2);
+    float3 wp = ray_o + w0 * b0 + w1 * b1 + w2 * b2;
+    float3 lp = lp0 * b0 + lp1 * b1 + lp2 * b2, ln = ln0 * b0 + ln1 * b1 + ln2 * b2;
+    // Inverse-transpose for scaled, rotated props (columns are orthogonal; wind shear is ignored).
+    float3 c0 = float3(inst.model_r0.x, inst.model_r1.x, inst.model_r2.x), c1 = float3(inst.model_r0.y, inst.model_r1.y, inst.model_r2.y), c2 = float3(inst.model_r0.z, inst.model_r1.z, inst.model_r2.z);
+    float3 wn = normalize(c0 * (ln.x / max(dot(c0, c0), 1e-8)) + c1 * (ln.y / max(dot(c1, c1), 1e-8)) + c2 * (ln.z / max(dot(c2, c2), 1e-8)));
+    uint style = uint(inst.mat_extra.z);
+    if (dot(wn, -ray_d) < 0.0 && style < 16u) {
+        float3 gn = normalize(cross(e1, e2));
+        if (dot(gn, wn) < 0.0) gn = -gn;
+        if (dot(gn, -ray_d) < 0.0) wn = -wn; // a real back face, not an interpolated grazing normal
+    }
+    m.instance = vc.instance_id; m.wp = wp; m.wn = wn; m.lp = lp; m.ln = ln; m.uv = uv0 * b0 + uv1 * b1 + uv2 * b2;
+    return m;
+}
+// Light bends where it enters the water, so the bed is seen where the bent ray meets it. That place is looked up in the
+// picture; false = it is not there, because something above the water stands before it.
+bool look_under(float3 ray_o, float3 ray_d, float3 sp, float t, float3 n, float straight, float2 ndc, out MeshPoint m, out float3 bent) {
+    bent = refract(ray_d, dot(n, -ray_d) > 0.03 ? n : float3(0.0, 1.0, 0.0), 1.0 / 1.333);
+    bent.y = min(bent.y, -0.2); bent = normalize(bent);
+    float far = 1.0 - smoothstep(70.0, 120.0, t), high;
+    float3 q = sp + bent * (straight / -bent.y);
+    if (surf_height(q.xz, 0u, high)) q = sp + bent * (clamp(sp.y - high, 0.0, 14.0) / -bent.y);
+    float2 off = (world_unray(q - ray_o) - ndc) * far, side = float2(off.x < 0.0 ? -1.0 : 1.0, off.y < 0.0 ? -1.0 : 1.0);
+    float2 room = max(1.0 - ndc * side, 1e-3);
+    float2 to = ndc + off * room / (room + abs(off)); // never past the side of the picture, and less bent close to it
+    int2 at = clamp(int2((to * 0.5 + 0.5) * lubo.screen_params.xy), int2(0, 0), int2(lubo.screen_params.xy) - 1);
+    uint id = vis_at(at);
+    if (!vis_is_mesh(id)) return false;
+    m = mesh_point(id, ray_o, world_ray(to));
+    return m.wp.y < sp.y;
+}
 #endif
 
 [shader("compute")]
@@ -795,6 +889,7 @@ void gbuffer_main(uint3 tid : SV_DispatchThreadID) {
     float3 wp = ray_o + ray_d * 20000.0;
     Surface s; s.albedo = 0.0; s.rough = 1.0; s.metal = 0.0; s.n = ray_d; s.puddle = 0.0;
     float view_z = 0.0;
+    MeshPoint m = {}; bool mesh = false;
     float3 drift = 0.0; // how far this point was from here in the last frame, besides the camera
     if (hit && (vis_id & kClothMask) == kClothBit) {
         uint slot = (vis_id >> 10) & 127u, tri = vis_id & 1023u;
@@ -834,69 +929,46 @@ void gbuffer_main(uint3 tid : SV_DispatchThreadID) {
         // Depth inside the crown, so neighbouring cards do not read as flat panels.
         wp += facing * half_size * 0.35 * saturate(1.0 - dot(cuv - 0.5, cuv - 0.5) * 4.0);
     } else if (hit) {
-        bool is_sw = (vis_id & 0x80000000u) != 0u;
-        uint packed_id = vis_id & 0x7FFFFFFFu;
-        uint vis_slot = (packed_id >> 7) - 1u;
-        GpuVisibleCluster vc = is_sw ? sw_visible[vis_slot] : hw_visible[vis_slot];
-        GpuVisInstance inst = instances[vc.instance_id];
-        GpuClusterDesc c = clusters[vc.cluster_id];
-        uint packed_tri = vram_page_pool[vc.physical_slot * kPageWords + c.tri_word_off + (packed_id & 0x7Fu)];
-        float3 lp0, ln0, lp1, ln1, lp2, ln2; float2 uv0, uv1, uv2;
-        fetch_vertex(vc.physical_slot, c.vertex_word_off, packed_tri & 0xFFu, lp0, ln0, uv0);
-        fetch_vertex(vc.physical_slot, c.vertex_word_off, (packed_tri >> 8) & 0xFFu, lp1, ln1, uv1);
-        fetch_vertex(vc.physical_slot, c.vertex_word_off, (packed_tri >> 16) & 0xFFu, lp2, ln2, uv2);
-        float3 w0 = transform_point(inst, lp0) - ray_o, w1 = transform_point(inst, lp1) - ray_o, w2 = transform_point(inst, lp2) - ray_o;
-        float3 e1 = w1 - w0, e2 = w2 - w0, hv = cross(ray_d, e2);
-        float det = dot(e1, hv), b1 = 0.3333, b2 = 0.3333;
-        if (abs(det) > 1e-9) {
-            float3 qv = cross(-w0, e1);
-            b1 = saturate(dot(-w0, hv) / det); b2 = saturate(dot(ray_d, qv) / det);
-            float bs = b1 + b2; if (bs > 1.0) { b1 /= bs; b2 /= bs; }
-        }
-        float b0 = max(0.0, 1.0 - b1 - b2);
-        wp = ray_o + w0 * b0 + w1 * b1 + w2 * b2;
-        float3 lp = lp0 * b0 + lp1 * b1 + lp2 * b2, ln = ln0 * b0 + ln1 * b1 + ln2 * b2;
-        // Inverse-transpose for scaled, rotated props (columns are orthogonal; wind shear is ignored).
-        float3 c0 = float3(inst.model_r0.x, inst.model_r1.x, inst.model_r2.x), c1 = float3(inst.model_r0.y, inst.model_r1.y, inst.model_r2.y), c2 = float3(inst.model_r0.z, inst.model_r1.z, inst.model_r2.z);
-        float3 wn = normalize(c0 * (ln.x / max(dot(c0, c0), 1e-8)) + c1 * (ln.y / max(dot(c1, c1), 1e-8)) + c2 * (ln.z / max(dot(c2, c2), 1e-8)));
-        uint style = uint(inst.mat_extra.z);
-        if (dot(wn, -ray_d) < 0.0 && style < 16u) {
-            float3 gn = normalize(cross(e1, e2));
-            if (dot(gn, wn) < 0.0) gn = -gn;
-            if (dot(gn, -ray_d) < 0.0) wn = -wn; // a real back face, not an interpolated grazing normal
-        }
-        float vz = max(-mul_rows(lubo.view_r, float4(wp, 1.0)).z, 0.05);
-        s = world_material(inst, tid.xy, wp, wn, ray_d, lp, ln, uv0 * b0 + uv1 * b1 + uv2 * b2, vz);
+        m = mesh_point(vis_id, ray_o, ray_d);
+        wp = m.wp; mesh = true; // its material waits until it is known whether water lies over it
     }
+    float t_sea, t_solid = hit ? dot(wp - ray_o, ray_d) : 1e9, pixel = 2.0 / (lubo.screen_params.y * abs(vubo.proj_r[1].y));
+    bool under = false, land = false, water = sea_meet(ray_o, ray_d, t_solid, ws.sea.x, pixel, t_sea, under);
+    RiverHere river = {}; float share = 0.0;
+    if (hit && !water) {
+        river = river_at(wp.xz); share = near_share(wp.xz);
+        water = stream_meet(ray_o, ray_d, wp, river, share, t_solid, pixel, t_sea);
+        land = !water;
+    }
+    float3 sp = 0.0, look = ray_d; WaterFace face = {};
+    float behind = t_solid - t_sea;
+    if (water) {
+        sp = ray_o + ray_d * t_sea;
+        float deep = max(sp.y - wp.y, 0.0);
+        face = water_face(ray_d, sp, t_sea, hit ? deep : 1.0, pixel);
+        if (mesh && !under && deep < 14.0 && t_sea < 120.0) {
+            MeshPoint seen = {}; float3 bent;
+            if (look_under(ray_o, ray_d, sp, t_sea, face.n, deep, ndc, seen, bent)) { m = seen; wp = m.wp; look = bent; behind = 1e9; }
+        }
+    }
+    if (mesh) s = world_material(instances[m.instance], tid.xy, wp, m.wn, look, m.lp, m.ln, m.uv, max(-mul_rows(lubo.view_r, float4(water ? sp : wp, 1.0)).z, 0.05));
     // What real surfaces reflect, a little inside the limits so that half floats cannot round out of them.
     // Leaves (-1) are left alone: their colour includes the shade of the crown.
     if (hit && s.metal <= 0.0 && s.metal > -0.5) s.albedo = clamp(s.albedo, 0.0252, 0.8490);
-    float t_sea, t_solid = hit ? dot(wp - ray_o, ray_d) : 1e9, pixel = 2.0 / (lubo.screen_params.y * abs(vubo.proj_r[1].y));
-    bool under, land = false;
-    if (sea_meet(ray_o, ray_d, t_solid, ws.sea.x, pixel, t_sea, under)) {
-        float3 sp = ray_o + ray_d * t_sea;
-        sea_material(ray_d, sp, t_sea, t_solid - t_sea, wp, hit, under, pixel, normalize(lubo.sun_dir_intensity.xyz), s);
+    if (water) {
+        water_material(face, ray_d, sp, t_sea, behind, wp, hit, under, normalize(lubo.sun_dir_intensity.xyz), s);
         wp = sp; hit = true; drift = 0.0;
-    } else if (hit) {
-        RiverHere river = river_at(wp.xz);
-        float share = near_share(wp.xz);
-        if (stream_meet(ray_o, ray_d, wp, river, share, t_solid, pixel, t_sea)) {
-            float3 sp = ray_o + ray_d * t_sea;
-            sea_material(ray_d, sp, t_sea, t_solid - t_sea, wp, true, false, pixel, normalize(lubo.sun_dir_intensity.xyz), s);
-            wp = sp; drift = 0.0;
-        } else {
-            // A dark swash band ties the beach to the water.
-            float top = 0.35 + 0.9 * sea.energy.w, wet = smoothstep(top, top * 0.35, wp.y - ws.sea.x) * step(ws.sea.x - sea.shore.w, wp.y);
-            s.albedo *= 1.0 - 0.42 * wet; s.rough = lerp(s.rough, lerp(0.65, 0.34, smoothstep(0.45, 0.80, s.n.y)), wet); // steep rock sheds the water
-            // So are the banks of a river, and ground that water has just run off.
-            float bank = river.water ? smoothstep(0.30, 0.05, wp.y - river.level) : 0.0;
-            if (share > 0.0) {
-                bank = max(bank, near_wet(wp.xz, share));
-                if (bank > 0.0) bank *= smoothstep(1.0, 0.3, wp.y - near_ground_top(wp.xz));
-            }
-            s.albedo *= 1.0 - 0.45 * bank; s.rough = lerp(s.rough, lerp(0.65, 0.30, smoothstep(0.45, 0.80, s.n.y)), bank);
-            land = true;
+    } else if (land) {
+        // A dark swash band ties the beach to the water.
+        float top = 0.35 + 0.9 * sea.energy.w, wet = smoothstep(top, top * 0.35, wp.y - ws.sea.x) * step(ws.sea.x - sea.shore.w, wp.y);
+        s.albedo *= 1.0 - 0.42 * wet; s.rough = lerp(s.rough, lerp(0.65, 0.34, smoothstep(0.45, 0.80, s.n.y)), wet); // steep rock sheds the water
+        // So are the banks of a river, and ground that water has just run off.
+        float bank = river.water ? smoothstep(0.30, 0.05, wp.y - river.level) : 0.0;
+        if (share > 0.0) {
+            bank = max(bank, near_wet(wp.xz, share));
+            if (bank > 0.0) bank *= smoothstep(1.0, 0.3, wp.y - near_ground_top(wp.xz));
         }
+        s.albedo *= 1.0 - 0.45 * bank; s.rough = lerp(s.rough, lerp(0.65, 0.30, smoothstep(0.45, 0.80, s.n.y)), bank);
     }
     if (land) world_marks(wp, lubo.params0.x, s);
     float4 cur = mul_rows(lubo.vp_r, float4(wp, 1.0)), prev = mul_rows(lubo.prev_vp_r, float4(wp + drift, 1.0));

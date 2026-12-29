@@ -2,6 +2,7 @@
 // M9 surface and picture finish on the GPU:
 //   - the slope of every part of the rock's relief is the slope of its height, and the normal turns only as it should
 //   - bloom moves light without making any, leaves what is below the knee alone, reaches far and stays round
+#include "render/portability.hpp"
 #include "render/bloom.hpp"
 #include "check.h"
 #define VMA_IMPLEMENTATION
@@ -37,7 +38,7 @@ VKAPI_ATTR VkBool32 VKAPI_CALL debug_cb(VkDebugUtilsMessageSeverityFlagBitsEXT s
     if (severity & VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT) {
         g_val_errors.fetch_add(1u);
         std::fprintf(stderr, "VK ERROR: %s\n", data && data->pMessage ? data->pMessage : "");
-    } else if (severity & VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT) {
+    } else if ((severity & VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT) && !(data && sage2::render::only_dropped_portability(data->pMessage))) {
         g_val_warnings.fetch_add(1u);
         std::fprintf(stderr, "VK WARN: %s\n", data && data->pMessage ? data->pMessage : "");
     }

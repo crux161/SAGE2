@@ -23,6 +23,7 @@
 
 static const float kG = 9.81, kFilm = 0.001, kDeep = 4.0; // waves are no faster than in 4 m of water, which keeps a step stable
 static const float kRiverEase = 0.25; // 1/s
+static const float kSettle = 14.0;    // seconds in which two thirds of the mud sink back
 
 #ifdef NEAR_FIXTURE
 [[vk::binding(7, 0)]] StructuredBuffer<RiverNode> river_nodes;
@@ -73,7 +74,7 @@ void near_prepare_main(uint3 id : SV_DispatchThreadID) {
     float2 p = place(c);
     float size = grid.corner.z, dt = grid.step.y;
     NearCell cell;
-    cell.ground = near_ground(p); cell.pad = 0u;
+    cell.ground = near_ground(p); cell.pad = 0u; cell.mud = 0.0;
     RiverHere river = river_at(p);
     float level = grid.sea.w > 0.0 ? grid.sea.x : -1e6;
     if (river.water) level = max(level, river.level);
@@ -91,6 +92,7 @@ void near_prepare_main(uint3 id : SV_DispatchThreadID) {
     float4 s = float4(cell.calm, cell.calm_flow, 0.0);
     if (grid.shift.z != 0 && inside(old)) {
         s = kept[at(old)];
+        cell.mud = shown[at(old)].mud * exp(-dt / kSettle);
         int from = at(old) * 4, parcels = back[from];
         if (parcels > 0) { // they bring their momentum along, and foam
             float more = float(parcels) * grid.bed.y;
@@ -109,6 +111,8 @@ void near_prepare_main(uint3 id : SV_DispatchThreadID) {
         float4 lo = grid.box_min[b], hi = grid.box_max[b];
         if (all(p > lo.xz) && all(p < hi.xz) && lo.y < surface && hi.y > surface) { cell.solid = 1u; break; }
     }
+    // What there is to stir up: a lot of a fine bed, little of a bed of cobbles.
+    float loose = river.water ? lerp(1.0, 0.12, smoothstep(0.02, 0.12, river_grain(cell.calm, river.slope))) : 0.7;
     // Bodies: the water they take the place of moves with them, and they drag along what is around them.
     uint count = uint(grid.step.z);
     for (uint i = 0u; i < count; ++i) {
@@ -124,11 +128,16 @@ void near_prepare_main(uint3 id : SV_DispatchThreadID) {
                 s.x = max(s.x + (here * q.velocity.w - there * q.was.w) * weak, s.x * 0.2);
                 float2 left = float2(d.x - 0.5 * size, d.y), low = float2(d.x, d.y - 0.5 * size);
                 float grip = weak * saturate(q.velocity.w / max(s.x, 0.05)) * 0.5;
+                float low_ = 1.0 - smoothstep(0.15, 0.60, q.at.y - cell.ground); // it treads on the bed, or runs close over it
+                cell.mud += here * weak * low_ * loose * saturate(length(q.velocity.xyz) * 0.6) * dt * 3.0;
                 s.y = lerp(s.y, q.velocity.x, bell(dot(left, left) * inv * inv) * grip);
                 s.z = lerp(s.z, q.velocity.z, bell(dot(low, low) * inv * inv) * grip);
             }
             continue;
         }
+        // Whoever wades is an impulse too: it stirs the bed if it reaches down to it.
+        float treads = smoothstep(1.4, 0.7, abs(q.at.y - cell.ground) / q.at.w) * saturate((length(q.velocity.xz) + abs(q.effect.y)) * 0.25);
+        if (treads > 0.0) cell.mud += bell(dot(d, d) * inv * inv) * weak * treads * loose * dt * 4.0;
         float up = abs(surface - q.at.y) / q.at.w, r2 = dot(d, d) * inv * inv + up * up, near_ = bell(r2);
         if (near_ <= 0.0) continue;
         s.x += q.effect.w * near_ * weak * dt; // poured
@@ -140,6 +149,7 @@ void near_prepare_main(uint3 id : SV_DispatchThreadID) {
         }
     }
     if (cell.calm <= 0.0 && s.x > 0.0) s.x = max(s.x - grid.step.w, 0.0); // the ground drinks what lies on it
+    cell.mud = s.x > kFilm ? saturate(cell.mud) : 0.0;
     now[at(c)] = s;
     cells[at(c)] = cell;
 }
@@ -231,6 +241,11 @@ float foam_at(float2 g) { // in cells
     float4 v = max(float4(now[at(b)].w, now[at(b + int2(1, 0))].w, now[at(b + int2(0, 1))].w, now[at(b + int2(1, 1))].w), 0.0);
     return lerp(lerp(v.x, v.y, f.x), lerp(v.z, v.w, f.x), f.y);
 }
+float mud_at(float2 g) { // in cells
+    g = clamp(g - 0.5, 0.0, float(kNearSide) - 1.001);
+    int2 b = int2(g); float2 f = g - float2(b);
+    return lerp(lerp(cells[at(b)].mud, cells[at(b + int2(1, 0))].mud, f.x), lerp(cells[at(b + int2(0, 1))].mud, cells[at(b + int2(1, 1))].mud, f.x), f.y);
+}
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void near_show_main(uint3 id : SV_DispatchThreadID) {
@@ -241,7 +256,7 @@ void near_show_main(uint3 id : SV_DispatchThreadID) {
     float4 e = now[at(near_edge(c + int2(1, 0)))], n = now[at(near_edge(c + int2(0, 1)))];
     float2 speed = 0.5 * float2(s.y + e.y, s.z + n.z);
     bool wet = s.x > kFilm && cell.solid == 0u;
-    NearShown o; o.waves = cell.waves; o.depth = s.x; o.pad = 0.0;
+    NearShown o; o.waves = cell.waves; o.depth = s.x; o.mud = wet ? mud_at(float2(c) + 0.5 - speed * (dt / size)) : 0.0; // the water carries it along
     float mark = s.w;
     if (wet) {
         o.surface = cell.ground + s.x;
@@ -282,5 +297,5 @@ void near_slopes_main(uint3 id : SV_DispatchThreadID) {
     NearShown m = shown[at(c)], a = shown[at(l)], b = shown[at(r)], f = shown[at(d)], g = shown[at(u)];
     // Only between places with water: the ground beside it says nothing about its slope.
     float2 slope = float2((b.depth > 0.0 ? b.surface : m.surface) - (a.depth > 0.0 ? a.surface : m.surface), (g.depth > 0.0 ? g.surface : m.surface) - (f.depth > 0.0 ? f.surface : m.surface)) * (0.5 / grid.corner.z);
-    pictures[uint3(id.xy, 1u)] = float4(m.depth > 0.0 ? clamp(slope, -2.0, 2.0) : float2(0.0, 0.0), 0.0, 0.0);
+    pictures[uint3(id.xy, 1u)] = float4(m.depth > 0.0 ? clamp(slope, -2.0, 2.0) : float2(0.0, 0.0), m.mud, 0.0);
 }

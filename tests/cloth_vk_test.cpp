@@ -5,6 +5,7 @@
 //   - it moves the same at 30, 60 and 144 frames a second, and when the render origin moves
 //   - it goes around a ball and stays in front of a wall
 //   - in calm air it comes to rest, sleeps, and leaves no pass behind
+#include "render/portability.hpp"
 #include "render/cloth.hpp"
 #include "render/near_water.hpp"
 #include "check.h"
@@ -43,7 +44,7 @@ VKAPI_ATTR VkBool32 VKAPI_CALL debug_cb(VkDebugUtilsMessageSeverityFlagBitsEXT s
     if (severity & VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT) {
         g_val_errors.fetch_add(1u);
         std::fprintf(stderr, "VK ERROR: %s\n", data && data->pMessage ? data->pMessage : "");
-    } else if (severity & VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT) {
+    } else if ((severity & VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT) && !(data && sage2::render::only_dropped_portability(data->pMessage))) {
         g_val_warnings.fetch_add(1u);
         std::fprintf(stderr, "VK WARN: %s\n", data && data->pMessage ? data->pMessage : "");
     }

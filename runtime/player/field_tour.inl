@@ -197,6 +197,33 @@ void streams(const FieldTour& f, Json& j) {
         }
         c.num("wade_rmse", gap(alone, f.shot("river_wade")));
     }
+    { // The same steps through a pool leave a brown cloud that clears again, and a downpour browns the whole river.
+        // Red over blue in the middle of the lower half, where the water is.
+        const auto brown = [&](const std::vector<std::uint8_t>& p) {
+            const std::size_t w = tour.width, h = p.size() / 3 / w;
+            double red = 0.0, blue = 0.0;
+            for (std::size_t y = h * 6 / 10; y < h * 9 / 10; ++y) for (std::size_t x = w * 3 / 10; x < w * 7 / 10; ++x) { red += p[(y * w + x) * 3]; blue += p[(y * w + x) * 3 + 2]; }
+            return red / std::max(blue, 1.0);
+        };
+        look(kPool); f.draw(120);
+        c.num("brown_calm", brown(f.shot("pool_calm")));
+        const double yaw = static_cast<double>(tour.yaw) * kPi / 180.0;
+        for (int i = 0; i < 160; ++i) {
+            const double side = 3.0 - (i % 80) * 0.075;
+            auto body = f.ahead(5.5 + i / 80, 0.0);
+            body.x += std::cos(yaw) * side; body.z += std::sin(yaw) * side; body.y = tour.sample(body.x, 5000.0, body.z).height + 0.8;
+            f.impulse({body, {static_cast<float>(-std::cos(yaw)) * 4.5f, 0, static_cast<float>(-std::sin(yaw)) * 4.5f}, 0, 0, 0.9f, 0, 0, 0, 0.0f});
+            (void)tour.draw();
+        }
+        c.num("brown_wade", brown(f.shot("pool_wade")));
+        f.draw(1100);
+        c.num("brown_after", brown(f.shot("pool_after")));
+        const auto moment = f.weather();
+        f.target(3.0f, 1.0f, 14.0f, 0.0f, 0.8f); f.advance(60.0f); f.draw(60);
+        c.num("brown_flood", brown(f.shot("pool_flood")));
+        s.check(s.fields.weather_state_set(s.engine, &moment), "state");
+        f.target(3.0f, 0.0f, 14.0f, 0.0f, 0.0f); f.advance(0.1f);
+    }
     Sage2WorldSettings grown{};
     s.check(s.world.settings_get(s.engine, &grown), "world settings");
     auto bare = grown; bare.foliage_density = 0.0f; // swaying plants would pass for water

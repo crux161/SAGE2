@@ -595,7 +595,7 @@ if(SAGE2_BUILD_GRAPHICS)
         COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tools/check_m9_player.py"
             --player "$<TARGET_FILE:sage2_player>"
             --output "${PROJECT_BINARY_DIR}/captures/m9-sdl")
-    set_tests_properties(m9.player-fields PROPERTIES LABELS m9 ENVIRONMENT "${SAGE2_WINDOW_ENV}" TIMEOUT 450 RUN_SERIAL TRUE)
+    set_tests_properties(m9.player-fields PROPERTIES LABELS m9 ENVIRONMENT "${SAGE2_WINDOW_ENV}" TIMEOUT 600 RUN_SERIAL TRUE)
 endif()
 
 if(SAGE2_BUILD_GRAPHICS AND SAGE2_BUILD_EDITOR)

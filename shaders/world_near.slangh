@@ -32,18 +32,19 @@ struct NearCell {
     float2 heading;          // where its surf goes
     float wave;              // and the height of the sea's waves here
     uint solid;
-    uint2 pad;               // 48 bytes in all, kCellBytes in engine/src/render/near_water.cpp
+    float mud;               // stirred up from the bed, 0 to 1
+    uint pad;                // 48 bytes in all, kCellBytes in engine/src/render/near_water.cpp
 };
-struct RiverNode { float4 place, way, bed; }; // x, z, level, pace; downstream (x, z), how far its water may stand from the middle, spring; slope, over 70 m and over 24
-struct NearShown { float surface, depth, waves, pad; }; // what is drawn of a cell; waves: share of the sea's own waves that lie on it
+struct RiverNode { float4 place, way, bed; }; // x, z, level, pace; downstream (x, z), how far its water may stand from the middle, spring; slope over 70 m and over 24, silt, algae
+struct NearShown { float surface, depth, waves, mud; }; // what is drawn of a cell; waves: share of the sea's own waves that lie on it
 #endif
 
 #if defined(NEAR_RIVERS) && !defined(SAGE2_WORLD_NEAR_RIVERS) // the including file declares near_ubo, river_nodes and river_table
 #define SAGE2_WORLD_NEAR_RIVERS
-struct RiverHere { bool water; float level; float2 fall; float pace; float2 way; float spring, slope, steep; };
+struct RiverHere { bool water; float level; float2 fall; float pace; float2 way; float spring, slope, steep, silt, algae; };
 // The same as RiverFlow::at in engine/src/world/river_flow.cpp.
 RiverHere river_at(float2 xz) {
-    RiverHere r; r.water = false; r.level = -1e6; r.fall = 0.0; r.pace = 0.0; r.way = 0.0; r.spring = 0.0; r.slope = 0.0; r.steep = 0.0;
+    RiverHere r; r.water = false; r.level = -1e6; r.fall = 0.0; r.pace = 0.0; r.way = 0.0; r.spring = 0.0; r.slope = 0.0; r.steep = 0.0; r.silt = 0.0; r.algae = 0.0;
     if (near_ubo.river.w == 0.0) return r;
     float2 g = floor((xz - near_ubo.river.xy) * near_ubo.river.z);
     if (any(g < 0.0) || any(g >= float2(near_ubo.river_size.xy))) return r;
@@ -59,7 +60,7 @@ RiverHere river_at(float2 xz) {
         nearest = away; // it decides, also that there is no water
         r.water = away <= reach * reach; r.level = lerp(a.place.z, b.place.z, u); r.fall = e * ((b.place.z - a.place.z) / l2);
         r.pace = lerp(a.place.w, b.place.w, u); r.way = lerp(a.way.xy, b.way.xy, u); r.spring = lerp(a.way.w, b.way.w, u);
-        r.slope = lerp(a.bed.x, b.bed.x, u); r.steep = lerp(a.bed.y, b.bed.y, u);
+        r.slope = lerp(a.bed.x, b.bed.x, u); r.steep = lerp(a.bed.y, b.bed.y, u); r.silt = lerp(a.bed.z, b.bed.z, u); r.algae = lerp(a.bed.w, b.bed.w, u);
     }
     return r;
 }
@@ -101,10 +102,10 @@ float near_waves(float2 xz, float height) { // the sea's own height, with what t
     float3 n = near_nodes(xz);
     return height * lerp(1.0, n.z, share) + clamp(lerp(0.0, n.x - near_ubo.sea.x, share), -kNearSwell, kNearSwell);
 }
-struct WaterHere { float2 flow, slope; float foam, wet, share; };
+struct WaterHere { float2 flow, slope; float foam, wet, share, mud; };
 float2 near_place(float2 xz) { return (xz - near_ubo.corner.xy) / (near_ubo.corner.z * float(kNearSide)); }
 WaterHere water_here(float2 xz, float depth, RiverHere r, float share) {
-    WaterHere w; w.foam = 0.0; w.wet = 0.0; w.flow = 0.0; w.slope = 0.0;
+    WaterHere w; w.foam = 0.0; w.wet = 0.0; w.mud = 0.0; w.flow = 0.0; w.slope = 0.0;
     if (r.water) {
         w.flow = river_speed(r, depth); w.slope = r.fall;
         w.foam = smoothstep(0.9, 2.2, length(w.flow) / sqrt(9.81 * max(depth, 0.05))) * 0.45;
@@ -113,7 +114,7 @@ WaterHere water_here(float2 xz, float depth, RiverHere r, float share) {
     if (w.share > 0.0) {
         float2 uv = near_place(xz);
         float4 a = near_pictures.SampleLevel(ground_sampler, float3(uv, 0.0), 0.0), b = near_pictures.SampleLevel(ground_sampler, float3(uv, 1.0), 0.0);
-        w.flow = lerp(w.flow, a.xy, w.share); w.foam = lerp(w.foam, a.z, w.share); w.wet = a.w * w.share; w.slope = lerp(w.slope, b.xy, w.share);
+        w.flow = lerp(w.flow, a.xy, w.share); w.foam = lerp(w.foam, a.z, w.share); w.wet = a.w * w.share; w.slope = lerp(w.slope, b.xy, w.share); w.mud = b.z * w.share;
     }
     return w;
 }

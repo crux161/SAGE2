@@ -19,7 +19,7 @@ def expect(ok: bool, message: str) -> None:
 
 
 args.output.mkdir(parents=True, exist_ok=True)
-names = [f"m9_{n}.ppm" for n in ("cliff", "cliff_off", "lantern", "lantern_off", "clouds", "overcast", "sea_calm", "sea_storm", "sea_beach", "river", "river_wake", "river_wade", "poured_before", "poured", "poured_after", "splash_before", "splash_early", "splash", "splash_late", "splash_after", "splash_blast", "banner_calm", "banner_body", "banner_after", "banner_blast", "banner_rested", "banner_wind", "banner_city", "calm", "fields_off", "blast", "scorched", "mist", "mist_parted", "mist_closed", "mist_alone", "mist_again", "mist_wake", "storm", "rain", "snow", "trail")]
+names = [f"m9_{n}.ppm" for n in ("cliff", "cliff_off", "lantern", "lantern_off", "clouds", "overcast", "sea_calm", "sea_storm", "sea_beach", "river", "river_wake", "river_wade", "pool_calm", "pool_wade", "pool_after", "pool_flood", "poured_before", "poured", "poured_after", "splash_before", "splash_early", "splash", "splash_late", "splash_after", "splash_blast", "banner_calm", "banner_body", "banner_after", "banner_blast", "banner_rested", "banner_wind", "banner_city", "calm", "fields_off", "blast", "scorched", "mist", "mist_parted", "mist_closed", "mist_alone", "mist_again", "mist_wake", "storm", "rain", "snow", "trail")]
 result_json = args.output / "m9_player_result.json"
 for stale in [result_json, *(args.output / n for n in names)]:
     stale.unlink(missing_ok=True)  # evidence must come from this run
@@ -61,6 +61,8 @@ streams = steps["streams"]
 expect(streams["solved_at_the_river"] and not streams["solved_on_dry_land"], f"the water around the player is not solved where it is, or is where there is none: {streams}")
 expect(streams["moved_rmse"] > 0.008, f"the river stands still: {streams['moved_rmse']:.4f}")
 expect(streams["crate_went_m"] > 4.0 and streams["crate_off_m"] < 0.4 and streams["river_depth_m"] > 0.4, f"the river does not carry the crate: {streams}")
+expect(streams["brown_wade"] > streams["brown_calm"] + 0.05 and streams["brown_after"] - streams["brown_calm"] < 0.5 * (streams["brown_wade"] - streams["brown_calm"]), f"whoever wades stirs up no mud, or it stays: {streams}")
+expect(streams["brown_flood"] > streams["brown_calm"] + 0.15, f"a downpour does not cloud the river: {streams}")
 expect(streams["poured_rmse"] > 5.0 * streams["dry_again_rmse"] and streams["ran_off_rmse"] > 3.0 * streams["dry_again_rmse"], f"poured water does not show, or does not run off: {streams}")
 
 splash = steps["splashes"]

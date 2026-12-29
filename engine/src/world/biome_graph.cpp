@@ -455,7 +455,14 @@ private:
             if (name == "width") metres(r.width, 4, 200);
             else if (name == "depth") metres(r.depth, 1, 50);
             else if (name == "banks") metres(r.banks, 8, 600);
-            else if (name == "point") {
+            else if (name == "silt" || name == "algae") {
+                double& to = name == "silt" ? r.silt : r.algae;
+                if (to > 0) fail("this is set twice");
+                expect("=");
+                to = constant_value();
+                if (!failed() && !(to >= 0 && to <= 1)) fail("a river's " + name + " is 0 to 1");
+                expect(";");
+            } else if (name == "point") {
                 expect("=");
                 const double x = constant_value(); expect(",");
                 const double z = constant_value(); expect(",");

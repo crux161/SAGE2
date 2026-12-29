@@ -46,7 +46,10 @@ RiverFlow RiverFlow::build(const Generator& g) {
     for (std::size_t i = 0; i < g.rivers().size(); ++i) {
         const auto line = g.rivers().line(i);
         const double half = g.rivers().half(i);
+        const std::size_t first = out.nodes_.size();
         out.add(line, half, kDischarge * half / 11.0, ground, &g, kSeaLevel);
+        const auto& as = g.biomes().rivers[i];
+        for (std::size_t k = first; k < out.nodes_.size(); ++k) { out.nodes_[k].silt = static_cast<float>(as.silt); out.nodes_[k].algae = static_cast<float>(as.algae); }
     }
     out.index();
     return out;

@@ -69,6 +69,7 @@ A `river NAME` cuts a bed into the blended ground before erosion. A world has at
 | --- | --- |
 | `width`, `depth`, `banks` | of the bed on average, 4 to 200 m; from its middle up to its edge, 1 to 50 m; from its edge to untouched ground, 8 to 600 m |
 | `point = x, z, bed;` | 2 to 64 of them from the source down, at least 32 m apart; `bed` is the height of its middle and never rises |
+| `silt`, `algae` | optional, 0 to 1, 0 without them: how brown and how green its water always is. Clear water is blue-green and lets one see furthest |
 
 The bed winds about a smooth curve through the points, by up to one width to either side, and only ever lowers the ground.
 Where exactly it runs depends on the world's seed, so do not place things in the water by hand: ask
@@ -85,7 +86,9 @@ the largest stone that its floods could move, 0 beyond their reach.
 
 The engine puts loose stones, cobbles, boulders and driftwood into the bed by itself, by `grain`, so `scatter` should
 leave the bed out: `smooth(0, 3, river)` does that. It also plants reeds at the edge of slow water and pondweed under it, lets
-roots hang out of banks below trees, and draws algae and wet ground.
+roots hang out of banks below trees, and draws algae and wet ground. Water standing on the ground after heavy rain
+turns every river brown until it has drained, and whoever wades close to the player stirs up mud, more from a fine bed
+than from a stony one. Both are only seen: `silt` and `algae` change neither the flow nor what is cooked.
 
 The graphs, all of which are needed. Every one also reads `x`, `z`, `height` and the five biome weights
 by name.

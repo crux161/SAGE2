@@ -3,6 +3,7 @@
 //   - the drawn surface is the one bodies float on (engine/src/world/ocean.cpp), from every render origin
 //   - rays meet that surface, from above and from below, and do not pass through crests
 //   - whitecaps grow with the wind; without a sea the water is a plane
+#include "render/portability.hpp"
 #include "render/ocean.hpp"
 #include "world/generator.hpp"
 #include "check.h"
@@ -41,7 +42,7 @@ VKAPI_ATTR VkBool32 VKAPI_CALL debug_cb(VkDebugUtilsMessageSeverityFlagBitsEXT s
     if (severity & VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT) {
         g_val_errors.fetch_add(1u);
         std::fprintf(stderr, "VK ERROR: %s\n", data && data->pMessage ? data->pMessage : "");
-    } else if (severity & VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT) {
+    } else if ((severity & VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT) && !(data && sage2::render::only_dropped_portability(data->pMessage))) {
         g_val_warnings.fetch_add(1u);
         std::fprintf(stderr, "VK WARN: %s\n", data && data->pMessage ? data->pMessage : "");
     }

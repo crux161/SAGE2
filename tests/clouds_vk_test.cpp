@@ -3,6 +3,7 @@
 //   - the setting is the share of the sky covered, and at none the sky stays bit for bit the clear one
 //   - the same sky from every render origin, carried along by the wind
 //   - the shadow map and the quarter-size picture against a walk through the clouds in fine steps
+#include "render/portability.hpp"
 #include "render/clouds.hpp"
 #include "world/flora.hpp"
 #include "check.h"
@@ -40,7 +41,7 @@ VKAPI_ATTR VkBool32 VKAPI_CALL debug_cb(VkDebugUtilsMessageSeverityFlagBitsEXT s
     if (severity & VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT) {
         g_val_errors.fetch_add(1u);
         std::fprintf(stderr, "VK ERROR: %s\n", data && data->pMessage ? data->pMessage : "");
-    } else if (severity & VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT) {
+    } else if ((severity & VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT) && !(data && sage2::render::only_dropped_portability(data->pMessage))) {
         g_val_warnings.fetch_add(1u);
         std::fprintf(stderr, "VK WARN: %s\n", data && data->pMessage ? data->pMessage : "");
     }

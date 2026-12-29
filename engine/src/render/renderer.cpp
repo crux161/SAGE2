@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "color_lut.hpp"
+#include "portability.hpp"
 #include "renderer.hpp"
 #include <volk.h>
 #define VMA_IMPLEMENTATION
@@ -673,6 +674,7 @@ struct GpuShader {
 namespace {
 VKAPI_ATTR VkBool32 VKAPI_CALL validation(VkDebugUtilsMessageSeverityFlagBitsEXT severity,
     VkDebugUtilsMessageTypeFlagsEXT, const VkDebugUtilsMessengerCallbackDataEXT* message, void* user) {
+    if (!(severity & VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT) && render::only_dropped_portability(message->pMessage)) return VK_FALSE;
     auto& s = *static_cast<VulkanState*>(user);
     if (severity & VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT) ++s.errors;
     else if (severity & VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT) ++s.warnings;

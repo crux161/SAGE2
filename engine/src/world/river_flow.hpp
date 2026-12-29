@@ -26,6 +26,7 @@ struct RiverNode {
     float spring{};                 // 1 at the ends of the river, where water comes or goes; 0 between them
     float slope{};                  // fall of the water per metre, over some 70 m
     float steep{};                  // the same over 24 m; only the picture asks, for where the water breaks
+    float silt{}, algae{};          // 0 to 1, see RiverDesc; only the picture asks
 };
 // The largest stones, as a diameter in metres, that a flood over a place could still move: what lies there is about that size,
 // because the finer went on and the coarser never came. `depth`: of today's water, below 0 on dry ground.

@@ -53,6 +53,8 @@ void mistakes() {
     with("width = 18; depth = 1.4; banks = 74;", "width = 18; width = 18;", "set twice");
     with("width = 18; depth = 1.4; banks = 74;", "width = 1800;", "width is 4 to 200 m");
     with("width = 18; depth = 1.4; banks = 74;", "speed = 3;", "a river has no 'speed'");
+    with("width = 18; depth = 1.4; banks = 74;", "silt = 1.5;", "a river's silt is 0 to 1");
+    with("width = 18; depth = 1.4; banks = 74;", "algae = 0.2; algae = 0.3;", "this is set twice");
     with("point = 7000, 335, 122;", "point = 7000, 335, 153;", "cannot run uphill");
     with("point = 7000, 335, 122;", "point = 6860, 400, 151;", "at least 32 m apart");
     with("point = 7000, 335, 122;", "point = 7000, x, 122;", "unknown name 'x'");

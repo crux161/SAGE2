@@ -8,6 +8,7 @@
 //   - parcels thrown up follow the exact parabola, parcels squeezed together come apart without being shot away
 //   - what leaves the grid as parcels and what comes back is the same water, also when there are more than fit
 //   - nobody near, nothing thrown; and once nobody is near, all of it comes down and no pass is left
+#include "render/portability.hpp"
 #include "render/near_water.hpp"
 #include "check.h"
 #define VMA_IMPLEMENTATION
@@ -45,7 +46,7 @@ VKAPI_ATTR VkBool32 VKAPI_CALL debug_cb(VkDebugUtilsMessageSeverityFlagBitsEXT s
     if (severity & VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT) {
         g_val_errors.fetch_add(1u);
         std::fprintf(stderr, "VK ERROR: %s\n", data && data->pMessage ? data->pMessage : "");
-    } else if (severity & VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT) {
+    } else if ((severity & VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT) && !(data && sage2::render::only_dropped_portability(data->pMessage))) {
         g_val_warnings.fetch_add(1u);
         std::fprintf(stderr, "VK WARN: %s\n", data && data->pMessage ? data->pMessage : "");
     }
@@ -73,7 +74,7 @@ std::vector<std::uint32_t> spirv(const char* path) {
     return words;
 }
 struct Vec4 { float x, y, z, w; };
-struct Cell { float ground, calm, flow[2], hold, waves, heading[2], wave; std::uint32_t solid, pad[2]; };
+struct Cell { float ground, calm, flow[2], hold, waves, heading[2], wave; std::uint32_t solid; float mud; std::uint32_t pad; };
 static_assert(sizeof(Cell) == 48);
 constexpr double kPi = 3.14159265358979;
 constexpr std::size_t kSide = kNearSide, kCells = kSide * kSide;
@@ -524,7 +525,34 @@ int main(int argc, char** argv) {
         std::printf("river after 40 s: discharge within %.2f of 20 m^3/s, %.3f m deep in the middle, %.3f by Manning's law\n", worst, depth / n, want / n);
         CHECK(worst < 1.6 && std::abs(depth - want) < want * 0.08);
     }
-    { // 6. What a frame costs, by whole submissions, against one that leaves the water alone.
+    { // 6. Whoever treads on the bed stirs up mud; it sinks back, and a river carries it along. Whoever swims well above it stirs up none.
+        double mass = 0, middle = 0, most = 0;
+        const auto mud = [&] { look(); mass = middle = most = 0; for (std::size_t i = 0; i < kCells; ++i) { const double m = double{cells[i].mud}; CHECK(m >= 0.0 && m <= 1.0); mass += m; middle += m * (static_cast<double>(i % kSide) + 0.5) * kNearCell; most = std::max(most, m); } middle = middle / std::max(mass, 1e-9) - kNearHalf; };
+        const auto walk = [&](NearFrame& f, double above, float speed) {
+            std::vector<sage2::world::FieldBus::Swimmer> one(1);
+            for (int i = 0; i < 120; ++i) { one[0] = {9, {-20.0 + i * double{speed} / 60.0, above + (f.fixture[0] == 2.0f ? 0.4 - i * double{speed} / 60.0 * 0.02 : 0.0), 0.0}, 0.5f, 0.6f, {speed, 0.0f, 0.0f}}; f.swimmers = one; f.time += 1.0 / 60.0; frame(f); }
+            f.swimmers = {}; time = f.time;
+        };
+        auto still = scene(0, 0, 1.0f, 1.0f);
+        run(still, 0.5); walk(still, 0.8, 2.0f); mud();
+        CHECK(mass < 0.05); // it swam
+        walk(still, 0.05, 2.0f); mud();
+        const double made = mass, high = most, place = middle;
+        run(still, 14.0); mud();
+        const double after = mass;
+        std::printf("mud: %.1f cells' worth, at most %.2f; %.2f of it after 14 s, %.2f m away\n", made, high, after / made, std::abs(middle - place));
+        CHECK(made > 3.0 && high > 0.15 && after / made > 0.27 && after / made < 0.40 && std::abs(middle - place) < 8.0); // a third, and it drifts with the water that the walker dragged along
+        const auto ground = [](const void*, double x, double z) { const double a = z / 9.0; return -x * 0.02 + std::min(a * a * 1.4, 1.4 + std::abs(z) * 0.05); };
+        std::vector<sage2::world::RiverPoint> line; for (int i = 0; i <= 30; ++i) line.push_back({-180.0 + i * 12.0, 0.0, (180.0 - i * 12.0) * 0.02});
+        sage2::world::RiverFlow river; river.add(line, 9.0, 20.0, ground, nullptr, -1e9); river.index();
+        auto flows = scene(2, 0.02f, 0, 0); flows.rivers = &river; flows.sea = -1e6;
+        run(flows, 0.5); walk(flows, 0.05, 1.0f); mud();
+        const double from = middle, stirred = mass;
+        run(flows, 6.0); mud();
+        std::printf("mud in a river: %.1f cells' worth went %.1f m in 6 s\n", stirred, middle - from);
+        CHECK(stirred > 0.3 && middle - from > 6.0 && middle - from < 20.0);
+    }
+    { // 7. What a frame costs, by whole submissions, against one that leaves the water alone.
         double cost[2]{};
         for (int k = 0; k < 2; ++k) {
             auto f = scene(1, 0, 0, 0); f.has_sea = true; f.sea = 0.35; f.runs = k == 0;

@@ -98,6 +98,9 @@ int main() {
     std::printf("standard world: %zu nodes, %zu ends, at most %.2f m deep and %.2f m/s, steepest step %.2f m; %.1f ms; bits %016llx\n", r.nodes().size(), ends, deepest, fastest, most, ms, static_cast<unsigned long long>(hash));
     CHECK(r.nodes().size() > 300 && down && deepest < 6.0 && fastest > 2.0 && fastest < 8.0);
     CHECK(hash == 0xeb245fcca3378674ull);
+    std::size_t green = 0, clear = 0; // each river has the water that the biome file gives it
+    for (const auto& n : r.nodes()) { green += n.algae == 0.45f && n.silt == 0.05f; clear += n.algae == 0.0f && n.silt == 0.0f; }
+    CHECK(green > 100 && clear > 100 && green + clear == r.nodes().size());
     // Nowhere across the river does the water shoot, also not where a bank is broken: 9 m/s is a torrent in flood.
     for (const std::uint64_t seed : {1u, 42u, 0x5A6E2u}) {
         const Generator w = make_generator(seed, &jobs);

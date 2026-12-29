@@ -113,7 +113,7 @@ bool NearWater::plan(const NearFrame& f) {
         }
         auto* out = static_cast<Node*>(nodes_.mapped);
         for (const auto& n : nodes)
-            *out++ = {{static_cast<float>(n.x - f.origin[0]), static_cast<float>(n.z - f.origin[2]), static_cast<float>(n.level - f.origin[1]), n.pace}, {n.way_x, n.way_z, n.reach, n.spring}, {n.slope, n.steep, 0.0f, 0.0f}};
+            *out++ = {{static_cast<float>(n.x - f.origin[0]), static_cast<float>(n.z - f.origin[2]), static_cast<float>(n.level - f.origin[1]), n.pace}, {n.way_x, n.way_z, n.reach, n.spring}, {n.slope, n.steep, n.silt, n.algae}};
         std::memcpy(table_.mapped, table.data(), table.size_bytes());
         (void)vmaFlushAllocation(allocator_, nodes_.memory, 0, VK_WHOLE_SIZE); (void)vmaFlushAllocation(allocator_, table_.memory, 0, VK_WHOLE_SIZE);
         river_serial_ = serial; std::copy_n(f.origin, 3, river_origin_);

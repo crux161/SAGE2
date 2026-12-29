@@ -11,6 +11,7 @@ namespace sage2::world {
 struct RiverPoint { double x{}, z{}, bed{}, half{}; }; // half: of the bed's width here; 0 in a description, which has one for all
 struct RiverDesc {
     double width{}, depth{}, banks{}; // of the bed; from its middle to its edge; from its edge to untouched ground. Metres
+    double silt{}, algae{};           // what its water carries, each 0 (clear) to 1; only the picture asks
     std::vector<RiverPoint> points;   // from the source down
 };
 // Baked beds with a grid over them, so that a point far from any river costs one look-up.

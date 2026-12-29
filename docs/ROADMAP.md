@@ -32,8 +32,8 @@ evidence rather than unchecked feature breadth.
 | M8 — 64-bit large-world 3D partition, async I/O & biome PCG | Exit gate passed on macOS arm64, 2026-12-23; follow-ups open | 101/101 CTests, 22/22 ASan/UBSan, 22/22 TSan; 10.6 km flight across five biomes, streaming p99 0.73 ms, no hitches, 2,270 of 2,600 pages; [report](evidence/M8-2026-12-23.md). ReShade FX added alongside; [report](evidence/RESHADE-FX-2026-12-23.md). Open-world look Phase 1 done, 102/102, 23/23, 23/23; [report](evidence/OPEN-WORLD-LOOK-2026-12-23.md). Phase 2 done, 103/103, 24/24, 24/24; [report](evidence/OPEN-WORLD-LOOK-PHASE2-2026-12-24.md) |
 | M9 — unified world field bus, reactive fog, 3-tier water & XPBD cloth/hair | In progress; field bus, fog volume, air grid, rock relief, bloom, clouds, sea and shallow water done on macOS arm64, 2026-12-27 | Shared 3D Wind/Velocity & Surface Wetness/Snow clipmaps, Temporal Froxel fog + local GPU Eulerian velocity advection + volumetric clouds, 3-tier water (FFT Ocean + GPU SWE shoreline + proximity-activated GPU FLIP bubble), GPU XPBD cloth & strand hair + Marschner/sheen shading. Field bus: 114/114 CTests, 28/28 ASan/UBSan, 28/28 TSan; [report](evidence/M9-FIELD-BUS-2026-12-25.md). Fog volume: [report](evidence/M9-FOG-VOLUME-2026-12-27.md). Air grid: [report](evidence/M9-AIR-GRID-2026-12-27.md). Clouds: [report](evidence/M9-CLOUDS-2026-12-27.md). Sea: [report](evidence/M9-OCEAN-2026-12-27.md). Rivers and shallow water: [report](evidence/M9-SHALLOW-WATER-2026-12-27.md) |
 | M10 — gameplay foundation, characters, animation, spatial audio, GPU VFX & 3D crowd AI | Planned; gates M10.1–M10.6 | Crash reporter, console and input map; character controller, volumes and spatial queries; GPU skeletal skinning + IK + Motion Matching + Jolt active ragdoll; spatial 3D audio + occlusion + FDN reverb + stems; modular GPU compute VFX, render-to-texture and HDR output; tiled + 3D volumetric navmesh, perception & tiered crowd/battlefield LOD |
-| M11 — production authoring scale, DDC, prefabs, saves, in-game UI, DCC & packaging | Planned; gates M11.1–M11.8 | Content-addressed DDC and `sage2_cli`, nested prefabs/variants + One-File-Per-Actor world layering in SAGE·Lab, versioned atomic saves and travel, in-game UI and localization, OpenUSD/Alembic/Blender live-link, project export to a finished application, installers for each platform, offline PSO precompile manifests & zero-stutter Native AOT release |
-| LAB — SAGE·Lab workbench (runs beside M9–M11) | In progress; LAB.1 ([report](evidence/LAB.1-2026-12-25.md)), LAB.2 ([report](evidence/LAB.2-2026-12-25.md)) and LAB.3 ([report](evidence/LAB.3-2026-12-27.md)) passed on macOS arm64, 2026-12-27 | Gates LAB.1–LAB.18: standalone project format, C# metadata bridge, language server, code editor, project wizard and templates, 2D support, version control, Radicle, C# and C++ debugging, media tools, user-project build providers, virtual devices, play while editing, move timeline, practice mode, stage editor and control by outside programs |
+| M11 — production authoring scale, DDC, schema/saves, in-game UI, DCC & packaging | Planned; gates M11.1–M11.8 | Content-addressed DDC and `sage2_cli`, non-RTTI engine component schema table, versioned atomic saves and travel, in-game UI and localization, OpenUSD/Alembic/Blender live-link onto LAB.19 base layers, project export to a finished application, installers for each platform, offline PSO precompile manifests & zero-stutter Native AOT release |
+| LAB — SAGE·Lab workbench (runs beside M9–M11) | In progress; LAB.1 ([report](evidence/LAB.1-2026-12-25.md)), LAB.2 ([report](evidence/LAB.2-2026-12-25.md)) and LAB.3 ([report](evidence/LAB.3-2026-12-27.md)) passed on macOS arm64, 2026-12-27 | Gates LAB.1–LAB.20: standalone project format, C# metadata bridge, language server, code editor, project wizard and templates, 2D support, version control, Radicle, C# and C++ debugging, media tools, user-project build providers, virtual devices, play while editing, move timeline, practice mode, stage editor, control by outside programs, and native USD-shaped composition core + Layer Stack/Provenance UX & non-destructive DCC base layers |
 | [CPU render workers](#cpu-render-workers) | Planned, CPU.0–CPU.3 | Headless Vulkan rendering with VROOOM, multicore scheduling, image checks and restartable jobs |
 | [Shared multiplayer](#net--shared-multiplayer) | NET.0 and NET.1 passed locally on macOS arm64. NET.2–NET.5 planned | Optional Tubular module, deterministic simulated link, SAGE and SAGE2 bindings, local discovery, peer and dedicated play. Crunch is conditional. |
 | [QA — checks that miss less](#qa--checks-that-miss-less) | Planned, QA.1 | An unexpected error fails any test, small picture faults are caught, no test without a label, no editor code inside the player, one format for timings |
@@ -534,6 +534,8 @@ to the massive, vertical, multi-biome open-world architecture required by
 
 **Exit:** Single showcase traversing rocky shoreline → misty lantern-lit street → windy tower bridge proving: shoreline waves interact with terrain, near-player volumetric FLIP splashes activate and hibernate cleanly on proximity, fog visibly swirls around movement and firelight, cloth/hair/foliage respond coherently to the same wind and contact impulses, and lanterns bloom, rocks show relief and still water mirrors the scene, within desktop frame budgets.
 
+The [field bus authoring trial](#reference-experiments-with-adoption-criteria) follows the M9 exit and LAB.19.
+
 ### M10 — Gameplay Foundation, Characters, Animation, Spatial Audio, GPU VFX & 3D Crowd AI
 
 **Goal:** Populate *Meiro*'s massive cities, forests, and battlefields with responsive characters, acoustics, effects, and scalable AI ([notes/thoughts.md](../notes/thoughts.md) §0).
@@ -582,6 +584,8 @@ to the massive, vertical, multi-biome open-world architecture required by
 - [ ] Jolt PD-motor active ragdolls, with a clean handover from and back to the controller.
 
 **Exit:** a Motion-Matched character crosses stairs, slopes and shoreline, falls into a ragdoll and recovers. No ghosting from missing motion vectors with TAA, RT off and on; skinning and search times are recorded.
+
+The [modular rig and cached playback trial](#reference-experiments-with-adoption-criteria) follows this exit.
 
 #### Gate M10.4 — spatial audio and acoustics (includes P4)
 
@@ -635,25 +639,26 @@ to the massive, vertical, multi-biome open-world architecture required by
 
 - [ ] Content-addressed derived data cache keyed by source hash, cooker version, settings, and target profile (local + shared filesystem cache, corruption recovery) feeding M6 Cluster-DAG, virtual texture, and biome cooks.
 - [ ] A small text file beside every source asset (`<asset>.meta`) holds its GUID, those of its parts and its import settings, and goes into version control. Today a GUID follows from the folder's place, so renaming a folder or adding a mesh changes it. The SQLite database becomes an index that can be deleted and rebuilt. Projects made before are converted once, with their GUIDs kept.
+- [ ] Define durable 128-bit identities for source assets and their parts, including imported objects and primitives. Specify how importers preserve those identities across re-exports and how the cooker maps them to the existing 64-bit `Sage2AssetGuid` ABI. Keep that mapping deterministic, detect collisions, and preserve existing project references during migration.
 - [ ] SAGE·Lab and the exported player read the same cooked form of each asset through the same code.
 - [ ] Make the [geometry quality report](REFERENCE_PROJECTS_PROPOSAL.md) an opt-in derived artifact, once its [trial](#reference-experiments-with-adoption-criteria) has passed on two asset collections. The trial can run before this gate. If it fails, drop this item and record why.
 - [ ] More `sage2_cli` commands: `cook`, `export`, `validate-scene`, `nav-bake` and `collision-probe`: no prompts, fixed exit codes, JSON messages.
 
-**Exit:** a second cook does no work, one changed asset recooks only what depends on it, and a damaged cache entry is rebuilt. Cached and clean cooks are identical to the byte. Moving a model with its `.meta` file, importing it again after adding a mesh, and deleting the database each leave every reference intact.
+**Exit:** a second cook does no work, one changed asset recooks only what depends on it, and a damaged cache entry is rebuilt. Cached and clean cooks are identical to the byte. Moving a model with its `.meta` file, importing it again after adding a mesh, and deleting the database each leave every reference intact. A migrated project resolves its old references, and clean cooks with shuffled discovery order give the same 128-bit-to-64-bit mappings. A forced collision exercises the mapping's collision handling.
 
-#### Gate M11.2 — prefabs, one file per actor, saves and travel (includes P9)
+#### Gate M11.2 — component schema, scene migration, saves and travel (includes P9)
 
 **Entry:** M11.1.
 
-- [ ] One table describes every saved engine component: fields, types, ranges, units and defaults, registered explicitly and without RTTI. Scene files, the Inspector, M11.4 and LAB.18 all read it. C# scripts keep their generated metadata from LAB.2.
-- [ ] Scene and prefab files (versioned text, `SAGE2SCENE 3` today) are brought up to date one version at a time, with a before and after file in the tests for each step. A file from a newer SAGE2 is refused with a clear message, and unknown entries survive loading and saving.
-- [ ] Nested prefabs/variants with stable property overrides over persistent 128-bit GUIDs. An override names its component and field. Changing the prefab keeps overrides; an override can be written back, dropped singly or all at once, and an instance can be detached. Undoing and redoing a creation keeps its GUID.
-- [ ] **One-File-Per-Actor** world partitioning in SAGE·Lab for conflict-free editing.
+- [ ] One table in `engine/` describes every saved engine component: fields, types, ranges, units and defaults, registered explicitly and without RTTI. Publish the schema and batched POD component updates over the C11 ABI for LAB.19 scene sync, the LAB.20 Inspector, M11.4 and LAB.18. C# scripts keep their generated metadata from LAB.2.
+- [ ] Establish the versioned text migration rules on flat scenes (`SAGE2SCENE 3` today). Test each supported migration step with before and after files, preserve unknown entries on load and save, and refuse a newer version with a clear message. LAB.19 uses these rules for the migration to composed stages and layers.
 - [ ] Versioned, atomic saves and persistent unloaded-world state through `sage2_persistence_abi.h`: write a temporary file, check it, rename it, keep the previous slot.
 - [ ] Travel between worlds by address (`world#spawn?option=value`), carrying entities marked as persistent.
 - [ ] Optional C# package `Sage2.Narrative` for story flags and dialogue, stored in the same saves.
 
-**Exit:** a save cut off at any point leaves the previous one readable. Player and inventory survive travel, no process-local handle is ever written, and a save from the previous version still loads. Two authors edit different actors in one area without a merge conflict. Saving, loading and saving a scene that uses every component with values other than the defaults gives identical bytes, and a component missing from that scene fails the test.
+**Exit:** a save cut off at any point leaves the previous one readable. Player and inventory survive travel, no process-local handle is ever written, and a save from the previous version still loads. Saving, loading and saving a scene that uses every component with values other than the defaults gives identical bytes, and a component missing from that scene fails the test. C11/C# ABI layout parity (`m02.abi-parity`) passes for the schema and persistence tables.
+
+[LAB.19](#gate-lab19--native-composition-core-and-hydra-style-sync-bridge) consumes the identity and component contracts for nested prefabs, VariantSets, sparse overrides, One-File-Per-Actor layering and deterministic flattening. [LAB.20](#gate-lab20--layer-stack-ux-payload-streaming-and-non-destructive-dcc-base-layers) provides the editor controls for that same composition model.
 
 #### Gate M11.3 — in-game UI, localization and camera rails (P12, P8)
 
@@ -678,21 +683,21 @@ to the massive, vertical, multi-biome open-world architecture required by
 
 #### Gate M11.5 — host-only DCC interchange
 
-**Entry:** M11.2. The [Blender asset bridge](DCC_IMPORT.md) already exists.
+**Entry:** M11.2 and LAB.19. Use LAB.20's Saltimbocca re-import fixture to qualify base-layer identity and override preservation before accepting the new host bridges. The [Blender asset bridge](DCC_IMPORT.md) already exists.
 
-- [ ] Separate host tools/bridges (keeping heavy/GPL/proprietary SDKs out of core runtime) for **OpenUSD** scene layout import and **Alembic** baked caches.
-- [ ] A local-socket **Blender Live-Link** bridge into SAGE·Lab.
+- [ ] Separate host tools/bridges (keeping heavy/GPL/proprietary SDKs out of `engine/`, `SAGE·Lab` and the shipping player) for **OpenUSD** scene layout import and **Alembic** baked caches. All USD file I/O, including `.usda`, belongs to these host tools. Emit **read-only `SAGE2LAYER 1` base reference layers** using the M11.1 asset and part identities and the LAB.20 re-import contract so stronger `SAGE·Lab` opinions survive source updates.
+- [ ] A local-socket **Blender Live-Link** bridge streams live edits into an ephemeral LAB.19 **session layer** until explicitly committed to an Edit Target or discarded. Put the same-user socket transport in editor code that M11.5 can use independently of the LAB.18 agent-control trial. LAB.18 can reuse that transport if adopted.
 
-**Exit:** a USD layout and an Alembic cache import with GUIDs that survive re-import. A move in Blender appears in SAGE·Lab, and losing the connection loses no work.
+**Exit:** a USD layout and an Alembic cache import as read-only base layers with GUIDs and stronger `SAGE·Lab` overrides surviving re-import intact. With agent control disabled, a move in Blender appears in SAGE·Lab via the session layer, and disconnecting preserves all saved layer work. QA.1 confirms zero OpenUSD/Alembic symbols in `engine/` or the player.
 
 #### Gate M11.6 — project export (includes P15)
 
-**Entry:** M11.1 (and through it LAB.5).
+**Entry:** M11.1 (and through it LAB.5). Exporting composed projects also requires LAB.19's flat cooker.
 
 **Today:** the player only runs built-in modes and MarbleCourse, takes its game library and manifest as arguments, and looks for effects and the Vulkan library at paths fixed when it was built. It cannot be copied to another computer.
 
 - [ ] A general player that starts any project from a small settings file beside its files. No path from the build machine remains in any shipped file.
-- [ ] `.sage2pak`: one read-only file of aligned, hashed blocks holding the manifests and 64 KiB pages, with overlays for add-ons, and `sage2_cli pack`.
+- [ ] `.sage2pak` (and future `SAGEPAK2` / `.sage2world` flat cook outputs): one read-only file of aligned, hashed blocks holding the manifests, flattened resolved stages (when a project uses `LAB.19` composed layers) and 64 KiB pages, with overlays for add-ons, and `sage2_cli pack`.
 - [ ] **Export** in SAGE·Lab and `sage2_cli export`, with the same result. Profiles in `sage2.project.json` hold name, version, icon, identifier, publisher, platforms, content to include, and development or release build.
 - [ ] Use a staged artifact manifest compatible with LAB.12 and LAB.13. Include declared game providers, versions, runtime dependencies and notices only for enabled profiles. Test an offline export with neither Tubular nor virtual device tooling installed. M11.6 must work with the default .NET producer alone.
 - [ ] A complete application folder for each platform, holding only what the project uses:
@@ -713,7 +718,7 @@ to the massive, vertical, multi-biome open-world architecture required by
 
 Native AOT cannot build for another operating system, so each platform is exported on its own host. Exporting for a platform the host cannot build says so instead of producing something incomplete.
 
-**Exit:** a 3D and a 2D project are exported, moved to a folder with spaces and non-English letters in its path, and run on an account or machine without the SDK, .NET, Qt or this repository. A scan finds no build path, SQLite, Qt or CoreCLR. Editor and command line exports hold the same files. A damaged pack is refused. A project with six planted faults reports exactly those six in SAGE·Lab and on the command line, and an export that fails its start leaves the previous one untouched. Each platform counts only once this has run on it.
+**Exit:** a 3D and a 2D project are exported, moved to a folder with spaces and non-English letters in its path, and run on an account or machine without the SDK, .NET, Qt or this repository. A scan finds no build path, SQLite, Qt or CoreCLR. Editor and command line exports hold the same files. Once LAB.19 is available, also export its composed-stage fixture and check that the player loads the resolved values from the flat pack. A damaged pack is refused. A project with six planted faults reports exactly those six in SAGE·Lab and on the command line, and an export that fails its start leaves the previous one untouched. Each platform counts only once this has run on it.
 
 #### Gate M11.7 — installers
 
@@ -745,7 +750,7 @@ Delta patches, automatic updates and store uploads are not part of this gate.
 
 #### Gate M11.8 — zero-stutter release
 
-**Entry:** M11.1 to M11.3 and M11.7.
+**Entry:** M11.1 to M11.3, M11.7, and LAB.19–LAB.20 for the composed *Meiro* slice.
 
 - [ ] Offline **PSO Precompilation Manifests** covering cooked material × pass permutations.
 - [ ] Signed release manifests that cover every shipped file.
@@ -753,13 +758,13 @@ Delta patches, automatic updates and store uploads are not part of this gate.
 
 **Exit:** the installed region boots cold with zero frame-thread shader compilation hitches, and an altered file is refused.
 
-**M11 exit:** An author edits a multi-biome *Meiro* slice in SAGE·Lab (prefabs, biome PCG overrides, materials, scripts), cooks incrementally via DDC, exports a standalone Native AOT player with zero SQLite/Qt/CoreCLR linkage and zero cold-traversal shader stutter, and installs it from its own installer, with all eight gates passed.
+**M11 exit:** An author edits a multi-biome *Meiro* slice in SAGE·Lab (composed prefabs/layers and OFPA via LAB.19–LAB.20, biome PCG overrides, materials, scripts), cooks incrementally via DDC into flat packs, exports a standalone Native AOT player with zero SQLite/Qt/CoreCLR/composition linkage and zero cold-traversal shader stutter, and installs it from its own installer, with all eight gates (plus LAB.19–LAB.20) passed.
 
 ## LAB — SAGE·Lab workbench track
 
 **Goal:** an author creates a project outside this repository, writes and debugs C# in SAGE·Lab or in an editor of their choice, keeps it under version control, and can build and launch it on a selected native or virtual device.
 
-This track merges the [C# language server and templates proposal](CSHARP_LSP_AND_TEMPLATES_ROADMAP.md) (gates L0–L5) and the [project and IDE proposal](SAGELAB_PROJECT_IDE_PROPOSAL.md) (gates W0–W6), which overlap. It runs beside M9–M11. Only three engine gates wait directly for it: M11.1 (LAB.5), M11.3 and M11.4 (LAB.6). LAB.14 to LAB.18 wait for engine gates instead: M10.1 to M10.3 and M11.4. If time is short, M9–M11 go first.
+This track merges the [C# language server and templates proposal](CSHARP_LSP_AND_TEMPLATES_ROADMAP.md) (gates L0–L5) and the [project and IDE proposal](SAGELAB_PROJECT_IDE_PROPOSAL.md) (gates W0–W6), which overlap, and adds editor-only native composition (LAB.19–LAB.20). It runs beside M9–M11. M11.1 needs LAB.5, and M11.3 and M11.4 need LAB.6. M11.5 uses LAB.19 and the LAB.20 re-import fixture. Composed-project exports in M11.6 use LAB.19, and the *Meiro* release in M11.8 uses both composition gates. The table below lists the engine prerequisites for each LAB gate. If time is short, M9–M11 go first.
 
 **Rules for every LAB gate:** the evidence rules above apply. Nothing from this track enters `engine/` or the shipped player, except the small engine additions named in LAB.6. External tools run as separate processes, are pinned by hash when we supply them, and may crash without losing editor work. Git is never bundled. No secret is written to disk. External editors keep working on the same project files.
 
@@ -783,6 +788,8 @@ This track merges the [C# language server and templates proposal](CSHARP_LSP_AND
 | LAB.16 | Practice mode and frame data | LAB.15 | Action editor |
 | LAB.17 | Stage editor: zones, walls, start points | LAB.14, M10.2, M11.4 | Action editor |
 | LAB.18 | Control of a running SAGE·Lab by scripts and AI agents | LAB.14, the read-only trial | Basalt BG1, BG4 |
+| LAB.19 | Native USD-shaped composition core, OFPA layers, Hydra-style C11 sync & flat cooker | LAB.1, LAB.2, M11.1, M11.2 | Composition core |
+| LAB.20 | Qt6 Layer Stack / Edit Target / Provenance UX, Payload streaming & DCC base layers | LAB.4, LAB.19 | Composition core |
 
 "Action editor" means the features seen on 2026-12-27 in four screenshots of an editor for 3D fighting games. They were taken over as ideas: no code, file format, icon or character comes from it.
 
@@ -961,6 +968,10 @@ Templates:
 
 **Exit:** a CTest plays the marble course, pauses, steps ten ticks, changes a value and a script, and arrives at the same checkpoint as an uninterrupted run with those values from the start. After Play, a scene without kept changes saves to the same bytes as before. A killed editor restores the last autosave. A project with six planted errors reports exactly those six in SAGE·Lab and on the command line.
 
+**Optional follow-up — project workspace presets.** Once dock identifiers are stable, build on the LAB.1 project schema and the template panel defaults above. Let projects share named dock arrangements while retaining local window geometry and personal adjustments. Two clean editor profiles should restore the same dock groups, visibility and tab order. A missing dock or a different display should leave a usable layout. This can ship independently of tick stepping and composition.
+
+Use the parser and validator from LAB.1 for declarative pipeline settings shared by SAGE·Lab and `sage2_cli`. Import and export profile schemas belong to M11.5 and M11.6. Any declared executable or plugin needs the LAB.12 trust checks before discovery or execution. Verify that Lab and the CLI read and validate the same profile, and that opening an untrusted project can restore its workspace and read its settings without starting a declared tool.
+
 ### Gate LAB.15 — move timeline, body boxes and follow-ups
 
 **Entry:** LAB.14; spatial queries and typed states from M10.2; skinned clips from M10.3. Sound and effect tracks join when M10.4 and M10.5 exist.
@@ -1011,13 +1022,45 @@ Useful for any game with melee, dodges or tools, not only for fighting games.
 A program can work in an open SAGE·Lab as a person does: read and change the scene, build scripts, play for a set number of ticks, take pictures, run tests and export.
 
 - [ ] Off until the author switches it on for a project, and visible while it is on: what was asked, what changed, and a Pause button.
-- [ ] A local socket that only the same user can open (a named pipe on Windows), not a web server. No port, no key in a file and no Qt Network are needed, and no web page can reach it. M11.5 uses the same socket for Blender.
+- [ ] A local socket that only the same user can open (a named pipe on Windows), not a web server. No port, no key in a file and no Qt Network are needed, and no web page can reach it. Share the transport with M11.5, with separate command endpoints for agent control and Blender.
 - [ ] One list of commands with described, checked parameters. Every change goes through the same undo list as the author's own, marked with where it came from. A group of commands is applied completely or not at all.
 - [ ] Long commands (play for 300 ticks, export) report back when done and never block the window. Files are written inside the project only, except to a place named by the author.
 - [ ] `sage2_cli` sends these commands, and `sage2_cli mcp` offers them to AI agents over stdio. It links neither the engine nor Qt. The command reference is generated from the list, and a test compares it with the committed file.
 - [ ] Nothing of this is in `engine/` or in an exported game.
 
 **Exit:** a script without a window creates a scene, builds a C# script, plays 120 ticks, compares a picture and stops, with the same checkpoint twice. Every command has a test that succeeds and one that is refused. Another user's process cannot connect, a group with a failing step changes nothing, undo returns byte-identical files, and the symbol check of QA.1 finds none of it in the player.
+
+### Gate LAB.19 — native composition core and Hydra-style sync bridge
+
+**Entry:** LAB.1, LAB.2, M11.1 (durable asset and part identity and DDC), and M11.2 (component schema and batched updates over the C11 ABI). The QA.1 release linker-map check is required at exit.
+
+A clean-room, editor-only C++23 composition library (`editor/composition/`, MPL-2.0, zero Qt and zero OpenUSD linkage) shared by `SAGE·Lab`, `sage2_cli` and `sage2_cooker`. Nothing enters `engine/` or the shipping Native AOT player.
+
+- [ ] **Composition model (LIVRPS-inspired):** deterministic resolution over **Layer Stacks** (root layer, ordered sublayers, ephemeral session layer), **Edit Targets** (all mutations write only to the active target layer; read-only layers reject writes cleanly), **Sparse Opinions** (component/field values and explicit `UNSET` / `DEL` blocks keyed by prim path and persistent 128-bit GUID), **References** (including nested prefabs with write-back, single/full override clear, and detach/flatten), **VariantSets**, and **Payloads** (unloaded prim metadata + world bounds without hydrating heavy children).
+- [ ] **Attribute provenance:** query any resolved prim or component field for its winning opinion, winning layer/arc kind (`Local`, `Reference`, `Variant`, `Payload`, `Sublayer`), and full shadowed opinion stack.
+- [ ] **One-File-Per-Actor (OFPA) world layering:** represent per-actor world edits as sparse actor sublayers/payloads under the stage directory so multiple authors edit distinct actors in the same region without merge conflicts, preserving persistent 128-bit GUIDs across undo/redo of creation.
+- [ ] **Versioned text persistence (no JSON):** define `SAGE2LAYER 1` (`.sage2layer`) and upgrade `.sage2scene` to `SAGE2SCENE 4` (root stage layer) using the existing locale-independent, percent-escaped line-oriented format (`editor/project/scene_file.cpp`). Preserve authored sublayer strength order and sort unordered records lexicographically. Test step-by-step migration from `SAGE2SCENE 3`, preserve unknown entries, and clearly refuse newer major versions.
+- [ ] **Hydra-style dirty-delta sync bridge:** maintain a resolved prim-to-`Sage2Entity` table in the editor and push **only dirty, resolved prim deltas** across the strict C11 Hourglass ABI (`Sage2EngineApi`, `Sage2SceneApi`, and the M11.2 C11 component-table ABI) into EnTT and `AssetPool`.
+- [ ] **Flat deterministic cooking:** flatten resolved stages offline in `sage2_cooker` / `sage2_cli cook` into `.sage2pak` (and future `SAGEPAK2` / `.sage2world` flat outputs), stripping all layer stacks, opinions, and unused variants while preserving ADR 0002 §6 authority tags. Resolve payloads from authored content and the selected cook profile so the output is independent of viewport focus and editor payload residency.
+- [ ] **Hybrid isolation contract:** define the explicit bypass seam so high-frequency interactive tools (sculpting, terrain/mesh/foliage brushes, timeline scrubbers) mutate native in-memory buffers directly and commit coarse asset/layer updates on stroke completion rather than per-stroke opinions.
+
+Start with a headless fixture containing a referenced base layer, a stronger actor override and a payload. Change one masked base value and one visible base value. Verify that the override survives and C11 deltas name only the prims whose resolved values changed. Cook the updated stage twice with different editor payload residency and compare the bytes.
+
+**Exit:** headless CTests (plus ASan/UBSan and ThreadSanitizer) prove deterministic LIVRPS resolution across Layer Stacks, nested References, VariantSets, Payloads, sparse `UNSET`/`DEL`, and provenance queries; `SAGE2SCENE 3` → `SAGE2SCENE 4` migration and `SAGE2LAYER 1` save→load→save round-trips are byte-identical regardless of filesystem order; two simulated authors editing separate OFPA actor layers produce zero file conflicts; incremental edits push only dirty prim deltas across the C11 ABI (asserting unchanged prims emit zero engine calls); cooking the same authored stage with shuffled filesystem discovery and different editor payload residency emits byte-identical flat output; and the QA.1 release linker-map audit finds zero composition, editor, Qt, SQLite or OpenUSD symbols in `sage2_engine` or `sage2_player`.
+
+### Gate LAB.20 — Layer Stack UX, Payload streaming and non-destructive DCC base layers
+
+**Entry:** LAB.19 and LAB.4 (`QLockFile` project lock and `theme.hpp` sizing/contrast/icon rules). The Saltimbocca base-layer work uses the durable part identities from M11.1.
+
+Brings the LAB.19 composition core into `SAGE·Lab`'s Qt6 Widgets shell (dynamically linked `Qt6::Core`, `Qt6::Gui`, `Qt6::Widgets` only) and upgrades existing DCC import onto read-only base layers.
+
+- [ ] **Layer Stack & Edit Target dock:** `QTreeView`/`QAbstractItemModel` panel showing the root layer, ordered sublayers, read-only base layers, and session layer; reorder sublayers, mute/unmute layers, lock/unlock editability, switch the active **Edit Target** (always visibly badged in the window/status bar), and save dirty layers atomically through `QUndoStack` + `QLockFile`.
+- [ ] **Attribute Provenance Inspector & Variant/Override controls:** show every inspected component and `LAB.2` C# script field with a provenance indicator (authored in Edit Target, inherited from Reference/Variant/Sublayer, or default), tooltip/popover showing the full opinion stack, one-click jump to owning layer, **Revert Override**, **Promote to Reference**, **Detach Instance**, and live **VariantSet** switching.
+- [ ] **Payload streaming hooks:** toggle Payloads individually or by spatial region/focus radius in the viewport, connecting unloaded payload bounds to M8 3D World Partition focus rules so large open-world regions stay responsive during editing without hydrating off-focus subtrees.
+- [ ] **Non-destructive Saltimbocca base layers:** migrate [Saltimbocca](DCC_IMPORT.md) Blender imports to write/update a **read-only `SAGE2LAYER 1` base reference layer** using M11.1's durable object and primitive identities. Resolve overrides by those identities across renames and reordered exports. Keep SAGE·Lab lighting, Jolt colliders, C# script bindings, gameplay tags and material tweaks in stronger authoring layers. A re-import replaces only the base layer, reports renames, and preserves unmatched opinions for review with diagnostics naming removed objects or ambiguous matches.
+- [ ] **Hybrid tool commit verification:** prove one high-frequency interactive tool (e.g., terrain/biome override brush or continuous gizmo drag) runs directly against native engine buffers at interactive frame pacing and writes a single coalesced sparse opinion/asset update on release with clean undo/redo.
+
+**Exit:** automated Qt6 and headless CTests verify Layer Stack muting/reordering, Edit Target isolation, VariantSet switching, Provenance Inspector reporting, and Payload load/unload without memory leaks or stale `Sage2Entity` handles. A Saltimbocca fixture imports a `.blend` scene and adds lighting, Jolt collider, C# script and tag overrides in a stronger layer. Re-import changes geometry and transforms, reorders objects and primitives, renames a surviving object, and deletes another overridden object. Verify that each surviving override follows its original object or primitive, the orphaned opinion stays intact with a diagnostic, and a replacement object takes its own authored values. Qt shared-linkage, `theme.hpp` contrast, Vulkan validation (`0` errors/warnings), and QA.1 engine and player symbol audits all pass.
 
 ## QA — checks that miss less
 
@@ -1033,7 +1076,7 @@ Test tools, not engine features. This may run beside M9 and is worth doing early
 - [ ] Picture comparison that also looks at tiles of 8 × 8 pixels, and writes a picture of the differences when it fails. The checks of M7 and M8 move to it first; CPU.0 and CPU.1 use it from the start.
 - [ ] A test fails when any registered test has no known label.
 - [ ] A test lists the functions of the C11 interface that no test calls.
-- [ ] A release build writes a linker map, and a test searches it for editor, database and Qt code inside the engine and player. Today only the libraries they load are checked, which misses code linked in statically.
+- [ ] A release build writes a linker map, and a test searches it for editor, database, Qt, composition and DCC SDK code inside the engine and player. Today only the libraries they load are checked, which misses code linked in statically.
 - [ ] One JSON format for timings (mean, 95th and 99th percentile, per GPU pass) from the player and SAGE·Lab, and a tool that compares two of them. The players' own reports are the starting point.
 
 **Exit:** each check is shown to catch a planted fault: a stray error, a wrong 8 × 8 tile in a 640 × 360 picture, a test without a label, an uncalled function and an SQLite symbol in the map. Whatever the checks then find in today's tests is fixed or listed.
@@ -1172,11 +1215,13 @@ The first three proposals were adopted on 2026-12-25. The next four were added o
 | [Shared multiplayer](SHARED_NETCODE_PROPOSAL.md) | Tubular Net API, adapters, session presets and optional Crunch | NET.0–NET.5 |
 | [Basalt comparison](BASALT_ENGINE_GAP_PROPOSAL.md) | BG1 control by agents | Read-only trial below, then LAB.18 |
 | | BG2 test checks | QA.1; full component scene in M11.2 |
-| | BG3 component table and file versions; BG7 `.meta` files and prefab overrides | M11.2; M11.1 and M11.2 |
+| | BG3 component table and file versions; BG7 `.meta` files and prefab overrides | M11.2; M11.1 and LAB.19 |
 | | BG4 lock, Play on a copy, shared undo | LAB.4, LAB.14, LAB.18 |
 | | BG5 export checks | M11.6; symbol check in QA.1 |
 | | BG6 editor sizes, contrast, held exposure | LAB.4, LAB.14; Qt warnings in QA.1 |
 | | BG8 script errors, readable sound, timings | M10.2, M10.4, QA.1 |
+| MAHOU authoring and composition | Native composition and non-destructive DCC re-import | M11.1, M11.2, LAB.19, LAB.20 and M11.5 |
+| | Project workspace presets and shared pipeline settings | Optional LAB.14 follow-up, LAB.1 schema, LAB.12 trust checks and M11.5–M11.6 profiles |
 
 SurrealEngine is a reference for behaviour only; no code is copied from it.
 
@@ -1198,6 +1243,8 @@ Use the [reference survey](REFERENCE_PROJECTS_PROPOSAL.md) for fixture definitio
 | M7 regression tests and M11.5 import | Compare 10,000 identical rays with Embree, opaque silhouettes with OSPRay and linear HDR denoising with OIDN. Separate proxy approximation, materials and temporal artifacts. Retain offline comparisons only if they catch a discrepancy missed by existing tests. |
 | M9 surfaces and M10.5 effects | Replay one authored wheel pass with cosmetic tracks enabled and disabled. Require identical driving results. Try decals and particles first. Defer a bounded granular patch until a visual defect warrants it. |
 | After LAB.3 | Trial a read-only MCP stdio adapter for existing project metadata and reports. Restrict it to an approved project. Retain it only if it serves a workflow beyond CLI JSON. No builds, runtime listener or project code execution. |
+| After M10.3 | **MAHOU modular rig and cached playback trial.** Assemble one reusable limb module on two compatible characters and evaluate it in a flat schedule. Compare cached and uncached poses within the fixture's tolerance, verify that changing a module input invalidates affected poses, and record cached and uncached scrub latency and peak cache memory. Adopt the follow-up if both characters reuse the module and cached scrubbing meets the viewport frame budget within the fixture's memory budget. |
+| After M9 exit and LAB.19 | **MAHOU field bus authoring trial.** Inspect existing producers and consumers first, then try one typed connection from an existing wind field to a cosmetic consumer. Save the connection as a layer opinion through the editor undo stack. Reuse LAB.15 tick scrubbing when available. The connection must make the intended visual difference, undo must restore the original layer bytes, and repeated cooks must agree byte for byte. Authoritative checkpoints must match with the connection enabled and disabled. Consider a wider graph editor only if the fixture shows a repeatable authoring benefit and all checks pass. |
 
 ### Diggable terrain trial (Svet)
 

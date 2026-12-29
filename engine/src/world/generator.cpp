@@ -1024,7 +1024,7 @@ void Generator::scatter(const NodeDesc& node, const OverrideSet& overrides, Node
             const double sink = sites[sj * kGrowthSide + si].slope * (0.04 + 0.05 * std::min<double>(p.height, 8.0));
             const auto s = sample(p.x, p.z, overrides);
             // The simulation saw all this only every 4 m. The last word is at the plant's own foot.
-            if (s.road_distance < 6.0f || s.height < 1.5 || kept_clear(p.x, p.z) || built_on(p.x, s.height, p.z) || unit(mix(p.hash + 81u)) >= kept(p.x, p.z, s.cover)) continue;
+            if (s.road_distance < 6.0f || s.height < 1.5 || s.water > 0.1f || kept_clear(p.x, p.z) || built_on(p.x, s.height, p.z) || unit(mix(p.hash + 81u)) >= kept(p.x, p.z, s.cover)) continue;
             plant(p.species, {p.x, s.height - sink, p.z}, p.hash, p.height, p.traits);
         }
     }
@@ -1070,6 +1070,18 @@ void Generator::scatter(const NodeDesc& node, const OverrideSet& overrides, Node
         prop(block ? kPropRiverBlock : kPropRiverBoulder, {x, height_here + (block ? 0.34 : 0.38) * k, z}, unit(h) * 6.28,
              {k, k * static_cast<float>(0.72 + 0.35 * unit(mix(h + 6u))), k * static_cast<float>(0.85 + 0.3 * unit(mix(h + 7u)))}, 5, 10);
     };
+    // Plants of the water: how deep it is and how fast it runs over a place, how coarse the bed, how much light. Each grows in patches.
+    const auto light_at = [&](double x, double z) {
+        const auto i = static_cast<std::size_t>((x - node.origin.x) / kGrowthTile), j = static_cast<std::size_t>((z - node.origin.z) / kGrowthTile);
+        return double{grown[j * static_cast<std::size_t>(tiles) + i].light_at(x, z)};
+    };
+    const auto water_plants = [&](double spacing, std::uint32_t salt, double patch, auto&& visit) {
+        in_bed(spacing, salt, [&](double x, double z, std::uint32_t h, const SurfacePoint& s, const RiverNet::Bed&) {
+            if (s.road_distance < 6.0f || s.height < 0.3) return;
+            const double speed = double{water_->at(x, z).pace * two_thirds(s.water)}, crowd = noise::noise2(x / patch, z / patch, s_ + salt);
+            visit(x, z, h, s, speed, crowd);
+        });
+    };
     if (level == 2) {
         in_bed(6.0, 711u, [&](double x, double z, std::uint32_t h, const SurfacePoint& s, const RiverNet::Bed&) {
             // Few are ever moved: they came down the valley's sides. A torrent leaves hardly anything else.
@@ -1097,6 +1109,13 @@ void Generator::scatter(const NodeDesc& node, const OverrideSet& overrides, Node
     if (level == 1) {
         in_bed(3.2, 721u, [&](double x, double z, std::uint32_t h, const SurfacePoint& s, const RiverNet::Bed&) {
             if (unit(mix(h + 1u)) < 0.05 + 0.45 * smooth(0.16, 0.42, s.grain)) river_stone(x, z, h, s.height, std::clamp((0.10 + s.grain) * (0.9 + 1.4 * unit(mix(h + 2u))), 0.35, 1.1));
+        });
+        // Reeds stand with their feet in slow, shallow water or beside it, where fine ground has settled.
+        water_plants(0.85, 761u, 13.0, [&](double x, double z, std::uint32_t h, const SurfacePoint& s, double speed, double crowd) {
+            const double wet = double{s.water}, likes = smooth(-0.40, -0.12, wet) * smooth(0.62, 0.35, wet) * smooth(0.85, 0.45, speed) * smooth(0.13, 0.06, s.grain);
+            if (unit(mix(h + 1u)) >= mask(x, z, 1.0) * likes * smooth(-0.15, 0.25, crowd) * smooth(0.30, 0.60, light_at(x, z))) return;
+            const double tall = (1.15 + 0.85 * unit(mix(h + 2u))) * (0.80 + 0.20 * smooth(-0.3, 0.1, wet)) + std::max(wet, 0.0);
+            plant(kFoliageReed, {x, s.height - 0.03, z}, h, tall, {0.5f, static_cast<float>(0.15 + 0.5 * unit(mix(h + 3u)) * smooth(0.0, -0.3, wet)), 0.0f, 0.0f});
         });
         // Driftwood strands where a falling flood leaves it: on the bars, lying with the current, and in heaps at their upstream ends.
         in_bed(8.0, 731u, [&](double x, double z, std::uint32_t h, const SurfacePoint& s, const RiverNet::Bed& bed) {
@@ -1149,6 +1168,36 @@ void Generator::scatter(const NodeDesc& node, const OverrideSet& overrides, Node
             const auto kind = rock(s, h);
             prop(kind.mesh, {x, s.height - 0.2 * k, z}, unit(h) * 6.28, {k, k * 0.8f, k * 1.15f}, kind.palette, 9);
         });
+        // Pondweed roots in sand and gravel that the water leaves alone, deep enough to stay under it.
+        water_plants(0.75, 771u, 8.0, [&](double x, double z, std::uint32_t h, const SurfacePoint& s, double speed, double crowd) {
+            const double deep = double{s.water}, likes = smooth(0.28, 0.50, deep) * smooth(2.1, 1.5, deep) * smooth(2.1, 1.3, speed) * smooth(0.34, 0.20, s.grain);
+            if (unit(mix(h + 1u)) >= mask(x, z, 1.0) * 0.85 * likes * smooth(0.0, 0.35, crowd) * smooth(0.20, 0.45, light_at(x, z))) return;
+            const double tall = std::min((0.28 + 0.34 * unit(mix(h + 2u))) * (0.75 + 0.35 * deep), 0.75 * deep);
+            plant(kFoliagePondweed, {x, s.height - 0.01, z}, h, tall, {0.5f, static_cast<float>(0.4 * unit(mix(h + 3u))), 0.0f, 0.0f});
+        });
+        // Where the river has cut into the bank below a tree, its roots hang out.
+        for (const auto& p : tile.plants) {
+            if (kSpeciesForm[p.species].stratum > Stratum::SubCanopy) break; // sorted by stratum
+            const auto bed = rivers_->at(p.x, p.z);
+            if (bed.edge < 0.2 || bed.edge > 5.5 || p.height < 4.0f) continue;
+            const double gx = rivers_->at(p.x + 0.5, p.z).edge - rivers_->at(p.x - 0.5, p.z).edge, gz = rivers_->at(p.x, p.z + 0.5).edge - rivers_->at(p.x, p.z - 0.5).edge, l = std::hypot(gx, gz);
+            if (l < 0.3) continue;
+            const auto s = sample(p.x, p.z, overrides);
+            if (s.road_distance < 6.0f || s.height < 1.5 || s.water > 0.1f || kept_clear(p.x, p.z) || built_on(p.x, s.height, p.z) || unit(mix(p.hash + 81u)) >= kept(p.x, p.z, s.cover)) continue; // the tree is not there
+            const double ax = -gx / l, az = -gz / l;
+            const auto ground_at = [&](double along) { return height(p.x + ax * along, p.z + az * along, overrides); };
+            double from = 0.0, steepest = 0.0; // the edge of the bank lies where the next two metres fall most
+            for (double along = 0.0; along <= 4.5; along += 0.5) if (const double fall = ground_at(along) - ground_at(along + 1.7); fall > steepest) { steepest = fall; from = along; }
+            if (steepest < 0.45) continue;
+            for (int k = 0; k < 2; ++k) {
+                const std::uint32_t h = mix(p.hash + 91u + static_cast<std::uint32_t>(k));
+                const double turn = (unit(h) - 0.5) * 0.7, bx = ax * std::cos(turn) - az * std::sin(turn), bz = ax * std::sin(turn) + az * std::cos(turn), side = (k ? 0.45 : -0.45) + 0.4 * (unit(mix(h + 1u)) - 0.5);
+                const double x = p.x + ax * from - az * side, z = p.z + az * from + ax * side, size = 0.75 + 0.45 * unit(mix(h + 2u));
+                const double a = height(x, z, overrides), b = height(x + bx * 1.7 * size, z + bz * 1.7 * size, overrides);
+                const auto k3 = static_cast<float>(size);
+                prop(kPropRoots, {x, a + 0.02, z}, std::atan2(-bz, bx), {k3, k3, k3}, 3, 10, std::atan2(b - a, 1.7 * size));
+            }
+        }
         // Tussocks: many thousands of points, so they are looked up in batches, in lattice order.
         std::array<double, kLanes> xs, zs;
         std::array<std::uint32_t, kLanes> hashes;
@@ -1166,7 +1215,7 @@ void Generator::scatter(const NodeDesc& node, const OverrideSet& overrides, Node
             for (std::size_t k = 0; k < n; ++k) {
                 const auto& s = points[k];
                 const std::uint32_t h = hashes[k];
-                if (s.height < 1.5 || s.road_distance < 5.0f || unit(mix(h + 51u)) >= mask(xs[k], zs[k], share(density[k]))) continue;
+                if (s.height < 1.5 || s.water > 0.1f || s.road_distance < 5.0f || unit(mix(h + 51u)) >= mask(xs[k], zs[k], share(density[k]))) continue;
                 plant(kFoliageGrass, {xs[k], s.height - 0.04, zs[k]}, h, 0.55 + 0.60 * unit(mix(h + 52u)), {0.5f, static_cast<float>(share(dryness[k])), 0.0f, 0.0f});
             }
             n = 0;
@@ -1179,6 +1228,7 @@ void Generator::scatter(const NodeDesc& node, const OverrideSet& overrides, Node
 std::vector<render::GpuTriangle> make_prop_mesh(PropMesh mesh) {
     using namespace render;
     if (mesh == kPropRoof) return make_pagoda_roof_tier(8.6f, 2.35f, 24, 12);
+    if (mesh == kPropRoots) return make_root_mesh();
     // Sculpted sources live in assets/world; null entries are procedural.
     static constexpr const char* kSculpted[kPropMeshCount] = {
         nullptr, "pillar", "wall", "bridge", "lantern", "pier", "rock_strata", "rock_boulder", "rock_shard", nullptr, "facade",
@@ -1187,7 +1237,7 @@ std::vector<render::GpuTriangle> make_prop_mesh(PropMesh mesh) {
         "keep", "water_tower", "market", "hoist_depot", "shopfront", "granary", "row_house", "tenement", "courtyard", "slope_house", "duplex", "stilt_house",
         "curtain", "bastion", "spire_tower", "palace", "grand_stair", "city_gate", "terrace_wall",
         "rock_tidal", "rock_slab", "rock_tor", "rock_cut", "rock_column",
-        "river_boulder", "river_block", "river_cobbles", "river_shingle", "driftwood", "drift_pile"};
+        "river_boulder", "river_block", "river_cobbles", "river_shingle", "driftwood", "drift_pile", nullptr};
     if (mesh < kPropMeshCount && kSculpted[mesh]) return decode_prop(embedded_props(), kSculpted[mesh]).value_or(std::vector<GpuTriangle>{});
     std::vector<GpuTriangle> tris;
     auto quad = [&](Vec3 a, Vec3 b, Vec3 c, Vec3 d) {

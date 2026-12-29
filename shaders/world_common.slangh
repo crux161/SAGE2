@@ -15,6 +15,8 @@
 #include "world_near.slangh"
 #include "world_cloth.slangh"
 
+static const uint kSpecies = 10u; // kFoliageSpeciesCount in engine/src/world/flora.hpp
+
 struct WorldUniforms {
     float4 delta_aerial;   // xyz = this origin - previous origin, w = aerial range (m)
     float4 sea;            // x = sea plane y, y = time (s), z = terrain sun shadows, w = origin y
@@ -22,7 +24,7 @@ struct WorldUniforms {
     float4 bvh_offset;     // added to a position before tracing the proxy BVH
     int4   surface[3];     // xy = origin in texels per clipmap level
     float4 csm;            // xyz = metres per texel per cascade, w = cascade resolution
-    float4 card_extent[8]; // x = half size, y = centre height, per species
+    float4 card_extent[kSpecies]; // x = half size, y = centre height, per species
     float4 biome;          // coast, forest, mountain, city at the camera
     float4 fog;            // height fog: density (1/m), 1 / falloff height, base height (y)
     int4   ground[9];      // per ground page level: xy = this origin's page modulo 32, zw = the camera's page from this origin
@@ -115,11 +117,11 @@ float3 oct_unpack8(uint v) {
     return normalize(n);
 }
 
-// species: 0 pine, 1 broadleaf, 2 snow pine, 3 grass, 4 cedar, 5 maple, 6 shrub, 7 fern
-static const uint kSpecies = 8u;
+// species: 0 pine, 1 broadleaf, 2 snow pine, 3 grass, 4 cedar, 5 maple, 6 shrub, 7 fern, 8 reeds, 9 pondweed
 float3 foliage_albedo(uint species, float tint, float shade, float height, bool bark, float up, float stress) {
     static const float3 kBark[kSpecies] = { float3(0.092, 0.066, 0.049), float3(0.118, 0.102, 0.083), float3(0.085, 0.064, 0.050), float3(0.06, 0.06, 0.06),
-                                     float3(0.098, 0.058, 0.040), float3(0.088, 0.072, 0.056), float3(0.066, 0.050, 0.038), float3(0.06, 0.06, 0.06) };
+                                     float3(0.098, 0.058, 0.040), float3(0.088, 0.072, 0.056), float3(0.066, 0.050, 0.038), float3(0.06, 0.06, 0.06),
+                                     float3(0.105, 0.058, 0.030), float3(0.06, 0.06, 0.06) }; // the heads of reeds
     if (bark) return kBark[species] * (0.8 + 0.4 * tint) * lerp(0.75, 1.20, shade);
     float3 a = float3(0.030, 0.066, 0.030), b = float3(0.050, 0.092, 0.036);
     if (species == 1u) { a = float3(0.052, 0.105, 0.026); b = float3(0.130, 0.150, 0.036); }
@@ -129,9 +131,11 @@ float3 foliage_albedo(uint species, float tint, float shade, float height, bool 
     if (species == 5u) { a = float3(0.070, 0.120, 0.024); b = float3(0.150, 0.150, 0.034); }
     if (species == 6u) { a = float3(0.030, 0.070, 0.024); b = float3(0.056, 0.102, 0.030); }
     if (species == 7u) { a = float3(0.046, 0.098, 0.026); b = float3(0.086, 0.132, 0.034); }
+    if (species == 8u) { a = float3(0.066, 0.112, 0.030); b = float3(0.132, 0.150, 0.048); }
+    if (species == 9u) { a = float3(0.046, 0.088, 0.018); b = float3(0.082, 0.100, 0.022); }
     float3 c = lerp(a, b, tint);
     c = lerp(c, float3(0.150, 0.112, 0.040), stress * 0.55) * lerp(0.40, 1.22, shade); // starved leaves yellow
-    if (species == 3u || species == 7u) c *= lerp(0.45, 1.15, height);
+    if (species == 3u || species >= 7u) c *= lerp(0.45, 1.15, height);
     if (species == 2u) c = lerp(c, float3(0.70, 0.74, 0.80), smoothstep(0.35, 0.85, up) * 0.82);
     return c;
 }

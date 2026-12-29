@@ -84,7 +84,8 @@ that stand on the ground, negative on dry ground and -1000 where there is none, 
 the largest stone that its floods could move, 0 beyond their reach.
 
 The engine puts loose stones, cobbles, boulders and driftwood into the bed by itself, by `grain`, so `scatter` should
-leave the bed out: `smooth(0, 3, river)` does that.
+leave the bed out: `smooth(0, 3, river)` does that. It also plants reeds at the edge of slow water and pondweed under it, lets
+roots hang out of banks below trees, and draws algae and wet ground.
 
 The graphs, all of which are needed. Every one also reads `x`, `z`, `height` and the five biome weights
 by name.

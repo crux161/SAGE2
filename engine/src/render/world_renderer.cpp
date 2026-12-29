@@ -47,6 +47,9 @@ constexpr std::array<VkDescriptorType, 11> kAirTypes{ // set 0 in world_air.slan
 constexpr std::uint32_t kClothReaders = 2; // storage buffers behind them, for the vertex stage: bindings 21 and 22
 constexpr std::array<VkDescriptorType, 5> kFieldReaders{ // bindings 16 to 20 of world_geometry.slang
     VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, VK_DESCRIPTOR_TYPE_SAMPLER, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, VK_DESCRIPTOR_TYPE_SAMPLER};
+constexpr std::array<VkDescriptorType, 4> kWaterReaders{ // bindings 23 to 26: pondweed lies in the current
+    VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE};
+constexpr std::uint32_t kFirstWater = 16 + static_cast<std::uint32_t>(kFieldReaders.size()) + kClothReaders;
 static_assert(kTile * kTile + 64 * 64 + 32 * 32 + 16 * 16 + 8 * 8 + 4 * 4 == kViewTexels);
 
 struct FieldUniforms { // world_fields.slangh
@@ -715,9 +718,10 @@ bool WorldRenderer::plan_near(const Frame& frame, WorldPos eye, WorldPos origin)
     if (!near_.plan(f)) return false;
     if (near_.river_nodes() == was && near_.river_table() == table) return true;
     const VkDescriptorBufferInfo info[2] = {{near_.river_nodes(), 0, VK_WHOLE_SIZE}, {near_.river_table(), 0, VK_WHOLE_SIZE}};
-    VkWriteDescriptorSet w[2];
-    for (std::uint32_t i = 0; i < 2; ++i) w[i] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, light_set_, 26 + i, 0, 1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, nullptr, &info[i], nullptr};
-    d_->vkUpdateDescriptorSets(device_, 2, w, 0, nullptr);
+    VkWriteDescriptorSet w[4];
+    for (std::uint32_t i = 0; i < 4; ++i)
+        w[i] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, i < 2 ? light_set_ : set_, i < 2 ? 26 + i : kFirstWater + i - 1, 0, 1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, nullptr, &info[i % 2], nullptr};
+    d_->vkUpdateDescriptorSets(device_, 4, w, 0, nullptr);
     return true;
 }
 bool WorldRenderer::plan_clouds(const Frame& frame, WorldPos eye, WorldPos origin, WorldPos moved, math::Vec3 sun, const float* sunlight) {
@@ -947,18 +951,19 @@ void WorldRenderer::record_air(RenderGraph& rg, GraphResourceId state) {
 
 bool WorldRenderer::make_pipelines(const WorldShadersSpv& spv) {
     const VkShaderStageFlags all = VK_SHADER_STAGE_COMPUTE_BIT | VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
-    std::array<VkDescriptorSetLayoutBinding, std::max(16 + kFieldReaders.size() + kClothReaders, kLightTypes.size())> b{}; // serves both sets
+    std::array<VkDescriptorSetLayoutBinding, std::max(kFirstWater + kWaterReaders.size(), kLightTypes.size())> b{}; // serves both sets
     for (std::uint32_t i = 0; i < 16; ++i) b[i] = {i, i < 2 ? VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER : VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, all, nullptr};
     for (std::uint32_t i = 0; i < kFieldReaders.size(); ++i) b[16 + i] = {16 + i, kFieldReaders[i], 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
     for (std::uint32_t i = 0; i < kClothReaders; ++i) b[16 + kFieldReaders.size() + i] = {static_cast<std::uint32_t>(16 + kFieldReaders.size()) + i, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_VERTEX_BIT, nullptr};
+    for (std::uint32_t i = 0; i < kWaterReaders.size(); ++i) b[kFirstWater + i] = {kFirstWater + i, kWaterReaders[i], 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
     VkDescriptorSetLayoutCreateInfo dl{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
-    dl.bindingCount = static_cast<std::uint32_t>(16 + kFieldReaders.size() + kClothReaders); dl.pBindings = b.data();
+    dl.bindingCount = static_cast<std::uint32_t>(kFirstWater + kWaterReaders.size()); dl.pBindings = b.data();
     if (d_->vkCreateDescriptorSetLayout(device_, &dl, nullptr, &set_layout_) != VK_SUCCESS) return false;
     for (std::uint32_t i = 0; i < kLightTypes.size(); ++i) b[i] = {i, kLightTypes[i], 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
     dl.bindingCount = static_cast<std::uint32_t>(kLightTypes.size());
     if (d_->vkCreateDescriptorSetLayout(device_, &dl, nullptr, &light_layout_) != VK_SUCCESS) return false;
 
-    const VkDescriptorPoolSize sizes[5] = {{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 16}, {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 52}, {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 43}, {VK_DESCRIPTOR_TYPE_SAMPLER, 15}, {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 22}};
+    const VkDescriptorPoolSize sizes[5] = {{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 17}, {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 54}, {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 44}, {VK_DESCRIPTOR_TYPE_SAMPLER, 15}, {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 22}};
     VkDescriptorPoolCreateInfo pc{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
     pc.maxSets = 11; pc.poolSizeCount = 5; pc.pPoolSizes = sizes;
     if (d_->vkCreateDescriptorPool(device_, &pc, nullptr, &pool_desc_) != VK_SUCCESS) return false;
@@ -1033,7 +1038,7 @@ void WorldRenderer::write_sets() {
         {props_.buffer, 0, VK_WHOLE_SIZE}, {foliage_.buffer, 0, VK_WHOLE_SIZE}, {meshes_.buffer, 0, VK_WHOLE_SIZE}, {instances_.buffer, 0, VK_WHOLE_SIZE},
         {args_.buffer, 0, VK_WHOLE_SIZE}, {cards_.buffer, 0, VK_WHOLE_SIZE}, {shadow_cards_.buffer, 0, VK_WHOLE_SIZE}, {clusters_.buffer, 0, VK_WHOLE_SIZE},
         {page_table_.buffer, 0, VK_WHOLE_SIZE}, {pool_.buffer, 0, VK_WHOLE_SIZE}, {shadow_visible_.buffer, 0, VK_WHOLE_SIZE}, {atlas_.buffer, 0, VK_WHOLE_SIZE}};
-    std::array<VkWriteDescriptorSet, 16 + kLightTypes.size() + 3 + kFieldReaders.size() + kClothReaders + 14> w{};
+    std::array<VkWriteDescriptorSet, 16 + kLightTypes.size() + 3 + kFieldReaders.size() + kClothReaders + kWaterReaders.size() + 14> w{};
     for (std::uint32_t i = 0; i < 16; ++i)
         w[i] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, set_, i, 0, 1, i < 2 ? VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER : VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, nullptr, &info[i], nullptr};
     const VkDescriptorBufferInfo light[kLightTypes.size()] = {{uniforms_.buffer, 0, VK_WHOLE_SIZE}, {surface_.buffer, 0, VK_WHOLE_SIZE}, {surface_keys_.buffer, 0, VK_WHOLE_SIZE}, {}, {},
@@ -1064,6 +1069,8 @@ void WorldRenderer::write_sets() {
     for (std::uint32_t i = 0; i < kFieldReaders.size(); ++i)
         *f++ = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, set_, 16 + i, 0, 1, kFieldReaders[i], readers[i], i ? nullptr : &light[12], nullptr};
     for (std::uint32_t i = 0; i < kClothReaders; ++i) *f++ = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, set_, static_cast<std::uint32_t>(16 + kFieldReaders.size()) + i, 0, 1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, nullptr, &light[30 + i], nullptr};
+    for (std::uint32_t i = 0; i < kWaterReaders.size(); ++i) // the same as the light set reads
+        *f++ = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, set_, kFirstWater + i, 0, 1, kWaterReaders[i], i == 3 ? &pictures[29] : nullptr, i == 3 ? nullptr : &light[25 + i], nullptr};
     const VkDescriptorBufferInfo sources{field_sources_.buffer, 0, VK_WHOLE_SIZE};
     VkDescriptorImageInfo was[2]{}, now[2]{};
     const VkDescriptorImageInfo air_out{VK_NULL_HANDLE, field_air_.view, VK_IMAGE_LAYOUT_GENERAL}, marks_out{VK_NULL_HANDLE, field_marks_.view, VK_IMAGE_LAYOUT_GENERAL};
@@ -1820,6 +1827,12 @@ Sage2Result WorldRenderer::record(RenderGraph& rg, const Frame& frame) {
     record_fields(rg);
     const std::pair<GraphResourceId, GraphAccess> cloth_reads[1] = {{rg_field_air_, GraphAccess::ComputeSampledRead}};
     cloth_.record(rg, cloth_reads);
+    // The water moves before the plants are laid into it.
+    ocean_.record(rg);
+    light_inputs_.rg_sea_waves = ocean_.rg_waves; light_inputs_.rg_sea_foam = ocean_.rg_foam; light_inputs_.rg_sea_shore = ocean_.rg_shore;
+    const std::pair<GraphResourceId, GraphAccess> sea_reads[2] = {{ocean_.rg_waves, GraphAccess::ComputeSampledRead}, {ocean_.rg_shore, GraphAccess::BufferStorageRead}};
+    near_.record(rg, light_set_, sea_reads);
+    light_inputs_.rg_near_shown = near_.rg_shown; light_inputs_.rg_near_pictures = near_.rg_pictures;
     const auto reset = rg.add_pass("WorldReset", GraphPassKind::Compute, GraphQueueKind::Graphics, [](const GraphPassExecContext& ctx, void* user) noexcept -> Sage2Result {
         auto& s = *static_cast<WorldRenderer*>(user);
         ctx.d->vkCmdBindPipeline(ctx.cmd, VK_PIPELINE_BIND_POINT_COMPUTE, s.reset_);
@@ -1842,6 +1855,7 @@ Sage2Result WorldRenderer::record(RenderGraph& rg, const Frame& frame) {
     (void)rg.use(expand, rg_shadow_cards, GraphAccess::BufferStorageWrite);
     (void)rg.use(expand, rg_field_air_, GraphAccess::ComputeSampledRead);
     (void)rg.use(expand, rg_field_marks_, GraphAccess::ComputeSampledRead);
+    (void)rg.use(expand, near_.rg_pictures, GraphAccess::ComputeSampledRead);
     const auto args = rg.add_pass("WorldArgs", GraphPassKind::Compute, GraphQueueKind::Graphics, [](const GraphPassExecContext& ctx, void* user) noexcept -> Sage2Result {
         auto& s = *static_cast<WorldRenderer*>(user);
         ctx.d->vkCmdBindPipeline(ctx.cmd, VK_PIPELINE_BIND_POINT_COMPUTE, s.args_pipe_);
@@ -1938,11 +1952,6 @@ Sage2Result WorldRenderer::record(RenderGraph& rg, const Frame& frame) {
     ground_ready_ = true;
 
     clouds_.record(rg, frame.sky);
-    ocean_.record(rg);
-    light_inputs_.rg_sea_waves = ocean_.rg_waves; light_inputs_.rg_sea_foam = ocean_.rg_foam; light_inputs_.rg_sea_shore = ocean_.rg_shore;
-    const std::pair<GraphResourceId, GraphAccess> sea_reads[2] = {{ocean_.rg_waves, GraphAccess::ComputeSampledRead}, {ocean_.rg_shore, GraphAccess::BufferStorageRead}};
-    near_.record(rg, light_set_, sea_reads);
-    light_inputs_.rg_near_shown = near_.rg_shown; light_inputs_.rg_near_pictures = near_.rg_pictures;
     light_inputs_.rg_cloud_view = clouds_.rg_view; light_inputs_.rg_cloud_shadow = clouds_.rg_shadow; light_inputs_.rg_cloudy_sky = clouds_.rg_sky; light_inputs_.rg_cloudy_dome = clouds_.rg_dome;
     record_fog(rg, rg_csm, frame.sky);
 

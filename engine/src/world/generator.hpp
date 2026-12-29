@@ -18,7 +18,7 @@
 
 namespace sage2::world {
 
-inline constexpr std::uint32_t kGeneratorVersion = 13;
+inline constexpr std::uint32_t kGeneratorVersion = 14;
 inline constexpr std::uint32_t kBiomes = SAGE2_BIOME_COUNT;
 inline constexpr double kWorldMinX = -2048.0, kWorldMaxX = 12288.0, kWorldMinZ = -4096.0, kWorldMaxZ = 4096.0;
 inline constexpr double kSeaLevel = 0.0;
@@ -53,11 +53,11 @@ enum PropMesh : std::uint32_t {
     kPropKeep, kPropWaterTower, kPropMarket, kPropHoistDepot, kPropShopfront, kPropGranary, kPropRowHouse, kPropTenement, kPropCourtyard,
     kPropSlopeHouse, kPropDuplex, kPropStiltHouse, kPropCurtain, kPropBastion, kPropSpireTower, kPropPalace, kPropGrandStair, kPropCityGate, kPropTerraceWall,
     kPropRockTidal, kPropRockSlab, kPropRockTor, kPropRockCut, kPropRockColumn,
-    kPropRiverBoulder, kPropRiverBlock, kPropRiverCobbles, kPropRiverShingle, kPropDriftwood, kPropDriftPile,
+    kPropRiverBoulder, kPropRiverBlock, kPropRiverCobbles, kPropRiverShingle, kPropDriftwood, kPropDriftPile, kPropRoots,
     kPropMeshCount // count is also in shaders/world_geometry.slang
 };
 // Things to walk over: they stop nobody, hold back no water and cast no light around.
-[[nodiscard]] constexpr bool lies_flat(std::uint32_t mesh) noexcept { return mesh == kPropRiverCobbles || mesh == kPropRiverShingle; }
+[[nodiscard]] constexpr bool lies_flat(std::uint32_t mesh) noexcept { return mesh == kPropRiverCobbles || mesh == kPropRiverShingle || mesh == kPropRoots; }
 // 48 bytes, position relative to the owning node's origin.
 struct PropInstance {
     float px{}, py{}, pz{}, yaw{};

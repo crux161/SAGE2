@@ -196,7 +196,8 @@ void props() {
         {kPropRockColumn, "rock_column", {-1.2f, -0.9f, -1.2f}, {1.2f, 1.5f, 1.2f}, 500},
         {kPropRiverBoulder, "river_boulder", {-1.2f, -0.8f, -1.0f}, {1.2f, 0.8f, 1.0f}, 1100}, {kPropRiverBlock, "river_block", {-1.0f, -0.8f, -0.8f}, {1.0f, 0.8f, 0.8f}, 900},
         {kPropRiverCobbles, "river_cobbles", {-2.4f, -0.3f, -1.9f}, {2.3f, 0.4f, 1.9f}, 3000}, {kPropRiverShingle, "river_shingle", {-2.4f, -0.3f, -1.9f}, {2.3f, 0.4f, 1.9f}, 3200},
-        {kPropDriftwood, "driftwood", {-3.2f, -0.4f, -1.2f}, {3.0f, 1.3f, 1.2f}, 900}, {kPropDriftPile, "drift_pile", {-2.6f, -0.4f, -2.6f}, {2.6f, 1.4f, 2.6f}, 1400}};
+        {kPropDriftwood, "driftwood", {-3.2f, -0.4f, -1.2f}, {3.0f, 1.3f, 1.2f}, 900}, {kPropDriftPile, "drift_pile", {-2.6f, -0.4f, -2.6f}, {2.6f, 1.4f, 2.6f}, 1400},
+        {kPropRoots, nullptr, {-0.1f, -0.2f, -1.5f}, {2.5f, 0.2f, 1.5f}, 1100}};
     static_assert(std::size(expect) == kPropMeshCount);
     const auto blob = embedded_props();
     std::size_t total = 0;
@@ -711,7 +712,7 @@ void robust() {
 
 // ---- Erosion and growth -----------------------------------------------------------
 void flora_meshes() {
-    constexpr std::size_t most[kFoliageSpeciesCount] = {5000, 5500, 5000, 90, 5500, 6200, 1000, 320};
+    constexpr std::size_t most[kFoliageSpeciesCount] = {5000, 5500, 5000, 90, 5500, 6200, 1000, 320, 420, 260};
     for (std::uint32_t i = 0; i < kFoliageSpeciesCount; ++i) {
         const auto species = static_cast<FoliageSpecies>(i);
         const auto tris = make_tree_mesh(species);
@@ -735,6 +736,11 @@ void flora_meshes() {
         CHECK(std::abs(high - form.height) < 0.03f * form.height);
         CHECK(std::abs(crown - form.crown_radius) < 0.15f * form.crown_radius);
         CHECK(form.stratum <= Stratum::SubCanopy ? low < -0.3f && low > -1.0f : low < -0.01f && low > -0.3f);
+        if (species == kFoliagePondweed) { // it streams along +x, the way the current goes
+            double along = 0.0;
+            for (const auto& t : tris) for (const float* v : {t.v0, t.v1, t.v2}) { along += v[0] / (3.0 * static_cast<double>(tris.size())); CHECK(v[0] > -0.1f); }
+            CHECK(along > 0.4);
+        }
         const auto again = make_tree_mesh(species);
         CHECK(tris.size() == again.size() && std::memcmp(tris.data(), again.data(), tris.size() * sizeof tris[0]) == 0);
     }
@@ -923,6 +929,43 @@ void bends(const Generator& g) {
         CHECK(outer / sharp > 0.9 && inner / sharp < 0.35 && straight / riffles < 0.75 * outer / sharp && riffle_wide / riffles > 1.1 * pool_wide / pools && steepest > 0.45 * all);
     }
 }
+// Reeds stand at the edge of slow water, pondweed stays under it, nothing else grows in it, and roots hang out of banks below trees.
+void water_plants(const Generator& g, const std::vector<NodeDesc>& nodes, const std::vector<NodeData>& cooked) {
+    std::uint32_t reeds = 0, weeds = 0, wading = 0, roots = 0, rooted = 0, down = 0, soaked = 0;
+    std::vector<WorldPos> trees;
+    double fastest_reed = 0.0, fastest_weed = 0.0;
+    for (std::size_t i = 0; i < nodes.size(); ++i) for (const auto& f : cooked[i].foliage) {
+        const auto species = foliage_species(f);
+        const double x = nodes[i].origin.x + foliage_x(f), z = nodes[i].origin.z + foliage_z(f), high = kSpeciesForm[species].height * foliage_scale(f);
+        if (kSpeciesForm[species].stratum <= Stratum::SubCanopy) trees.push_back({x, 0, z});
+        if (species != kFoliageReed && species != kFoliagePondweed && kSpeciesForm[species].stratum != Stratum::Ground) continue;
+        const auto s = g.sample(x, z, {});
+        if (species != kFoliageReed && species != kFoliagePondweed) { // it was placed up to 1/64 m from here, perhaps outside the river
+            constexpr double kOff[]{-1.0 / 64.0, 1.0 / 64.0};
+            soaked += s.water > 0.1f && std::all_of(std::begin(kOff), std::end(kOff), [&](double o) { return g.sample(x + o, z, {}).water > 0.1f && g.sample(x, z + o, {}).water > 0.1f; });
+            continue;
+        }
+        const auto w = g.water().at(x, z);
+        const double depth = double{s.water}, speed = depth > 0.0 ? double{w.pace} * std::pow(depth, 2.0 / 3.0) : 0.0;
+        CHECK(w.water && s.road_distance > 5.9f && s.river_distance < 0.6f);
+        if (species == kFoliageReed) {
+            ++reeds; wading += depth > 0.0; fastest_reed = std::max(fastest_reed, speed);
+            CHECK(depth > -0.45 && depth < 0.68 && speed < 0.95 && s.grain < 0.15f && high > depth + 0.6);
+        } else {
+            ++weeds; fastest_weed = std::max(fastest_weed, speed);
+            CHECK(depth > 0.24 && depth < 2.2 && speed < 2.2 && s.grain < 0.36f && high < 0.78 * depth);
+        }
+    }
+    for (std::size_t i = 0; i < nodes.size(); ++i) for (const auto& p : cooked[i].props) if (p.mesh == kPropRoots) {
+        const double x = nodes[i].origin.x + p.px, z = nodes[i].origin.z + p.pz, ax = std::cos(p.yaw), az = -std::sin(p.yaw);
+        ++roots; down += p.pitch < -0.1f && g.rivers().at(x + ax, z + az).edge < g.rivers().at(x, z).edge; // out of the bank, towards the river
+        rooted += std::any_of(trees.begin(), trees.end(), [&](const WorldPos& t) { return std::hypot(t.x - x, t.z - z) < 5.6; });
+        CHECK(std::abs(nodes[i].origin.y + p.py - g.height(x, z, {})) < 0.1);
+    }
+    std::printf("water plants: %u reeds (%u in the water, up to %.2f m/s), %u pondweeds (up to %.2f m/s), %u land plants soaked, %u roots: %u down the bank, %u at a tree\n", reeds, wading, fastest_reed, weeds, fastest_weed, soaked, roots, down, rooted);
+    CHECK(reeds > 800 && wading > reeds / 20 && wading < reeds && weeds > 300 && soaked == 0);
+    CHECK(roots > 100 && down > 0.95 * roots && rooted == roots);
+}
 // What rivers leave in their beds: stones as large as their floods can move, bars on alternate sides, wood on what falls dry.
 void beds(const Generator& g, core::JobSystem& jobs) {
     auto nodes = g.build_tree();
@@ -988,6 +1031,7 @@ void beds(const Generator& g, core::JobSystem& jobs) {
     CHECK(bars > 80 && turns > 15 && dry > 0.85 * looked && deep > 0.95 * looked && finer > 0.98 * looked);
     CHECK(stones > 2000 && flat > 500 && wood > 30 && stray == 0 && wet == 0 && largest > 2.0 && largest < 4.5);
     CHECK(median(0) < median(1) && median(1) < median(2) && median(2) < median(3) && dense(3) > 3.0 * dense(1) && dense(3) > dense(2));
+    water_plants(g, nodes, cooked);
 }
 // Edits: clearing empties its circle exactly and leaves everything else alone, planting fills it.
 void clearing(const Generator& g, core::JobSystem& jobs) {
@@ -1148,7 +1192,7 @@ void placement(const Generator& g, core::JobSystem& jobs) {
         }
         for (const auto& f : data.foliage) {
             const auto species = foliage_species(f);
-            if (species == kFoliageGrass) continue;
+            if (species == kFoliageGrass || species == kFoliageReed || species == kFoliagePondweed) continue;
             const Thing t{{data.origin.x + foliage_x(f), data.origin.y + f.y, data.origin.z + foliage_z(f)}, 0, 0, 0, species};
             stems[{cell(t.p.x), cell(t.p.z)}].push_back(t); ++plants;
         }

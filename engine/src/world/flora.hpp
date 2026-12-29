@@ -12,7 +12,7 @@ namespace sage2::world {
 
 // The order is also in shaders/world_common.slangh (foliage_albedo) and world_geometry.slang.
 enum FoliageSpecies : std::uint32_t {
-    kFoliagePine, kFoliageBroadleaf, kFoliageSnowPine, kFoliageGrass, kFoliageCedar, kFoliageMaple, kFoliageShrub, kFoliageFern, kFoliageSpeciesCount
+    kFoliagePine, kFoliageBroadleaf, kFoliageSnowPine, kFoliageGrass, kFoliageCedar, kFoliageMaple, kFoliageShrub, kFoliageFern, kFoliageReed, kFoliagePondweed, kFoliageSpeciesCount
 };
 enum class Stratum : std::uint32_t { Canopy, SubCanopy, Shrub, Ground };
 
@@ -26,7 +26,9 @@ inline constexpr std::array<SpeciesForm, kFoliageSpeciesCount> kSpeciesForm{{
     {20.0f, 3.4f, Stratum::Canopy},    // cedar: tall, bare lower bole, deep moist soil
     {6.0f, 3.2f, Stratum::SubCanopy},  // maple: layered, leans into openings
     {1.3f, 0.9f, Stratum::Shrub},      // evergreen shrub
-    {0.6f, 0.7f, Stratum::Ground}}};   // sword fern
+    {0.6f, 0.7f, Stratum::Ground},     // sword fern
+    {1.9f, 0.54f, Stratum::Shrub},     // reeds: a tuft on the edge of slow water
+    {0.5f, 1.05f, Stratum::Ground}}};  // pondweed: ribbons that stream along +x, the way the water goes (shaders/world_geometry.slang)
 
 // 16 bytes, relative to the owning node's origin; nodes with plants are at most 1024 m wide.
 struct FoliagePoint {
@@ -55,4 +57,6 @@ struct PlantTraits { float age{0.5f}, stress{}, lean_x{}, lean_z{}; }; // age an
 
 // v encodes the material: v < 0 bark, 0..1 leaf with a height gradient; u is the leaf's shade.
 [[nodiscard]] std::vector<render::GpuTriangle> make_tree_mesh(FoliageSpecies species);
+// Roots that hang out of a bank: from the origin along +x, 2 m long, half in the ground. uv as the sculpted props have it: bark.
+[[nodiscard]] std::vector<render::GpuTriangle> make_root_mesh();
 } // namespace sage2::world

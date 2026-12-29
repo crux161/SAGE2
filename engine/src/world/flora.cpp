@@ -292,7 +292,86 @@ void grow_grass(Grower& g) {
         }
     }
 }
+// Upright stalks with long leaves that arch away, every third with a brown head.
+void grow_reed(Grower& g) {
+    g.crown = {0, 0.2f, 0}; g.extent = {0.7f, 1.7f, 0.7f};
+    for (int i = 0; i < 17; ++i) {
+        const float a = kGolden * static_cast<float>(i) + g.rnd(-0.4f, 0.4f), r = 0.36f * std::sqrt((static_cast<float>(i) + 0.5f) / 17.0f), dir = a + g.rnd(-0.7f, 0.7f);
+        const float h = i == 0 ? 1.9f : g.rnd(1.05f, 1.75f), lean = g.rnd(0.04f, 0.22f), tone = g.rnd(-0.14f, 0.14f);
+        const Vec3 out = heading(dir), side = heading(dir + 0.25f * kTau), foot = heading(a) * r;
+        const auto at = [&](float s) { return foot + out * (lean * h * s * s) + Vec3{0, -0.12f + (h + 0.12f) * s, 0}; };
+        const Vec3 n = math::normalize(out + Vec3{0, 0.5f, 0} + side * g.rnd(-0.5f, 0.5f));
+        const auto edge = [&](Vec3 p, Vec3 across, float shade, float v) { return Vertex{p + across, n, std::clamp(shade + tone, 0.0f, 1.0f), v}; };
+        for (int k = 0; k < 2; ++k) { // the stalk, a strip that narrows upwards
+            const float s0 = 0.5f * static_cast<float>(k), s1 = s0 + 0.5f, w0 = 0.010f - 0.004f * s0, w1 = 0.010f - 0.006f * s1;
+            g.add(edge(at(s0), side * -w0, 0.3f + 0.4f * s0, s0), edge(at(s0), side * w0, 0.3f + 0.4f * s0, s0), edge(at(s1), side * w1, 0.3f + 0.4f * s1, s1));
+            g.add(edge(at(s0), side * -w0, 0.3f + 0.4f * s0, s0), edge(at(s1), side * w1, 0.3f + 0.4f * s1, s1), edge(at(s1), side * -w1, 0.3f + 0.4f * s1, s1));
+        }
+        const int leaves = 4 + static_cast<int>(g.rnd() * 2.0f);
+        for (int l = 0; l < leaves; ++l) {
+            const float s = 0.12f + 0.66f * (static_cast<float>(l) + g.rnd(0.0f, 0.8f)) / static_cast<float>(leaves), b = dir + (l % 2 ? 1.0f : -1.0f) * g.rnd(0.6f, 2.2f);
+            const float length = g.rnd(0.38f, 0.62f) * (1.15f - 0.4f * s), w = g.rnd(0.010f, 0.015f), top = std::min(s + length / h, 0.98f);
+            const Vec3 way = heading(b), across = heading(b + 0.25f * kTau) * w, root = at(s);
+            const Vec3 knee = root + way * (0.30f * length) + Vec3{0, 0.62f * length, 0}, tip = root + way * (0.85f * length) + Vec3{0, g.rnd(0.30f, 0.85f) * length, 0};
+            const Vec3 up = math::normalize(Vec3{0, 1, 0} - way * 0.7f);
+            const auto leaf = [&](Vec3 p, float shade, float v) { return Vertex{p, up, std::clamp(shade + tone, 0.0f, 1.0f), v}; };
+            const Vertex kl = leaf(knee - across, 0.62f, 0.5f * (s + top)), kr = leaf(knee + across, 0.62f, 0.5f * (s + top));
+            g.add(leaf(root, 0.35f, s), kr, kl); g.add(kl, kr, leaf(tip, 0.85f, top));
+        }
+        if (i % 3 == 0) { const Ring head[] = {{at(0.86f), 0.004f}, {at(0.89f), 0.015f}, {at(0.97f), 0.013f}, {at(1.0f), 0.002f}}; g.tube(head, 4); }
+    }
+}
+// Ribbons that rise from one root and lie down along +x, each with its own long bends; half of them carry small leaves.
+void grow_pondweed(Grower& g) {
+    g.crown = {0.7f, 0, 0}; g.extent = {1.5f, 0.6f, 0.6f};
+    for (int i = 0; i < 16; ++i) {
+        const float length = i == 0 ? 1.45f : g.rnd(0.75f, 1.45f), rise = i == 0 ? 0.5f : g.rnd(0.16f, 0.46f), spread = g.rnd(-0.30f, 0.30f), start = g.rnd() * kTau, swing = g.rnd(0.02f, 0.06f);
+        const float w = g.rnd(0.010f, 0.017f), tone = g.rnd(-0.16f, 0.16f), z0 = g.rnd(-0.10f, 0.10f), x0 = g.rnd(-0.08f, 0.08f);
+        constexpr int kSteps = 6;
+        const auto at = [&](float s) { return Vec3{x0 + length * s * (0.45f + 0.55f * s), -0.05f + (rise + 0.05f) * s * (2.0f - s), z0 + spread * s + swing * (std::sin(start + 7.0f * s) - std::sin(start))}; };
+        const auto node = [&](float s, float e) {
+            const Vec3 n = math::normalize(Vec3{-0.4f * (1.0f - s), 1.0f, 0.35f * e});
+            return Vertex{at(s) + Vec3{0, 0.3f * w * e, e * w * (1.0f - 0.5f * s)}, n, std::clamp(0.30f + 0.5f * s + tone, 0.0f, 1.0f), 0.1f + 0.9f * s};
+        };
+        for (int k = 0; k < kSteps; ++k) {
+            const float s0 = static_cast<float>(k) / kSteps, s1 = static_cast<float>(k + 1) / kSteps;
+            if (k + 1 == kSteps) { g.add(node(s0, -1), node(s0, 1), node(1, 0)); break; }
+            g.add(node(s0, -1), node(s0, 1), node(s1, 1)); g.add(node(s0, -1), node(s1, 1), node(s1, -1));
+        }
+        if (i % 2) for (int l = 0; l < 9; ++l) {
+            const float s = 0.18f + 0.78f * static_cast<float>(l) / 9.0f, e = l % 2 ? 1.0f : -1.0f, size = g.rnd(0.07f, 0.12f), droop = g.rnd(-0.03f, 0.04f);
+            const Vec3 p = at(s), n = math::normalize(Vec3{0, 1, 0.3f * e}), tip = p + Vec3{size * 0.9f, droop, e * size * 0.55f};
+            const auto leaf = [&](Vec3 q, float shade) { return Vertex{q, n, std::clamp(shade + tone, 0.0f, 1.0f), 0.1f + 0.9f * s}; };
+            g.add(leaf(p, 0.4f), leaf(p + Vec3{size * 0.55f, 0.01f, e * size * 0.10f}, 0.7f), leaf(tip, 0.85f));
+        }
+    }
+}
 } // namespace
+
+std::vector<render::GpuTriangle> make_root_mesh() {
+    Grower g;
+    g.seed = 9007u;
+    constexpr int kRoots = 8;
+    for (int i = 0; i < kRoots; ++i) {
+        const float fan = (static_cast<float>(i) + 0.5f) / kRoots * 2.0f - 1.0f, length = g.rnd(1.35f, 2.0f), thick = g.rnd(0.032f, 0.075f) * (1.15f - 0.5f * std::abs(fan));
+        const float start = g.rnd() * kTau, bow = g.rnd(-0.16f, 0.16f);
+        const auto at = [&](float s) { // in and out of the earth, and free of it at the end
+            const float dive = 0.055f * std::sin(start + 6.5f * s) + 0.02f, free = s * s * s;
+            return Vec3{length * s, dive * (1.0f - free) + 0.05f * free - 0.03f * (1.0f - s), fan * (0.16f + 0.75f * s) + bow * std::sin(3.0f * s) + 0.05f * std::sin(start * 2.0f + 9.0f * s)};
+        };
+        Ring rings[8];
+        for (int k = 0; k < 8; ++k) { const float s = static_cast<float>(k) / 7.0f; rings[k] = {at(s), std::max(thick * (1.0f - 0.85f * s), 0.006f)}; }
+        g.tube(rings, 6);
+        for (int f = 0; f < 3; ++f) { // rootlets
+            const float s = g.rnd(0.35f, 0.85f), turn = g.rnd(-1.0f, 1.0f), reach = g.rnd(0.25f, 0.55f), drop = g.rnd(0.02f, 0.16f);
+            const Vec3 a = at(s), way = heading(turn);
+            const Ring thin[] = {{a, 0.4f * thick}, {a + way * (0.5f * reach) + Vec3{0, 0.02f, 0}, 0.25f * thick}, {a + way * reach - Vec3{0, drop, 0}, 0.004f}};
+            g.tube(thin, 4);
+        }
+    }
+    for (auto& t : g.tris) { t.n0[3] = t.n1[3] = t.n2[3] = 0.0f; t.v0[3] = t.v1[3] = t.v2[3] = 15.0f; } // bark in tools/bake_world_props.py
+    return std::move(g.tris);
+}
 
 std::vector<render::GpuTriangle> make_tree_mesh(FoliageSpecies species) {
     Grower g;
@@ -304,6 +383,8 @@ std::vector<render::GpuTriangle> make_tree_mesh(FoliageSpecies species) {
     case kFoliageMaple: grow_maple(g); break;
     case kFoliageShrub: grow_shrub(g); break;
     case kFoliageFern: grow_fern(g); break;
+    case kFoliageReed: grow_reed(g); break;
+    case kFoliagePondweed: grow_pondweed(g); break;
     default: grow_pine(g);
     }
     return std::move(g.tris);

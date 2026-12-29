@@ -4,6 +4,7 @@
 //   - the same sky from every render origin, carried along by the wind
 //   - the shadow map and the quarter-size picture against a walk through the clouds in fine steps
 #include "render/clouds.hpp"
+#include "world/flora.hpp"
 #include "check.h"
 #define VMA_IMPLEMENTATION
 #include <vk_mem_alloc.h>
@@ -264,7 +265,8 @@ int main(int argc, char** argv) {
     CHECK(clouds.initialize(device, &d, allocator, VK_NULL_HANDLE, {code[1], code[2], code[3], code[4], code[5], code[6]}, kSkyWide, kSkyHigh));
 
     // Set 0 as in clouds_test.slang; of set 1 only what cloud_shadow() and the picture need.
-    Shared in = shared(kAsk * sizeof(Vec4), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT), out = shared(kAsk * sizeof(Vec4), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT), world = shared(512, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT);
+    static constexpr std::size_t kWorldBytes = (23 + sage2::world::kFoliageSpeciesCount) * 16; // WorldUniforms in shaders/world_common.slangh
+    Shared in = shared(kAsk * sizeof(Vec4), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT), out = shared(kAsk * sizeof(Vec4), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT), world = shared(kWorldBytes, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT);
     VkSamplerCreateInfo smp{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
     smp.magFilter = smp.minFilter = VK_FILTER_LINEAR;
     VkSampler wrapped{}, clamped{};
@@ -308,8 +310,8 @@ int main(int argc, char** argv) {
         CHECK(clouds.plan(f, sky_view) && questions.size() <= kAsk);
         std::vector<Vec4> padded = questions; padded.resize(kAsk, Vec4{0, 0, 0, 0});
         std::memcpy(in.mapped, padded.data(), kAsk * sizeof(Vec4));
-        std::memset(world.mapped, 0, 512);
-        std::memcpy(static_cast<char*>(world.mapped) + 29 * 16, clouds.layer(), 16); std::memcpy(static_cast<char*>(world.mapped) + 30 * 16, clouds.shadow(), 16); // the last two of WorldUniforms
+        std::memset(world.mapped, 0, kWorldBytes);
+        std::memcpy(static_cast<char*>(world.mapped) + kWorldBytes - 32, clouds.layer(), 16); std::memcpy(static_cast<char*>(world.mapped) + kWorldBytes - 16, clouds.shadow(), 16); // the last two of WorldUniforms
         const VkDescriptorBufferInfo b[4] = {{clouds.uniforms(), 0, VK_WHOLE_SIZE}, {in.buffer, 0, VK_WHOLE_SIZE}, {out.buffer, 0, VK_WHOLE_SIZE}, {world.buffer, 0, VK_WHOLE_SIZE}};
         constexpr auto ro = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
         const VkDescriptorImageInfo im[6] = {{VK_NULL_HANDLE, clouds.shape_view(), ro}, {VK_NULL_HANDLE, clouds.detail_view(), ro}, {wrapped, VK_NULL_HANDLE, VK_IMAGE_LAYOUT_UNDEFINED}, {clamped, VK_NULL_HANDLE, VK_IMAGE_LAYOUT_UNDEFINED},

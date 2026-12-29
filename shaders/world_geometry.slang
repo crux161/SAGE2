@@ -29,7 +29,7 @@ struct WorldPass {
     float4 csm_vp_r[3][4];
     float4 sun_dir;            // w = time
     float4 foliage;            // x mesh distance, y far distance, z grass distance, w density
-    float4 card_extent[8];
+    float4 card_extent[kSpecies];
     uint4 limits;              // x = CPU instances, y = max instances, z = max cards, w = max shadow clusters per cascade
     float4 shadow;             // x = shadow distance, y = LOD threshold (px)
 };
@@ -68,8 +68,14 @@ float3 transform_point(GpuVisInstance inst, float3 p) {
 [[vk::binding(18, 0)]] SamplerState field_air_sampler;
 [[vk::binding(19, 0)]] Texture2DArray<float4> field_marks_map;
 [[vk::binding(20, 0)]] SamplerState field_marks_sampler;
+[[vk::binding(23, 0)]] ConstantBuffer<NearUniforms> near_ubo; // M9 water: the rivers, and what moves around the player
+[[vk::binding(24, 0)]] StructuredBuffer<RiverNode> river_nodes;
+[[vk::binding(25, 0)]] StructuredBuffer<uint> river_table;
+[[vk::binding(26, 0)]] Texture2DArray<float4> near_pictures;
+#define NEAR_RIVERS
+#include "world_near.slangh"
 
-static const uint kMeshTree = 57u, kMeshCount = 65u; // meshes[lod * kMeshCount + mesh]; props carry two coarse proxies
+static const uint kMeshTree = 58u, kMeshCount = kMeshTree + kSpecies; // meshes[lod * kMeshCount + mesh]; props carry two coarse proxies
 static const uint kMeshCobbles = 53u; // kPropRiverCobbles and the shingle after it: half buried, their shade hardly leaves them
 static const uint kMeshRubble = 19u; // kPropIshigaki and the corner after it: podium stones
 
@@ -139,7 +145,39 @@ void expand_prop(WorldBatch b, uint i) {
 
 // How far each species is drawn as geometry and as a card, as shares of the user's two distances. Undergrowth
 // is hidden by the canopy long before the canopy itself fades; a cedar is twice as tall as the others and its card coarser; ground cover has its own distance and no cards.
-static const float2 kReach[kSpecies] = { float2(1.0, 1.0), float2(1.0, 1.0), float2(1.0, 1.0), float2(0.0, 0.0), float2(1.6, 1.0), float2(0.85, 0.45), float2(0.60, 0.18), float2(0.0, 0.0) };
+static const float2 kReach[kSpecies] = { float2(1.0, 1.0), float2(1.0, 1.0), float2(1.0, 1.0), float2(0.0, 0.0), float2(1.6, 1.0), float2(0.85, 0.45), float2(0.60, 0.18), float2(0.0, 0.0), float2(0.70, 0.17), float2(0.0, 0.0) };
+
+// Pondweed: its mesh streams along +x. The current turns it, draws it out and presses it down, and waves run along the bed.
+void expand_pondweed(float3 pos, float scale, float tint, float stress, float jitter, float dist) {
+    float reach = wp.foliage.z * (0.55 + 0.45 * jitter);
+    if (dist > reach || !in_frustum(pos + float3(0.0, 0.3, 0.0), 1.7 * scale + 0.6)) return;
+    scale *= 1.0 - smoothstep(0.82, 1.0, dist / max(reach, 1.0));
+    RiverHere river = river_at(pos.xz);
+    if (!river.water) return;
+    float depth = river.level - pos.y, share = near_share(pos.xz);
+    float2 flow = river_speed(river, depth);
+    if (share > 0.0) flow = lerp(flow, near_pictures.SampleLevel(field_air_sampler, float3((pos.xz - near_ubo.corner.xy) / (near_ubo.corner.z * float(kNearSide)), 0.0), 0.0).xy, share);
+    float speed = length(flow), lay = speed / (speed + 0.35);
+    float2 way = speed > 0.02 ? flow / speed : river.way / max(length(river.way), 1e-3);
+    float2 down = float2(way.x < 0.0 ? -1.0 : 1.0, way.y < 0.0 ? -1.0 : 1.0); // whole waves in 256 m, so they do not jump with the render origin
+    float phase = wp.sun_dir.w * (0.9 + 0.8 * min(speed, 2.0)) - dot(pos.xz, down) * (6.28318530718 * 40.0 / 256.0) + jitter * 1.5;
+    float turn = (jitter - 0.5) * 0.5 + (0.07 + 0.13 * lay) * sin(phase) + 0.05 * sin(phase * 2.3 + jitter * 9.0);
+    float2 d = float2(way.x * cos(turn) - way.y * sin(turn), way.x * sin(turn) + way.y * cos(turn));
+    float along = lerp(0.45, 1.10, lay) * scale, up = lerp(1.35, 0.65, lay) * (1.0 + 0.14 * sin(phase * 0.7 + 1.0)) * scale;
+    up = clamp(up, 0.0, 1.6 * max(depth, 0.02)); // half a metre tall at scale 1: it stays under the surface
+    GpuVisInstance o;
+    o.model_r0 = float4(d.x * along, 0.0, -d.y * scale, pos.x);
+    o.model_r1 = float4(0.0, up, 0.0, pos.y);
+    o.model_r2 = float4(d.y * along, 0.0, d.x * scale, pos.z);
+    o.base_color = float4(tint, stress, scale, 0.60);
+    o.mat_extra = float4(0.0, 0.0, 16.0 + 9.0, 0.0);
+    WorldMesh m = meshes[kMeshTree + 9u];
+    o.cluster_first = m.cluster_first; o.cluster_count = m.cluster_count;
+    float most = max(max(along, up), scale);
+    o.radius_bits = asuint(m.radius * most); o.max_scale = most;
+    emit(o);
+    InterlockedAdd(args[25], 1u);
+}
 
 void expand_foliage(WorldBatch b, uint i) {
     FoliagePoint f = foliage[b.first + i];
@@ -153,6 +191,7 @@ void expand_foliage(WorldBatch b, uint i) {
     if (unit(h) >= wp.foliage.w) return;
     float dist = length(pos - ubo.cam_pos_fov.xyz);
     float jitter = unit(hash1(h + 1u));
+    if (species == 9u) { expand_pondweed(pos, scale, tint, stress, jitter, dist); return; }
     float half_size = wp.card_extent[species].x * scale;
     float3 centre = pos + float3(0.0, wp.card_extent[species].y * scale, 0.0);
     bool ground = species == 3u || species == 7u;
@@ -160,8 +199,8 @@ void expand_foliage(WorldBatch b, uint i) {
     float2 wind = field_air(fields, field_air_map, field_air_sampler, centre).xz;
     float speed = length(wind);
     float swing = sin(wp.sun_dir.w * (1.3 + 0.7 * jitter) + jitter * 40.0);
-    float2 give = species == 3u ? float2(0.022, 0.030) : species == 7u ? float2(0.008, 0.012) : float2(0.0010, 0.0022); // steady, swinging; per m/s
-    float2 bend = (wind * (give.x + give.y * swing) + float2(-wind.y, wind.x) * (give.y * 0.4 * sin(wp.sun_dir.w * 0.9 + jitter * 23.0))) / (1.0 + speed * (ground ? 0.045 : 0.012));
+    float2 give = species == 3u ? float2(0.022, 0.030) : species == 7u ? float2(0.008, 0.012) : species == 8u ? float2(0.010, 0.014) : float2(0.0010, 0.0022); // steady, swinging; per m/s
+    float2 bend = (wind * (give.x + give.y * swing) + float2(-wind.y, wind.x) * (give.y * 0.4 * sin(wp.sun_dir.w * 0.9 + jitter * 23.0))) / (1.0 + speed * (ground || species == 8u ? 0.045 : 0.012));
     // A tree keeps the lean it grew with; packed over +-kMaxLean.
     float2 lean = bend
                 + (float2(float((f.traits >> 16) & 255u), float(f.traits >> 24)) * (2.0 / 255.0) - 1.0) * 0.35;
@@ -174,7 +213,7 @@ void expand_foliage(WorldBatch b, uint i) {
         scale *= (1.0 - 0.75 * marks.w) * (1.0 - 0.85 * marks.z) * (1.0 - 0.6 * saturate(marks.y * 4.0)); // trodden, burnt, buried
     } else {
         if (dist > wp.foliage.y * kReach[species].y * (0.68 + 0.32 * jitter)) return;
-        bool caster = dist < wp.shadow.x && casts_into_view(centre, half_size * 1.45) && (species != 6u || dist < 60.0);
+        bool caster = dist < wp.shadow.x && casts_into_view(centre, half_size * 1.45) && ((species != 6u && species != 8u) || dist < 60.0);
         bool near_mesh = dist < wp.foliage.x * kReach[species].x + jitter * 6.0 - 3.0;
         WorldCard card;
         card.pos_scale = float4(pos, scale);

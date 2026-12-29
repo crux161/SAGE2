@@ -501,6 +501,15 @@ void bark_material(uint species, float3 p, float3 wn, float3 ln, float view_z, f
     float moss = smoothstep(0.25, 0.70, damp) * smoothstep(3.2, 0.2, p.y + 2.5 * lerp(0.5, fbm2(float2(p.x + p.z, p.y) * 1.7), near));
     s.albedo = lerp(s.albedo, kMossColor, moss * 0.8);
 }
+// Stones, roots and driftwood that stand in a river or at its edge.
+void river_stained(float3 wp, float3 wn, float view_z, bool wood, inout Surface s) {
+    if (view_z > 260.0) return;
+    RiverHere river = river_at(wp.xz);
+    if (!river.water) return;
+    Damp d = river_damp(wp, river, wn.y);
+    s.albedo = lerp(s.albedo, kSlimeColor * lerp(0.65, 1.40, lerp(0.5, wfbm(wp.xz + wp.y, 1400), detail_fade(view_z, 0.08))), d.slime * (wood ? 0.45 : 0.90));
+    s.albedo *= 1.0 - 0.25 * d.wet; s.rough = lerp(s.rough, 0.34, d.wet * 0.8);
+}
 static const uint kMeshLantern = 4u, kMeshJoyato = 18u; // PropMesh in engine/src/world/generator.hpp
 Surface prop_material(GpuVisInstance inst, float3 wp, float3 wn, float3 lp, float3 ln, float2 uv, float view_z, Splat splat) {
     uint style = uint(inst.mat_extra.z);
@@ -511,7 +520,7 @@ Surface prop_material(GpuVisInstance inst, float3 wp, float3 wn, float3 lp, floa
         s.albedo = foliage_albedo(species, inst.base_color.r, uv.x, saturate(uv.y), bark, wn.y, inst.base_color.g);
         s.rough = bark ? 0.90 : inst.base_color.w;
         s.metal = bark ? 0.0 : -1.0; // thin-leaf transmission marker
-        if (bark) bark_material(species, lp * inst.base_color.b, wn, ln, view_z, splat.c.y, s);
+        if (bark && species != 8u) bark_material(species, lp * inst.base_color.b, wn, ln, view_z, splat.c.y, s);
         return s;
     }
     if (style == 12u) return facade_material(inst, lp, wn, ln);
@@ -527,6 +536,7 @@ Surface prop_material(GpuVisInstance inst, float3 wp, float3 wn, float3 lp, floa
         float snow = smoothstep(0.55, 0.80, wn.y + (patch - 0.5) * 0.5) * smoothstep(0.25, 0.60, b.x);
         s.albedo = lerp(s.albedo, kSplatColor[4], snow); s.rough = lerp(s.rough, 0.62, snow);
         s.n = normalize(lerp(s.n, wn, snow * 0.8));
+        river_stained(wp, wn, view_z, false, s);
         return s;
     }
     // Carved props use object space: the pattern belongs to the object, not to the origin.
@@ -542,6 +552,7 @@ Surface prop_material(GpuVisInstance inst, float3 wp, float3 wn, float3 lp, floa
             float ph = float(uint(inst.mat_extra.w) % 97u) + lubo.cam_pos_time.w * 4.2; // in step with its light, see hybrid_lighting.cpp
             s.puddle = -lerp(9.0, 34.0, exp(-14.0 * max(dot(off, off) - 0.054, 0.0))) * (0.90 + 0.07 * sin(ph) + 0.04 * sin(ph * 2.37 + 1.1));
         } else if (id == 29u) s.puddle = -12.0;
+        if (id == 32u || id == 33u || (id >= 15u && id <= 19u)) river_stained(wp, wn, view_z, id != 32u && id != 19u, s);
         return s;
     }
     if (style == 5u && wn.y > 0.9) { // bridge decks carry the road's paving

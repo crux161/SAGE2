@@ -169,6 +169,23 @@ void river_stones(float2 p, float grain, float view_z, float coarse, out float3 
     n = normalize(n + float3(tilt.x, 0.0, tilt.y));
 }
 
+#ifdef NEAR_RIVERS
+// What a river does to the ground and the stones at its edge: `wet` is the dark band that it keeps soaked, `slime` the algae on
+// whatever it does not turn over. They want light and slow water.
+struct Damp { float wet, slime; };
+static const float3 kSlimeColor = float3(0.066, 0.092, 0.020);
+Damp river_damp(float3 wp, RiverHere river, float up) {
+    Damp d; d.wet = 0.0; d.slime = 0.0;
+    float rise = wp.y - river.level;
+    if (!river.water || rise > 0.6) return d;
+    float ragged = wfbm(wp.xz, 320), deep = clamp(-rise, 0.15, 1.5), speed = river.pace * pow(deep, 2.0 / 3.0);
+    d.wet = smoothstep(0.40, 0.04, rise + (ragged - 0.4) * 0.30) * smoothstep(-0.20, 0.0, rise); // under water the water itself darkens it
+    d.slime = smoothstep(0.08, -0.05, rise + (ragged - 0.5) * 0.14) * smoothstep(-2.6, -1.0, rise) * smoothstep(3.4, 1.4, speed)
+            * smoothstep(0.30, 0.54, wfbm(wp.xz + 11.0, 44) * 0.6 + ragged * 0.4) * saturate(0.25 + 0.75 * up);
+    return d;
+}
+#endif
+
 // first = the finest surface level to read.
 Surface terrain_material(float3 wp, float3 n, float view_z, uint first, bool island) {
     Splat splat;
@@ -232,14 +249,16 @@ Surface terrain_material(float3 wp, float3 n, float view_z, uint first, bool isl
     float stones = 0.0;
     float3 river_n = n;
     float rounded = 0.0; // of it, lying in a river's bed
+#ifdef NEAR_RIVERS
+    RiverHere river = river_at(wp.xz);
+    float grain = river.water ? river_grain(river.level - wp.y, river.slope) : 0.0;
+#endif
     if (over.w > 0.01) {
         stones = smoothstep(0.30, 0.62, over.w + (meso - 0.5) * 0.8);
         float block = lerp(0.5, wnoise(wp.xz + 17.0, 900), detail_fade(view_z, 0.3)), chip = lerp(0.5, wnoise(wp.xz + 5.0, 2600), f2);
         float3 rubble = kSplatColor[3] * lerp(0.62, 1.22, block) * lerp(0.72, 1.20, chip) * lerp(0.86, 1.10, macro);
         s.albedo = lerp(s.albedo, rubble, stones * 0.92); s.rough = lerp(s.rough, 0.90, stones); soft *= 1.0 - stones;
 #ifdef NEAR_RIVERS
-        RiverHere river = river_at(wp.xz);
-        float grain = river.water ? river_grain(river.level - wp.y, river.slope) : 0.0;
         rounded = stones * smoothstep(0.0, 0.02, grain);
         if (rounded > 0.0) {
             float3 pebbles, pebble_n = n; float pebble_rough;
@@ -253,6 +272,13 @@ Surface terrain_material(float3 wp, float3 n, float view_z, uint first, bool isl
     s.albedo = lerp(s.albedo, kMossColor * lerp(0.62, 1.30, fine) * lerp(0.80, 1.20, meso), moss * 0.88); s.rough = lerp(s.rough, 0.95, moss);
     float mud = smoothstep(0.28, 0.55, over.z + (0.5 - meso) * 0.7);
     s.albedo = lerp(s.albedo, kMudColor * lerp(0.80, 1.15, meso), mud * 0.9); s.rough = lerp(s.rough, 0.72, mud); soft = max(soft, mud * 0.5);
+#ifdef NEAR_RIVERS
+    Damp damp = river_damp(wp, river, n.y);
+    // Fine ground turns to mud there; coarse ground only darkens. Algae cover stones, and leave but a film on sand.
+    s.albedo = lerp(s.albedo, kMudColor * lerp(0.85, 1.15, meso), damp.wet * smoothstep(0.10, 0.04, grain) * 0.45);
+    s.albedo = lerp(s.albedo, kSlimeColor * lerp(0.65, 1.35, fine), damp.slime * lerp(0.30, 0.85, smoothstep(0.03, 0.08, grain)));
+    b.w = max(b.w, 0.5 * damp.wet * (1.0 - b.y)); // the G-buffer pass darkens whatever is close above the water as well
+#endif
     float bare = w[3] / max(sum, 1e-4) * (1.0 - stones) * (1.0 - moss * 0.6) * (1.0 - mud);
     s.n = normalize(lerp(n, rock_n, bare));
     f1 *= 1.0 - bare * smoothstep(0.85, 0.65, n.y); f2 *= 1.0 - bare * smoothstep(0.85, 0.65, n.y); // these are seen from above and smear on a face

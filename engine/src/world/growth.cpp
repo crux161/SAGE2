@@ -32,7 +32,7 @@ constexpr std::array<Habit, kFoliageSpeciesCount> kHabit{{
     {23.5f, 0.058f, 0.24f, 0.58f},  // cedar
     {7.3f, 0.058f, 0.09f, 0.34f},   // maple
     {2.1f, 0.050f, 0.03f, 0.25f},   // shrub
-    {}}};
+    {}, {}, {}}}; // the plants of the water are not simulated
 
 float unit(std::uint32_t h) noexcept { return static_cast<float>(h >> 8) * (1.0f / 16777216.0f); }
 float lerp(float a, float b, float t) noexcept { return a + (b - a) * t; }

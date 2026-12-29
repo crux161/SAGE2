@@ -43,7 +43,7 @@ int main(int argc, char** argv) {
     void* vk = dlopen(SAGE2_VULKAN_LIBRARY, RTLD_NOW | RTLD_LOCAL);
     void* proc = vk ? dlsym(vk, "vkGetInstanceProcAddr") : nullptr;
     if (!proc) { std::fputs("FAILED: Vulkan loader\n", stderr); return 1; }
-    const Sage2GraphicsConfig gcfg{SAGE2_GRAPHICS_ABI_VERSION, sizeof gcfg, reinterpret_cast<std::uint64_t>(proc), nullptr, 0, 0};
+    const Sage2GraphicsConfig gcfg{SAGE2_GRAPHICS_ABI_VERSION, sizeof gcfg, reinterpret_cast<std::uint64_t>(proc), nullptr, 0, 1};
     ok(gfx.create(engine, &gcfg), "graphics create");
     const Sage2WorldCookDesc desc{42, 0, 0, {}};
     Sage2WorldCookResult cooked{};
@@ -171,6 +171,9 @@ int main(int argc, char** argv) {
     ok(core.entity_destroy(engine, ball), "destroy");
     check(vp.gizmo_drag_world(engine, ball, SAGE2_GIZMO_MODE_TRANSLATE, 1u, 0.5f, 0.5f, 0.6f, 0.5f, kAspect, &t) == SAGE2_ERROR_HANDLE, "a dead entity is refused");
 
+    Sage2GraphicsInfo seen{};
+    ok(gfx.info(engine, &seen), "graphics info");
+    check(seen.sync_validation && !seen.validation_errors && !seen.validation_warnings, "no Vulkan validation messages");
     ok(gfx.destroy(engine), "graphics destroy");
     ok(core.destroy(engine), "engine destroy");
     std::remove(path.c_str());

@@ -38,7 +38,7 @@ evidence rather than unchecked feature breadth.
 | LAB — SAGE·Lab workbench (runs beside M9–M11) | In progress; LAB.1 ([report](evidence/LAB.1-2026-12-25.md)), LAB.2 ([report](evidence/LAB.2-2026-12-25.md)) and LAB.3 ([report](evidence/LAB.3-2026-12-27.md)) passed on macOS arm64, 2026-12-27 | Gates LAB.1–LAB.18: standalone project format, C# metadata bridge, language server, code editor, project wizard and templates, 2D support, version control, Radicle, C# and C++ debugging, media tools, user-project build providers, virtual devices, play while editing, move timeline, practice mode, stage editor and control by outside programs |
 | [CPU render workers](#cpu-render-workers) | Planned, CPU.0–CPU.3 | Headless Vulkan rendering with VROOOM, multicore scheduling, image checks and restartable jobs |
 | [Shared multiplayer](#net--shared-multiplayer) | NET.0 and NET.1 passed locally on macOS arm64. NET.2–NET.5 planned | Optional Tubular module, deterministic simulated link, SAGE and SAGE2 bindings, local discovery, peer and dedicated play. Crunch is conditional. |
-| [QA — checks that miss less](#qa--checks-that-miss-less) | Planned, QA.1 to QA.3 | An unexpected error fails any test, small picture faults are caught, no test without a label, no editor code inside the player, one format for timings; a developer mode that collects evidence on any machine; barriers and memory proven on graphics cards of their own |
+| [QA — checks that miss less](#qa--checks-that-miss-less) | QA.3 in progress, 2 of 8 lines on the Mac; QA.1 and QA.2 planned | An unexpected error fails any test, small picture faults are caught, no test without a label, no editor code inside the player, one format for timings; a developer mode that collects evidence on any machine; barriers and memory proven on graphics cards of their own |
 | [MAC — Vulkan drivers on the Mac](#mac--vulkan-drivers-on-the-mac) | Planned, MAC.1–MAC.3 | KosmicKrisp beside MoltenVK, then as the default on Apple silicon if the evidence allows it |
 | OPT — optional modules | Not scheduled; OPT.1–OPT.2 | Portals, mirrors and 3D skyboxes; royalty-free video playback |
 
@@ -50,8 +50,8 @@ evidence rather than unchecked feature breadth.
 
 | Apple silicon | A separate graphics card | What we know of SAGE2, 2026-12-28 |
 | --- | --- | --- |
-| Metal can track resources by itself and wait where Vulkan code forgot to | A missing barrier gives wrong pictures, flicker or a lost device, often only on some cards | **One such mistake is confirmed.** When a short-lived resource takes over the memory of another, the render graph does not wait for the last use. The Mac shows nothing; synchronization validation reports a write-after-write hazard. The frames recorded for M5 to M7 reuse no memory, so it lies dormant there; later frames were not recorded |
-| | | The engine turns synchronization validation on, but the nine GPU tests with a device of their own do not. Forced on in all nine on 2026-12-28, it reported nothing: none of them has a case that would |
+| Metal can track resources by itself and wait where Vulkan code forgot to | A missing barrier gives wrong pictures, flicker or a lost device, often only on some cards | **One such mistake was found and fixed.** When a short-lived resource took over the memory of another, the render graph did not wait for the last use. The Mac showed nothing. It lay dormant: the frames that were looked at reuse no memory ([report](evidence/QA.3-SYNC-2026-12-28.md)) |
+| | | Synchronization validation is now on in every GPU test. Until 2026-12-28 it was missing in fourteen of them, and seven of those had no validation at all. Switched on, it found nothing further |
 | Processor and GPU share one memory. KosmicKrisp offers a single type of it | Video memory is separate. What lies in system memory is read over PCIe | The visibility buffer's instance, cluster and page tables are written in place by the processor and read by the GPU every frame. Free here, perhaps slow there |
 | Some 18 GB may be used as video memory | 8 to 12 GB are common, 11 GB on the RTX 2080 Ti | Nothing asks for the memory budget. The engine knows what it has allocated, not what is left |
 | One queue family | Extra queues for compute and for copying | SAGE2 opens such queues and sends nothing to them. No code hands a resource from one to another |
@@ -68,7 +68,7 @@ The rest of M9's reactive fog stays first. The items below have met their entry 
 | [M10.1](#gate-m101--crash-reporter-console-and-input-map-p1-p2) crash reporter | Early part of an M10 gate | Usable reports from every later test run |
 | [QA.1](#gate-qa1--errors-pictures-labels-and-symbols) | Test tools | Whether today's tests pass over errors that nobody looked for |
 | [QA.2](#gate-qa2--developer-mode-and-evidence-runs) | Test tools | How SAGE2 holds up in long runs, on machines and drivers that a working session does not reach |
-| [QA.3](#gate-qa3--explicit-vulkan-on-discrete-cards), first half | Correctness | Which barrier and memory mistakes the Mac has hidden so far. One is known |
+| [QA.3](#gate-qa3--explicit-vulkan-on-discrete-cards), first half | Correctness | Which barrier and memory mistakes the Mac has hidden so far. One was found and is fixed |
 | [MAC.1](#gate-mac1--either-driver) | Driver | Whether SAGE2 runs on KosmicKrisp, now that Khronos has deprecated MoltenVK |
 | [CPU.0](#cpu-render-workers) | Probe, needs a Linux host | Whether VROOOM can draw one correct SAGE2 frame. No queue is built before this passes |
 | [LAB.12](#gate-lab12--user-project-build-providers) step B0 | Probe | One build plan shared by SAGE·Lab and `sage2_cli`, with today's .NET builds unchanged |
@@ -1219,8 +1219,8 @@ Test tools, not engine features. This may run beside M9 and is worth doing early
 
 *On the Mac, before more GPU passes are added:*
 
-- [ ] A resource that takes over memory in the render graph waits for the last use of that memory, for images and for buffers. The confirmed case becomes a test that fails today.
-- [ ] Synchronization validation is on in every GPU test, and a test with a planted missing barrier proves that it is.
+- [x] A resource that takes over memory in the render graph waits for the last use of that memory, for images and for buffers. The confirmed case is a test that failed before ([report](evidence/QA.3-SYNC-2026-12-28.md)).
+- [x] Synchronization validation is on in every GPU test. Those with a device of their own prove it with a planted missing barrier ([report](evidence/QA.3-SYNC-2026-12-28.md)).
 - [ ] Barriers recorded by hand outside the graph are listed. Each moves into the graph or has a test.
 - [ ] A developer build fills reused memory with a loud pattern first, so that nothing can live off what was there before.
 - [ ] Validation on the GPU itself, for resources that shaders choose by index. It needs KosmicKrisp ([MAC.1](#gate-mac1--either-driver)).
@@ -1248,7 +1248,8 @@ Test tools, not engine features. This may run beside M9 and is worth doing early
 - [ ] `SAGE2_MAC_DRIVER` chooses MoltenVK or KosmicKrisp for a build and its tests, and the player can be started with either. MoltenVK stays the default.
 - [ ] KosmicKrisp is taken from the LunarG Vulkan SDK 1.4.370, which is installed on the development Mac. Version, source revision and hash are pinned beside MoltenVK's, and the SDK's place is a setting, never a fixed path.
 - [ ] The sampler LOD bias of ReShade effects, and every other difference, follows from what the driver offers and not from the operating system.
-- [ ] The nine GPU tests share one helper that creates the device.
+- [ ] The nine GPU tests share one helper that creates the device. They already share the one for validation.
+- [ ] A fresh build folder finds a Vulkan loader that works beside an installed SDK. On 2026-12-28 it picked `/usr/local/lib/vulkan.framework`, which SDL cannot load.
 - [ ] The Vulkan headers move to a version without `VK_KHR_portability_subset`, and SAGE2 still builds and runs on MoltenVK.
 
 **Exit:** the GPU tests have run on each driver, one after the other, and every failure on KosmicKrisp is listed with its cause.

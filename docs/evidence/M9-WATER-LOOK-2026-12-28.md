@@ -56,7 +56,7 @@ Vulkan 1.4.370 dropped the extension `VK_KHR_portability_subset`. MoltenVK still
 | --- | --- | --- |
 | Debug | 203 of 204 | `bootstrap.legacy-provenance` |
 | ASan and UBSan | 33 of 34 | the same |
-| ThreadSanitizer | still running when this was written | |
+| ThreadSanitizer | 33 of 34 | the same |
 
 - That test needs the `legacy/sage` submodule, which this checkout does not have. The sanitizer builds have no graphics: they cover the new values of the rivers, not how the water is drawn.
 - `m9.player-fields` may now take 600 s instead of 450 s; it took 376 s.

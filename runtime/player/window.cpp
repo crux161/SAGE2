@@ -76,7 +76,7 @@ int run_window(int argc, char** argv) {
             auto extensions = SDL_Vulkan_GetInstanceExtensions(&count);
             if (!extensions) throw std::runtime_error(SDL_GetError());
             session.create(reinterpret_cast<std::uint64_t>(SDL_Vulkan_GetVkGetInstanceProcAddr()),
-                           std::vector<const char*>(extensions, extensions + count), test || lookdevTest || playSelfTest || m4SelfTest || m5SelfTest || m6SelfTest || m7SelfTest);
+                           std::vector<const char*>(extensions, extensions + count), test || lookdevTest || playSelfTest || playClockTest || m4SelfTest || m5SelfTest || m6SelfTest || m7SelfTest);
             const auto instance = reinterpret_cast<VkInstance>(session.info().instance);
             auto attach = [&] {
                 if (!SDL_Vulkan_CreateSurface(window, instance, nullptr, &surface)) throw std::runtime_error(SDL_GetError());

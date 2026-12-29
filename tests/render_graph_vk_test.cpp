@@ -4,11 +4,11 @@
 //   - Real StagingRingBuffer upload -> device-local buffer -> aliased copy -> host readback
 //   - Real Vulkan hardware VkQueryPool timestamps (VK_QUERY_TYPE_TIMESTAMP)
 //   - Real VkPipelineCache creation + PipelineCacheEnvelope round-trip
-//   - Real VK_LAYER_KHRONOS_validation + Sync2 validation (0 errors, 0 warnings)
-#include "render/portability.hpp"
+//   - Memory that passes from one transient to the next waits for its last use
+//   - Real VK_LAYER_KHRONOS_validation with synchronization validation (0 errors, 0 warnings)
 #include "render/render_graph.hpp"
 #include "render/gpu_infra.hpp"
-#include "check.h"
+#include "vk_validation.hpp"
 #include <volk.h>
 #define VMA_IMPLEMENTATION
 #include <vk_mem_alloc.h>
@@ -27,22 +27,6 @@ using namespace sage2::render;
 
 namespace {
 
-std::atomic<std::uint64_t> g_val_errors{0};
-std::atomic<std::uint64_t> g_val_warnings{0};
-
-VKAPI_ATTR VkBool32 VKAPI_CALL debug_cb(VkDebugUtilsMessageSeverityFlagBitsEXT severity,
-                                        VkDebugUtilsMessageTypeFlagsEXT,
-                                        const VkDebugUtilsMessengerCallbackDataEXT* data,
-                                        void*) {
-    if (severity & VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT) {
-        g_val_errors.fetch_add(1u);
-        std::fprintf(stderr, "VK ERROR: %s\n", data && data->pMessage ? data->pMessage : "");
-    } else if ((severity & VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT) && !(data && sage2::render::only_dropped_portability(data->pMessage))) {
-        g_val_warnings.fetch_add(1u);
-        std::fprintf(stderr, "VK WARN: %s\n", data && data->pMessage ? data->pMessage : "");
-    }
-    return VK_FALSE;
-}
 
 PFN_vkGetInstanceProcAddr load_vk_proc() {
 #if defined(_WIN32)
@@ -72,40 +56,19 @@ int main() {
         return false;
     };
 
-    std::uint32_t layer_count = 0;
-    CHECK(vkEnumerateInstanceLayerProperties(&layer_count, nullptr) == VK_SUCCESS);
-    std::vector<VkLayerProperties> layers(layer_count);
-    CHECK(vkEnumerateInstanceLayerProperties(&layer_count, layers.data()) == VK_SUCCESS);
-    bool has_val = false;
-    for (const auto& l : layers) if (std::strcmp(l.layerName, "VK_LAYER_KHRONOS_validation") == 0) has_val = true;
-
     std::vector<const char*> enabled_inst_exts;
     const bool portability = has_inst_ext(VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME);
     if (portability) enabled_inst_exts.push_back(VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME);
-    const bool debug_utils = has_val && has_inst_ext(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
-    if (debug_utils) enabled_inst_exts.push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
 
     VkApplicationInfo app{VK_STRUCTURE_TYPE_APPLICATION_INFO};
     app.pApplicationName = "sage2_m5_vk_graph";
     app.apiVersion = VK_API_VERSION_1_3;
 
-    const char* val_layer = "VK_LAYER_KHRONOS_validation";
-    VkDebugUtilsMessengerCreateInfoEXT dbg{VK_STRUCTURE_TYPE_DEBUG_UTILS_MESSENGER_CREATE_INFO_EXT};
-    dbg.messageSeverity = VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT | VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT;
-    dbg.messageType = VK_DEBUG_UTILS_MESSAGE_TYPE_GENERAL_BIT_EXT | VK_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT |
-                      VK_DEBUG_UTILS_MESSAGE_TYPE_PERFORMANCE_BIT_EXT;
-    dbg.pfnUserCallback = debug_cb;
-
     VkInstanceCreateInfo ici{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
     ici.pApplicationInfo = &app;
     ici.flags = portability ? VK_INSTANCE_CREATE_ENUMERATE_PORTABILITY_BIT_KHR : 0;
-    ici.enabledExtensionCount = static_cast<std::uint32_t>(enabled_inst_exts.size());
-    ici.ppEnabledExtensionNames = enabled_inst_exts.data();
-    if (debug_utils) {
-        ici.enabledLayerCount = 1;
-        ici.ppEnabledLayerNames = &val_layer;
-        ici.pNext = &dbg;
-    }
+    sage2::test::Validation validation;
+    validation.ask(ici, enabled_inst_exts);
 
     VkInstance instance = VK_NULL_HANDLE;
     CHECK(vkCreateInstance(&ici, nullptr, &instance) == VK_SUCCESS);
@@ -113,11 +76,7 @@ int main() {
     VolkInstanceTable it{};
     volkLoadInstanceTable(&it, instance);
 
-    VkDebugUtilsMessengerEXT messenger = VK_NULL_HANDLE;
-    if (debug_utils) {
-        dbg.pNext = nullptr;
-        CHECK(it.vkCreateDebugUtilsMessengerEXT(instance, &dbg, nullptr, &messenger) == VK_SUCCESS);
-    }
+    validation.listen(instance);
 
     std::uint32_t dev_count = 0;
     CHECK(it.vkEnumeratePhysicalDevices(instance, &dev_count, nullptr) == VK_SUCCESS && dev_count > 0);
@@ -178,6 +137,7 @@ int main() {
     CHECK(it.vkCreateDevice(physical, &dci, nullptr, &device) == VK_SUCCESS);
     VolkDeviceTable d{};
     volkLoadDeviceTable(&d, device);
+    validation.prove(physical, device, family);
     VkQueue queue = VK_NULL_HANDLE;
     d.vkGetDeviceQueue(device, family, 0, &queue);
 
@@ -334,6 +294,60 @@ int main() {
         CHECK(out_bytes[i] == static_cast<std::uint8_t>((i * 37u + 13u) & 0xFFu));
     }
 
+    // 3. Memory changes hands three times, and nothing else in this graph makes the next user wait for the last one:
+    //    an image written twice, a buffer written twice, and a buffer that was only read before it is written again.
+    {
+        RenderGraph hands;
+        hands.attach_vulkan(device, &d, allocator, props.limits.timestampPeriod);
+        const GraphImageDesc picture{64, 64, 1, 1, 1, VK_FORMAT_R8G8B8A8_UNORM, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, VK_IMAGE_ASPECT_COLOR_BIT, 4};
+        const GraphBufferDesc small{kPayloadBytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT, false}, both{kPayloadBytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT, false};
+        const GraphBufferDesc sink{kPayloadBytes * 2, VK_BUFFER_USAGE_TRANSFER_DST_BIT, false};
+        struct Step { StagingSlice slice; GraphResourceId from, to; };
+        std::vector<Step> steps; steps.reserve(8);
+        const auto clear = [&](const char* name, GraphResourceId to) {
+            steps.push_back({*slice, {}, to});
+            const auto pass = hands.add_pass(name, GraphPassKind::Transfer, GraphQueueKind::Graphics, [](const GraphPassExecContext& ctx, void* ud) noexcept -> Sage2Result {
+                const VkClearColorValue black{}; const VkImageSubresourceRange all{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+                ctx.d->vkCmdClearColorImage(ctx.cmd, reinterpret_cast<VkImage>(ctx.graph->native_handle(static_cast<Step*>(ud)->to)), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &black, 1, &all);
+                return SAGE2_OK;
+            }, &steps.back());
+            CHECK(hands.use(pass, to, GraphAccess::ImageTransferDst) == SAGE2_OK);
+        };
+        const auto fill = [&](const char* name, GraphResourceId to) {
+            steps.push_back({*slice, {}, to});
+            const auto pass = hands.add_pass(name, GraphPassKind::Transfer, GraphQueueKind::Graphics, [](const GraphPassExecContext& ctx, void* ud) noexcept -> Sage2Result {
+                const auto& s = *static_cast<Step*>(ud); const VkBufferCopy cp{s.slice.offset, 0u, s.slice.size};
+                ctx.d->vkCmdCopyBuffer(ctx.cmd, s.slice.buffer, ctx.graph->vk_buffer(s.to), 1, &cp);
+                return SAGE2_OK;
+            }, &steps.back());
+            CHECK(hands.use(pass, to, GraphAccess::BufferTransferDst) == SAGE2_OK);
+        };
+        const auto first = hands.create_image("first", picture, kGraphTransient), second = hands.create_image("second", picture, kGraphTransient);
+        const auto small_a = hands.create_buffer("small_a", small, kGraphTransient), small_b = hands.create_buffer("small_b", small, kGraphTransient);
+        const auto read = hands.create_buffer("read", both, kGraphTransient), out = hands.create_buffer("out", sink, kGraphTransient), after = hands.create_buffer("after", both, kGraphTransient);
+        clear("ClearFirst", first); clear("ClearSecond", second);
+        fill("FillSmallA", small_a); fill("FillSmallB", small_b);
+        fill("FillRead", read);
+        steps.push_back({*slice, read, out});
+        const auto copy = hands.add_pass("ReadIt", GraphPassKind::Transfer, GraphQueueKind::Graphics, [](const GraphPassExecContext& ctx, void* ud) noexcept -> Sage2Result {
+            const auto& s = *static_cast<Step*>(ud); const VkBufferCopy cp{0u, 0u, s.slice.size};
+            ctx.d->vkCmdCopyBuffer(ctx.cmd, ctx.graph->vk_buffer(s.from), ctx.graph->vk_buffer(s.to), 1, &cp);
+            return SAGE2_OK;
+        }, &steps.back());
+        CHECK(hands.use(copy, read, GraphAccess::BufferTransferSrc) == SAGE2_OK && hands.use(copy, out, GraphAccess::BufferTransferDst) == SAGE2_OK);
+        fill("FillAfter", after);
+        CHECK(hands.compile(1u) == SAGE2_OK);
+        CHECK(hands.native_handle(first) == hands.native_handle(second) && hands.vk_buffer(small_a) == hands.vk_buffer(small_b) && hands.vk_buffer(read) == hands.vk_buffer(after));
+        CHECK(hands.stats().aliased_reuses == 3u);
+        CHECK(d.vkResetFences(device, 1, &fence) == VK_SUCCESS);
+        CHECK(d.vkBeginCommandBuffer(cmd, &bi) == VK_SUCCESS);
+        CHECK(hands.execute(2u, cmd, VK_NULL_HANDLE) == SAGE2_OK);
+        CHECK(d.vkEndCommandBuffer(cmd) == VK_SUCCESS);
+        CHECK(d.vkQueueSubmit2(queue, 1, &si, fence) == VK_SUCCESS);
+        CHECK(d.vkWaitForFences(device, 1, &fence, VK_TRUE, UINT64_MAX) == VK_SUCCESS);
+        hands.detach_vulkan();
+    }
+
     CHECK(staging.reclaim(1u) == 1u && staging.used_bytes() == 0u);
 
     // Deferred destruction cleanup proof.
@@ -348,10 +362,10 @@ int main() {
     d.vkDestroyCommandPool(device, pool, nullptr);
     vmaDestroyAllocator(allocator);
     d.vkDestroyDevice(device, nullptr);
-    if (messenger) it.vkDestroyDebugUtilsMessengerEXT(instance, messenger, nullptr);
+    validation.close(instance);
     it.vkDestroyInstance(instance, nullptr);
 
-    CHECK(g_val_errors.load() == 0u && g_val_warnings.load() == 0u);
+    validation.passed();
     std::printf("PASS m5.vulkan-graph-live (device=%s, aliased_reuses=%u, bytes_saved=%llu, barriers=%u, validation=0/0)\n",
                 props.deviceName, st.aliased_reuses,
                 static_cast<unsigned long long>(st.bytes_saved), st.barrier_count);

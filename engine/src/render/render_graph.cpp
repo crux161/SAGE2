@@ -769,6 +769,9 @@ Sage2Result RenderGraph::compile(std::uint64_t completed_serial) {
     for (std::size_t i = 0; i < nr; ++i) {
         cur_state[i] = resources_[i].imported ? resources_[i].initial_access : GraphAccess::Undefined;
     }
+    // The last use of each piece of memory so far. Several transients may take turns with it, and a new one starts out
+    // Undefined, which says nothing about whoever is still busy there.
+    std::vector<GraphAccess> memory_state(physical_.size(), GraphAccess::Undefined);
 
     pass_timings_.resize(np);
     for (std::uint32_t pos = 0; pos < np; ++pos) {
@@ -782,9 +785,12 @@ Sage2Result RenderGraph::compile(std::uint64_t completed_serial) {
             if (u.pass != pi) continue;
             const GraphAccess prev = cur_state[u.resource];
             const GraphAccess next = u.access;
+            const std::uint32_t slot = resources_[u.resource].imported ? kNoSlot : resources_[u.resource].physical_slot;
+            const GraphAccess handed_over = slot != kNoSlot && prev == GraphAccess::Undefined ? memory_state[slot] : GraphAccess::Undefined;
+            if (slot != kNoSlot) memory_state[slot] = next;
             const bool need_barrier = (prev != next) || is_write_access(prev) || is_write_access(next);
             if (need_barrier) {
-                barriers_.push_back(GraphBarrierDesc{pos, u.resource, prev, next});
+                barriers_.push_back(GraphBarrierDesc{pos, u.resource, prev, next, handed_over});
                 ++pt.barrier_count;
             }
             cur_state[u.resource] = next;
@@ -820,7 +826,11 @@ void RenderGraph::emit_vk_barriers(VkCommandBuffer cmd, std::span<const GraphBar
 
     for (const auto& b : batch) {
         const auto& r = resources_[b.resource_index];
-        const VkSyncState src = resolve_vk_access(b.before);
+        VkSyncState src = resolve_vk_access(b.before);
+        if (b.handed_over != GraphAccess::Undefined) { // wait for the last owner of the memory; the layout stays undefined, so its contents go
+            const VkSyncState last = resolve_vk_access(b.handed_over);
+            src.stage = last.stage; src.access = last.access;
+        }
         const VkSyncState dst = resolve_vk_access(b.after);
         if (r.kind == GraphResourceKind::Image) {
             if (!r.native_handle) continue;

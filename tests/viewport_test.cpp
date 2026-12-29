@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <dlfcn.h>
 #include <stdexcept>
+#include <string>
 
 namespace {
 void require(bool cond, const char* msg) {
@@ -46,7 +47,7 @@ int main() {
     void* proc = dlsym(vk, "vkGetInstanceProcAddr");
     require(proc != nullptr, "vkGetInstanceProcAddr");
     const Sage2GraphicsConfig gcfg{SAGE2_GRAPHICS_ABI_VERSION, sizeof(gcfg),
-        reinterpret_cast<std::uint64_t>(proc), nullptr, 0, 0};
+        reinterpret_cast<std::uint64_t>(proc), nullptr, 0, 1};
     ok(gfx.create(engine, &gcfg), "graphics create");
 
     // Spawn a sphere at origin (0, 0.55, 0) and place camera looking directly at it from (0, 0.55, 3.5).
@@ -109,6 +110,9 @@ int main() {
     require(scaled.scale.y > 1.15f && std::abs(scaled.scale.x - 1.0f) < 1e-4f,
             "scale Y must grow only Y scale");
 
+    Sage2GraphicsInfo seen{};
+    ok(gfx.info(engine, &seen), "graphics info");
+    if (!seen.sync_validation || seen.validation_errors || seen.validation_warnings) throw std::runtime_error(std::string{"Vulkan validation: "} + seen.diagnostic);
     ok(gfx.destroy(engine), "graphics destroy");
     ok(core.destroy(engine), "engine destroy");
     std::puts("PASS m3.picking-gizmo: BVH ray-picking, gizmo X/Y/Z handle priority, and Translate/Rotate/Scale 3D drag math");

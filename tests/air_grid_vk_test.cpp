@@ -2,7 +2,7 @@
 // M9 air grid on the GPU against cases that can be worked out by hand: calm air, a blast in the open, wind against
 // a house, and a body running through mist. The shaders are the game's own; only world and wind are replaced.
 #include "render/air_grid.hpp"
-#include "check.h"
+#include "vk_validation.hpp"
 #include <volk.h>
 #include <algorithm>
 #include <cstdio>
@@ -75,10 +75,14 @@ int main(int argc, char** argv) {
     for (const auto& e : have) enumerate |= std::strcmp(e.extensionName, portability) == 0;
     VkApplicationInfo app{}; app.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO; app.apiVersion = VK_API_VERSION_1_3;
     VkInstanceCreateInfo ici{}; ici.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO; ici.pApplicationInfo = &app;
-    if (enumerate) { ici.flags = VK_INSTANCE_CREATE_ENUMERATE_PORTABILITY_BIT_KHR; ici.enabledExtensionCount = 1; ici.ppEnabledExtensionNames = &portability; }
+    std::vector<const char*> extensions;
+    if (enumerate) { ici.flags = VK_INSTANCE_CREATE_ENUMERATE_PORTABILITY_BIT_KHR; extensions.push_back(portability); }
+    sage2::test::Validation validation;
+    validation.ask(ici, extensions);
     VkInstance instance{};
     VK(vkCreateInstance(&ici, nullptr, &instance));
     volkLoadInstance(instance);
+    validation.listen(instance);
     n = 0;
     VK(vkEnumeratePhysicalDevices(instance, &n, nullptr));
     CHECK(n > 0);
@@ -104,6 +108,7 @@ int main(int argc, char** argv) {
     VkDevice device{};
     VK(vkCreateDevice(gpu, &dci, nullptr, &device));
     volkLoadDevice(device);
+    validation.prove(gpu, device, family);
     VkQueue queue{};
     vkGetDeviceQueue(device, family, 0, &queue);
 
@@ -348,5 +353,8 @@ int main(int argc, char** argv) {
     vkDestroyDescriptorSetLayout(device, layout, nullptr); vkDestroySampler(device, sampler, nullptr);
     for (int i = 0; i < 3; ++i) { vkDestroyImageView(device, views[i], nullptr); vkDestroyImage(device, images[i], nullptr); vkFreeMemory(device, image_blocks[i], nullptr); }
     for (int i = 0; i < 5; ++i) { vkDestroyBuffer(device, buffers[i], nullptr); vkFreeMemory(device, blocks[i], nullptr); }
-    vkDestroyDevice(device, nullptr); vkDestroyInstance(instance, nullptr);
+    vkDestroyDevice(device, nullptr);
+    validation.close(instance);
+    vkDestroyInstance(instance, nullptr);
+    validation.passed();
 }

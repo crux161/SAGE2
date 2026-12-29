@@ -295,7 +295,7 @@ void window(const char *title, Example &app, const char *capture) {
     if (!extensions)
         throw std::runtime_error(SDL_GetError());
     s.create(reinterpret_cast<uint64_t>(SDL_Vulkan_GetVkGetInstanceProcAddr()),
-             {extensions, extensions + count}, false);
+             {extensions, extensions + count}, capture != nullptr);
     Surface surface{s, reinterpret_cast<VkInstance>(s.info().instance)};
     surface.connect(video.window);
     // The preview pass has no overlay. Use the composite pass with the smallest
@@ -391,6 +391,9 @@ void window(const char *title, Example &app, const char *capture) {
                 require(input.extent.x != 800 || input.extent.y != 450, "resize not applied");
             s.capture(capture, frame);
             checkFrame(capture, frame);
+            const auto seen = s.info();
+            require(seen.sync_validation && !seen.validation_errors && !seen.validation_warnings,
+                    "Vulkan validation messages");
             return;
         }
         if (app.controls.fps > 0)

@@ -112,6 +112,36 @@ void test_graph_two_pass_m6_culling_and_aliasing() {
     CHECK(rg.trim(1) == SAGE2_OK);
 }
 
+// A transient that takes over memory starts with nothing in it, but has to wait for whoever had the memory before.
+void test_graph_memory_changes_hands() {
+    RenderGraph rg;
+    const GraphBufferDesc scratch{65536, 0x80, false};
+    const auto rec = [](const GraphPassExecContext&, void*) noexcept -> Sage2Result { return SAGE2_OK; };
+    // Made in the opposite order of their use: who had the memory before follows from the passes.
+    const auto third = rg.create_buffer("third", scratch, kGraphTransient), second = rg.create_buffer("second", scratch, kGraphTransient), first = rg.create_buffer("first", scratch, kGraphTransient);
+    const auto kept = rg.create_buffer("kept", scratch, kGraphPersistent);
+    const auto pass = [&](const char* name, GraphResourceId id, GraphAccess access) {
+        const auto p = rg.add_pass(name, GraphPassKind::Compute, GraphQueueKind::Graphics, rec, nullptr);
+        CHECK(rg.use(p, id, access) == SAGE2_OK);
+        return p;
+    };
+    const auto start = pass("write first", first, GraphAccess::BufferStorageWrite);
+    CHECK(rg.use(start, kept, GraphAccess::BufferStorageWrite) == SAGE2_OK);
+    pass("write second", second, GraphAccess::BufferStorageWrite);
+    pass("copy second", second, GraphAccess::BufferTransferSrc);
+    pass("write third", third, GraphAccess::BufferTransferDst);
+    CHECK(rg.compile(0) == SAGE2_OK);
+    CHECK(rg.physical_slot(first) == rg.physical_slot(second) && rg.physical_slot(second) == rg.physical_slot(third) && rg.physical_slot(kept) != rg.physical_slot(first));
+    const auto b = rg.compiled_barriers();
+    std::size_t seen = 0;
+    for (const auto& x : b) {
+        const bool one = x.pass_order_index == 1, two = x.pass_order_index == 3;
+        CHECK(x.handed_over == (one ? GraphAccess::BufferStorageWrite : two ? GraphAccess::BufferTransferSrc : GraphAccess::Undefined));
+        if (one || two) { CHECK(x.before == GraphAccess::Undefined); ++seen; }
+    }
+    CHECK(seen == 2);
+}
+
 void test_graph_hazard_and_cycle_rejection() {
     // 1. Undefined read rejected.
     {
@@ -259,6 +289,7 @@ void test_gpu_infrastructure_units() {
 
 int main() {
     test_graph_two_pass_m6_culling_and_aliasing();
+    test_graph_memory_changes_hands();
     test_graph_hazard_and_cycle_rejection();
     test_gpu_infrastructure_units();
     std::puts("PASS m5.render-graph (DAG RAW/WAR/WAW, M6 two-pass LOAD+Indirect, aliasing, ping-pong bind, StagingRing, DeferredDestroy, PipelineCache, Profiler)");

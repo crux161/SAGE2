@@ -70,7 +70,7 @@ int main(int argc,char** argv) {
         Sage2Engine engine{};
         const Sage2EngineConfig config{1,sizeof(config),capacity,64,nullptr,nullptr};
         CHECK(core.create(&config,&engine)==SAGE2_OK);
-        const Sage2GraphicsConfig gc{1,sizeof(gc),reinterpret_cast<std::uint64_t>(proc),nullptr,0,0};
+        const Sage2GraphicsConfig gc{1,sizeof(gc),reinterpret_cast<std::uint64_t>(proc),nullptr,0,1};
         CHECK(graphics.create(engine,&gc)==SAGE2_OK); return engine;
     };
     const auto engine=create(128);
@@ -186,6 +186,8 @@ int main(int argc,char** argv) {
     CHECK(!lab::importBundle(scene,tiny,directory.path(),0x323400,rejected,error));
     CHECK(graphics.scene_items(tiny,nullptr,0,&count)==SAGE2_OK && count==0);
     CHECK(graphics.asset_items(tiny,nullptr,0,&count)==SAGE2_OK && count==0);
+    const auto clean=[&](Sage2Engine e) { Sage2GraphicsInfo seen{}; return graphics.info(e,&seen)==SAGE2_OK && seen.sync_validation && !seen.validation_errors && !seen.validation_warnings; };
+    CHECK(clean(tiny));
     CHECK(core.destroy(tiny)==SAGE2_OK);
     // Microscopic local triangles and genuinely empty helper primitives both
     // retain their node/material associations. Neither normalizes geometry.
@@ -201,6 +203,7 @@ int main(int argc,char** argv) {
         }
         CHECK(scene.unload(engine,reopened.root)==SAGE2_OK);
     }
+    CHECK(clean(engine));
     CHECK(core.destroy(engine)==SAGE2_OK);
 
 #ifndef Q_OS_WIN

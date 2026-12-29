@@ -171,6 +171,8 @@ struct GraphBarrierDesc {
     std::uint32_t resource_index{0};
     GraphAccess before{GraphAccess::Undefined};
     GraphAccess after{GraphAccess::Undefined};
+    // How the memory was last used in this frame, if another transient had it before. Its contents are given up, its use is waited for.
+    GraphAccess handed_over{GraphAccess::Undefined};
 };
 
 class RenderGraph;

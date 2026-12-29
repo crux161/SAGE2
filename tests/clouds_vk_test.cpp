@@ -3,10 +3,9 @@
 //   - the setting is the share of the sky covered, and at none the sky stays bit for bit the clear one
 //   - the same sky from every render origin, carried along by the wind
 //   - the shadow map and the quarter-size picture against a walk through the clouds in fine steps
-#include "render/portability.hpp"
 #include "render/clouds.hpp"
 #include "world/flora.hpp"
-#include "check.h"
+#include "vk_validation.hpp"
 #define VMA_IMPLEMENTATION
 #include <vk_mem_alloc.h>
 #include <algorithm>
@@ -31,22 +30,6 @@ using namespace sage2::render;
 
 namespace {
 
-std::atomic<std::uint64_t> g_val_errors{0};
-std::atomic<std::uint64_t> g_val_warnings{0};
-
-VKAPI_ATTR VkBool32 VKAPI_CALL debug_cb(VkDebugUtilsMessageSeverityFlagBitsEXT severity,
-                                        VkDebugUtilsMessageTypeFlagsEXT,
-                                        const VkDebugUtilsMessengerCallbackDataEXT* data,
-                                        void*) {
-    if (severity & VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT) {
-        g_val_errors.fetch_add(1u);
-        std::fprintf(stderr, "VK ERROR: %s\n", data && data->pMessage ? data->pMessage : "");
-    } else if ((severity & VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT) && !(data && sage2::render::only_dropped_portability(data->pMessage))) {
-        g_val_warnings.fetch_add(1u);
-        std::fprintf(stderr, "VK WARN: %s\n", data && data->pMessage ? data->pMessage : "");
-    }
-    return VK_FALSE;
-}
 
 PFN_vkGetInstanceProcAddr load_vk_proc() {
 #if defined(_WIN32)
@@ -86,40 +69,19 @@ int main(int argc, char** argv) {
         return false;
     };
 
-    std::uint32_t layer_count = 0;
-    CHECK(vkEnumerateInstanceLayerProperties(&layer_count, nullptr) == VK_SUCCESS);
-    std::vector<VkLayerProperties> layers(layer_count);
-    CHECK(vkEnumerateInstanceLayerProperties(&layer_count, layers.data()) == VK_SUCCESS);
-    bool has_val = false;
-    for (const auto& l : layers) if (std::strcmp(l.layerName, "VK_LAYER_KHRONOS_validation") == 0) has_val = true;
-
     std::vector<const char*> enabled_inst_exts;
     const bool portability = has_inst_ext(VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME);
     if (portability) enabled_inst_exts.push_back(VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME);
-    const bool debug_utils = has_val && has_inst_ext(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
-    if (debug_utils) enabled_inst_exts.push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
 
     VkApplicationInfo app{VK_STRUCTURE_TYPE_APPLICATION_INFO};
     app.pApplicationName = "sage2_clouds_test";
     app.apiVersion = VK_API_VERSION_1_3;
 
-    const char* val_layer = "VK_LAYER_KHRONOS_validation";
-    VkDebugUtilsMessengerCreateInfoEXT dbg{VK_STRUCTURE_TYPE_DEBUG_UTILS_MESSENGER_CREATE_INFO_EXT};
-    dbg.messageSeverity = VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT | VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT;
-    dbg.messageType = VK_DEBUG_UTILS_MESSAGE_TYPE_GENERAL_BIT_EXT | VK_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT |
-                      VK_DEBUG_UTILS_MESSAGE_TYPE_PERFORMANCE_BIT_EXT;
-    dbg.pfnUserCallback = debug_cb;
-
     VkInstanceCreateInfo ici{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
     ici.pApplicationInfo = &app;
     ici.flags = portability ? VK_INSTANCE_CREATE_ENUMERATE_PORTABILITY_BIT_KHR : 0;
-    ici.enabledExtensionCount = static_cast<std::uint32_t>(enabled_inst_exts.size());
-    ici.ppEnabledExtensionNames = enabled_inst_exts.data();
-    if (debug_utils) {
-        ici.enabledLayerCount = 1;
-        ici.ppEnabledLayerNames = &val_layer;
-        ici.pNext = &dbg;
-    }
+    sage2::test::Validation validation;
+    validation.ask(ici, enabled_inst_exts);
 
     VkInstance instance = VK_NULL_HANDLE;
     CHECK(vkCreateInstance(&ici, nullptr, &instance) == VK_SUCCESS);
@@ -127,11 +89,7 @@ int main(int argc, char** argv) {
     VolkInstanceTable it{};
     volkLoadInstanceTable(&it, instance);
 
-    VkDebugUtilsMessengerEXT messenger = VK_NULL_HANDLE;
-    if (debug_utils) {
-        dbg.pNext = nullptr;
-        CHECK(it.vkCreateDebugUtilsMessengerEXT(instance, &dbg, nullptr, &messenger) == VK_SUCCESS);
-    }
+    validation.listen(instance);
 
     std::uint32_t dev_count = 0;
     CHECK(it.vkEnumeratePhysicalDevices(instance, &dev_count, nullptr) == VK_SUCCESS && dev_count > 0);
@@ -195,6 +153,7 @@ int main(int argc, char** argv) {
     CHECK(it.vkCreateDevice(physical, &dci, nullptr, &device) == VK_SUCCESS);
     VolkDeviceTable d{};
     volkLoadDeviceTable(&d, device);
+    validation.prove(physical, device, family);
     VkQueue queue = VK_NULL_HANDLE;
     d.vkGetDeviceQueue(device, family, 0, &queue);
 
@@ -468,9 +427,8 @@ int main(int argc, char** argv) {
     d.vkDestroyFence(device, fence, nullptr); d.vkDestroyCommandPool(device, pool, nullptr);
     vmaDestroyAllocator(allocator);
     d.vkDestroyDevice(device, nullptr);
-    if (messenger) it.vkDestroyDebugUtilsMessengerEXT(instance, messenger, nullptr);
+    validation.close(instance);
     it.vkDestroyInstance(instance, nullptr);
-    std::printf("validation %s: %llu errors, %llu warnings\n", debug_utils ? "on" : "off", static_cast<unsigned long long>(g_val_errors.load()), static_cast<unsigned long long>(g_val_warnings.load()));
-    CHECK(g_val_errors.load() == 0 && g_val_warnings.load() == 0);
+    validation.passed();
     return 0;
 }

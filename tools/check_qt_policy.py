@@ -39,6 +39,9 @@ else:
  imports=subprocess.check_output(['dumpbin','/dependents',str(a.program)],text=True)
  modules=set(re.findall(r'Qt6([A-Za-z0-9]+)\.dll',imports));assert modules=={'Core','Gui','Widgets'},modules
 assert not re.search(r'(?i)(?:Blender|libpython|Python\.framework|bpy\.)',imports),'Blender/Python linked into editor'
+assert not re.search(r'(?i)qscintilla|QsciScintilla', imports), 'QScintilla linked into editor'
+if platform.system() == 'Darwin':
+ assert not re.search(r'(?i)qscintilla|QsciScintilla', symbols), 'QScintilla imports in editor'
 # Test the same production CMake guard against static, interface and shared mock targets.
 with tempfile.TemporaryDirectory(prefix='sage2-qt-policy-') as directory:
  root=Path(directory)
@@ -49,5 +52,14 @@ with tempfile.TemporaryDirectory(prefix='sage2-qt-policy-') as directory:
   r=subprocess.run(['cmake','-S',str(src),'-B',str(src/'build')],capture_output=True,text=True)
   assert (r.returncode==0)==(kind=='SHARED'),r.stdout+r.stderr
   if kind!='SHARED':assert 'requires shared Qt6::Widgets' in r.stderr
+ fixture = root/'planted-qscintilla'
+ (fixture/'include/Qsci').mkdir(parents=True)
+ (fixture/'include/Qsci/qsciscintilla.h').write_text('// planted QScintilla header\n')
+ (fixture/'CMakeLists.txt').write_text(
+     f'cmake_minimum_required(VERSION 3.25)\nproject(QtPolicy NONE)\n'
+     f'include("{a.source.resolve()}/cmake/Sage2QtPolicy.cmake")\n'
+     f'sage2_reject_qscintilla("${{CMAKE_CURRENT_SOURCE_DIR}}/include")\n')
+ result = subprocess.run(['cmake', '-S', str(fixture), '-B', str(fixture/'build')], capture_output=True, text=True)
+ assert result.returncode != 0 and 'refuses QScintilla' in result.stderr, result.stdout + result.stderr
 print('PASS actual shared Qt Core/Gui/Widgets linkage, public C11 engine imports and static/interface Qt rejection')
 print(imports)

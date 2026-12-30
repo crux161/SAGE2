@@ -2,24 +2,37 @@
 find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets)
 include("${PROJECT_SOURCE_DIR}/cmake/Sage2QtPolicy.cmake")
 sage2_require_shared_qt()
+get_target_property(lab_qt_include_dirs Qt6::Widgets INTERFACE_INCLUDE_DIRECTORIES)
+sage2_reject_qscintilla(${lab_qt_include_dirs})
+include(code/Scintilla.cmake)
 add_library(sagelab_import STATIC process_plugin.cpp scene_import.cpp)
 target_include_directories(sagelab_import PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}" "${PROJECT_SOURCE_DIR}/include")
 target_link_libraries(sagelab_import PUBLIC Qt6::Core)
-# Tools in processes of their own. Not part of the SAGE·Lab program until its code editor uses them (LAB.4).
+# Tools in processes of their own. The transport is also used by the debugger client.
 add_library(sagelab_rpc STATIC rpc/json_rpc.cpp)
 target_include_directories(sagelab_rpc PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/rpc")
 target_link_libraries(sagelab_rpc PUBLIC Qt6::Core)
 add_library(sagelab_lsp STATIC lsp/lsp_client.cpp)
 target_include_directories(sagelab_lsp PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/lsp")
 target_link_libraries(sagelab_lsp PUBLIC sagelab_rpc)
+set(SAGE2_LSP_ROOT "${PROJECT_SOURCE_DIR}/.cache/lsp" CACHE PATH "Language server installed by tools/install_lsp.py")
 add_library(sagelab_startup OBJECT startup.cpp)
 target_link_libraries(sagelab_startup PUBLIC Qt6::Widgets)
 target_include_directories(sagelab_startup PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_compile_definitions(sagelab_startup PRIVATE SAGELAB_VERSION="${PROJECT_VERSION}")
 qt_add_resources(sagelab_startup splash PREFIX "/startup" BASE "${PROJECT_SOURCE_DIR}/resources/images"
     FILES "${PROJECT_SOURCE_DIR}/resources/images/SAGE-Lab-Splash.png")
-add_executable(sagelab MACOSX_BUNDLE main.cpp theme.cpp icons.cpp widgets.cpp panels.cpp world_map.cpp world_panel.cpp fx_panel.cpp project_session.cpp)
-target_link_libraries(sagelab PRIVATE sagelab_import sagelab_startup)
+set(lab_vendor "${PROJECT_SOURCE_DIR}/vendor")
+qt_add_resources(sagelab_startup lab_fonts PREFIX "/lab-fonts" BASE "${lab_vendor}" FILES
+    "${lab_vendor}/Inter/docs/font-files/InterVariable.ttf" "${lab_vendor}/Inter/LICENSE.txt"
+    "${lab_vendor}/NotoSansJP/NotoSansJP-VF.otf" "${lab_vendor}/NotoSansJP/LICENSE"
+    "${lab_vendor}/MapleMono/MapleMono-Regular.ttf" "${lab_vendor}/MapleMono/LICENSE.txt"
+    "${lab_vendor}/Newsreader/Newsreader.ttf" "${lab_vendor}/Newsreader/OFL.txt"
+    "${lab_vendor}/Gruppo/Gruppo-Regular.ttf" "${lab_vendor}/Gruppo/OFL.txt"
+    "${lab_vendor}/Lucide/font/lucide.ttf" "${lab_vendor}/Lucide/LICENSE"
+    "${lab_vendor}/scintilla/License.txt" "${lab_vendor}/lexilla/License.txt")
+add_executable(sagelab MACOSX_BUNDLE main.cpp theme.cpp icons.cpp widgets.cpp panels.cpp world_map.cpp world_panel.cpp fx_panel.cpp project_session.cpp code/code_panel.cpp code/source_editor.cpp)
+target_link_libraries(sagelab PRIVATE sagelab_import sagelab_startup sagelab_lsp sagelab_scintilla)
 set(SAGE2_SALTIMBOCCA_MANIFEST "${PROJECT_SOURCE_DIR}/../saltimbocca/bridge/plugin.json" CACHE FILEPATH "Local Saltimbocca process manifest")
 target_compile_definitions(sagelab PRIVATE SAGE2_SALTIMBOCCA_MANIFEST="${SAGE2_SALTIMBOCCA_MANIFEST}")
 target_link_libraries(sagelab PRIVATE SAGE2::Engine SAGE2::AssetDb SAGE2::Project Qt6::Core Qt6::Gui Qt6::Widgets Vulkan::Headers)
@@ -27,6 +40,7 @@ if(APPLE)
     target_link_libraries(sagelab PRIVATE "-framework CoreFoundation")
 endif()
 target_compile_definitions(sagelab PRIVATE
+    SAGELAB_LSP_MANIFEST="${SAGE2_LSP_ROOT}/server.json"
     SAGE2_VULKAN_LIBRARY="${SAGE2_VULKAN_LIBRARY}"
     SAGE2_SOURCE_DIR="${PROJECT_SOURCE_DIR}"
 )
@@ -72,6 +86,11 @@ if(BUILD_TESTING)
 endif()
 
 if(BUILD_TESTING AND SAGE2_BUILD_SCRIPTING)
+    add_executable(sagelab_code_test "${PROJECT_SOURCE_DIR}/tests/sagelab_code_test.cpp"
+        code/code_panel.cpp code/source_editor.cpp project_session.cpp theme.cpp icons.cpp)
+    target_link_libraries(sagelab_code_test PRIVATE sagelab_startup sagelab_lsp sagelab_scintilla SAGE2::Project)
+    add_test(NAME lab.code-widgets COMMAND sagelab_code_test "$<TARGET_FILE:sage2_cli>" "${SAGE2_SDK_DIR}")
+    set_tests_properties(lab.code-widgets PROPERTIES LABELS lab ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 45)
     add_test(NAME lab.editor-project COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tools/check_project_editor.py"
         --source "${PROJECT_SOURCE_DIR}" --program "$<TARGET_FILE:sagelab>" --cli "$<TARGET_FILE:sage2_cli>"
         --sdk "${SAGE2_SDK_DIR}" --output "${PROJECT_BINARY_DIR}/captures/lab-project")
@@ -94,12 +113,15 @@ if(BUILD_TESTING)
     add_executable(language_server_test "${PROJECT_SOURCE_DIR}/tests/language_server_test.cpp")
     target_link_libraries(language_server_test PRIVATE sagelab_lsp SAGE2::Project)
     # The LAB.3 exit check, with the real server.
-    set(SAGE2_LSP_ROOT "${PROJECT_SOURCE_DIR}/.cache/lsp" CACHE PATH "Language server installed by tools/install_lsp.py")
     if(TARGET sage2_sdk AND EXISTS "${SAGE2_LSP_ROOT}/server.json")
         add_test(NAME lab.language-server COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tools/check_language_server.py"
             --program "$<TARGET_FILE:language_server_test>" --server "${SAGE2_LSP_ROOT}/server.json" --cli "$<TARGET_FILE:sage2_cli>"
             --sdk "${SAGE2_SDK_DIR}" --dotnet-root "${SAGE2_DOTNET_ROOT}" --cache "${PROJECT_SOURCE_DIR}/.cache/nuget/packages")
         set_tests_properties(lab.language-server PROPERTIES LABELS lab TIMEOUT 180)
+        add_test(NAME lab.editor-code COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tools/check_project_editor.py"
+            --code --source "${PROJECT_SOURCE_DIR}" --program "$<TARGET_FILE:sagelab>" --cli "$<TARGET_FILE:sage2_cli>"
+            --sdk "${SAGE2_SDK_DIR}" --output "${PROJECT_BINARY_DIR}/captures/lab-code")
+        set_tests_properties(lab.editor-code PROPERTIES LABELS lab ENVIRONMENT "${SAGE2_WINDOW_ENV}" TIMEOUT 180 RUN_SERIAL TRUE)
     else()
         message(STATUS "lab.language-server is not registered: it needs managed code and tools/install_lsp.py")
     endif()

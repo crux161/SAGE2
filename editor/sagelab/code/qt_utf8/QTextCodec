@@ -1,0 +1,25 @@
+// SPDX-License-Identifier: MPL-2.0
+#pragma once
+
+#include <QString>
+
+// The upstream Qt widget uses the Qt 5 codec API. Lab documents are always
+// UTF-8. Latin-1 covers the widget's default state before a document is opened.
+class QTextCodec {
+public:
+    static QTextCodec* codecForName(QByteArrayView name) {
+        static QTextCodec utf8{true};
+        static QTextCodec latin1{false};
+        return name == "UTF-8" ? &utf8 : &latin1;
+    }
+
+    QString toUnicode(const char* bytes, qsizetype size = -1) const {
+        return utf8_ ? QString::fromUtf8(bytes, size) : QString::fromLatin1(bytes, size);
+    }
+    QByteArray fromUnicode(const QString& text) const { return utf8_ ? text.toUtf8() : text.toLatin1(); }
+    bool canEncode(const QString& text) const { return utf8_ || QString::fromLatin1(text.toLatin1()) == text; }
+
+private:
+    explicit QTextCodec(bool utf8) : utf8_{utf8} {}
+    bool utf8_;
+};

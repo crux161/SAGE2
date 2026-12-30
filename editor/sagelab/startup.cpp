@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 #include "startup.hpp"
+#include "theme.hpp"
 #include <QApplication>
 #include <QCheckBox>
 #include <QDialog>
@@ -101,6 +102,7 @@ void StartupSplash::paintEvent(QPaintEvent*) {
     // The wordmark is part of the 16:9 Bloodshot still. Keep the metadata
     // within its column, even on devices with long driver-supplied names.
     auto type = font();
+    if (!theme::splashFont().isEmpty()) type.setFamily(theme::splashFont());
     type.setPixelSize(15);
     type.setWeight(QFont::Medium);
     p.setFont(type);

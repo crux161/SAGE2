@@ -6,8 +6,53 @@
 #if defined(Q_OS_UNIX)
 #include <csignal>
 #endif
+#if defined(Q_OS_WIN)
+#include <qt_windows.h>
+#include <cstdint>
+#include <vector>
+#endif
 
 namespace lab {
+#if defined(Q_OS_WIN)
+struct JsonRpcStdioTransport::ProcessJob {
+    HANDLE job{};
+    std::vector<std::uintptr_t> attributeStorage;
+    LPPROC_THREAD_ATTRIBUTE_LIST attributes{};
+    STARTUPINFOEXW startup{};
+
+    ~ProcessJob() {
+        if (attributes) DeleteProcThreadAttributeList(attributes);
+        if (job) CloseHandle(job);
+    }
+
+    bool prepare() {
+        job = CreateJobObjectW(nullptr, nullptr);
+        if (!job) return false;
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
+        limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        if (!SetInformationJobObject(job, JobObjectExtendedLimitInformation, &limits, sizeof(limits))) return false;
+
+        SIZE_T bytes{};
+        InitializeProcThreadAttributeList(nullptr, 1, 0, &bytes);
+        if (!bytes) return false;
+        attributeStorage.resize((bytes + sizeof(std::uintptr_t) - 1) / sizeof(std::uintptr_t));
+        auto* list = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(attributeStorage.data());
+        if (!InitializeProcThreadAttributeList(list, 1, 0, &bytes)) return false;
+        attributes = list;
+        // Assign at creation so the server cannot spawn a helper before being put in the job.
+        return UpdateProcThreadAttribute(attributes, 0, PROC_THREAD_ATTRIBUTE_JOB_LIST, &job, sizeof(job), nullptr, nullptr);
+    }
+
+    void configure(QProcess::CreateProcessArguments* args) {
+        startup.StartupInfo = *args->startupInfo;
+        startup.StartupInfo.cb = sizeof(startup);
+        startup.lpAttributeList = attributes;
+        args->startupInfo = &startup.StartupInfo;
+        args->flags |= EXTENDED_STARTUPINFO_PRESENT;
+    }
+};
+#endif
+
 std::optional<QByteArray> FrameReader::fail(const char* reason) {
     error_ = QString::fromLatin1(reason);
     buffer_.clear();
@@ -53,6 +98,9 @@ QByteArray FrameReader::frame(const QByteArray& body) { return "Content-Length: 
 
 JsonRpcStdioTransport::JsonRpcStdioTransport(Dialect dialect, QObject* parent) : QObject(parent), dialect_{dialect} {
     process_.setProcessChannelMode(QProcess::SeparateChannels);
+#if defined(Q_OS_WIN)
+    process_.setCreateProcessArgumentsModifier([this](auto* args) { job_->configure(args); });
+#endif
 #if defined(Q_OS_UNIX) && QT_VERSION >= QT_VERSION_CHECK(6, 7, 0)
     // A group of its own, so that whatever the tool starts can be ended with it.
     process_.setUnixProcessParameters(QProcess::UnixProcessFlag::CreateNewSession);
@@ -102,6 +150,13 @@ void JsonRpcStdioTransport::launch() {
     ++generation_;
     change(State::Starting);
     if (state_ != State::Starting) return; // the listener stopped it
+#if defined(Q_OS_WIN)
+    job_ = std::make_unique<ProcessJob>();
+    if (!job_->prepare()) {
+        ended(QString("Cannot contain the tool in a Windows job (error %1)").arg(GetLastError()));
+        return;
+    }
+#endif
     process_.setWorkingDirectory(command_.directory);
     process_.setProcessEnvironment(command_.environment.isEmpty() ? QProcessEnvironment::systemEnvironment() : command_.environment);
     process_.start(command_.program, command_.arguments, QIODevice::ReadWrite);
@@ -117,6 +172,9 @@ void JsonRpcStdioTransport::stop(int milliseconds) {
     deadline_.start(milliseconds);
 }
 void JsonRpcStdioTransport::killAll() {
+#if defined(Q_OS_WIN)
+    job_.reset();
+#endif
 #if defined(Q_OS_UNIX) && QT_VERSION >= QT_VERSION_CHECK(6, 7, 0)
     if (group_ > 0) ::kill(static_cast<pid_t>(-group_), SIGKILL);
 #endif

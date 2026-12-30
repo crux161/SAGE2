@@ -1,276 +1,81 @@
 // SPDX-License-Identifier: MPL-2.0
 #include "icons.hpp"
 #include "theme.hpp"
+#include <QFontDatabase>
+#include <QFontMetrics>
 #include <QLinearGradient>
 #include <QPainter>
 #include <QPainterPath>
 #include <QRadialGradient>
 #include <algorithm>
-#include <array>
 #include <cmath>
-#include <initializer_list>
 #include <utility>
 
 namespace lab {
 namespace {
-// Every glyph is drawn into a 16x16 design grid with a 1.4px stroke.
-void arrowHead(QPainter& p, QPointF tip, qreal angleDeg, qreal len = 3.2) {
-    const qreal a = qDegreesToRadians(angleDeg);
-    const QPointF l = tip - QPointF(std::cos(a - 0.6) * len, std::sin(a - 0.6) * len);
-    const QPointF r = tip - QPointF(std::cos(a + 0.6) * len, std::sin(a + 0.6) * len);
-    p.drawPolyline(QPolygonF{l, tip, r});
+// Codepoints from the pinned Lucide font's CSS.
+char16_t codepoint(Glyph glyph) {
+    switch (glyph) {
+    case Glyph::Scene: return 0xe2d0; // boxes
+    case Glyph::Entity: return 0xe061; // box
+    case Glyph::Mesh: return 0xe192; // triangle
+    case Glyph::Material: return 0xe076; // circle
+    case Glyph::Texture: return 0xe0f6; // image
+    case Glyph::Shader: return 0xe093; // code
+    case Glyph::Search: return 0xe151; // search
+    case Glyph::Plus: return 0xe13d; // plus
+    case Glyph::Duplicate: return 0xe3fd; // copy-plus
+    case Glyph::Trash: return 0xe18e; // trash-2
+    case Glyph::Refresh: return 0xe145; // refresh-cw
+    case Glyph::Capture: return 0xe064; // camera
+    case Glyph::Select: return 0xe1c3; // mouse-pointer-2
+    case Glyph::Move: return 0xe121; // move
+    case Glyph::Rotate: return 0xe2ea; // rotate-3d
+    case Glyph::Scale: return 0xe2ec; // scaling
+    case Glyph::Brush: return 0xe2e7; // paintbrush
+    case Glyph::Grid: return 0xe0e9; // grid-3x3
+    case Glyph::List: return 0xe106; // list
+    case Glyph::Undo: return 0xe2a1; // undo-2
+    case Glyph::Redo: return 0xe2a0; // redo-2
+    case Glyph::Reset: return 0xe148; // rotate-ccw
+    case Glyph::Copy: return 0xe09e; // copy
+    case Glyph::Clear: return 0xe28f; // eraser
+    case Glyph::Info: return 0xe0f9; // info
+    case Glyph::Warning: return 0xe193; // triangle-alert
+    case Glyph::Error: return 0xe127; // octagon-alert
+    case Glyph::Layout: return 0xe1c1; // layout-dashboard
+    case Glyph::LookDev: return 0xe040; // aperture
+    case Glyph::Sculpt: return 0xe4b3; // shapes
+    case Glyph::Gpu: return 0xe0a9; // cpu
+    case Glyph::Float: return 0xe438; // panel-top-open
+    case Glyph::Close: return 0xe1b2; // x
+    case Glyph::Check: return 0xe06c; // check
+    case Glyph::Symmetry: return 0xe35e; // flip-horizontal-2
+    case Glyph::Stats: return 0xe038; // activity
+    case Glyph::Frame: return 0xe257; // scan
+    case Glyph::Folder: return 0xe0d7; // folder
+    case Glyph::Link: return 0xe102; // link
+    case Glyph::More: return 0xe0b6; // ellipsis
+    case Glyph::World: return 0xe0e8; // globe
+    case Glyph::Raise: return 0xe231; // mountain
+    case Glyph::Flatten: return 0xe278; // align-vertical-justify-end
+    case Glyph::ClearFoliage: return 0xe2de; // leaf
+    case Glyph::AddFoliage: return 0xe2f5; // trees
+    case Glyph::PaintBiome: return 0xe2d4; // flower-2
+    case Glyph::Focus: return 0xe29e; // focus
+    }
+    return 0;
 }
 
-void draw(QPainter& p, Glyph g, const QColor& c) {
-    QPen pen(c, 1.4, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
-    p.setPen(pen);
-    p.setBrush(Qt::NoBrush);
-    switch (g) {
-    case Glyph::Scene:
-        p.drawEllipse(QRectF(2, 2, 12, 12));
-        p.drawEllipse(QRectF(5.2, 2, 5.6, 12));
-        p.drawLine(QPointF(2.4, 8), QPointF(13.6, 8));
-        break;
-    case Glyph::Entity: {
-        const QPolygonF hex{{8, 1.8}, {13.6, 4.9}, {13.6, 11.1}, {8, 14.2}, {2.4, 11.1}, {2.4, 4.9}};
-        p.drawPolygon(hex);
-        p.drawPolyline(QPolygonF{{2.6, 5}, {8, 8}, {13.4, 5}});
-        p.drawLine(QPointF(8, 8), QPointF(8, 14));
-        break;
-    }
-    case Glyph::Mesh:
-        p.drawPolygon(QPolygonF{{8, 2.4}, {13.8, 13}, {2.2, 13}});
-        p.drawLine(QPointF(8, 2.4), QPointF(8, 13));
-        p.setBrush(c);
-        for (QPointF v : {QPointF(8, 2.4), QPointF(13.8, 13), QPointF(2.2, 13)}) p.drawEllipse(v, 1.3, 1.3);
-        break;
-    case Glyph::Material: {
-        QRadialGradient grad(QPointF(6, 6), 8);
-        grad.setColorAt(0, c.lighter(160));
-        grad.setColorAt(1, c.darker(170));
-        p.setBrush(grad);
-        p.drawEllipse(QRectF(2, 2, 12, 12));
-        break;
-    }
-    case Glyph::Texture:
-        p.drawRoundedRect(QRectF(2, 2, 12, 12), 2, 2);
-        p.setPen(Qt::NoPen);
-        p.setBrush(c);
-        p.drawRect(QRectF(2.5, 2.5, 5.5, 5.5));
-        p.drawRect(QRectF(8, 8, 5.5, 5.5));
-        break;
-    case Glyph::Shader:
-        p.drawPolyline(QPolygonF{{5.2, 4}, {1.8, 8}, {5.2, 12}});
-        p.drawPolyline(QPolygonF{{10.8, 4}, {14.2, 8}, {10.8, 12}});
-        p.drawLine(QPointF(9.2, 3), QPointF(6.8, 13));
-        break;
-    case Glyph::Search:
-        p.drawEllipse(QRectF(2.2, 2.2, 8.4, 8.4));
-        p.drawLine(QPointF(9.4, 9.4), QPointF(13.6, 13.6));
-        break;
-    case Glyph::Plus:
-        p.drawLine(QPointF(8, 3), QPointF(8, 13));
-        p.drawLine(QPointF(3, 8), QPointF(13, 8));
-        break;
-    case Glyph::Duplicate:
-    case Glyph::Copy:
-        p.drawRoundedRect(QRectF(5.5, 5.5, 8.5, 8.5), 1.6, 1.6);
-        p.drawPolyline(QPolygonF{{3.5, 10.5}, {2, 10.5}, {2, 2}, {10.5, 2}, {10.5, 3.5}});
-        break;
-    case Glyph::Trash:
-        p.drawLine(QPointF(2.5, 4), QPointF(13.5, 4));
-        p.drawPolyline(QPolygonF{{6, 4}, {6, 2.2}, {10, 2.2}, {10, 4}});
-        p.drawPolyline(QPolygonF{{4, 4}, {4.8, 14}, {11.2, 14}, {12, 4}});
-        p.drawLine(QPointF(6.8, 6.8), QPointF(6.8, 11.4));
-        p.drawLine(QPointF(9.2, 6.8), QPointF(9.2, 11.4));
-        break;
-    case Glyph::Refresh:
-        p.drawArc(QRectF(2.5, 2.5, 11, 11), 60 * 16, 290 * 16);
-        arrowHead(p, QPointF(11.6, 3.4), -20);
-        break;
-    case Glyph::Reset:
-    case Glyph::Undo:
-        p.drawArc(QRectF(3, 4, 10, 9), 90 * 16, -230 * 16);
-        p.drawPolyline(QPolygonF{{2.4, 2.6}, {2.4, 6.8}, {6.6, 6.8}});
-        break;
-    case Glyph::Redo:
-        p.drawArc(QRectF(3, 4, 10, 9), 90 * 16, 230 * 16);
-        p.drawPolyline(QPolygonF{{13.6, 2.6}, {13.6, 6.8}, {9.4, 6.8}});
-        break;
-    case Glyph::Capture:
-        p.drawRoundedRect(QRectF(1.8, 4.2, 12.4, 9.2), 2, 2);
-        p.drawPolyline(QPolygonF{{5.2, 4.2}, {6.4, 2.4}, {9.6, 2.4}, {10.8, 4.2}});
-        p.drawEllipse(QPointF(8, 8.8), 2.6, 2.6);
-        break;
-    case Glyph::Select: {
-        p.setBrush(c);
-        p.drawPolygon(QPolygonF{{3.5, 2}, {12, 9.2}, {8.2, 9.6}, {10.4, 14}, {8.6, 14.6}, {6.6, 10.4}, {3.5, 13}});
-        break;
-    }
-    case Glyph::Move:
-        p.drawLine(QPointF(8, 1.8), QPointF(8, 14.2));
-        p.drawLine(QPointF(1.8, 8), QPointF(14.2, 8));
-        arrowHead(p, QPointF(8, 1.8), -90, 2.8);
-        arrowHead(p, QPointF(8, 14.2), 90, 2.8);
-        arrowHead(p, QPointF(1.8, 8), 180, 2.8);
-        arrowHead(p, QPointF(14.2, 8), 0, 2.8);
-        break;
-    case Glyph::Rotate:
-        p.drawArc(QRectF(2.2, 2.2, 11.6, 11.6), 100 * 16, 300 * 16);
-        arrowHead(p, QPointF(6.6, 2.4), 200, 3);
-        p.setBrush(c);
-        p.drawEllipse(QPointF(8, 8), 1.2, 1.2);
-        break;
-    case Glyph::Scale:
-        p.drawRect(QRectF(2, 7, 7, 7));
-        p.drawLine(QPointF(7, 9), QPointF(14, 2));
-        p.drawPolyline(QPolygonF{{9.6, 2}, {14, 2}, {14, 6.4}});
-        break;
-    case Glyph::Brush:
-        p.drawLine(QPointF(14, 2), QPointF(7.6, 8.4));
-        p.setBrush(c);
-        p.drawPath([] { QPainterPath path; path.moveTo(7.8, 7.4); path.cubicTo(4, 7.2, 4.6, 11.8, 2, 14); path.cubicTo(6.4, 14, 9.6, 12.4, 8.8, 8.4); path.closeSubpath(); return path; }());
-        break;
-    case Glyph::Grid:
-        for (qreal x : {2.0, 9.0}) for (qreal y : {2.0, 9.0}) p.drawRoundedRect(QRectF(x, y, 5, 5), 1, 1);
-        break;
-    case Glyph::List:
-        for (qreal y : {3.5, 8.0, 12.5}) { p.drawPoint(QPointF(2.6, y)); p.drawLine(QPointF(5.6, y), QPointF(13.6, y)); }
-        break;
-    case Glyph::Clear:
-        p.drawEllipse(QRectF(2.2, 2.2, 11.6, 11.6));
-        p.drawLine(QPointF(4, 12), QPointF(12, 4));
-        break;
-    case Glyph::Info:
-        p.drawEllipse(QRectF(1.8, 1.8, 12.4, 12.4));
-        p.drawLine(QPointF(8, 7.2), QPointF(8, 11.4));
-        p.drawPoint(QPointF(8, 4.8));
-        break;
-    case Glyph::Warning:
-        p.drawPolygon(QPolygonF{{8, 1.8}, {14.6, 13.6}, {1.4, 13.6}});
-        p.drawLine(QPointF(8, 6), QPointF(8, 9.6));
-        p.drawPoint(QPointF(8, 11.8));
-        break;
-    case Glyph::Error:
-        p.drawEllipse(QRectF(1.8, 1.8, 12.4, 12.4));
-        p.drawLine(QPointF(5.6, 5.6), QPointF(10.4, 10.4));
-        p.drawLine(QPointF(10.4, 5.6), QPointF(5.6, 10.4));
-        break;
-    case Glyph::Layout:
-        p.drawRoundedRect(QRectF(1.8, 2.4, 12.4, 11.2), 1.6, 1.6);
-        p.drawLine(QPointF(5.6, 2.4), QPointF(5.6, 13.6));
-        p.drawLine(QPointF(5.6, 10), QPointF(14.2, 10));
-        break;
-    case Glyph::LookDev: {
-        p.drawEllipse(QRectF(2, 2, 12, 12));
-        QPainterPath shade;
-        shade.moveTo(8, 2);
-        shade.arcTo(QRectF(2, 2, 12, 12), 90, -180);
-        shade.arcTo(QRectF(5, 2, 6, 12), -90, 180);
-        p.setBrush(c);
-        p.drawPath(shade);
-        break;
-    }
-    case Glyph::Sculpt: {
-        QPainterPath blob;
-        blob.moveTo(2, 12.6);
-        blob.cubicTo(1.6, 6.6, 6.4, 3, 9.2, 5.2);
-        blob.cubicTo(12, 7.4, 14.6, 8, 14, 12.6);
-        blob.closeSubpath();
-        p.drawPath(blob);
-        p.drawLine(QPointF(10.6, 1.6), QPointF(7.6, 7.4));
-        break;
-    }
-    case Glyph::Gpu:
-        p.drawRoundedRect(QRectF(3.5, 3.5, 9, 9), 1.5, 1.5);
-        p.drawRect(QRectF(6.2, 6.2, 3.6, 3.6));
-        for (qreal t : {6.0, 10.0}) {
-            p.drawLine(QPointF(t, 1.4), QPointF(t, 3.5)); p.drawLine(QPointF(t, 12.5), QPointF(t, 14.6));
-            p.drawLine(QPointF(1.4, t), QPointF(3.5, t)); p.drawLine(QPointF(12.5, t), QPointF(14.6, t));
-        }
-        break;
-    case Glyph::Float:
-        p.drawRoundedRect(QRectF(2, 5, 9, 9), 1.4, 1.4);
-        p.drawPolyline(QPolygonF{{5, 2}, {14, 2}, {14, 11}});
-        break;
-    case Glyph::Close:
-        p.drawLine(QPointF(4, 4), QPointF(12, 12));
-        p.drawLine(QPointF(12, 4), QPointF(4, 12));
-        break;
-    case Glyph::Check:
-        p.drawPolyline(QPolygonF{{3, 8.4}, {6.6, 12}, {13, 4.4}});
-        break;
-    case Glyph::Symmetry:
-        p.setPen(QPen(c, 1.2, Qt::DashLine, Qt::RoundCap));
-        p.drawLine(QPointF(8, 1.5), QPointF(8, 14.5));
-        p.setPen(pen);
-        p.drawPolygon(QPolygonF{{6, 4}, {6, 12}, {1.8, 12}});
-        p.drawPolygon(QPolygonF{{10, 4}, {10, 12}, {14.2, 12}});
-        break;
-    case Glyph::Stats:
-        p.drawLine(QPointF(2, 14), QPointF(14, 14));
-        for (auto [x, h] : std::initializer_list<std::pair<qreal, qreal>>{{4.0, 5.0}, {8.0, 9.0}, {12.0, 7.0}}) p.drawLine(QPointF(x, 12), QPointF(x, 12 - h));
-        break;
-    case Glyph::Frame:
-        for (auto [x, y, dx, dy] : std::initializer_list<std::array<qreal, 4>>{{2, 2, 1, 1}, {14, 2, -1, 1}, {2, 14, 1, -1}, {14, 14, -1, -1}})
-            p.drawPolyline(QPolygonF{{x, y + 4 * dy}, {x, y}, {x + 4 * dx, y}});
-        p.drawEllipse(QPointF(8, 8), 2, 2);
-        break;
-    case Glyph::Folder:
-        p.drawPolygon(QPolygonF{{1.8, 3}, {6.2, 3}, {7.8, 4.8}, {14.2, 4.8}, {14.2, 13}, {1.8, 13}});
-        break;
-    case Glyph::Link:
-        p.drawRoundedRect(QRectF(1.6, 5.6, 7.2, 4.8), 2.4, 2.4);
-        p.drawRoundedRect(QRectF(7.2, 5.6, 7.2, 4.8), 2.4, 2.4);
-        break;
-    case Glyph::More:
-        p.setBrush(c);
-        for (qreal x : {3.5, 8.0, 12.5}) p.drawEllipse(QPointF(x, 8), 1.1, 1.1);
-        break;
-    case Glyph::World: // partition tiles, finer towards one corner
-        p.drawRoundedRect(QRectF(2, 2, 12, 12), 1.6, 1.6);
-        p.drawLine(QPointF(8, 2), QPointF(8, 14));
-        p.drawLine(QPointF(2, 8), QPointF(14, 8));
-        p.drawLine(QPointF(11, 2), QPointF(11, 8));
-        p.drawLine(QPointF(8, 5), QPointF(14, 5));
-        break;
-    case Glyph::Raise:
-        p.drawPolyline(QPolygonF{{1.8, 13.4}, {5, 13.4}, {8, 9}, {11, 13.4}, {14.2, 13.4}});
-        p.drawLine(QPointF(8, 6.6), QPointF(8, 1.8));
-        arrowHead(p, QPointF(8, 1.8), -90, 3);
-        break;
-    case Glyph::Flatten:
-        p.drawLine(QPointF(1.8, 13), QPointF(14.2, 13));
-        p.drawLine(QPointF(8, 2), QPointF(8, 9.6));
-        arrowHead(p, QPointF(8, 9.6), 90, 3);
-        break;
-    case Glyph::AddFoliage:
-    case Glyph::ClearFoliage:
-        p.drawPolygon(QPolygonF{{6, 1.8}, {10.4, 10.6}, {1.6, 10.6}});
-        p.drawLine(QPointF(6, 10.6), QPointF(6, 14.2));
-        p.drawLine(QPointF(10.4, 12.4), QPointF(14.6, 12.4));
-        if (g == Glyph::AddFoliage) p.drawLine(QPointF(12.5, 10.3), QPointF(12.5, 14.5));
-        break;
-    case Glyph::PaintBiome: {
-        QPainterPath drop;
-        drop.moveTo(8, 1.8);
-        drop.cubicTo(10.4, 5.2, 12.6, 7.6, 12.6, 10);
-        drop.cubicTo(12.6, 15.6, 3.4, 15.6, 3.4, 10);
-        drop.cubicTo(3.4, 7.6, 5.6, 5.2, 8, 1.8);
-        p.drawPath(drop);
-        p.setClipPath(drop);
-        p.fillRect(QRectF(2, 10, 12, 6), c);
-        p.setClipping(false);
-        break;
-    }
-    case Glyph::Focus:
-        p.drawEllipse(QPointF(8, 8), 4.2, 4.2);
-        for (auto [x, y] : std::initializer_list<std::pair<qreal, qreal>>{{0, -1}, {1, 0}, {0, 1}, {-1, 0}})
-            p.drawLine(QPointF(8 + x * 4.2, 8 + y * 4.2), QPointF(8 + x * 6.8, 8 + y * 6.8));
-        p.setBrush(c);
-        p.drawEllipse(QPointF(8, 8), 0.8, 0.8);
-        break;
-    }
+QFont iconFont(int size) {
+    static const auto family = [] {
+        const auto id = QFontDatabase::addApplicationFont(":/lab-fonts/Lucide/font/lucide.ttf");
+        return QFontDatabase::applicationFontFamilies(id).value(0);
+    }();
+    QFont font(family);
+    font.setPixelSize(size);
+    font.setStyleStrategy(QFont::NoFontMerging);
+    return font;
 }
 } // namespace
 
@@ -280,9 +85,14 @@ QPixmap pixmap(Glyph glyph, const QColor& color, int size, qreal dpr) {
     pm.fill(Qt::transparent);
     QPainter p(&pm);
     p.setRenderHint(QPainter::Antialiasing);
-    p.scale(size / 16.0, size / 16.0);
-    draw(p, glyph, color);
+    p.setFont(iconFont(size));
+    p.setPen(color);
+    p.drawText(QRect(0, 0, size, size), Qt::AlignCenter, QString(QChar(codepoint(glyph))));
     return pm;
+}
+
+bool iconFontHasGlyph(Glyph glyph) {
+    return QFontMetrics(iconFont(20)).inFont(QChar(codepoint(glyph)));
 }
 
 QIcon icon(Glyph glyph, const QColor& color) {

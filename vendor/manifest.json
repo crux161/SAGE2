@@ -322,6 +322,170 @@
       ],
       "purpose": "M4: font of the on-screen text and its tests; a data file, linked by nothing",
       "patches": []
+    },
+    {
+      "name": "scintilla",
+      "path": "vendor/scintilla",
+      "repository": "https://www.scintilla.org/ScintillaDownload.html",
+      "revision": "5.7.0",
+      "archive_url": "https://www.scintilla.org/scintilla570.tgz",
+      "archive_sha256": "cc9a20bb7ce9fdd8f4ef32a7ba69fa252fcab47f80a149acaa4f5dd597ea1d01",
+      "tree_sha256": "e275f81a99bdd2cffad40f493b6da9ea83b3eaa6d2a9c6e84f46ddcb88a69100",
+      "file_count": 95,
+      "include_paths": [
+        "License.txt",
+        "version.txt",
+        "include",
+        "src",
+        "qt/ScintillaEditBase"
+      ],
+      "license": "HPND",
+      "license_files": [
+        "License.txt"
+      ],
+      "purpose": "LAB.4 SAGE Lab editor",
+      "patches": []
+    },
+    {
+      "name": "lexilla",
+      "path": "vendor/lexilla",
+      "repository": "https://www.scintilla.org/LexillaDownload.html",
+      "revision": "5.6.0",
+      "archive_url": "https://www.scintilla.org/lexilla560.tgz",
+      "archive_sha256": "25a093ead6b57eb0babbc0b6726e2b6919b1449441a86c476184ee1d24ecd730",
+      "tree_sha256": "08e2e3ed6e28668b22512426e63d5823de483c405cde1bdceb190e5a14cd3054",
+      "file_count": 38,
+      "include_paths": [
+        "License.txt",
+        "version.txt",
+        "include",
+        "lexlib",
+        "lexers/LexCPP.cxx",
+        "lexers/LexJSON.cxx",
+        "lexers/LexDiff.cxx"
+      ],
+      "license": "HPND",
+      "license_files": [
+        "License.txt"
+      ],
+      "purpose": "LAB.4 SAGE Lab editor",
+      "patches": []
+    },
+    {
+      "name": "MapleMono",
+      "path": "vendor/MapleMono",
+      "repository": "subframe7536/maple-font",
+      "revision": "v7.9",
+      "tree_sha256": "5facd6dc3d66227e344ea96587f06b9e6195c9fae831f6f079e1b703dad65f95",
+      "file_count": 2,
+      "license": "OFL-1.1",
+      "license_files": [
+        "LICENSE.txt"
+      ],
+      "purpose": "LAB.4 SAGE Lab typography",
+      "patches": [],
+      "archive_url": "https://github.com/subframe7536/maple-font/releases/download/v7.9/MapleMono-TTF.zip",
+      "archive_sha256": "3a35f8f0669bef3dded9df208cc4526a6f7573210e134816e9084a8981271d75",
+      "include_paths": [
+        "MapleMono-Regular.ttf",
+        "LICENSE.txt"
+      ]
+    },
+    {
+      "name": "Lucide",
+      "path": "vendor/Lucide",
+      "repository": "lucide-icons/lucide",
+      "revision": "1.96.0",
+      "tree_sha256": "ef828a1b886bc0e78a6a3905982b508f618109df168655f56f623de3b4038543",
+      "file_count": 3,
+      "license": "ISC AND MIT",
+      "license_files": [
+        "LICENSE"
+      ],
+      "purpose": "LAB.4 SAGE Lab typography",
+      "patches": [],
+      "archive_url": "https://registry.npmjs.org/lucide-static/-/lucide-static-1.96.0.tgz",
+      "archive_sha256": "55faf332b704730797ac13af8158324f35ac6e700076f9850c537d342a21ee58",
+      "include_paths": [
+        "font/lucide.ttf",
+        "font/lucide.css",
+        "LICENSE"
+      ]
+    },
+    {
+      "name": "NotoSansJP",
+      "path": "vendor/NotoSansJP",
+      "repository": "notofonts/noto-cjk",
+      "revision": "Sans2.004",
+      "tree_sha256": "1787b7467a68bee98d596c7719c63c6b79ad7f262a033533ba41725e1a494893",
+      "file_count": 2,
+      "license": "OFL-1.1",
+      "license_files": [
+        "LICENSE"
+      ],
+      "purpose": "LAB.4 SAGE Lab typography",
+      "patches": [],
+      "commit": "523d033d6cb47f4a80c58a35753646f5c3608a78",
+      "files": {
+        "NotoSansJP-VF.otf": {
+          "url": "https://raw.githubusercontent.com/notofonts/noto-cjk/523d033d6cb47f4a80c58a35753646f5c3608a78/Sans/Variable/OTF/Subset/NotoSansJP-VF.otf",
+          "sha256": "85e5ef353081175fb9f764f037c550dd4b5ad913cb030c0de98a5d4d4018014b"
+        },
+        "LICENSE": {
+          "url": "https://raw.githubusercontent.com/notofonts/noto-cjk/523d033d6cb47f4a80c58a35753646f5c3608a78/LICENSE",
+          "sha256": "6a73f9541c2de74158c0e7cf6b0a58ef774f5a780bf191f2d7ec9cc53efe2bf2"
+        }
+      }
+    },
+    {
+      "name": "Gruppo",
+      "path": "vendor/Gruppo",
+      "repository": "google/fonts",
+      "revision": "Gruppo Regular",
+      "tree_sha256": "7b73511bc11f4ae9407c53802b570b264001ad158381a9192f8bacf7918cbe22",
+      "file_count": 2,
+      "license": "OFL-1.1",
+      "license_files": [
+        "OFL.txt"
+      ],
+      "purpose": "LAB.4 SAGE Lab typography",
+      "patches": [],
+      "commit": "c1eda9233c33ad7775b27efd794f931095cf6133",
+      "files": {
+        "Gruppo-Regular.ttf": {
+          "url": "https://raw.githubusercontent.com/google/fonts/c1eda9233c33ad7775b27efd794f931095cf6133/ofl/gruppo/Gruppo-Regular.ttf",
+          "sha256": "b14da5eb049a6dd097c79b0a7d55450542ad0ff213cdfea492815a79c58244a7"
+        },
+        "OFL.txt": {
+          "url": "https://raw.githubusercontent.com/google/fonts/c1eda9233c33ad7775b27efd794f931095cf6133/ofl/gruppo/OFL.txt",
+          "sha256": "513de41f10e2a9e374fc23ac57dd0bcea4070ad7aaeaeec2e16656e025a2e19a"
+        }
+      }
+    },
+    {
+      "name": "Newsreader",
+      "path": "vendor/Newsreader",
+      "repository": "google/fonts",
+      "revision": "Newsreader variable",
+      "tree_sha256": "86d4e30ea7bcfcea67890806210393603bd52c8a3d1026bbb0dc2092f868b990",
+      "file_count": 2,
+      "license": "OFL-1.1",
+      "license_files": [
+        "OFL.txt"
+      ],
+      "purpose": "LAB.4 SAGE Lab typography",
+      "patches": [],
+      "commit": "8f0bd9221b9358fc2dca3cd8919ae95050546be7",
+      "files": {
+        "Newsreader.ttf": {
+          "url": "https://raw.githubusercontent.com/google/fonts/8f0bd9221b9358fc2dca3cd8919ae95050546be7/ofl/newsreader/Newsreader%5Bopsz%2Cwght%5D.ttf",
+          "sha256": "8a08d13f8a6c0d51be379a60af84f945f65369a67e509ee3c3bdcc421254d7c1"
+        },
+        "OFL.txt": {
+          "url": "https://raw.githubusercontent.com/google/fonts/8f0bd9221b9358fc2dca3cd8919ae95050546be7/ofl/newsreader/OFL.txt",
+          "sha256": "fdfad38143ec470553cae82a1e45320bdd1b9ec70415d37bd0171051d8a4ded8"
+        }
+      }
     }
   ],
   "external_dependencies": [

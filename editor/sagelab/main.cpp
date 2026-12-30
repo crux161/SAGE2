@@ -19,7 +19,10 @@
 #include "project_session.hpp"
 #include "scene_file.hpp"
 #include "scene_import.hpp"
+#include "code/code_panel.hpp"
+#include "code/source_editor.hpp"
 #include <QAbstractButton>
+#include <QActionGroup>
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QFormLayout>
@@ -57,6 +60,7 @@
 #include <QPainter>
 #include <QScrollArea>
 #include <QSettings>
+#include <QShortcut>
 #include <QStatusBar>
 #include <QTimer>
 #include <QToolBar>
@@ -422,6 +426,7 @@ private:
         worldPanel_ = new WorldPanel;
         worldStream_ = new WorldStreamPanel;
         fxPanel_ = new FxPanel;
+        codePanel_ = new CodePanel;
 
         outlinerDock_ = new PanelDock("Outliner", this);
         outlinerDock_->addPage("Outliner", outliner_);
@@ -447,7 +452,9 @@ private:
         partitionDock_->addPage("World Partition", worldStream_);
         fxDock_ = new PanelDock("PostEffects", this);
         fxDock_->addPage("Post Effects", fxPanel_);
-        docks_ = {outlinerDock_, rendererDock_, inspectorDock_, libraryDock_, browserDock_, sculptDock_, shelfDock_, worldDock_, partitionDock_, fxDock_};
+        codeDock_ = new PanelDock("Code", this);
+        codeDock_->addPage("Code", codePanel_);
+        docks_ = {outlinerDock_, rendererDock_, inspectorDock_, libraryDock_, browserDock_, sculptDock_, shelfDock_, worldDock_, partitionDock_, fxDock_, codeDock_};
         for (auto d : docks_) d->setMinimumWidth(220);
         browserDock_->setMinimumWidth(320);
         inspectorDock_->setMinimumWidth(300);
@@ -577,12 +584,22 @@ private:
         recentMenu_ = file->addMenu("Recent Projects");
         connect(recentMenu_, &QMenu::aboutToShow, this, [this] { fillRecentMenu(); });
         buildScripts_ = file->addAction("Build Project Scripts", QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_B), this, [this] { buildProjectScripts(); });
+        openSource_ = file->addAction("Open Project Source…", QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_O), this, [this] {
+            showCode();
+            codePanel_->openDialog();
+        });
         closeProject_ = file->addAction("Close Project", this, [this] { closeProject(); });
         buildScripts_->setEnabled(false);
+        openSource_->setEnabled(false);
         closeProject_->setEnabled(false);
         file->addSeparator();
         file->addAction(icon(Glyph::Folder), "Open Scene (.sage2scene)...", QKeySequence::Open, this, [this] { openSceneDialog(); });
-        file->addAction(icon(Glyph::Folder), "Save Scene (.sage2scene)...", QKeySequence::Save, this, [this] { saveSceneDialog(); });
+        file->addAction(icon(Glyph::Folder), "Save Scene (.sage2scene)...", this, [this] { saveSceneDialog(); });
+        auto* save = new QShortcut(QKeySequence::Save, this);
+        connect(save, &QShortcut::activated, this, [this] {
+            if (codePanel_->isAncestorOf(QApplication::focusWidget()) && codePanel_->current()) codePanel_->saveCurrent();
+            else saveSceneDialog();
+        });
         file->addSeparator();
         file->addAction(icon(Glyph::Refresh), "Reimport SQLite Assets", this, [this] { reimportAssetDb(); });
         file->addAction(icon(Glyph::Mesh, theme::accentHi), "Cook & Export Binary Manifest...", this, [this] { cookManifestDialog(); });
@@ -612,6 +629,18 @@ private:
         edit->addAction("Rename", QKeySequence(Qt::Key_F2), this, [this] { outliner_->beginRename(); });
         edit->addAction(icon(Glyph::Trash), "Delete", QKeySequence::Delete, this, [this] { removeSelected(); });
         addPreferences(*edit, *this);
+        auto* sizes = edit->addMenu("Interface Scale");
+        auto* scaleActions = new QActionGroup(sizes);
+        for (int percent = 75; percent <= 200; percent += 25) {
+            auto* action = sizes->addAction(QString::number(percent) + '%');
+            action->setCheckable(true);
+            action->setChecked(theme::scalePercent() == percent);
+            scaleActions->addAction(action);
+            connect(action, &QAction::triggered, this, [this, percent] {
+                QSettings{}.setValue("appearance/scale", percent);
+                statusBar()->showMessage("Interface scale applies the next time SAGE·Lab opens.", 5000);
+            });
+        }
 
         auto scene = menuBar()->addMenu("&Scene");
         scene->addAction(icon(Glyph::LookDev, theme::accentHi), "Load M1 Look-Dev Showcase", this, [this] { loadShowcaseScene(); });
@@ -661,7 +690,13 @@ private:
             about.setIconPixmap(QApplication::windowIcon().pixmap(QSize(96, 96), devicePixelRatioF()));
             about.setText(
                 "<b>SAGE·Lab</b><br>SAGE2 editor · Qt Widgets (LGPLv3, dynamically linked) · MPL-2.0<br><br>"
-                "Talks to the engine only through the C11 ABI.");
+                "Talks to the engine only through the C11 ABI.<br><br>"
+                "Scintilla and Lexilla · HPND<br>Inter, Noto Sans JP, Maple Mono, Newsreader, Gruppo · OFL 1.1<br>Lucide · ISC and MIT");
+            if (!theme::readingFont().isEmpty()) {
+                QFont font = about.font();
+                font.setFamily(theme::readingFont());
+                about.setFont(font);
+            }
             about.exec();
         });
 
@@ -2416,6 +2451,19 @@ private:
     void connectProject() {
         project_.message = [this](bool error, const QString& text) { console_->append(error ? SAGE2_LOG_ERROR : SAGE2_LOG_WARNING, text); };
         project_.buildFinished = [this](bool good) { projectBuilt(good); };
+        codePanel_->log = [this](const QString& text) { console_->append(SAGE2_LOG_INFO, text); };
+        codePanel_->scriptSaved = [this] {
+            if (!project_.trusted()) return;
+            if (project_.building()) scriptBuildQueued_ = true;
+            else buildProjectScripts();
+        };
+    }
+
+    void showCode() {
+        if (dockWidgetArea(codeDock_) == Qt::NoDockWidgetArea) addDockWidget(Qt::BottomDockWidgetArea, codeDock_);
+        codeDock_->show();
+        codeDock_->raise();
+        resizeDocks({codeDock_}, {std::min(400, height() / 2)}, Qt::Vertical);
     }
 
     void openProjectDialog() {
@@ -2435,12 +2483,15 @@ private:
     bool openProject(const QString& path) {
         if (!attached_) return false;
         if (importer_.running()) { console_->append(SAGE2_LOG_WARNING, "Wait for the Blender import to finish before opening a project."); return false; }
+        if (!codePanel_->confirmClose()) return false;
         if (playing_) stopPlayMode();
         if (!project_.open(path)) {
             browserDock_->setCurrent(1);
             if (!automated()) QMessageBox::warning(this, "Open Project", "This project cannot be opened. The Console lists what is wrong.");
             return false;
         }
+        scriptBuildQueued_ = false;
+        codePanel_->setProject(QFileInfo(QString::fromStdString(project_.project().root.string())).canonicalFilePath());
         // Scripts of the sample game or the previous project are not part of this one.
         (void)session_->gameplay.script_clear_registry(session_->engine);
         sceneProperties_.clear();
@@ -2472,7 +2523,7 @@ private:
 
         if (!project_.trusted() && !automated()) {
             QMessageBox question(QMessageBox::Question, "Open Project", QString("Do you trust the scripts of “%1”?").arg(project_.name()), QMessageBox::NoButton, this);
-            question.setInformativeText("Building and playing a project runs its code on this computer. Trust only projects whose author you know. "
+            question.setInformativeText("The build, language server and Play can run project code on this computer. Trust only projects whose author you know. "
                                         "Without scripts you can still look at the scene and edit it.");
             auto yes = question.addButton("Trust and Build", QMessageBox::AcceptRole);
             question.setDefaultButton(question.addButton("Open Without Scripts", QMessageBox::RejectRole));
@@ -2485,7 +2536,11 @@ private:
 
     void closeProject() {
         if (!project_.isOpen()) return;
+        if (!codePanel_->confirmClose()) return;
         if (playing_) stopPlayMode();
+        codePanel_->setProject();
+        scriptBuildQueued_ = false;
+        assetDb_.close();
         project_.close();
         scriptsReady_ = false;
         projectScene_.clear();
@@ -2510,6 +2565,7 @@ private:
         projectLabel_->setText(open ? project_.name() : QStringLiteral("Showcase"));
         outliner_->setTitle(sceneTitle());
         buildScripts_->setEnabled(open);
+        openSource_->setEnabled(open);
         closeProject_->setEnabled(open);
     }
 
@@ -2527,12 +2583,19 @@ private:
     void projectBuilt(bool good) {
         ++projectBuilds_;
         buildScripts_->setEnabled(project_.isOpen());
+        codePanel_->setBuildProblems(project_.buildProblems());
+        if (std::exchange(scriptBuildQueued_, false)) { buildProjectScripts(); return; }
         if (!good) {
             console_->append(SAGE2_LOG_ERROR, playing_ ? "Script build failed; the last good scripts keep running." : "Script build failed.");
             browserDock_->setCurrent(1);
             return;
         }
         console_->append(SAGE2_LOG_INFO, "Script build finished.");
+        if (project_.trusted()) {
+            const auto solution = project_.project().path(project_.project().manifest.script_solution);
+            codePanel_->startServer(QStringLiteral(SAGELAB_LSP_MANIFEST), QString::fromStdString(projectTools().dotnet.string()),
+                                    QString::fromStdString(solution.string()));
+        }
         if (playing_) swapProjectScripts();
         else loadProjectScripts();
     }
@@ -2597,6 +2660,7 @@ private:
     }
     // LAB.1 self-test: one step after another, each waiting for what the one before started.
     bool projectTestStep(const Sage2GraphicsFrame& frame) {
+        if (QCoreApplication::arguments().contains("--code-self-test")) return codeTestStep();
         const auto need = [](bool good, const char* what) { if (!good) throw std::runtime_error(std::string{"project self-test: "} + what); };
         const auto path = argument("--project-self-test");
         const auto script = QDir(path).filePath("Scripts/GameMode.cs");
@@ -2746,6 +2810,7 @@ private:
         projectWait_ = 0;
         return false;
     }
+#include "code/live_test.inl"
     // The entity that was not there before Play.
     Pose newestPose() const {
         for (const auto& e : entities_)
@@ -3850,6 +3915,8 @@ private:
         scriptHost_.reset();
 #endif
         assetDb_.close();
+        if (codePanel_) codePanel_->setProject();
+        project_.close();
         if (attached_) { (void)session_->graphics.detach_surface(session_->engine); attached_ = false; }
         // Qt destroys its surface before the adopted engine instance is released.
         delete container_;
@@ -3862,6 +3929,7 @@ private:
     }
 
     void closeEvent(QCloseEvent* e) override {
+        if (!codePanel_->confirmClose()) { e->ignore(); return; }
         commitEdit();
         saveLayout();
         undo_.clear(); // commands must not reach an engine that is gone
@@ -3895,6 +3963,7 @@ private:
     }
     const bool projectTest_{!argument("--project-self-test").isEmpty()};
     bool scriptsReady_{};
+    bool scriptBuildQueued_{};
     int projectStep_{}, projectWait_{};
     ProjectSession project_{projectTools()};
     std::filesystem::path projectScene_;
@@ -3902,7 +3971,9 @@ private:
     unsigned projectBuilds_{};
     QLabel* projectLabel_{};
     QMenu* recentMenu_{};
-    QAction *buildScripts_{}, *closeProject_{};
+    QAction *buildScripts_{}, *closeProject_{}, *openSource_{};
+    CodePanel* codePanel_{};
+    PanelDock* codeDock_{};
     int playRevision_{1};
     unsigned scriptReloadCount_{}, m3Picks_{}, splineSpawnCount_{};
     Sage2FontId hudFont_{SAGE2_INVALID_FONT};
@@ -4054,7 +4125,6 @@ int main(int argc, char** argv) {
     qputenv("QT_VULKAN_LIB", QByteArray(SAGE2_VULKAN_LIBRARY));
     sage2::window::ignore_saved_windows();
     QApplication app(argc, argv);
-    theme::apply(app);
     app.setApplicationName("SAGE·Lab");
     app.setOrganizationName("SAGE2");
     app.setWindowIcon(QIcon(":/icons/sagelab.png"));
@@ -4090,6 +4160,7 @@ int main(int argc, char** argv) {
         QSettings::setDefaultFormat(QSettings::IniFormat);
         QSettings::setPath(QSettings::IniFormat,QSettings::UserScope,QFileInfo(importReport).absolutePath()+"/settings");
     }
+    theme::apply(app);
     try {
         Lab lab(test, lookdevTest, m2Test, m3Test, m4Test, m5Test, m6Test, m7Test, m8Test, captures, gltfPath, hdrPath, fontPath);
         lab.show();

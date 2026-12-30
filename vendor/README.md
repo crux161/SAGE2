@@ -1,14 +1,11 @@
 # Vendored source inventory
 
-All thirteen dependencies below are **real source snapshots**, selected from exact
-upstream commits. They are committed here without nested Git repositories or
-local patches. The retained source paths, full 40-character commits, archive
-SHA256, file-tree SHA256, file count and license files are recorded in
-[manifest.json](manifest.json). M0.1 consumes EnTT and unordered_dense headers
-privately in the native engine; the other integrations remain planned. None is
-linked by the compiler-free bootstrap build.
+The dependencies below are unmodified snapshots of pinned upstream commits or
+release artifacts. [manifest.json](manifest.json) records retained paths, source
+revisions, download and tree SHA256 values, file counts, and licenses. The
+compiler-free bootstrap build verifies them offline.
 
-| Directory | Upstream | Pin | Commit | License | First use |
+| Directory | Upstream | Pin | Commit or archive hash prefix | License | First use |
 | --- | --- | --- | --- | --- | --- |
 | `entt/` | [skypjack/entt](https://github.com/skypjack/entt) | `v3.16.0` | `b4e58bdd364a` | MIT | M0.1 |
 | `SDL/` | [libsdl-org/SDL](https://github.com/libsdl-org/SDL) | `release-3.4.22` | `4efb4a0d95e8` | Zlib | M0.3 |
@@ -23,6 +20,13 @@ linked by the compiler-free bootstrap build.
 | `simdjson/` | [simdjson/simdjson](https://github.com/simdjson/simdjson) | `v5.3.0` | `34f8a72e512a` | Apache-2.0 OR MIT | M1 |
 | `simdutf/` | [simdutf/simdutf](https://github.com/simdutf/simdutf) | `v9.3.3` | `59589cd3df68` | Apache-2.0 OR MIT | M1 |
 | `Inter/` | [rsms/inter](https://github.com/rsms/inter) | `v4.1` | `e3a3d4c57d5e` | OFL-1.1 | M4 |
+| `scintilla/` | [Scintilla](https://www.scintilla.org/ScintillaDownload.html) | `5.7.0` | `cc9a20bb7ce9` | HPND | LAB.4 |
+| `lexilla/` | [Lexilla](https://www.scintilla.org/LexillaDownload.html) | `5.6.0` | `25a093ead6b5` | HPND | LAB.4 |
+| `MapleMono/` | [Maple Mono](https://github.com/subframe7536/maple-font/releases/tag/v7.9) | `v7.9` | `3a35f8f0669b` | OFL-1.1 | LAB.4 |
+| `Lucide/` | [lucide-static](https://www.npmjs.com/package/lucide-static/v/1.96.0) | `1.96.0` | `55faf332b704` | ISC AND MIT | LAB.4 |
+| `NotoSansJP/` | [Noto Sans CJK](https://github.com/notofonts/noto-cjk/releases/tag/Sans2.004) | `Sans2.004` | `523d033d6cb4` | OFL-1.1 | LAB.4 |
+| `Gruppo/` | [Google Fonts](https://github.com/google/fonts/tree/c1eda9233c33ad7775b27efd794f931095cf6133/ofl/gruppo) | Regular | `c1eda9233c33` | OFL-1.1 | LAB.4 |
+| `Newsreader/` | [Google Fonts](https://github.com/google/fonts/tree/8f0bd9221b9358fc2dca3cd8919ae95050546be7/ofl/newsreader) | Variable | `8f0bd9221b93` | OFL-1.1 | LAB.4 |
 
 ## Git submodules
 
@@ -97,9 +101,9 @@ algorithm is documented in [tools/vendor.py](../tools/vendor.py).
 .gitattributes disables Git text conversion for snapshots to preserve exact
 bytes on Windows. File modes and timestamps are not part of the portable hash.
 
-`sync` downloads only **missing** dependency directories from commit-addressed
-GitHub archives, checks the archive hash, stages only `include_paths`, verifies
-the final tree, then installs it. Existing directories must verify unchanged;
+`sync` restores **missing** dependency directories from pinned archives or
+individual files. It checks the download hashes, stages the declared files,
+verifies the final tree, then installs it. Existing directories must verify unchanged;
 modified or partial snapshots fail instead of being overwritten. To repair an
 intentional partial/local modification, preserve it outside `vendor/` first,
 remove that dependency directory deliberately, then run `sync <name>`.

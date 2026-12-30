@@ -13,10 +13,11 @@ import tempfile
 parser = argparse.ArgumentParser(description=__doc__)
 for name in ('source', 'program', 'cli', 'sdk', 'output'):
     parser.add_argument('--' + name, type=Path, required=True)
+parser.add_argument('--code', action='store_true', help='Run the LAB.4 code editor scenario')
 args = parser.parse_args()
 args.output.mkdir(parents=True, exist_ok=True)
 shutil.rmtree(args.output / 'settings', ignore_errors=True)  # recent and trusted projects of an earlier run
-result = args.output / 'project_result.json'
+result = args.output / ('code_result.json' if args.code else 'project_result.json')
 result.unlink(missing_ok=True)
 
 
@@ -47,9 +48,19 @@ with tempfile.TemporaryDirectory(prefix='sage2-editor-project-') as temporary:
 <configuration><packageSources><clear/><add key="sage2" value="{project / 'Packages'}"/>
 <add key="microsoft" value="{args.source.resolve() / '.cache/nuget/packages'}"/></packageSources></configuration>
 ''')
-    subprocess.run([args.program, '--project-self-test', project, '--nuget-config', config, '--capture-dir', args.output],
+    extra = ['--code-self-test'] if args.code else []
+    subprocess.run([args.program, '--project-self-test', project, '--nuget-config', config, '--capture-dir', args.output, *extra],
                    check=True, env={**os.environ, 'NUGET_PACKAGES': str(work / 'nuget')}, timeout=150)
     data = json.loads(result.read_text())
+    if args.code:
+        assert data == {'builds': 3, 'reloads': 1, 'validation_errors': 0, 'validation_warnings': 0}, data
+        for name in ('code_range_error.png', 'code_quick_fix.png', 'code_reloaded.png'):
+            assert (args.output / name).stat().st_size > 0, name
+        assert 'Min = 1f, Max = 4f' in (project / 'Scripts/GameMode.cs').read_text()
+        assert not (project / '.sage2/editor.lock').exists()
+        assert not list((project / '.sage2/play').glob('*'))
+        print('PASS lab.editor-code', json.dumps(data))
+        raise SystemExit(0)
     assert data == {'builds': 4, 'reloads': 1, 'validation_errors': 0, 'validation_warnings': 0}, data
     left = list((project / '.sage2/play').glob('*'))
     assert not left, f'script copies left behind: {left}'

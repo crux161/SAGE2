@@ -18,11 +18,13 @@ inline const QColor border{0x34363d};
 // Text.
 inline const QColor text{0xd9dbe1};
 inline const QColor textDim{0x9398a3};
-inline const QColor textFaint{0x62666f};
+inline const QColor textFaint{0x818690};
 // Interaction accent.
 inline const QColor accent{0x3d8ef0};
 inline const QColor accentHi{0x62a6f5};
 inline const QColor selection{0x24456b};
+inline const QColor primary{0x205da0};
+inline const QColor primaryHover{0x2566a8};
 // Semantic.
 inline const QColor axisX{0xe5534b};
 inline const QColor axisY{0x7cc354};
@@ -35,5 +37,11 @@ inline const QColor ok{0x4fc27d};
 inline const QColor warning{0xe7b84b};
 inline const QColor error{0xef5f5f};
 
+inline constexpr int minimumScale = 75, maximumScale = 200, bodySize = 12;
+int scalePercent();
+int scaled(int pixels);
+QString codeFont();
+QString splashFont();
+QString readingFont();
 void apply(QApplication& app);
 } // namespace lab::theme

@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-// Resolution-independent editor glyphs painted with QPainter, so SAGE·Lab ships
-// a coherent icon set without image resources or third-party icon licences.
+// Editor glyphs from the pinned Lucide font.
 #pragma once
 #include <QColor>
 #include <QIcon>
@@ -20,6 +19,7 @@ QIcon icon(Glyph glyph);
 // Icon painted in a single colour for every mode/state.
 QIcon icon(Glyph glyph, const QColor& color);
 QPixmap pixmap(Glyph glyph, const QColor& color, int size, qreal dpr);
+bool iconFontHasGlyph(Glyph glyph);
 
 // Asset preview tiles for the content browser and material library.
 enum class Preview { Mesh, Texture, Material, Shader };

@@ -10,6 +10,7 @@
 #include <QStringList>
 #include <QTimer>
 #include <functional>
+#include <memory>
 #include <optional>
 
 namespace lab {
@@ -91,6 +92,10 @@ private:
     Policy policy_;
     Command command_;
     State state_{State::Stopped};
+#if defined(Q_OS_WIN)
+    struct ProcessJob;
+    std::unique_ptr<ProcessJob> job_;
+#endif
     QProcess process_;
     qint64 group_{};
     FrameReader frames_;

@@ -32,22 +32,22 @@ ProjectSession::ProjectSession(Tools tools, QObject* parent) : QObject(parent), 
     connect(&build_, &QProcess::readyRead, this, [this] { output_ += build_.readAll(); });
     connect(&build_, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
         if (error != QProcess::FailedToStart) return; // everything else also arrives as finished
-        if (message) message(true, "Cannot start the .NET SDK at " + build_.program());
+        buildProblems_ << "Cannot start the .NET SDK at " + build_.program();
+        if (message) message(true, buildProblems_.back());
         if (buildFinished) buildFinished(false);
     });
     connect(&build_, &QProcess::finished, this, [this](int code, QProcess::ExitStatus status) {
         output_ += build_.readAll();
         const bool good = status == QProcess::NormalExit && code == 0 && project_ &&
                           fs::is_regular_file(sage2::project::script_library(*project_));
-        if (!good && message) {
-            // Each error comes twice, once while building and once in the summary.
-            QStringList seen;
-            for (const auto& line : QString::fromUtf8(output_).split('\n')) {
-                const auto clean = line.trimmed();
-                if (clean.contains(": error ") && !seen.contains(clean)) { seen << clean; message(true, clean); }
-            }
-            if (seen.isEmpty()) message(true, "Script build failed:\n" + QString::fromUtf8(output_.right(4000)));
+        // MSBuild repeats diagnostics in its summary.
+        for (const auto& line : QString::fromUtf8(output_).split('\n')) {
+            const auto clean = line.trimmed();
+            if ((clean.contains(": error ") || clean.contains(": warning ")) && !buildProblems_.contains(clean))
+                buildProblems_ << clean;
         }
+        if (!good && buildProblems_.isEmpty()) buildProblems_ << "Script build failed:\n" + QString::fromUtf8(output_.right(4000));
+        if (message) for (const auto& problem : buildProblems_) message(problem.contains(": error ") || !good, problem);
         built_ = built_ || good;
         if (buildFinished) buildFinished(good);
     });
@@ -70,7 +70,27 @@ bool ProjectSession::open(const QString& path) {
     if (message) for (const auto& p : problems)
         message(p.severity == sage2::project::Severity::Error, QFileInfo(path).fileName() + ": " + QString::fromStdString(sage2::project::format(p)));
     if (!next) return false;
+    const auto root = key(*next);
+    if (project_ && key(*project_) == root) return true;
+    QDir directory(root);
+    if (!directory.mkpath(".sage2")) {
+        if (message) message(true, "Cannot create the project's .sage2 directory in " + root);
+        return false;
+    }
+    auto lock = std::make_unique<QLockFile>(directory.filePath(".sage2/editor.lock"));
+    lock->setStaleLockTime(0); // A live editing session can hold the lock indefinitely.
+    if (!lock->tryLock(0)) {
+        qint64 pid{};
+        QString host, app;
+        if (message) {
+            if (lock->getLockInfo(&pid, &host, &app))
+                message(true, QString("Project is locked by %1 (PID %2 on %3).").arg(app).arg(pid).arg(host));
+            else message(true, "Cannot lock the project at " + lock->fileName());
+        }
+        return false;
+    }
     close();
+    projectLock_ = std::move(lock);
     project_ = std::move(next);
     remember();
     refreshMetadata();
@@ -120,6 +140,8 @@ void ProjectSession::close() {
     if (const auto watched = watcher_.directories() + watcher_.files(); !watched.isEmpty()) watcher_.removePaths(watched);
     metadataProblems_.clear();
     project_.reset();
+    projectLock_.reset();
+    buildProblems_.clear();
     built_ = false;
 }
 QString ProjectSession::name() const { return project_ ? QString::fromStdString(project_->manifest.name) : QString{}; }
@@ -132,9 +154,11 @@ void ProjectSession::trust() {
 }
 
 void ProjectSession::build() {
-    if (!project_ || building()) return;
+    if (!project_ || building() || !trusted()) return;
+    buildProblems_.clear();
     if (tools_.dotnet.empty()) {
-        if (message) message(true, "This SAGE·Lab was built without C# scripting (SAGE2_BUILD_SCRIPTING=OFF).");
+        buildProblems_ << "This SAGE·Lab was built without C# scripting (SAGE2_BUILD_SCRIPTING=OFF).";
+        if (message) message(true, buildProblems_.back());
         if (buildFinished) buildFinished(false);
         return;
     }

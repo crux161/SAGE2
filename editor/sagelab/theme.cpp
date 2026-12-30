@@ -2,14 +2,47 @@
 #include "theme.hpp"
 #include <QApplication>
 #include <QFont>
+#include <QFontDatabase>
 #include <QPalette>
+#include <QRegularExpression>
+#include <QSettings>
 #include <QStyleFactory>
+#include <algorithm>
 
 namespace lab::theme {
+namespace {
+int scale = 100;
+QString codeFamily, readingFamily, splashFamily;
+
+QString fontFamily(const QString& path) {
+    const auto id = QFontDatabase::addApplicationFont(":/lab-fonts/" + path);
+    return QFontDatabase::applicationFontFamilies(id).value(0);
+}
+}
+int scalePercent() { return scale; }
+int scaled(int pixels) { return qRound(pixels * scale / 100.0); }
+QString codeFont() { return codeFamily.isEmpty() ? QFontDatabase::systemFont(QFontDatabase::FixedFont).family() : codeFamily; }
+QString splashFont() { return splashFamily; }
+QString readingFont() { return readingFamily; }
+
 void apply(QApplication& app) {
+    scale = std::clamp(QSettings{}.value("appearance/scale", 100).toInt(), minimumScale, maximumScale);
     app.setStyle(QStyleFactory::create("Fusion"));
     QFont font = app.font();
-    font.setPixelSize(12);
+    const auto inter = fontFamily("Inter/docs/font-files/InterVariable.ttf");
+    const auto noto = fontFamily("NotoSansJP/NotoSansJP-VF.otf");
+    if (!inter.isEmpty()) font.setFamily(inter);
+    if (!noto.isEmpty()) {
+        font.setFamilies({font.family(), noto});
+#if QT_VERSION >= QT_VERSION_CHECK(6, 8, 0)
+        for (const auto script : {QChar::Script_Han, QChar::Script_Hiragana, QChar::Script_Katakana})
+            QFontDatabase::setApplicationFallbackFontFamilies(script, {noto});
+#endif
+    }
+    codeFamily = fontFamily("MapleMono/MapleMono-Regular.ttf");
+    readingFamily = fontFamily("Newsreader/Newsreader.ttf");
+    splashFamily = fontFamily("Gruppo/Gruppo-Regular.ttf");
+    font.setPixelSize(scaled(bodySize));
     app.setFont(font);
 
     QPalette p;
@@ -22,7 +55,7 @@ void apply(QApplication& app) {
     p.setColor(QPalette::Button, control);
     p.setColor(QPalette::ButtonText, text);
     p.setColor(QPalette::BrightText, Qt::white);
-    p.setColor(QPalette::Highlight, accent);
+    p.setColor(QPalette::Highlight, primary);
     p.setColor(QPalette::HighlightedText, Qt::white);
     p.setColor(QPalette::Link, accentHi);
     p.setColor(QPalette::ToolTipBase, raised);
@@ -36,7 +69,7 @@ void apply(QApplication& app) {
         p.setColor(QPalette::Disabled, role, textFaint);
     app.setPalette(p);
 
-    app.setStyleSheet(R"(
+    QString sheet = QStringLiteral(R"(
 QMainWindow { background:#111214; }
 QMainWindow::separator { background:#111214; width:3px; height:3px; }
 QMainWindow::separator:hover { background:#3d8ef0; }
@@ -48,7 +81,7 @@ QMenuBar::item { color:#b9bdc6; padding:4px 9px; border-radius:4px; background:t
 QMenuBar::item:selected { background:#2e3036; color:#ffffff; }
 QMenu { background:#222428; border:1px solid #393c44; padding:5px; }
 QMenu::item { padding:5px 28px 5px 24px; border-radius:4px; color:#d9dbe1; }
-QMenu::item:selected { background:#3d8ef0; color:#ffffff; }
+QMenu::item:selected { background:#205da0; color:#ffffff; }
 QMenu::item:disabled { color:#62666f; }
 QMenu::separator { height:1px; background:#34363d; margin:5px 8px; }
 QMenu::icon { padding-left:6px; }
@@ -60,8 +93,8 @@ QToolBar#mainBar QToolButton:hover { background:#2e3036; border-color:#3a3d45; }
 QToolBar#mainBar::separator { background:#2e3036; width:1px; margin:6px 6px; }
 QLabel#brand { color:#e8ecf2; font-weight:600; font-size:13px; letter-spacing:2px; padding:0 4px 0 2px; }
 QLabel#brandSub { color:#62666f; font-size:11px; padding-right:8px; }
-QToolButton#primary { background:#3d8ef0; color:#ffffff; border-radius:5px; padding:4px 12px; font-weight:600; }
-QToolButton#primary:hover { background:#62a6f5; }
+QToolButton#primary { background:#205da0; color:#ffffff; border-radius:5px; padding:4px 12px; font-weight:600; }
+QToolButton#primary:hover { background:#2566a8; }
 
 /* Segmented control (workspaces, filters) */
 QWidget#segmented { background:#141518; border:1px solid #2b2d33; border-radius:6px; }
@@ -87,7 +120,7 @@ QWidget#strip QToolButton:hover, QToolButton#flat:hover { background:#2e3036; bo
 QWidget#strip QToolButton:checked { background:#24456b; border-color:#2f5a8c; color:#ffffff; }
 
 /* Inputs */
-QLineEdit, QAbstractSpinBox, QComboBox { background:#141518; border:1px solid #2e3036; border-radius:4px; padding:3px 6px; color:#d9dbe1; selection-background-color:#3d8ef0; min-height:16px; }
+QLineEdit, QAbstractSpinBox, QComboBox { background:#141518; border:1px solid #2e3036; border-radius:4px; padding:3px 6px; color:#d9dbe1; selection-background-color:#205da0; min-height:16px; }
 QLineEdit:hover, QAbstractSpinBox:hover, QComboBox:hover { border-color:#41444d; }
 QLineEdit:focus, QAbstractSpinBox:focus, QComboBox:focus { border-color:#3d8ef0; }
 QLineEdit#search { border-radius:12px; padding-left:4px; background:#18191c; }
@@ -152,8 +185,8 @@ QToolButton#tile { background:#26282d; border:1px solid #2f3238; border-radius:5
 QToolButton#tile:hover { background:#2e3036; border-color:#474a53; color:#ffffff; }
 QToolButton#tile:checked { background:#24456b; border-color:#3d8ef0; color:#ffffff; }
 QToolButton#tile:disabled { background:#222428; border-color:#2b2d33; color:#62666f; }
-QPushButton[primary="true"] { background:#3d8ef0; border-color:#3d8ef0; color:#ffffff; font-weight:600; }
-QPushButton[primary="true"]:hover { background:#62a6f5; border-color:#62a6f5; }
+QPushButton[primary="true"] { background:#205da0; border-color:#205da0; color:#ffffff; font-weight:600; }
+QPushButton[primary="true"]:hover { background:#2566a8; border-color:#2566a8; }
 QPushButton[primary="true"]:disabled { background:#24262b; border-color:#2b2d33; color:#62666f; }
 QPushButton:checked { background:#24456b; border-color:#3d8ef0; color:#ffffff; }
 QLabel#notice { color:#c9ccd3; background:#26282d; border-left:2px solid #474a53; padding:5px 8px; }
@@ -181,5 +214,18 @@ QStatusBar { background:#18191c; color:#9398a3; border-top:1px solid #111214; fo
 QStatusBar::item { border:0; }
 QStatusBar QLabel { color:#9398a3; padding:0 8px; font-size:11px; }
 )");
+    sheet.replace("#62666f", textFaint.name());
+    if (scale != 100) {
+        static const QRegularExpression pixels(R"((\d+)px)");
+        QString resized;
+        qsizetype offset = 0;
+        for (const auto& match : pixels.globalMatch(sheet)) {
+            resized += QStringView(sheet).sliced(offset, match.capturedStart() - offset);
+            resized += QString::number(scaled(match.captured(1).toInt())) + "px";
+            offset = match.capturedEnd();
+        }
+        sheet = resized + QStringView(sheet).sliced(offset);
+    }
+    app.setStyleSheet(sheet);
 }
 } // namespace lab::theme

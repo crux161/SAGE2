@@ -10,6 +10,7 @@ import sys
 import tarfile
 import tempfile
 import urllib.request
+import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 MANIFEST = ROOT / "vendor/manifest.json"
@@ -76,6 +77,14 @@ def verify(entry, destination):
             raise ValueError(f"Missing license: {entry['path']}/{license_path}")
 
 
+def download(url, output, sha256):
+    request = urllib.request.Request(url, headers={"User-Agent": "SAGE2-bootstrap"})
+    with urllib.request.urlopen(request, timeout=120) as response, output.open("wb") as file:
+        shutil.copyfileobj(response, file)
+    if hashlib.sha256(output.read_bytes()).hexdigest() != sha256:
+        raise ValueError(f"Download hash mismatch: {url}")
+
+
 def sync(entry, destination):
     if destination.exists():
         verify(entry, destination)
@@ -83,16 +92,30 @@ def sync(entry, destination):
     destination.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=".sage2-vendor-", dir=destination.parent) as temp:
         temp = Path(temp)
-        archive = temp / "source.tar.gz"
-        url = f"https://codeload.github.com/{entry['repository']}/tar.gz/{entry['commit']}"
-        request = urllib.request.Request(url, headers={"User-Agent": "SAGE2-bootstrap"})
-        with urllib.request.urlopen(request, timeout=120) as response, archive.open("wb") as output:
-            shutil.copyfileobj(response, output)
-        if hashlib.sha256(archive.read_bytes()).hexdigest() != entry["archive_sha256"]:
-            raise ValueError(f"Archive hash mismatch for {entry['name']}")
         staged = temp / "source"
         staged.mkdir()
-        extract_snapshot(archive, staged, entry["include_paths"])
+        if "files" in entry:
+            for name, source in entry["files"].items():
+                path = PurePosixPath(name)
+                if path.is_absolute() or ".." in path.parts:
+                    raise ValueError(f"Unsafe snapshot path: {name}")
+                output = staged.joinpath(*path.parts)
+                output.parent.mkdir(parents=True, exist_ok=True)
+                download(source["url"], output, source["sha256"])
+        else:
+            archive = temp / "archive"
+            url = entry.get("archive_url")
+            if url is None:
+                url = f"https://codeload.github.com/{entry['repository']}/tar.gz/{entry['commit']}"
+            download(url, archive, entry["archive_sha256"])
+            if url.endswith(".zip"):
+                with zipfile.ZipFile(archive) as source:
+                    for name in entry["include_paths"]:
+                        if PurePosixPath(name).name != name:
+                            raise ValueError(f"Expected a flat release file: {name}")
+                        (staged / name).write_bytes(source.read(name))
+            else:
+                extract_snapshot(archive, staged, entry["include_paths"])
         verify(entry, staged)
         staged.rename(destination)
 
@@ -116,13 +139,14 @@ def main():
         if args.command == "sync":
             sync(entry, destination)
         verify(entry, destination)
-        print(f"OK {entry['name']} {entry['revision']} {entry['commit'][:12]} ({entry['file_count']} files)")
+        pin = entry.get("commit") or entry["archive_sha256"]
+        print(f"OK {entry['name']} {entry['revision']} {pin[:12]} ({entry['file_count']} files)")
     return 0
 
 
 if __name__ == "__main__":
     try:
         sys.exit(main())
-    except (OSError, ValueError, tarfile.TarError) as error:
+    except (OSError, ValueError, KeyError, tarfile.TarError, zipfile.BadZipFile) as error:
         print(f"vendor: {error}", file=sys.stderr)
         sys.exit(1)

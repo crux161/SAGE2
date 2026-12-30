@@ -3,12 +3,14 @@
 #pragma once
 #include "project.hpp"
 #include <QFileSystemWatcher>
+#include <QLockFile>
 #include <QObject>
 #include <QProcess>
 #include <QString>
 #include <QStringList>
 #include <QTimer>
 #include <functional>
+#include <memory>
 #include <optional>
 
 namespace lab {
@@ -37,6 +39,7 @@ public:
     bool building() const noexcept { return build_.state() != QProcess::NotRunning; }
     void build();
     bool built() const noexcept { return built_; }
+    QStringList buildProblems() const { return buildProblems_; }
     // Copies the last good build and returns the copy's game assembly. The original stays free to be
     // rebuilt while the copy runs. Empty on failure.
     std::filesystem::path stage();
@@ -57,8 +60,10 @@ private:
     void dropStages() noexcept;
     Tools tools_;
     std::optional<sage2::project::Project> project_;
+    std::unique_ptr<QLockFile> projectLock_;
     QProcess build_;
     QByteArray output_;
+    QStringList buildProblems_;
     bool built_{};
     unsigned stage_{};
     QFileSystemWatcher watcher_;

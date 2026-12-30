@@ -33,8 +33,9 @@ before the first rendered frame. Self-tests and import reports skip the splash.
 | `world_panel.*`, `world_map.cpp` | World panel (file, navigation, override brushes, settings) and the partition map with streaming statistics |
 | `world_self_test.inl` | Scripted `--m8-self-test` that drives the World workspace through its own widgets |
 | `widgets.*` | Tab-headed dock panels, segmented controls, collapsible sections, scrubbable XYZ fields |
-| `icons.*` | QPainter-drawn glyphs and asset previews (no image resources or icon-font licences) |
-| `theme.*` | Palette and stylesheet: graphite surfaces, one blue accent, semantic axis/asset/log colours |
+| `icons.*` | Lucide font glyphs and QPainter asset previews |
+| `theme.*` | Palette, typography and interface scaling |
+| `code/`, `lsp/`, `rpc/` | Scintilla code dock, C# language server client and process transport |
 | `model.hpp` | Editor-side copies of ABI snapshots |
 
 ## Workspaces
@@ -48,6 +49,10 @@ before the first rendered frame. Self-tests and import reports skip the splash.
 
 Each workspace keeps its own dock arrangement for the session and across runs
 (`QSettings`), except in the self-test modes.
+
+Open the Code dock through **File → Open Project Source**. Source editing is
+available before trust. A trusted project can build and use the C# language
+server. **Edit → Interface Scale** applies at the next launch. [Editor guide](../../docs/LANGUAGE_SERVER.md)
 
 ## What is wired to the engine
 

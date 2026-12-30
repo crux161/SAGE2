@@ -2,7 +2,7 @@
 
 **Direction:** [SEED.md](../SEED.md), [ADR 0001](decisions/0001-sage2-architecture.md), [ADR 0002](decisions/0002-hybrid-gpu-driven-architecture.md), and [notes/thoughts.md](../notes/thoughts.md). **Ratified:** 2026-12-22.
 **Current delivery:** Milestones 0 to 7 complete on macOS arm64, and the M8 exit gate passed with follow-ups open (bootstrap, M0.1 C++23 core/C11 ABI, M0.2 dual-mode C# host, M0.3 Vulkan 1.3+ player & redesigned SAGE·Lab Qt6 shell, M1 Laura-inspired Vulkan 1.3+ compute path tracer + Look-Dev showcase, M2 Gameplay & Authoring Loop with Roslyn SourceGen/SQLite AssetDB/Jolt/MarbleCourse, M3 Viewport Ray-Picking, 3D Gizmo, Selection Outlines & Playable Native AOT SDL3 Runtime, M4 Physical Atmosphere LUTs, RMF Spline Geometry & GPU Vector HUD, and M5 Work-Stealing JobSystem, Parallel EnTT Phases, Production Vulkan 1.3+ Render Graph, Hardware GPU Profiler & C11 Telemetry ABI — 50/50 `m03` CTests + 13/13 ASan/UBSan + 13/13 ThreadSanitizer passing; Linux/Windows native host execution pending). M6, M7 and M8 are summarised in the table below.
-**Next task:** **M9 — Unified World Field Bus, Reactive Fog, Water & XPBD Cloth/Hair**. The field bus works ([evidence](evidence/M9-FIELD-BUS-2026-12-25.md)); so does the fog volume with ground mist ([evidence](evidence/M9-FOG-VOLUME-2026-12-27.md)). The air grid that lets mist flow around bodies and buildings works too ([evidence](evidence/M9-AIR-GRID-2026-12-27.md)), as do relief on rocks and bloom ([evidence](evidence/M9-ROCK-RELIEF-BLOOM-2026-12-27.md)), and clouds with their shadows ([evidence](evidence/M9-CLOUDS-2026-12-27.md)). The sea ([evidence](evidence/M9-OCEAN-2026-12-27.md)) and rivers with shallow water around the player ([evidence](evidence/M9-SHALLOW-WATER-2026-12-27.md)) work; particles close to the player and planar reflection are still open. LAB.1 to LAB.3 have passed ([evidence](evidence/LAB.3-2026-12-27.md)). Other work whose entry conditions are met is listed under [work that can run beside M9](#work-that-can-run-beside-m9). Linux and Windows qualification waits for the RTX 2080 Ti test machine. See [M8 acceptance evidence](evidence/M8-2026-12-23.md).
+**Next task:** **M9 — Unified World Field Bus, Reactive Fog, Water & XPBD Cloth/Hair**. The field bus works ([evidence](evidence/M9-FIELD-BUS-2026-12-25.md)); so does the fog volume with ground mist ([evidence](evidence/M9-FOG-VOLUME-2026-12-27.md)). The air grid that lets mist flow around bodies and buildings works too ([evidence](evidence/M9-AIR-GRID-2026-12-27.md)), as do relief on rocks and bloom ([evidence](evidence/M9-ROCK-RELIEF-BLOOM-2026-12-27.md)), and clouds with their shadows ([evidence](evidence/M9-CLOUDS-2026-12-27.md)). The sea ([evidence](evidence/M9-OCEAN-2026-12-27.md)) and rivers with shallow water around the player ([evidence](evidence/M9-SHALLOW-WATER-2026-12-27.md)) work; particles close to the player and planar reflection are still open. LAB.1 to LAB.4 have passed on macOS arm64 ([LAB.4 evidence](evidence/LAB.4-2026-12-29.md)). Other work whose entry conditions are met is listed under [work that can run beside M9](#work-that-can-run-beside-m9). Linux and Windows qualification waits for the RTX 2080 Ti test machine. See [M8 acceptance evidence](evidence/M8-2026-12-23.md).
 
 SAGE v1 remains a frozen C99 reference baseline. SAGE2 is a C++23 engine with
 C#/.NET 10 gameplay, a pure C11 ABI, exclusive Vulkan 1.3+, and the Qt6 Widgets
@@ -33,7 +33,7 @@ evidence rather than unchecked feature breadth.
 | M9 — unified world field bus, reactive fog, 3-tier water & XPBD cloth/hair | In progress; field bus, fog volume, air grid, rock relief, bloom, clouds, sea and shallow water done on macOS arm64, 2026-12-27 | Shared 3D Wind/Velocity & Surface Wetness/Snow clipmaps, Temporal Froxel fog + local GPU Eulerian velocity advection + volumetric clouds, 3-tier water (FFT Ocean + GPU SWE shoreline + proximity-activated GPU FLIP bubble), GPU XPBD cloth & strand hair + Marschner/sheen shading. Field bus: 114/114 CTests, 28/28 ASan/UBSan, 28/28 TSan; [report](evidence/M9-FIELD-BUS-2026-12-25.md). Fog volume: [report](evidence/M9-FOG-VOLUME-2026-12-27.md). Air grid: [report](evidence/M9-AIR-GRID-2026-12-27.md). Clouds: [report](evidence/M9-CLOUDS-2026-12-27.md). Sea: [report](evidence/M9-OCEAN-2026-12-27.md). Rivers and shallow water: [report](evidence/M9-SHALLOW-WATER-2026-12-27.md) |
 | M10 — gameplay foundation, characters, animation, spatial audio, GPU VFX & 3D crowd AI | Planned; gates M10.1–M10.6 | Crash reporter, console and input map; character controller, volumes and spatial queries; GPU skeletal skinning + IK + Motion Matching + Jolt active ragdoll; spatial 3D audio + occlusion + FDN reverb + stems; modular GPU compute VFX, render-to-texture and HDR output; tiled + 3D volumetric navmesh, perception & tiered crowd/battlefield LOD |
 | M11 — production authoring scale, DDC, schema/saves, in-game UI, DCC & packaging | Planned; gates M11.1–M11.8 | Content-addressed DDC and `sage2_cli`, non-RTTI engine component schema table, versioned atomic saves and travel, in-game UI and localization, OpenUSD/Alembic/Blender live-link onto LAB.19 base layers, project export to a finished application, installers for each platform, offline PSO precompile manifests & zero-stutter Native AOT release |
-| LAB — SAGE·Lab workbench (runs beside M9–M11) | In progress; LAB.1 ([report](evidence/LAB.1-2026-12-25.md)), LAB.2 ([report](evidence/LAB.2-2026-12-25.md)) and LAB.3 ([report](evidence/LAB.3-2026-12-27.md)) passed on macOS arm64, 2026-12-27 | Gates LAB.1–LAB.20: standalone project format, C# metadata bridge, language server, code editor, project wizard and templates, 2D support, version control, Radicle, C# and C++ debugging, media tools, user-project build providers, virtual devices, play while editing, move timeline, practice mode, stage editor, control by outside programs, and native USD-shaped composition core + Layer Stack/Provenance UX & non-destructive DCC base layers |
+| LAB — SAGE·Lab workbench (runs beside M9–M11) | In progress; LAB.1 ([report](evidence/LAB.1-2026-12-25.md)), LAB.2 ([report](evidence/LAB.2-2026-12-25.md)), LAB.3 ([report](evidence/LAB.3-2026-12-27.md)) and LAB.4 ([report](evidence/LAB.4-2026-12-29.md)) passed on macOS arm64 | Gates LAB.1–LAB.20: standalone project format, C# metadata bridge, language server, code editor, project wizard and templates, 2D support, version control, Radicle, C# and C++ debugging, media tools, user-project build providers, virtual devices, play while editing, move timeline, practice mode, stage editor, control by outside programs, and native USD-shaped composition core + Layer Stack/Provenance UX & non-destructive DCC base layers |
 | [CPU render workers](#cpu-render-workers) | Planned, CPU.0–CPU.3 | Headless Vulkan rendering with VROOOM, multicore scheduling, image checks and restartable jobs |
 | [Shared multiplayer](#net--shared-multiplayer) | NET.0 and NET.1 passed locally on macOS arm64. NET.2–NET.5 planned | Optional Tubular module, deterministic simulated link, SAGE and SAGE2 bindings, local discovery, peer and dedicated play. Crunch is conditional. |
 | [QA — checks that miss less](#qa--checks-that-miss-less) | Planned, QA.1 | An unexpected error fails any test, small picture faults are caught, no test without a label, no editor code inside the player, one format for timings |
@@ -47,7 +47,7 @@ The rest of M9's reactive fog stays first. The items below have met their entry 
 
 | Item | Kind | What it settles |
 | --- | --- | --- |
-| [LAB.4](#gate-lab4--code-editor-and-savebuildreload) | Next LAB gate | Code editor on the LAB.3 language server client |
+| [LAB.5](#gate-lab5--project-wizard-and-first-templates) | Next LAB gate | Project wizard and first templates |
 | [M10.1](#gate-m101--crash-reporter-console-and-input-map-p1-p2) crash reporter | Early part of an M10 gate | Usable reports from every later test run |
 | [QA.1](#gate-qa1--errors-pictures-labels-and-symbols) | Test tools | Whether today's tests pass over errors that nobody looked for |
 | [CPU.0](#cpu-render-workers) | Probe, needs a Linux host | Whether VROOOM can draw one correct SAGE2 frame. No queue is built before this passes |
@@ -827,30 +827,26 @@ This track merges the [C# language server and templates proposal](CSHARP_LSP_AND
 
 ### Gate LAB.4 — code editor and save–build–reload
 
-This gate goes straight to Scintilla. The simpler `QPlainTextEdit` editor of proposal gate L3 is not built.
+**Passed on macOS arm64, 2026-12-29:** [report and captures](evidence/LAB.4-2026-12-29.md), [editor guide](LANGUAGE_SERVER.md). Linux and Windows execution are pending.
 
-- [ ] Vendor Scintilla and Lexilla (HPND license) as pinned snapshots. **QScintilla is GPLv3 and must never be used:** configuration fails if its headers or library are found in the build, and the dependency audit checks the linked result.
-- [ ] Qt widget: first check the one in Scintilla's own source tree (`qt/ScintillaEditBase`, unrelated to QScintilla). Use it only if every file carries Scintilla's permissive license and it builds with shared Qt6 Core/Gui/Widgets alone. Otherwise write our own adapter (the proposal estimates 1,500–2,000 lines).
-- [ ] Start the language server for trusted projects only, with its state, log and a restart command visible. Put it in a Windows job object, so that a crash of SAGE·Lab leaves no process there either.
-- [ ] C#, C++, Slang, JSON and diff highlighting; folding, error underlines, completion, hover, go to definition, rename and quick fixes.
-- [ ] A Problems page that merges language server and build messages.
-- [ ] Save builds in the background and hot-reloads. A failed build keeps the last good scripts running.
-- [ ] **Open in external editor**, with reload when files change on disk.
-- [ ] A project opens in one SAGE·Lab at a time (`QLockFile`, which is part of Qt Core). A second one says who holds it; a lock left by a crash is noticed and removed. Today two can write the same database and scene.
-- [ ] Sizes, spacing and text styles join the colours in `theme.hpp`, with interface scaling from 75 to 200 %. A test checks that text stands out from its background (4.5:1; 3:1 for disabled text and signs) and that every icon really comes from the icon font.
-- [ ] Fonts and icons, chosen 2026-12-27. Each is a pinned snapshot with its license, and the about box names them all:
+- [x] Pin Scintilla 5.7.0 and Lexilla 5.6.0 under HPND. Compile the upstream Qt widget with SAGE·Lab's UTF-8 adapter and shared Qt Core, Gui and Widgets. The QScintilla CMake guard rejects a planted header and the linked editor passes the Qt policy audit.
+- [x] Start Roslyn after a trusted build. Show status, logs and restart in SAGE·Lab. The Windows code starts the server in a job whose lifetime follows the editor process.
+- [x] Highlight C#, C++, Slang, JSON and diff files with Lexilla. Scintilla handles folding and diagnostic underlines. The C# server supplies completion, hover, definition, rename and quick fixes.
+- [x] Merge language-server and build diagnostics in Problems, with navigation to the source location.
+- [x] Save C# in the background build loop. A successful build hot-reloads during Play and a failed build keeps the last good scripts running.
+- [x] Open a file in the system-associated external editor. Reload clean tabs after atomic disk changes and prompt before a dirty tab overwrites a changed file.
+- [x] Lock each open project with `QLockFile`. A competing editor reports the owner, and opening the project after a crash reclaims its stale lock.
+- [x] Apply the 75–200% interface scale on next launch. Verify text and control contrast, Maple Mono ligatures and the Lucide glyph mapping. The About box lists the licensed resources.
 
-  | Where | Font | To settle |
-  | --- | --- | --- |
-  | Menus and panels | Inter (in `vendor/Inter`, already used for on-screen text), with Noto Sans CJK behind it | One Noto file with all glyphs is about 36 MB; the Japanese subset is 10 MB. Decide which languages ship and which are an optional download |
-  | Code | Maple Mono, with ligatures and distinct look-alikes | Check that the editor widget draws ligatures. M PLUS Rounded 1c is not monospaced; its relative M PLUS 1 Code is, and covers Japanese |
-  | Markdown and documentation | Newsreader or IBM Plex Serif | Pick one by looking at both |
-  | Splash screen | Gruppo | |
-  | Icons | Lucide, Codicons or Material Symbols | Pick one, as an icon font: SVG files need the Qt SVG module, and SAGE·Lab links only Core, Gui and Widgets. Codicons (CC BY 4.0) requires credit |
+| Use | Font |
+| --- | --- |
+| Menus and panels | Inter with bundled Noto Sans JP and system fallback for remaining glyphs |
+| Code | Maple Mono |
+| Reading typography | Newsreader |
+| Splash | Gruppo |
+| Editor glyphs | Lucide |
 
-  HarmonyOS Sans is possible after all. Its [license](https://github.com/openharmony/resources/blob/master/LICENSE_Fonts) is Huawei's own, not the GPL: it allows bundling unmodified copies with software if a prominent notice says so. It is also revocable, which the Open Font License is not, so it should not be the only interface font.
-
-**Exit:** a live capture shows an inspector range broken, underlined, fixed by quick fix, saved and reloaded, with the inspector updated and no surviving old assembly. The license and Qt linkage audits pass, including a test that a planted QScintilla header is refused.
+**Exit evidence:** the live test under KosmicKrisp shows a reversed Inspector range underlined, the failed build preserving Play, and Roslyn's quick fix, save and reload updating the Inspector. The old assembly load context is collected. All 11 LAB tests, both bootstrap checks, and the Qt policy audit passed in the selected run.
 
 ### Gate LAB.5 — project wizard and first templates
 
